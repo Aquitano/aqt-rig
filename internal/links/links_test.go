@@ -654,3 +654,41 @@ func TestRealResolvesAnAliasAndNeverFallsBackToTheSpelling(t *testing.T) {
 		t.Errorf("Real of a missing path = %q, want an error", got)
 	}
 }
+
+// A skill link aqt-rig did not record, to the skill of its own name in the shared skills folder,
+// is repointed and recorded after the skill moved into, out of or between groups. One of the same
+// name to a folder outside the skills folder, or deeper in it, stays in the way.
+func TestAnUnrecordedLinkToASkillThatMovedIsRepointed(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "why")
+	for _, c := range []struct {
+		old, moved string
+		want       links.Action
+	}{
+		{"skills/why", "skills/pstack/why", links.Relink},
+		{"skills/pstack/why", "skills/why", links.Relink},
+		{"skills/a/why", "skills/b/why", links.Relink},
+		{outside, "skills/why", links.InTheWay},
+		{"skills/a/b/why", "skills/why", links.InTheWay},
+	} {
+		f := setup(t)
+		f.file(t, filepath.Join(f.repo, filepath.FromSlash(c.moved), "SKILL.md"), "# why")
+		old := c.old
+		if !filepath.IsAbs(old) {
+			old = filepath.Join(f.repo, filepath.FromSlash(old))
+		}
+		path := filepath.Join(f.home, ".claude", "skills", "why")
+		symlink(t, old, path)
+		want := f.want(".claude/skills/why", c.moved)
+		want.Skills = filepath.Join(f.repo, "skills")
+		entries := links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: []links.Want{want}, Skills: true})
+		if got := entries[0].Action; got != c.want {
+			t.Errorf("%s to %s: action %v, want %v", c.old, c.moved, got, c.want)
+			continue
+		}
+		made := links.Made(links.Execute(entries, false), nil)
+		repointed := c.want == links.Relink
+		if target, _ := links.Target(path); links.SamePath(target, filepath.Join(f.repo, filepath.FromSlash(c.moved))) != repointed || (len(made) == 1) != repointed {
+			t.Errorf("%s to %s: points at %s with records %+v", c.old, c.moved, target, made)
+		}
+	}
+}

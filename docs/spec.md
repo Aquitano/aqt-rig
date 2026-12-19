@@ -39,7 +39,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | Something you had before | Keeps it and reports it as **in the way**. One question at a terminal offers to replace everything in the way |
 | An app changed an **enforced** key | Puts it back |
 | An app changed a **tracked** key, or you edited a whole file | Keeps the change and reports it |
-| A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link |
+| A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link it did not record (see Skills) |
 | A key the profile does not declare | Never writes, removes or reports it |
 
 - In `m.json` and `m.toml` a scalar is enforced and a list is tracked, unless `enforce()` or `track()` says otherwise.
@@ -72,7 +72,7 @@ A step runs when its check fails. It runs again on the next apply when it failed
 
 A skill is a folder with a `SKILL.md` directly in the folder that `m.skills` or `agents()` names, or in a group there: a folder without a `SKILL.md`. Nothing deeper is a skill, and nothing in a skill is searched for more. A skill is linked under its own name, so the agents see no group, and while two skills have one name, ignoring case, apply links no skill. A pattern in `only` or `exclude` matches a skill's name or its folder, so `pstack/*` names every skill of the group `pstack`. All calls of a profile name the same folder.
 
-aqt-rig removes, replaces or moves only the skill links it recorded. A skill you added by hand, a folder an app downloads into and a link another tool made stay. An agent's skills folder that is itself a link gets nothing linked into it.
+aqt-rig removes, replaces or moves only the skill links it recorded. A skill you added by hand, a folder an app downloads into and a link another tool made stay. One exception: a link it did not record that points at `<from>/<name>` or `<from>/<group>/<name>`, where `<from>` is the folder of shared skills and `<name>` is the link's own name, is replaced without asking and recorded once that skill moved into, out of or between groups. An agent's skills folder that is itself a link gets nothing linked into it.
 
 ## Sync
 

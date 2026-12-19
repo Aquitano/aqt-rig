@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -1132,5 +1133,26 @@ func Test_s73_skill_in_group_travels(t *testing.T) {
 	m.devbox.sync()
 	if m.devbox.read(grouped) != "# own-c\n" || !m.devbox.linked("own-c") || m.devbox.linked("tstack") {
 		t.Error("the devbox takes in the skill and links it under its own name, not the group's")
+	}
+}
+
+func Test_s75_unrecorded_skill_link_follows_a_move(t *testing.T) {
+	m := setup(t)
+	dev := m.devbox
+	if err := state.Open(dev.home).Update(func(st *state.State) { st.SkillLinks = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(m.pc.repo, skills, "pstack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.pc.git("mv", skills+"/own-a", skills+"/pstack/own-a")
+	m.pc.commitAll("refactor: own-a moves into a group")
+	m.pc.git("push", "-q", "origin", "main")
+	dev.sync()
+	path := dev.homeFile(".agents/skills/own-a")
+	target, _ := links.Target(path)
+	recorded := slices.ContainsFunc(dev.state().SkillLinks, func(l state.Link) bool { return links.SamePath(l.Path, path) })
+	if !links.SamePath(target, filepath.Join(dev.repo, skills, "pstack", "own-a")) || !recorded {
+		t.Errorf("an unattended sync repoints a link aqt-rig did not record to the moved skill and records it: points at %s, recorded %v\n%s", target, recorded, strings.Join(dev.lines, "\n"))
 	}
 }
