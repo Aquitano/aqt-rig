@@ -157,6 +157,9 @@ export function createApp({
     }
     return c.json({ error: "Hub request failed. Check the service log." }, 500);
   });
+  app.notFound((c) =>
+    c.req.path.startsWith("/api/") ? c.json({ error: "Not found" }, 404) : c.text("404 Not Found", 404),
+  );
   app.get("/healthz", (c) => c.text("ok"));
   app.use(
     "/api/worker/report",
@@ -167,7 +170,15 @@ export function createApp({
       },
     }),
   );
-  app.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: 8 * 1024 * 1024,
+      onError: () => {
+        throw new TooLarge({ message: "A request is limited to 8 MiB" });
+      },
+    }),
+  );
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");

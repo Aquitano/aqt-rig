@@ -453,6 +453,28 @@ await test("a report is limited to 512 KiB and its event keeps at most 300 chara
   assert.equal((await host()).reportRejection, undefined);
 });
 
+await test("an oversized request and an unknown API route answer with a JSON error", async (t) => {
+  const { store, app, get, post } = hub(t);
+  const worker = { authorization: `Bearer ${store.issue("worker", "atlas")}` };
+  const huge = "x".repeat(8 * 1024 * 1024 + 1);
+  const replies = [
+    await app.request("/api/worker/heartbeat", {
+      method: "POST",
+      headers: { ...worker, "Content-Length": String(huge.length) },
+      body: huge,
+    }),
+    await post("/api/worker/nope", {}, worker),
+    await get("/api/nope"),
+  ];
+  assert.deepEqual(await Promise.all(replies.map(async (reply) => [reply.status, await reply.json()])), [
+    [413, { error: "A request is limited to 8 MiB" }],
+    [404, { error: "Not found" }],
+    [404, { error: "Not found" }],
+  ]);
+  const page = await get("/nope");
+  assert.deepEqual([page.status, await page.text()], [404, "404 Not Found"]);
+});
+
 const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
 
 await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
