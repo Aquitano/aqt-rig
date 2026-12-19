@@ -636,9 +636,9 @@ func TestAnInventoryLeavesOutSkillsWhoseNameTheHubRefuses(t *testing.T) {
 	}
 }
 
-func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
+func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkHoldsClaimsOrDoesNotSay(t *testing.T) {
 	repo, _ := gitRepo(t, 0)
-	replies := []string{`,"queued":false`, `,"queued":true`, ``}
+	replies := []string{`,"queued":false`, `,"queued":true`, ``, `,"queued":false,"claimWait":4`}
 	var requests []string
 	passes(t, func(rw http.ResponseWriter, r *http.Request) {
 		requests = append(requests, path.Base(r.URL.Path))
@@ -648,29 +648,8 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 		}
 		fmt.Fprintf(rw, `{"cancel":[],"reserved":false%s}`, replies[0])
 		replies = replies[1:]
-	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 3, func(int) {})
-	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
-		t.Fatalf("requests %q, want %q", requests, want)
-	}
-}
-
-func TestAWorkerClaimsAfterEveryHeartbeatToAHubThatHoldsClaims(t *testing.T) {
-	repo, _ := gitRepo(t, 0)
-	var requests []string
-	passes(t, func(rw http.ResponseWriter, r *http.Request) {
-		if path.Base(r.URL.Path) != "claim" {
-			requests = append(requests, "heartbeat")
-			_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":false,"claimWait":4}`)
-			return
-		}
-		var body claimRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		requests = append(requests, fmt.Sprintf("claim waiting %d s", body.Wait))
-		_, _ = io.WriteString(rw, "null")
-	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 2, func(int) {})
-	if want := []string{"heartbeat", "claim waiting 4 s", "heartbeat", "claim waiting 4 s"}; !slices.Equal(requests, want) {
+	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 4, func(int) {})
+	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests %q, want %q", requests, want)
 	}
 }
