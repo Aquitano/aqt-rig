@@ -79,7 +79,7 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const { open, sources, refresh, real, revision } = useHub();
-  const { connection, error, sourcesError } = useConnection();
+  const { connection, stale, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
   const dirty = useDrafts((state) => unsaved(state.drafts));
@@ -163,7 +163,7 @@ function Frame() {
             </button>
           </div>
         </div>
-        {error && real && (
+        {stale && real && (
           <div className="notice" role="alert">
             {error} · Showing the snapshot from {clock(real.at)}{" "}
             <button type="button" className="blue" onClick={refresh}>
@@ -198,7 +198,7 @@ function Frame() {
             </p>
           )
         ) : (
-          <div className={error ? "snapshot" : undefined}>
+          <div className={stale ? "snapshot" : undefined}>
             <Outlet />
           </div>
         )}

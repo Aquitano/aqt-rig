@@ -8,7 +8,7 @@ import { requests } from "./client";
 import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
-import { fleetQuery, inTurn, queryClient, sourcesQuery, useSession, type Panel } from "./state";
+import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, useSession, type Panel } from "./state";
 
 export type Open = (view: Page | Panel | Device) => void;
 /** A finding with the machine it belongs to. */
@@ -67,7 +67,7 @@ function useHubValue(): Hub {
     [fleet.data, badges],
   );
   const sources = feeds.data ?? noSources;
-  const behind = !!real && (fleet.isError || fleet.failureCount > 0);
+  const behind = !!real && isBehind(fleet);
   const wall = useNow(behind);
   const now = real ? real.at + (behind ? Math.max(0, wall - fleet.dataUpdatedAt) : 0) : started;
   const jobs = real?.jobs ?? noJobs;

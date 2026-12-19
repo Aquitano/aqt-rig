@@ -63,9 +63,15 @@ export const sourcesQuery = queryOptions({
 });
 
 /** Whether the hub answers, and why not. Only the frame shows it, so the views do not render again when it changes. */
+/** The hub answered before but not the latest poll, so every view shows the last snapshot. */
+export const isBehind = (fleet: { data?: unknown; isError: boolean; failureCount: number }) =>
+  fleet.data !== undefined && (fleet.isError || fleet.failureCount > 0);
+
 export function useConnection() {
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
+  const stale = isBehind(fleet);
+  const failure = fleet.isError ? fleet.error : stale ? fleet.failureReason : null;
   const connection: Connection = fleet.isError
     ? "offline"
     : !fleet.data
@@ -79,7 +85,8 @@ export function useConnection() {
             : "live";
   return {
     connection,
-    error: fleet.isError ? message(fleet.error) : "",
+    stale,
+    error: failure ? message(failure) : "",
     sourcesError: feeds.isError ? message(feeds.error) : "",
   };
 }
