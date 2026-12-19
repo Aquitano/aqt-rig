@@ -42,6 +42,9 @@ type Options struct {
 	// Scheduled is a run the timer started, which signs a share commit only where git can sign
 	// without a prompt, and otherwise leaves it to a run someone starts.
 	Scheduled bool
+	// Terminal is a run a person started at a terminal, where the program that signs a share
+	// commit may ask for a passphrase.
+	Terminal bool
 }
 
 // ErrBusy is another sync holding the lock.

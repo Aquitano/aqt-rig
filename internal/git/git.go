@@ -761,10 +761,23 @@ var ErrNotSigned = errors.New("git could not sign the commit, which commit.gpgSi
 // and no askpass program to ask for a passphrase with.
 type signing struct{}
 
+// Sign says whether and how CommitFiles signs.
+type Sign int
+
+const (
+	// Unsigned makes no signature.
+	Unsigned Sign = iota
+	// SignQuietly signs where the signing program finds no terminal and no askpass program.
+	SignQuietly
+	// SignAtTerminal signs where the signing program may ask for a passphrase at the terminal
+	// aqt-rig runs in, for a run a person started there.
+	SignAtTerminal
+)
+
 // CommitFiles makes a commit on parent of its tree with files, by their slash paths, set to their
-// content. It touches no branch, no working tree and not the index. With sign, git signs it with
-// the key and format its config names, and a signature that fails fails the commit.
-func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign bool) (commit string, err error) {
+// content. It touches no branch, no working tree and not the index. Unless sign is Unsigned, git
+// signs it with the key and format its config names, and a signature that fails fails the commit.
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign Sign) (commit string, err error) {
 	dir, err := os.MkdirTemp("", "aqt-rig-index-")
 	if err != nil {
 		return "", err
@@ -787,11 +800,15 @@ func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map
 	if err != nil {
 		return "", err
 	}
-	if !sign {
+	var extra []string
+	switch sign {
+	case Unsigned:
 		return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+	case SignQuietly:
+		ctx, extra = context.WithValue(ctx, signing{}, true), []string{"SSH_ASKPASS_REQUIRE=never"}
+	case SignAtTerminal:
 	}
-	out, err := r.runWith(context.WithValue(ctx, signing{}, true), timeout, []string{"SSH_ASKPASS_REQUIRE=never"}, nil,
-		"commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))
+	out, err := r.runWith(ctx, timeout, extra, nil, "commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotSigned, err)
 	}

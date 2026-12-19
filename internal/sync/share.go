@@ -71,7 +71,7 @@ func (r *run) shareCommit(message string, files map[string][]byte) (string, erro
 		r.print(apply.Info, "shared", "not shared, "+HeldText(state.HeldForSigningByHand))
 		return "", nil
 	default:
-		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, format != "")
+		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, r.sign(format))
 	}
 	if errors.Is(err, git.ErrNotSigned) {
 		r.holdShared(state.HeldBySigning)
@@ -79,6 +79,18 @@ func (r *run) shareCommit(message string, files map[string][]byte) (string, erro
 		return "", nil
 	}
 	return commit, err
+}
+
+// sign is how the run signs a share commit in format, which is "" when git config does not sign.
+func (r *run) sign(format string) git.Sign {
+	switch {
+	case format == "":
+		return git.Unsigned
+	case r.opts.Terminal:
+		return git.SignAtTerminal
+	default:
+		return git.SignQuietly
+	}
 }
 
 // sharedFiles records what the run does with each key an app changed, and returns the content of
@@ -173,7 +185,7 @@ func HeldText(reason state.HeldReason) string {
 	case state.HeldBySigning:
 		return "git could not sign the commit, which commit.gpgSign asks for"
 	case state.HeldForSigningByHand:
-		return "the timer does not sign it, since gpg or ssh-keygen could ask for a passphrase there; the next sync you start signs it"
+		return "the timer does not sign it, since gpg or ssh-keygen could ask for a passphrase there; a sync you start at a terminal signs it"
 	}
 	return string(reason)
 }

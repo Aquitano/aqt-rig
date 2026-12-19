@@ -155,10 +155,10 @@ func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testi
 		if format, err := repo.SigningFormat(ctx); err != nil || format != c.format {
 			t.Errorf("%q: SigningFormat = %q, %v", c.config, format, err)
 		}
-		if _, err := repo.CommitFiles(ctx, head, "share", files, false); err != nil {
+		if _, err := repo.CommitFiles(ctx, head, "share", files, git.Unsigned); err != nil {
 			t.Errorf("%q: an unsigned commit: %v", c.config, err)
 		}
-		if commit, err := repo.CommitFiles(ctx, head, "share", files, true); !errors.Is(err, git.ErrNotSigned) || commit != "" {
+		if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) || commit != "" {
 			t.Errorf("%q: a commit whose signature fails: %q, %v", c.config, commit, err)
 		}
 	}
@@ -169,6 +169,41 @@ func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testi
 	repo = newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format =")
 	if format, err := repo.SigningFormat(ctx); err == nil {
 		t.Errorf("an empty gpg.format read as %q", format)
+	}
+}
+
+// A sync someone started at a terminal lets ssh-keygen ask for the passphrase of the key, which
+// the timer's quiet signing never does.
+func TestOnlySigningAtTheTerminalAsksForThePassphrase(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs ssh-keygen and a shell script as askpass")
+	}
+	dir := t.TempDir()
+	key, askpass := filepath.Join(dir, "key"), filepath.Join(dir, "askpass")
+	if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "secret", "-C", "test", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	}
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho secret\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_AUTH_SOCK", "")
+	t.Setenv("SSH_ASKPASS", askpass)
+	t.Setenv("SSH_ASKPASS_REQUIRE", "force")
+	ctx := context.Background()
+	repo := newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format = ssh\n[user]\n signingKey = "+key)
+	gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+	head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+	files := map[string][]byte{"preferences/a.json": []byte("{}\n")}
+	if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) {
+		t.Errorf("signing quietly asked for the passphrase: %q, %v", commit, err)
+	}
+	commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignAtTerminal)
+	if err != nil {
+		t.Fatalf("signing at the terminal: %v", err)
+	}
+	if body := gitIn(t, repo.Dir, "cat-file", "commit", commit); !strings.Contains(body, "BEGIN SSH SIGNATURE") {
+		t.Errorf("not signed:\n%s", body)
 	}
 }
 
