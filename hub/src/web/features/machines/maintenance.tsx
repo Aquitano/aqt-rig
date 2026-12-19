@@ -91,7 +91,7 @@ export function Maintenance() {
         <Onboarding />
       )}
       <div className="overview-columns maintenance">
-        {devices.length > 0 && <Attention all />}
+        <Attention all />
         <section>
           <div className="section-title">
             <h2>Client access</h2>

@@ -80,6 +80,9 @@ export function Attention({ all = false }: { all?: boolean }) {
     ),
   ];
   const failing = issues.filter((i) => i.severity === "failing").length;
+  if (!devices.length && !issues.length) {
+    return null;
+  }
   return (
     <section className="attention">
       <div className="section-title">
@@ -91,9 +94,7 @@ export function Attention({ all = false }: { all?: boolean }) {
           </small>
         )}
       </div>
-      {!issues.length && (
-        <p className="empty">{devices.length ? "No issues reported." : "No machines connected."}</p>
-      )}
+      {!issues.length && <p className="empty">No issues reported.</p>}
       {issues.slice(0, all ? issues.length : 6).map(({ key, severity, icon: Icon, who, label, message, more, since, go }) => (
         <button type="button" key={key} className="issue" onClick={go}>
           <span className={severities[severity].tone}>
@@ -314,6 +315,7 @@ export function Overview() {
     return (
       <>
         <Onboarding />
+        <Attention />
         <Services />
       </>
     );
