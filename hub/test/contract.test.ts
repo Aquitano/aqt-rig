@@ -173,7 +173,7 @@ await test("the fleet keeps hub codes closed and a machine's report checks the f
       { source: "rig", code: "a-code-rig-adds-later", severity: "attention", message: "" },
     ],
     interval: 600,
-    readings: [],
+    readings: { from: 0, read: [], write: [], busy: [] },
     badge: { icon: 1, color: 2 },
   };
   const data: HubData = Schema.decodeUnknownSync(hubData)({

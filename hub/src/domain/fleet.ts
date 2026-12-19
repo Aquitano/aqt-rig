@@ -80,12 +80,17 @@ export function agentLabels(found: ReadonlyArray<string>, folders: ReadonlyArray
   return [...names];
 }
 
-export function io(machine: Device, now = Date.now()) {
-  const readings = new Map(machine.host.readings.map((reading) => [reading.at, reading]));
+/** Each minute of the last hour with the machine's reading in it, or undefined when no heartbeat arrived in it. */
+export function minutes({ readings: { from, read, write, busy } }: Pick<Host, "readings">, now: number) {
   return lastHour(now).map((at) => {
-    const reading = readings.get(at);
-    return [reading?.read ?? null, reading?.write ?? null] as const;
+    const i = (at - from) / minute;
+    const load = busy[i];
+    return load === undefined || load === null ? undefined : { read: read[i] ?? null, write: write[i] ?? null, busy: load };
   });
+}
+
+export function io(machine: Device, now = Date.now()) {
+  return minutes(machine.host, now).map((reading) => [reading?.read ?? null, reading?.write ?? null] as const);
 }
 
 export function device(host: Host, now: number) {

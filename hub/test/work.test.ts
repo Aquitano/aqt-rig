@@ -18,7 +18,7 @@ const liveHost = (overrides: Partial<Host>): Host => ({
   agents: [],
   findings: [],
   interval: 3600,
-  readings: [],
+  readings: { from: 0, read: [], write: [], busy: [] },
   ...overrides,
 });
 const findings = (host: Host, schema?: number) => issues({ ...host, reported: [] }, now, schema);

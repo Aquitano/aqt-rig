@@ -155,14 +155,14 @@ const host = record({
   findings: list(finding),
   reportRejection: Schema.optional(reportRejection),
   interval: Schema.Finite,
-  readings: list(
-    record({
-      at: Schema.Finite,
-      read: Schema.NullOr(Schema.Finite),
-      write: Schema.NullOr(Schema.Finite),
-      busy: Schema.Finite,
-    }),
-  ),
+  // One entry per minute from `from`. Busy is null for a minute without a heartbeat, read and write also for one
+  // without that sample.
+  readings: record({
+    from: Schema.Finite,
+    read: list(Schema.NullOr(Schema.Finite)),
+    write: list(Schema.NullOr(Schema.Finite)),
+    busy: list(Schema.NullOr(Schema.Finite)),
+  }),
   badge: Schema.optional(badge),
   // The heartbeat's offers hold only the approved projects. The rest wait here for the operator.
   approved: Schema.optional(list(name)),

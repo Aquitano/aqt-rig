@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Check, ChevronRight, CircleCheck, CircleDashed } from "lucide-react";
-import { lastHour, total } from "../../../domain/fleet";
+import { minutes, total } from "../../../domain/fleet";
 import { occupancy } from "../../../domain/job-history";
 import { routerHealth } from "../../../domain/traffic";
 import { paths, useHub } from "../../hub";
@@ -28,7 +28,6 @@ export function Activity() {
   const { running, queued, workers, projects, used, slots } = workload;
   const online = workers.filter((w) => w.state !== "Offline").length;
   const takers = workers.filter(accepting);
-  const window = lastHour(now);
   const stats = real?.jobStats;
   const history = useMemo(() => {
     if (stats?.running.length === 60 && stats.queued.length === 60) {
@@ -117,8 +116,7 @@ export function Activity() {
           </div>
           {!workers.length && <p className="empty">No workers have advertised named jobs.</p>}
           {workers.map(({ machine: m, assigned, state }) => {
-            const points = new Map(m.host.readings.map((r) => [r.at, r.busy]));
-            const data = window.map((t) => points.get(t));
+            const data = minutes(m.host, now).map((reading) => reading?.busy);
             return (
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
                 <span className="inline">

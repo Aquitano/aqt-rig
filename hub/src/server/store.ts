@@ -249,25 +249,27 @@ export function openStore(file: string, clock: Clock = Date.now) {
     };
   }
 
-  // The 60 minutes the dashboard draws, the current one included. Rows come back as arrays and are averaged here,
-  // because building 60 row objects per machine was the slowest part of the poll.
-  function minuteReadings(now: number) {
+  // Rows come back as arrays and are averaged here, because building 60 row objects per machine was the slowest
+  // part of the poll. A minute with no row between a machine's first and last is null in each column.
+  function minuteReadings(since: number) {
     const statement = sql(
       "SELECT id, minute, read, readN, write, writeN, busy, n FROM minute_readings WHERE minute>=? ORDER BY minute",
     );
     statement.setReturnArrays(true);
-    const byId = new Map<string, Array<Host["readings"][number]>>();
-    for (const row of statement.all(now - (now % minute) - 59 * minute)) {
+    const byId = new Map<string, Host["readings"]>();
+    for (const row of statement.all(since)) {
       const [id, at, read, readN, write, writeN, busy, n] = Object.values(row);
       const key = String(id);
-      const list = byId.get(key) ?? [];
-      list.push({
-        at: Number(at),
-        read: average(read, readN),
-        write: average(write, writeN),
-        busy: rounded(Number(busy) / Number(n), 2),
-      });
-      byId.set(key, list);
+      const columns = byId.get(key) ?? { from: Number(at), read: [], write: [], busy: [] };
+      while (columns.busy.length < (Number(at) - columns.from) / minute) {
+        columns.read.push(null);
+        columns.write.push(null);
+        columns.busy.push(null);
+      }
+      columns.read.push(average(read, readN));
+      columns.write.push(average(write, writeN));
+      columns.busy.push(rounded(Number(busy) / Number(n), 2));
+      byId.set(key, columns);
     }
     return byId;
   }
@@ -297,7 +299,9 @@ export function openStore(file: string, clock: Clock = Date.now) {
   // One statement per poll. SQLite reads the summary, the findings and the skill folders out of the newest report,
   // so no report or inventory body reaches JavaScript.
   function fleet(at: number): Array<Host> {
-    const readings = minuteReadings(at);
+    // The 60 minutes the dashboard draws, the current one included.
+    const since = at - (at % minute) - 59 * minute;
+    const readings = minuteReadings(since);
     const approvals = queue.approvals();
     return sql(
       `SELECT m.id, reserved, seen, info, i.error AS inventoryError, i.agents AS found, observed, interval, badge,
@@ -343,7 +347,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
           observed: nullable(row.observed),
           agents: agentLabels(names(row.found), names(row.folders)),
           findings: issues({ ...facts, reported }, at, reportSchema),
-          readings: readings.get(id) ?? [],
+          readings: readings.get(id) ?? { from: since, read: [], write: [], busy: [] },
           ...(badge && { badge }),
           ...(approved.size > 0 && { approved: [...approved] }),
           ...(awaiting.length > 0 && { awaiting }),
