@@ -267,10 +267,17 @@ func runWorker(t *testing.T, hub http.HandlerFunc, settings string) (string, <-c
 	file := filepath.Join(home, "worker.json")
 	writeFile(t, file, fmt.Sprintf(`{"url":%q,"tokenFile":"token","onBattery":true%s}`, server.URL, settings))
 	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	sensors := func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, file, home, "test", binary, sensors) }()
+	done, exited := make(chan error, 1), make(chan struct{})
+	go func() {
+		done <- Run(ctx, file, home, "test", binary, sensors)
+		close(exited)
+	}()
+	// Windows cannot remove the home folder while Run holds its lock file there.
+	t.Cleanup(func() {
+		cancel()
+		<-exited
+	})
 	return binary, done
 }
 
@@ -698,6 +705,48 @@ func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.
 	w.completed(<-w.done)
 	if !slices.Equal(waits, []int{2, 1}) || time.Now().After(w.nextBeat) {
 		t.Fatalf("claims waited %v s, want 2 s and then the 1 s left before the next heartbeat", waits)
+	}
+}
+
+func TestAJobThatEndsBetweenHeartbeatsIsFollowedByAClaimBeforeTheNextHeartbeat(t *testing.T) {
+	repo, head := gitRepo(t, 0)
+	var mu sync.Mutex
+	var requests []string
+	claims := 0
+	refilled := make(chan struct{})
+	runWorker(t, func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch path.Base(r.URL.Path) {
+		case "heartbeat":
+			requests = append(requests, "heartbeat")
+			_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":false,"claimWait":4}`)
+		case "claim":
+			var body claimRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			requests = append(requests, fmt.Sprintf("claim waiting %t", body.Wait > 0))
+			claims++
+			switch claims {
+			case 1:
+				fmt.Fprintf(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"other","commit":%q}`, head)
+				return
+			case 2:
+				close(refilled)
+			}
+			_, _ = io.WriteString(rw, "null")
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}, fmt.Sprintf(`,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo))
+	waitFor(t, refilled, "the worker sent no claim after its job ended")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"heartbeat", "claim waiting true", "claim waiting true"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q", requests, want)
 	}
 }
 

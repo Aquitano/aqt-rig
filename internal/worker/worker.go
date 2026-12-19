@@ -40,6 +40,8 @@ type worker struct {
 	requestID   string
 	replayUntil time.Time
 	nextBeat    time.Time
+	lastReply   reply
+	offering    bool
 	active      map[string]activeJob
 	started     []string
 	done        chan string
@@ -73,6 +75,14 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 	next := time.NewTimer(0)
 	defer next.Stop()
 	lastError := ""
+	logged := func(err error) {
+		if err == nil {
+			lastError = ""
+		} else if err.Error() != lastError {
+			log.Print(err)
+			lastError = err.Error()
+		}
+	}
 	for {
 		if w.draining && len(w.active) == 0 && w.requestID == "" {
 			return nil
@@ -85,15 +95,9 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 			return nil
 		case id := <-w.done:
 			w.completed(id)
+			logged(w.refill(ctx))
 		case <-next.C:
-			if err := w.pass(ctx); err != nil {
-				if err.Error() != lastError {
-					log.Print(err)
-					lastError = err.Error()
-				}
-			} else {
-				lastError = ""
-			}
+			logged(w.pass(ctx))
 			next.Reset(time.Until(w.nextBeat))
 		}
 	}
@@ -190,6 +194,7 @@ func (w *worker) sweep(jobs string) {
 const (
 	leaseLimit   = 70 * time.Second
 	beatInterval = 5 * time.Second
+	holdMargin   = 500 * time.Millisecond
 )
 
 func (w *worker) refresh(ctx context.Context) error {
@@ -229,6 +234,7 @@ func (w *worker) prepare(ctx context.Context) (unusable, err error) {
 // a claim waited for a job.
 func (w *worker) pass(ctx context.Context) error {
 	w.nextBeat = time.Now().Add(beatInterval)
+	w.lastReply = reply{}
 	w.checkReplaced()
 	unusable, issue := w.prepare(ctx)
 	if issue != nil && len(w.active) == 0 {
@@ -255,6 +261,7 @@ func (w *worker) pass(ctx context.Context) error {
 		return err
 	}
 	w.delivered(update, reply)
+	w.lastReply, w.offering = reply, len(update.Offers) != 0
 	for _, job := range w.active {
 		job.watchdog.Reset(leaseLimit)
 	}
@@ -300,7 +307,7 @@ func (w *worker) delivered(update heartbeat, r reply) {
 // claim fills free slots. Toward a hub that holds claims open, each claim waits for a job for the whole seconds left
 // until shortly before the next heartbeat is due.
 func (w *worker) claim(ctx context.Context, r reply) error {
-	end := w.nextBeat.Add(-500 * time.Millisecond)
+	end := w.nextBeat.Add(-holdMargin)
 	for {
 		wait := 0
 		if !r.idle() {
@@ -311,6 +318,18 @@ func (w *worker) claim(ctx context.Context, r reply) error {
 			return err
 		}
 	}
+}
+
+// refill claims for the slot a finished job freed, toward a hub that holds claims open, so a job submitted since the
+// last heartbeat does not wait for the next one.
+func (w *worker) refill(ctx context.Context) error {
+	w.checkReplaced()
+	r := w.lastReply
+	if r.ClaimWait == 0 || r.Reserved || !w.offering || w.draining || len(w.active) >= w.cfg.Slots ||
+		!time.Now().Before(w.nextBeat.Add(-holdMargin)) {
+		return nil
+	}
+	return w.claim(ctx, r)
 }
 
 func (w *worker) start(ctx context.Context, wait int) (bool, error) {
