@@ -204,7 +204,6 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .link-row { display: flex; width: 100%; align-items: center; gap: 12px; border-top: 1px solid var(--line); min-height: 48px; padding-block: 9px; font-size: 14.5px }
 .link-row > svg:first-child { color: var(--amber) }
 .link-row > svg:last-child { color: var(--muted); margin-left: auto }
-.report small { color: var(--muted) }
 .link-row:hover, .service:hover, .issue:hover, .fleet-strip button:hover, .row:hover { background: var(--hover) }
 progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--meter); box-shadow: inset 0 0 0 1px var(--meter-edge); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: none }

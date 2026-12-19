@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Copy, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import type { Icon } from "./icons";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
@@ -157,24 +157,6 @@ export function Detail({ name, children }: { name: string; children: ReactNode }
       <span>{name}</span>
       <strong>{children}</strong>
     </div>
-  );
-}
-
-export function LinkRow({
-  icon: Icon,
-  children,
-  onClick,
-}: {
-  icon: Icon;
-  children: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className="link-row" onClick={onClick}>
-      <Icon size={16} />
-      <span>{children}</span>
-      <ChevronRight size={14} />
-    </button>
   );
 }
 
