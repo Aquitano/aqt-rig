@@ -14,24 +14,6 @@ export function Meter({ value, max }: { value: number; max: number }) {
   );
 }
 
-export function Gauge({ value }: { value: number }) {
-  return (
-    <svg className="gauge" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <circle cx="20" cy="20" r="16" stroke="var(--meter-edge)" strokeWidth="3.6" />
-      <circle
-        cx="20"
-        cy="20"
-        r="16"
-        stroke="var(--blue)"
-        strokeWidth="3.6"
-        transform="rotate(-90 20 20)"
-        pathLength="100"
-        strokeDasharray={`${value * 100} 100`}
-      />
-    </svg>
-  );
-}
-
 export function Metric({
   icon: Icon,
   label,

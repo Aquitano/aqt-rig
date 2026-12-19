@@ -29,7 +29,7 @@ details pre { max-height: 45vh; overflow-y: auto }
 .unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
 .notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
 /* Only pictures fade, so text and controls keep their contrast while the readings are old. */
-.snapshot :is(.chart, .spark, .meter, .gauge, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
+.snapshot :is(.chart, .spark, .meter, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
 dialog .traffic { margin-block: 24px }
 dialog .traffic .chart { height: 95px }
 dialog .traffic h2 { font-size: 17px }

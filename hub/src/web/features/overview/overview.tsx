@@ -5,7 +5,7 @@ import type { Finding } from "../../../contract";
 import { capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
-import { Badge, Gauge, Metric } from "../../ui";
+import { Badge, Metric } from "../../ui";
 import { Anvil, Bars, Bot, HardDrive, Network, Plus, type Icon } from "../../ui/icons";
 import { presentation } from "../findings";
 import { ago } from "../shared";
@@ -197,7 +197,6 @@ function Fleet() {
                 value={value}
                 unit={unit}
                 sub={`${below ? "Below" : "Close to"} its ${capacity(m.reserve)} reserve`}
-                chart={<Gauge value={m.free / m.total} />}
                 onClick={() => open(m)}
               />
             );
