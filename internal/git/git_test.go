@@ -172,43 +172,78 @@ func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testi
 	}
 }
 
-// A sync someone started at a terminal lets ssh-keygen ask for the passphrase of the key, which
-// the timer's quiet signing never does.
-func TestOnlySigningAtTheTerminalAsksForThePassphrase(t *testing.T) {
+// A sync someone started at a terminal signs as git config says: ssh-keygen may ask for the
+// passphrase of the key or use the agent. The timer's quiet signing reaches neither, so a key
+// that needs one fails to sign.
+func TestOnlySigningAtTheTerminalAsksForThePassphraseOrUsesTheAgent(t *testing.T) {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil || runtime.GOOS == "windows" {
-		t.Skip("needs ssh-keygen and a shell script as askpass")
+		t.Skip("needs ssh-keygen, ssh-agent and a shell script as askpass")
 	}
 	dir := t.TempDir()
-	key, askpass := filepath.Join(dir, "key"), filepath.Join(dir, "askpass")
-	if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "secret", "-C", "test", "-f", key).CombinedOutput(); err != nil {
-		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	withPassphrase, inAgent, askpass := filepath.Join(dir, "passphrase"), filepath.Join(dir, "agent"), filepath.Join(dir, "askpass")
+	for _, key := range []string{withPassphrase, inAgent} {
+		if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "secret", "-C", "test", "-f", key).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen: %v: %s", err, out)
+		}
 	}
 	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho secret\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("SSH_ASKPASS", askpass)
 	t.Setenv("SSH_ASKPASS_REQUIRE", "force")
+	t.Setenv("SSH_AUTH_SOCK", startAgent(t))
+	if out, err := exec.Command("ssh-add", "-q", inAgent).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v: %s", err, out)
+	}
+	if err := os.Remove(inAgent); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
-	repo := newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format = ssh\n[user]\n signingKey = "+key)
-	gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
-	head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
 	files := map[string][]byte{"preferences/a.json": []byte("{}\n")}
-	if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) {
-		t.Errorf("signing quietly asked for the passphrase: %q, %v", commit, err)
-	}
-	commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignAtTerminal)
-	if err != nil {
-		t.Fatalf("signing at the terminal: %v", err)
-	}
-	if body := gitIn(t, repo.Dir, "cat-file", "commit", commit); !strings.Contains(body, "BEGIN SSH SIGNATURE") {
-		t.Errorf("not signed:\n%s", body)
+	for _, key := range []string{withPassphrase, inAgent + ".pub"} {
+		repo := newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format = ssh\n[user]\n signingKey = "+key)
+		gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+		head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+		if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) {
+			t.Errorf("%s: signing quietly reached the passphrase or the agent: %q, %v", filepath.Base(key), commit, err)
+		}
+		commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignAtTerminal)
+		if err != nil {
+			t.Fatalf("%s: signing at the terminal: %v", filepath.Base(key), err)
+		}
+		if body := gitIn(t, repo.Dir, "cat-file", "commit", commit); !strings.Contains(body, "BEGIN SSH SIGNATURE") {
+			t.Errorf("%s: not signed:\n%s", filepath.Base(key), body)
+		}
 	}
 }
 
-// Only ssh-keygen itself, with no key command, signs where nothing can ask for a passphrase: gpg
-// and other SSH signers ask through programs that run apart from git.
+// startAgent starts an ssh-agent that the test stops, and returns its socket.
+func startAgent(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "agent") //nolint:usetesting // A socket path has a length limit, and t.TempDir puts the test name in it.
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "s")
+	out, err := exec.Command("ssh-agent", "-s", "-a", socket).CombinedOutput()
+	if err != nil {
+		t.Skipf("ssh-agent: %v: %s", err, out)
+	}
+	_, rest, _ := strings.Cut(string(out), "SSH_AGENT_PID=")
+	pid, _, _ := strings.Cut(rest, ";")
+	t.Cleanup(func() {
+		stop := exec.Command("ssh-agent", "-k")
+		stop.Env = append(os.Environ(), "SSH_AGENT_PID="+pid, "SSH_AUTH_SOCK="+socket)
+		_ = stop.Run()
+		_ = os.RemoveAll(dir)
+	})
+	return socket
+}
+
+// Only git's own ssh-keygen, with no gpg.ssh.program and no key command, signs where nothing can
+// ask for a passphrase: gpg asks through gpg-agent, and a program gpg.ssh.program names, even by
+// the name ssh-keygen, may be a wrapper with a window of its own.
 func TestOnlySSHKeygenSignsWithoutPrompt(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -216,7 +251,7 @@ func TestOnlySSHKeygenSignsWithoutPrompt(t *testing.T) {
 		quiet          bool
 	}{
 		{"ssh", "", runtime.GOOS != "windows"},
-		{"ssh", "[gpg \"ssh\"]\n program = /usr/bin/ssh-keygen", runtime.GOOS != "windows"},
+		{"ssh", "[gpg \"ssh\"]\n program = /usr/bin/ssh-keygen", false},
 		{"ssh", "[gpg \"ssh\"]\n program = op-ssh-sign", false},
 		{"ssh", "[gpg \"ssh\"]\n defaultKeyCommand = ssh-add -L", false},
 		{"openpgp", "", false},

@@ -54,8 +54,8 @@ func (r *run) share() error {
 }
 
 // shareCommit makes the commit of files, signed as git config says. It holds the values and
-// returns no commit when the timer would sign where a program could ask for a passphrase, or
-// when the signature fails, since the values never go out unsigned instead.
+// returns no commit when the timer would sign where a program could ask for a passphrase or the
+// key needs one, or when the signature fails, since the values never go out unsigned instead.
 func (r *run) shareCommit(message string, files map[string][]byte) (string, error) {
 	var commit string
 	format, err := r.repo.SigningFormat(r.ctx)
@@ -72,6 +72,11 @@ func (r *run) shareCommit(message string, files map[string][]byte) (string, erro
 		return "", nil
 	default:
 		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, r.sign(format))
+		if errors.Is(err, git.ErrNotSigned) && r.opts.Scheduled {
+			r.holdShared(state.HeldForSigningByHand)
+			r.print(apply.Info, "shared", "not shared, "+HeldText(state.HeldForSigningByHand)+": "+oneLine(git.Message(err)))
+			return "", nil
+		}
 	}
 	if errors.Is(err, git.ErrNotSigned) {
 		r.holdShared(state.HeldBySigning)
@@ -185,7 +190,7 @@ func HeldText(reason state.HeldReason) string {
 	case state.HeldBySigning:
 		return "git could not sign the commit, which commit.gpgSign asks for"
 	case state.HeldForSigningByHand:
-		return "the timer does not sign it, since gpg or ssh-keygen could ask for a passphrase there; a sync you start at a terminal signs it"
+		return "the timer signs only with an SSH key file that needs no passphrase or agent; a sync you start at a terminal signs it"
 	}
 	return string(reason)
 }

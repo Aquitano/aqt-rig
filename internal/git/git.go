@@ -734,20 +734,21 @@ func (r Repo) SigningFormat(ctx context.Context) (string, error) {
 }
 
 // SignsWithoutPrompt says whether git signs in format with no program able to ask for a
-// passphrase: SSH through ssh-keygen itself, with no key command, where git runs without a
-// terminal and askpass. gpg asks through gpg-agent, and another SSH signer, such as a password
-// manager's, through a window of its own; both run apart from git.
+// passphrase: SSH through git's own ssh-keygen, with no gpg.ssh.program and no key command, where
+// git runs without a terminal, askpass or agent. gpg asks through gpg-agent, a program that
+// gpg.ssh.program names may be a password manager's with a window of its own, and an agent may
+// ask to confirm a key.
 func (r Repo) SignsWithoutPrompt(ctx context.Context, format string) (bool, error) {
 	if format != "ssh" || !signerWithoutTerminal {
 		return false, nil
 	}
 	for _, key := range []string{"gpg.ssh.program", "gpg.ssh.defaultKeyCommand"} {
-		value, err := r.text(ctx, "config", "--get", key)
+		_, err := r.text(ctx, "config", "--get", key)
 		switch {
 		case ExitCode(err) == 1:
 		case err != nil:
 			return false, err
-		case key == "gpg.ssh.defaultKeyCommand" || filepath.Base(value) != "ssh-keygen":
+		default:
 			return false, nil
 		}
 	}
@@ -767,7 +768,8 @@ type Sign int
 const (
 	// Unsigned makes no signature.
 	Unsigned Sign = iota
-	// SignQuietly signs where the signing program finds no terminal and no askpass program.
+	// SignQuietly signs where the signing program finds no terminal, no askpass program and no
+	// SSH agent, so a key that needs any of them fails to sign.
 	SignQuietly
 	// SignAtTerminal signs where the signing program may ask for a passphrase at the terminal
 	// aqt-rig runs in, for a run a person started there.
@@ -805,7 +807,7 @@ func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map
 	case Unsigned:
 		return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
 	case SignQuietly:
-		ctx, extra = context.WithValue(ctx, signing{}, true), []string{"SSH_ASKPASS_REQUIRE=never"}
+		ctx, extra = context.WithValue(ctx, signing{}, true), []string{"SSH_ASKPASS_REQUIRE=never", "SSH_AUTH_SOCK="}
 	case SignAtTerminal:
 	}
 	out, err := r.runWith(ctx, timeout, extra, nil, "commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))

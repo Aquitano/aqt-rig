@@ -1,6 +1,8 @@
 package sync_test
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -172,8 +174,9 @@ func Test_s80_signers_take_a_shared_setting_only_with_a_trusted_signature(t *tes
 	}
 }
 
-// The timer signs a share commit only where no program can ask for a passphrase: SSH, outside
-// Windows. Otherwise it holds the value for a sync someone starts, which signs as git config says.
+// The timer signs a share commit only where no program can ask for a passphrase: SSH through
+// ssh-keygen with a key file and no agent, outside Windows. Otherwise it holds the value for a
+// sync someone starts, which signs as git config says.
 func Test_s81_scheduled_sync_signs_only_without_a_prompt(t *testing.T) {
 	w := setup(t)
 	pc, mac := w.pc, w.mac
@@ -193,6 +196,15 @@ func Test_s81_scheduled_sync_signs_only_without_a_prompt(t *testing.T) {
 	k := newKeys(t)
 	mac.signers = k.signers
 	pc.git("config", "gpg.format", "ssh")
+	agentOnly := filepath.Join(t.TempDir(), "agent.pub")
+	pc.git("config", "user.signingKey", agentOnly)
+	public, err := os.ReadFile(k.trusted + ".pub")
+	if err != nil || os.WriteFile(agentOnly, public, 0o600) != nil {
+		t.Fatal(err)
+	}
+	if result := pc.syncWith(sync.Options{Scheduled: true}); !reflect.DeepEqual(result.Shared, held(state.HeldForSigningByHand)) {
+		t.Fatalf("the timer leaves a key only an agent holds to a sync someone starts: %+v", result.Shared)
+	}
 	pc.git("config", "user.signingKey", k.trusted)
 	result := pc.syncWith(sync.Options{Scheduled: true})
 	if runtime.GOOS == "windows" {
