@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, CircleDashed, Plus } from "lucide-react";
-import { useHub } from "../../hub";
+import { setPreference, useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { accepting, useChoice } from "../shared";
 import { arrange, Filters, filters, Legend, orders } from "./filters";
@@ -14,6 +14,10 @@ export { JobDialog } from "./jobs";
 
 const recent = 8;
 const maps = ["Now", "Last hour"] as const;
+const mapKey = "forge.map";
+
+/** Opens Forge's worker map on its last hour, the view that took over from Activity. */
+export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (typeof maps)[number]);
 
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject } = useHub();
@@ -21,7 +25,7 @@ export function Forge() {
   const [filter, setFilter] = useChoice("forge.filter", filters);
   const [order, setOrder] = useChoice("forge.order", orders);
   const [section, setSection] = useChoice("forge.section", sections);
-  const [map, setMap] = useChoice("forge.map", maps);
+  const [map, setMap] = useChoice(mapKey, maps);
   const [listing, setListing] = useState(false);
   const [sending, setSending] = useState<{ project?: string } | null>(null);
 

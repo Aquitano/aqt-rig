@@ -8,6 +8,7 @@ import {
   stringifySearchWith,
 } from "@tanstack/react-router";
 import type { Sources } from "../contract";
+import { openLastHour } from "./features/forge/forge";
 import { modelViews, Models } from "./features/services/models";
 import { Machines } from "./features/machines/machines";
 import { home, paths, queryClient, type Page, type Search } from "./hub";
@@ -44,11 +45,12 @@ const getParentRoute = () => root;
 const view = <const Name extends Page>(name: Name) =>
   createRoute({ getParentRoute, path: paths[name], component: pages[name] });
 /** An address from before the five pages, kept so that links and bookmarks land on the view that took it over. */
-const moved = <const Path extends string>(path: Path, page: Page) =>
+const moved = <const Path extends string>(path: Path, page: Page, arrive?: () => void) =>
   createRoute({
     getParentRoute,
     path,
     beforeLoad: ({ search }) => {
+      arrive?.();
       throw redirect({ to: paths[page], search, replace: true });
     },
   });
@@ -89,7 +91,7 @@ const routeTree = root.addChildren([
     createRoute({ getParentRoute: inModels, path: "traces", component: pages.Traces }),
   ]),
   view("Settings"),
-  moved("/activity", "Forge"),
+  moved("/activity", "Forge", openLastHour),
   moved("/storage", "Disk"),
   moved("/maintenance", "Rig"),
   moved("/router", "Router"),
