@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Schema } from "effect";
-import { report, type Host, type Job } from "../src/contract/index.ts";
+import { report, type Heartbeat, type Host, type Job } from "../src/contract/index.ts";
 import { device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
@@ -73,6 +73,43 @@ await test("a worker is busy with the running and publishing jobs assigned to it
   assert.deepEqual([running, publishing, queued, used], [1, 1, 1, 2]);
   assert.deepEqual([atlas?.state, atlas?.assigned.length], ["Busy", 2]);
   assert.equal(haven?.assigned.length, 0);
+});
+
+await test("a worker without approved offers stays listed with its slots while its jobs run, and an offline one fills none", () => {
+  const sample: Heartbeat["sample"] = {
+    os: "linux",
+    system: "Linux",
+    arch: "arm64",
+    chip: "ARM",
+    cores: 4,
+    cpu: 10,
+    memory: 16,
+    ram: 50,
+    gpu: null,
+    cpuTemp: null,
+    gpuTemp: null,
+    power: null,
+    battery: false,
+    read: 0,
+    write: 0,
+    received: null,
+    sent: null,
+    volume: "/",
+    free: 24,
+    total: 128,
+  };
+  const info: Heartbeat = { slots: 2, reserve: 1, onBattery: false, sample, active: [], offers: [] };
+  const [atlas, haven] = machines;
+  const withdrawn = { ...atlas, slots: 0, host: { ...atlas.host, info } };
+  const away = { ...haven, age: 60 };
+  const { workers, running, used, slots } = work([withdrawn, away], [job("Atlas", 2, "running"), job("Haven", 1, "running")]);
+
+  assert.deepEqual(
+    workers.map((w) => [w.machine.name, w.state, w.machine.slots, w.free]),
+    [["Atlas", "Busy", 2, 1], ["Haven", "Offline", 3, 2]],
+  );
+  assert.deepEqual([running, used, slots], [2, 1, 2]);
+  assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
 });
 
 await test("only a scheduled machine is overdue after three sync intervals", () => {
