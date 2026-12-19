@@ -228,6 +228,7 @@ Merge through GitHub. While Agents is open, it refreshes the baseline and the la
 ## Upgrade notes
 
 - **Project approval.** A hub with this change gives a worker jobs only for the projects approved for it. On its first start on an older database, it approves nothing: every enrolled worker's offers wait in Machines until the operator approves them, and the worker takes no job meanwhile. Before upgrading, drain the queue or expect queued jobs to wait. After the upgrade, open each worker in Machines and choose **Approve** for each project you trust it with, once its next heartbeat shows the offers. Approvals already stored stay as they are. A custom worker or submitter needs no change.
+- **Queue limit.** A hub with this change ends a job that no worker took within a day of its submission as **cancelled** and drops its patch. Its first pass after the upgrade does that to every job queued longer, including jobs waiting for a project approval. Check Forge for such jobs before upgrading.
 
 ## Source layout
 
