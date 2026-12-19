@@ -158,7 +158,7 @@ export function createApp({
     return c.json({ error: "Hub request failed. Check the service log." }, 500);
   });
   app.notFound((c) =>
-    c.req.path.startsWith("/api/") ? c.json({ error: "Not found" }, 404) : c.text("404 Not Found", 404),
+    c.req.path === "/api" || c.req.path.startsWith("/api/") ? c.json({ error: "Not found" }, 404) : c.text("404 Not Found", 404),
   );
   app.get("/healthz", (c) => c.text("ok"));
   app.use(
