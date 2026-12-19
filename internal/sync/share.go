@@ -123,7 +123,9 @@ func (r *run) sharedFiles(changes []generated.AppChanged) (map[string][]byte, []
 			}
 			data, err := config.Preference{Target: changed.Target, Key: changed.Path, Value: value}.Encode()
 			if err != nil {
-				return nil, nil, err
+				setting.State, setting.Reason = state.SharedHeld, state.HeldNotAllowed
+				r.print(apply.Warn, "shared", name+": not shared, its file "+err.Error())
+				break
 			}
 			files[config.PreferenceFile(changed.Target, changed.Path)] = data
 			shared = append(shared, name)

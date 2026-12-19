@@ -390,6 +390,14 @@ func TestAKeySyncWrapsTakesTheValueTheRepoShares(t *testing.T) {
 	if got, inputs, err := theme(); err != nil || got != `"light"` || !slices.Contains(inputs, file) {
 		t.Errorf("with light shared: %s, inputs %v, %v", got, inputs, err)
 	}
+	write(t, root, file, `{"target": "~/.app.json", "key": ["ui", "theme"], "value": "light"} {}`)
+	if _, _, err := theme(); err == nil || !strings.HasSuffix(err.Error(), "does not name that file and key") {
+		t.Errorf("a file with more after its value: %v", err)
+	}
+	long := `"` + strings.Repeat(`\"`, 2100) + `"`
+	if data, err := (config.Preference{Target: "~/.app.json", Key: key, Value: []byte(long)}).Encode(); err == nil {
+		t.Errorf("encoded a file of %d bytes, longer than any preference file read back", len(data))
+	}
 	share(`"dim"`)
 	want := file + `: is the shared value of ui.theme in file ~/.app.json at base/rig.ts:4, and holds "dim", which sync() there does not allow`
 	if _, _, err := theme(); err == nil || err.Error() != want {

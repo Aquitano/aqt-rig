@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,10 +39,18 @@ func PreferenceFile(target string, key []string) string {
 	return PreferencesDir + "/" + hex.EncodeToString(sum[:12]) + ".json"
 }
 
-// Encode is the content of the preference's file.
+// Encode is the content of the preference's file. It fails when the file would be too long to
+// read back, a carriage return before each newline counted, as git may write one there.
 func (p Preference) Encode() ([]byte, error) {
 	data, err := json.MarshalIndent(p, "", "  ")
-	return append(data, '\n'), err
+	if err != nil {
+		return nil, err
+	}
+	data = append(data, '\n')
+	if size := len(data) + bytes.Count(data, []byte("\n")); size > maxPreference {
+		return nil, fmt.Errorf("would be %d bytes long, where a preference file holds at most %d", size, maxPreference)
+	}
+	return data, nil
 }
 
 // withPreferences is calls with each key that sync() wraps set to the value its file in the repo
@@ -108,7 +117,8 @@ func (t tree) preference(target string, key []string, v Value) (Value, string, e
 	var p Preference
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if len(data) > maxPreference || decoder.Decode(&p) != nil || p.Target != target || !slices.Equal(p.Key, key) {
+	var rest jsontext.Value
+	if len(data) > maxPreference || decoder.Decode(&p) != nil || !errors.Is(decoder.Decode(&rest), io.EOF) || p.Target != target || !slices.Equal(p.Key, key) {
 		return v, name, errors.New("does not name that file and key")
 	}
 	value, err := doc.FromJSON(p.Value)
