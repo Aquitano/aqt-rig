@@ -37,6 +37,8 @@ for (const page of Object.keys(paths)) {
     byPath.set(paths[page], page);
   }
 }
+// #/models waits for the linked services before it picks a view, and reads as Models while it waits.
+byPath.set("/models", "Router");
 
 function isPage(name: string): name is Page {
   return Object.hasOwn(paths, name);

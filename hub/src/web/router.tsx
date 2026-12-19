@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-router";
 import type { Sources } from "../contract";
 import { openLastHour } from "./features/forge/forge";
-import { modelViews, Models } from "./features/services/models";
+import { LoadingServices, modelViews, Models } from "./features/services/models";
 import { Machines } from "./features/machines/machines";
 import { home, paths, queryClient, type Page, type Search } from "./hub";
 import { sourcesQuery } from "./hub/state";
@@ -81,6 +81,7 @@ const routeTree = root.addChildren([
     createRoute({
       getParentRoute: inModels,
       path: "/",
+      pendingComponent: LoadingServices,
       beforeLoad: async ({ search }) => {
         const [first] = modelViews(await queryClient.ensureQueryData(sourcesQuery).catch(() => noSources));
         throw redirect({ to: first ? paths[first] : paths.Settings, search, replace: true });

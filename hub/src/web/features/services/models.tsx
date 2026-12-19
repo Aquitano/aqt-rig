@@ -16,6 +16,13 @@ const views: ReadonlyArray<View> = ["Router", "Tokens", "Traces"];
 /** The Models views whose service the hub settings link, in the order the page shows them. */
 export const modelViews = (sources: Sources) => views.filter((view) => linked[view](sources));
 
+/** What Models shows until the hub has said which services it links. */
+export const LoadingServices = () => (
+  <p className="empty" role="status">
+    Loading services…
+  </p>
+);
+
 /** Router, Tokens and Traces: the language model calls behind the fleet's agents. */
 export function Models() {
   const { sources } = useHub();
@@ -23,16 +30,12 @@ export function Models() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   // A view whose service is not linked keeps its link while it is open, so an old address still shows where it is.
   const shown = views.filter((view) => linked[view](sources) || view === page);
-  return (
+  return feeds.data || feeds.isError ? (
     <>
       <Views label="Model views" views={shown} />
-      {feeds.data || feeds.isError ? (
-        <Outlet />
-      ) : (
-        <p className="empty" role="status">
-          Loading services…
-        </p>
-      )}
+      <Outlet />
     </>
+  ) : (
+    <LoadingServices />
   );
 }
