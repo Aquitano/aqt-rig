@@ -33,9 +33,9 @@ function busySummary(data: ReadonlyArray<number | undefined>) {
   return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
 }
 
-/** How many jobs ran and waited, and how busy each worker's slots were, in each minute of the last hour. */
+/** How many jobs ran or published, how many waited, and how busy each worker's slots were, in each minute of the last hour. */
 export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
-  const { now, open, jobs, real, workload } = useHub();
+  const { now, open, jobs, real } = useHub();
   const stats = real?.jobStats;
   const history = useMemo(
     () => (stats?.running.length === 60 && stats.queued.length === 60 ? stats : occupancy(jobs, now)),
@@ -44,14 +44,14 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
   return (
     <div className="last-hour">
       <div className="heat">
-        <span>Running jobs</span>
+        <span>Active jobs</span>
         <Sparkline values={history.running} />
-        <span className="blue">{workload.running}</span>
+        <span className="blue">{history.running.at(-1)}</span>
       </div>
       <div className="heat">
         <span>Queued jobs</span>
         <Sparkline gold values={history.queued} />
-        <span className="amber">{workload.queued}</span>
+        <span className="amber">{history.queued.at(-1)}</span>
       </div>
       <div className="heat heat-index">
         <span>{workers.length > 0 && "Worker"}</span>
