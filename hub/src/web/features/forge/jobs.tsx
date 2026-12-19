@@ -141,7 +141,7 @@ function Queue({
   project?: string;
   snapshot: ReadonlyArray<Job>;
 }) {
-  const { jobs } = useHub();
+  const { jobs, real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
     queryKey: jobKeys.queue(section, project),
@@ -151,7 +151,12 @@ function Queue({
   });
   const list = useMemo(() => (history.data ? merged(history.data.pages) : snapshot), [history.data, snapshot]);
 
-  const moved = useMemo(() => jobs.map((j) => `${j.id}:${j.state}`).join(), [jobs]);
+  // The poll holds only the newest queued jobs, so a change to an older one shows only in the queue counts.
+  const queues = real?.jobStats?.queuedByProject;
+  const moved = useMemo(
+    () => [...jobs.map((j) => `${j.id}:${j.state}`), ...(queues ?? []).map((q) => `${q.project}=${q.count}`)].join(),
+    [jobs, queues],
+  );
   const settled = useRef(moved);
   useEffect(() => {
     if (settled.current === moved) {
