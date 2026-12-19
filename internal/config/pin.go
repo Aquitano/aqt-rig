@@ -163,12 +163,12 @@ func ReleaseVersion(versionLine string) string {
 // Held says why the pin holds a run back. It names no command, since status --json carries it.
 func (c PinCheck) Held() string {
 	if minimum, ok := c.Want.Minimum(); ok {
-		return fmt.Sprintf("the repo needs release %s or later and this is release %s; install %[1]s or a later release and turn the timer on again, so it runs that one", minimum, c.Have)
+		return fmt.Sprintf("the repo needs release %s or later and this is release %s; install %[1]s or a later release, and a sync you then start by hand moves the timer to it", minimum, c.Have)
 	}
 	if c.Want.Release() == "" {
 		return fmt.Sprintf("the repo pins %s, which release %s cannot read; fix rig: in rig.yaml, or install the release that wrote it", c.Want, c.Have)
 	}
-	return fmt.Sprintf("the repo pins release %s and this is release %s; install %[1]s and turn the timer on again, so it runs %[1]s", c.Want, c.Have)
+	return fmt.Sprintf("the repo pins release %s and this is release %s; install %[1]s, and a sync you then start by hand moves the timer to it", c.Want, c.Have)
 }
 
 // Install says how to install a release the pin lets apply the repo, and is empty for a pin this
@@ -182,7 +182,7 @@ func (p Pin) Install() string {
 	if _, minimum := p.Minimum(); minimum {
 		which = "the lowest release it allows, or the latest one,"
 	}
-	return fmt.Sprintf("install %s with mise use -g github:Aquitano/aqt-rig@%s or from %s/tag/v%[2]s, then run aqt-rig timer on, since the timer keeps running the binary it was turned on with", which, release, Releases)
+	return fmt.Sprintf("install %s with mise use -g github:Aquitano/aqt-rig@%s or from %s/tag/v%[2]s, then run aqt-rig sync, which moves the timer to the new binary", which, release, Releases)
 }
 
 func (c PinCheck) DevWarning() string {

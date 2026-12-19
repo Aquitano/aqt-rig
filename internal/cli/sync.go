@@ -71,7 +71,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
-			if !scheduled {
+			if !scheduled && !heldForPin(result.SyncResult) {
 				followUpgrade(cmd.Context(), sys, say, m, opts.DryRun)
 			}
 			end := syncEnd(say, result, opts)
@@ -88,6 +88,12 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
 	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
+}
+
+// heldForPin says the incoming commit's pin held the sync back, so the working tree still has the
+// pin from before, which may allow a release the incoming one refuses.
+func heldForPin(result state.SyncResult) bool {
+	return result.Reason != nil && result.Reason.Code == state.ReasonRigVersion
 }
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
