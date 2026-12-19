@@ -167,7 +167,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .heat { gap: 8px; grid-template-columns: 100px 1fr 48px }
   .heat, .heat > span:last-child { font-size: 12px }
   .ticks { gap: 1px }
-  .activity small { font-size: 11px }
+  .activity small { font-size: 12px }
   .volumes { grid-template-columns: minmax(0, 1.3fr) minmax(306px, 1fr) }
 }
 @media (max-width: 760px) {
@@ -207,6 +207,6 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .metric .readout { align-items: center }
   .metric .readout > span:not(.meter) { align-self: end; padding-bottom: 3px }
   .disk { font-size: 13px }
-  .disk > span:nth-child(2) { font-size: 11px }
+  .disk > span:nth-child(2) { font-size: 12px }
 }
 }

@@ -89,22 +89,22 @@
   .forge-totals .readout b { font-size: 26px }
   .forge-totals .metric-name { font-size: 12px }
   .forge-states button { font-size: 13px }
-  .forge-states small { font-size: 11px; margin-left: 0 }
+  .forge-states small { font-size: 12px; margin-left: 0 }
   .forge-flow { grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr); row-gap: 2px }
   .forge-flow h2 { font-size: 15px }
   .forge-legend i { width: 15px; margin-right: 0 }
   .forge-legend > span { gap: 3px }
   .forge-worker, .forge-project { font-size: 13px; gap: 7px }
   .forge-worker { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 7px; align-content: center }
-  .forge-worker-load { text-align: left; grid-column: 2; font-size: 11px; min-width: 0 }
+  .forge-worker-load { text-align: left; grid-column: 2; font-size: 12px; min-width: 0 }
   .forge-worker-load i { width: 4px; height: 4px; margin-right: 4px }
   .forge-worker small { display: none }
   .forge-worker .badge { grid-row: span 2; width: 34px; height: 32px }
   .forge-worker .badge svg:last-child { width: 20px }
   .forge-orbit { width: 31px; height: 32px }
   .forge-project { min-height: 60px }
-  .forge-project small { font-size: 11px }
-  .forge-targets small { font-size: 11px }
+  .forge-project small { font-size: 12px }
+  .forge-targets small { font-size: 12px }
   /* Each job is two lines: its name and when it was sent, then its worker and its state. Nothing scrolls sideways. */
   .grid-scroll table.jobs, .grid-scroll table.jobs tbody { display: block; white-space: normal }
   .grid-scroll table.jobs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
@@ -122,14 +122,14 @@
 @media (max-width: 520px) {
   .forge-flow h2 { font-size: 14px }
   .forge-flow h2 small { display: none }
-  .forge-totals .metric-name { font-size: 11px }
+  .forge-totals .metric-name { font-size: 12px }
   .forge-totals .readout b { font-size: 23px }
   .forge-project { display: block; text-align: center; padding: 4px 5px; min-height: 75px }
-  .forge-project small { font-size: 10px; margin-top: 0 }
+  .forge-project small { font-size: 12px; margin-top: 0 }
   .forge-project strong { font-size: 12px }
   .forge-orbit { width: 23px; height: 23px; vertical-align: middle }
   .forge-flow { grid-template-columns: minmax(0, 34fr) minmax(0, 29fr) minmax(0, 37fr) }
-  .forge-worker-load { font-size: 10px }
+  .forge-worker-load { font-size: 12px }
   .forge-worker .badge { width: 28px; height: 27px }
 }
 @media (prefers-reduced-motion: reduce) {

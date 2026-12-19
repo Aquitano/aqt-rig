@@ -55,7 +55,7 @@ export function Filters({
 
 export function Legend({ low, inspectLow }: { low: number; inspectLow: () => void }) {
   return (
-    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:border-b tw:border-line tw:text-[13px] tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px] tw:max-[520px]:text-[11px]">
+    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:border-b tw:border-line tw:text-[13px] tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px]">
       <span>
         <i />
         Running <ArrowRight size={13} />
