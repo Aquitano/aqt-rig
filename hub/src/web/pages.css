@@ -29,7 +29,7 @@ details pre { max-height: 45vh; overflow-y: auto }
 .unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
 .notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
 /* Only pictures fade, so text and controls keep their contrast while the readings are old. */
-.snapshot :is(.chart, .spark, .meter, .gauge, .ticks, progress, .coverage, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
+.snapshot :is(.chart, .spark, .meter, .gauge, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
 dialog .traffic { margin-block: 24px }
 dialog .traffic .chart { height: 95px }
 dialog .traffic h2 { font-size: 17px }
@@ -146,9 +146,8 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .search { position: relative; color: var(--muted) }
 .search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%) }
 .search input[type=search] { padding: 7px 8px 7px 32px; width: 232px }
-.coverage { display: flex; gap: 1px; height: 8px; margin-block: 18px 13px }
 .owner summary {
-  display: grid; grid-template-columns: 1.4fr 1fr 1fr .8fr 16px; align-items: center;
+  display: grid; grid-template-columns: 1.4fr 1fr 1fr 16px; align-items: center;
   font-size: 16px; gap: 15px; color: var(--text); padding-block: 17px;
 }
 .owner[open] summary > svg { transform: rotate(90deg) }
@@ -196,7 +195,6 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .framed .readout b { font-size: 30px }
   .framed .metric-name { font-size: 13px }
   .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
-  .owner summary > small { display: none }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
   .activity-metrics .meter { display: none }

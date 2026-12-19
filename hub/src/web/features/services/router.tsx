@@ -53,16 +53,7 @@ export function Router() {
             <h2>Models</h2>
             <Search label="Filter models" value={query} onChange={setQuery} />
           </div>
-          <div className="coverage" aria-hidden="true">
-            {owners.map(({ name, list, shown }, i) => (
-              <i
-                key={name}
-                className={`tw:transition-opacity tw:duration-200 tw:motion-reduce:transition-none ${shown.length ? "" : "tw:opacity-25"}`}
-                style={{ flex: list.length, background: palette[i % palette.length] }}
-              />
-            ))}
-          </div>
-          {owners.map(({ name, list, shown, calls: used }, i) =>
+          {owners.map(({ name, shown, calls: used }, i) =>
             shown.length ? (
               <details className="owner" key={name + needle} open={!!needle}>
                 <summary>
@@ -75,7 +66,6 @@ export function Router() {
                   <span>
                     {shown.length} <small>{shown.length === 1 ? "model" : "models"}</small>
                   </span>
-                  <small>{Math.round((100 * list.length) / models.length)}% of the list</small>
                   <span className={used ? "" : "muted"}>{traffic ? `${count(used)} calls · 1h` : ""}</span>
                   <ChevronRight size={15} />
                 </summary>
