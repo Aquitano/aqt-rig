@@ -25,7 +25,9 @@ export function openDatabase(file: string) {
       id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER, interval INTEGER DEFAULT 3600,
       badge TEXT, rejection TEXT
     );
-    CREATE TABLE IF NOT EXISTS inventories (id TEXT PRIMARY KEY, inventory TEXT, digest TEXT, error TEXT);
+    CREATE TABLE IF NOT EXISTS inventories (
+      id TEXT PRIMARY KEY, inventory TEXT, digest TEXT, error TEXT, agents TEXT
+    );
     CREATE TABLE IF NOT EXISTS reports (
       seq INTEGER PRIMARY KEY, id TEXT, event TEXT, body TEXT
     );
@@ -70,6 +72,18 @@ export function openDatabase(file: string) {
         digest=CASE WHEN excluded.inventory IS NULL THEN digest END, error=excluded.error;
     UPDATE machines SET info=json_remove(info, '$.inventory', '$.inventoryError')
       WHERE info -> '$.inventory' IS NOT NULL OR info -> '$.inventoryError' IS NOT NULL;
+    COMMIT;
+  `);
+  // The poll reads each machine's agent names from this column instead of parsing its inventory. Each start derives
+  // them again, because an older hub, also one a downgrade brings back, writes inventories without them.
+  db.exec("BEGIN IMMEDIATE");
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('inventories') WHERE name='agents'").get()) {
+    db.exec("ALTER TABLE inventories ADD COLUMN agents TEXT");
+  }
+  db.exec(`
+    UPDATE inventories SET agents=(SELECT json_group_array(value ->> 'agent') FROM json_each(inventory)
+      WHERE type='object' AND value ->> 'agent' IS NOT NULL)
+      WHERE inventory IS NOT NULL;
     COMMIT;
   `);
   // A hub before approvals let a worker take a job for any project it offered. Its offers start unapproved,

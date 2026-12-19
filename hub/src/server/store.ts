@@ -204,10 +204,18 @@ export function openStore(file: string, clock: Clock = Date.now) {
     const error = (refusal ?? (confirmed ? inventoryError : (inventoryError ?? stored))) ?? null;
     if (arrived || error !== stored || held !== (old?.digest ?? null)) {
       sql(
-        `INSERT INTO inventories (id, inventory, digest, error) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-        inventory=CASE WHEN ? THEN NULL ELSE coalesce(excluded.inventory, inventory) END,
-        digest=excluded.digest, error=excluded.error`,
-      ).run(id, inventory ? JSON.stringify(inventory) : null, held, error, Number(refusal !== undefined));
+        `INSERT INTO inventories (id, inventory, digest, error, agents) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        inventory=CASE WHEN ?6 THEN NULL ELSE coalesce(excluded.inventory, inventory) END,
+        digest=excluded.digest, error=excluded.error,
+        agents=CASE WHEN ?6 THEN NULL ELSE coalesce(excluded.agents, agents) END`,
+      ).run(
+        id,
+        inventory ? JSON.stringify(inventory) : null,
+        held,
+        error,
+        inventory ? JSON.stringify(inventory.map((entry) => entry.agent)) : null,
+        Number(refusal !== undefined),
+      );
     }
     sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN ? ELSE observed END WHERE id=?").run(
       now,
@@ -286,14 +294,14 @@ export function openStore(file: string, clock: Clock = Date.now) {
       });
   }
 
-  // One statement per poll. SQLite reads the summary, the findings and the agent names out of the newest report
-  // and the inventory, so no report or inventory body reaches JavaScript.
+  // One statement per poll. SQLite reads the summary, the findings and the skill folders out of the newest report,
+  // so no report or inventory body reaches JavaScript.
   function fleet(at: number): Array<Host> {
     const readings = minuteReadings(at);
     const approvals = queue.approvals();
     return sql(
-      `SELECT m.id, reserved, seen, info, i.error AS inventoryError, observed, interval, badge, rejection,
-      r.event AS lastReport, r.body -> '$.health' IS NOT NULL AS full, r.body ->> '$.error' AS failed,
+      `SELECT m.id, reserved, seen, info, i.error AS inventoryError, i.agents AS found, observed, interval, badge,
+      rejection, r.event AS lastReport, r.body -> '$.health' IS NOT NULL AS full, r.body ->> '$.error' AS failed,
       r.body ->> '$.machine.aqt_rig_version' AS version, r.body ->> '$.machine.profile' AS profile,
       r.body ->> '$.machine.os' AS os, r.body ->> '$.apply.head' AS head, r.body ->> '$.sync.state' AS sync,
       r.body ->> '$.sync.last_attempt_at' AS syncAt, r.body ->> '$.apply.state' AS apply,
@@ -303,8 +311,6 @@ export function openStore(file: string, clock: Clock = Date.now) {
           'severity', CASE value ->> 'severity' WHEN 'failing' THEN 'failing' ELSE 'attention' END,
           'code', coalesce(value ->> 'code', ''), 'message', coalesce(value ->> 'message', '')))
         FROM json_each(r.body, '$.health.findings') WHERE type='object') AS reported,
-      (SELECT json_group_array(value ->> 'agent') FROM json_each(i.inventory)
-        WHERE type='object' AND value ->> 'agent' IS NOT NULL) AS found,
       (SELECT json_group_array(value ->> 'name') FROM json_each(r.body, '$.skills.agents')
         WHERE type='object' AND value ->> 'name' IS NOT NULL) AS folders
       FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,

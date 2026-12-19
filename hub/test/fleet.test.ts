@@ -683,8 +683,37 @@ await test("an existing hub keeps each worker's inventory when it moves it out o
   t.after(() => store.db.close());
   store.approve("atlas", "demo", true);
   assert.deepEqual(store.hosts()[0].info, failed);
+  assert.deepEqual(store.snapshot().hosts[0].agents, ["Claude"]);
   store.heartbeat("atlas", beat(other));
   assert.deepEqual(store.hosts()[0].info, { ...failed, offers: beat(other).offers });
+});
+
+await test("an existing hub names each worker's agents from the inventory it already holds", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rig-agents-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "hub.sqlite");
+  const old = new DatabaseSync(file);
+  old.exec(`
+    CREATE TABLE clients (id TEXT, kind TEXT, hash TEXT UNIQUE, PRIMARY KEY (id,kind));
+    CREATE TABLE machines (
+      id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER, interval INTEGER DEFAULT 3600,
+      badge TEXT, rejection TEXT
+    );
+    CREATE TABLE inventories (id TEXT PRIMARY KEY, inventory TEXT, digest TEXT, error TEXT);
+    INSERT INTO clients VALUES ('atlas', 'worker', 'digest');
+    INSERT INTO machines (id) VALUES ('atlas');
+  `);
+  old.prepare("INSERT INTO inventories (id, inventory) VALUES ('atlas', ?)").run(JSON.stringify(inventory));
+  old.close();
+  const store = openStore(file, () => 2);
+  t.after(() => store.db.close());
+  assert.deepEqual(store.snapshot().hosts[0].agents, ["Claude"]);
+  store.heartbeat("atlas", { ...beat(commit), inventory: [{ ...inventory[0], agent: "Codex" }] });
+  assert.deepEqual(store.snapshot().hosts[0].agents, ["Codex"]);
+  store.db.prepare("UPDATE inventories SET inventory=?").run(JSON.stringify(inventory));
+  const reopened = openStore(file, () => 3);
+  t.after(() => reopened.db.close());
+  assert.deepEqual(reopened.snapshot().hosts[0].agents, ["Claude"], "an older hub rewrote the inventory alone");
 });
 
 await test("a heartbeat says whether a claim could return a job for one of the worker's offers", (t) => {
