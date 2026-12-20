@@ -4,7 +4,8 @@ import { Send } from "lucide-react";
 import { osName, percent } from "../../../domain/fleet";
 import { blocked } from "../../../domain/work";
 import { message, useHub } from "../../hub";
-import { Badge, Modal } from "../../ui";
+import { blocks } from "../words";
+import { Badge, CopyButton, Modal } from "../../ui";
 
 export function SendTask({ project, close }: { project?: string; close: () => void }) {
   const {
@@ -51,7 +52,10 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
       </label>
       {task && (
         <>
-          <pre>Commit {task.commit}</pre>
+          <div className="code">
+            <pre>Commit {task.commit}</pre>
+            <CopyButton text={task.commit} label="Copy commit" />
+          </div>
           <fieldset className="forge-targets tw:m-0 tw:mt-5 tw:min-w-0 tw:border-0 tw:p-0">
             <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Worker</legend>
             <label>
@@ -79,7 +83,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   <small>
                     {!offered
                       ? "Commit or job unavailable"
-                      : (reason ?? `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`)}
+                      : reason ? blocks[reason] : `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`}
                   </small>
                 </label>
               );

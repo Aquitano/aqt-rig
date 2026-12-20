@@ -27,14 +27,29 @@ const busy = (job: Job) => {
   return phase === "running" || phase === "publishing";
 };
 
-function workerState(machine: Device, assigned: number) {
+/** Reserved is the operator's hold. Paused is one that ends by itself: on battery, or disk below its reserve. */
+export type WorkerState = "Offline" | "Busy" | "Ready" | "Paused" | "Reserved";
+export type Pause = "battery" | "disk";
+
+function pauseOf(machine: Device): Pause | null {
+  // A machine is reserved by the operator, or by its worker while it runs on battery.
+  if (machine.reserved && !machine.host.reserved) {
+    return "battery";
+  }
+  return machine.free < machine.reserve ? "disk" : null;
+}
+
+function workerState(machine: Device, assigned: number): WorkerState {
   if (offline(machine)) {
     return "Offline";
   }
   if (assigned) {
     return "Busy";
   }
-  return machine.reserved || machine.free < machine.reserve ? "Reserved" : "Ready";
+  if (machine.host.reserved) {
+    return "Reserved";
+  }
+  return pauseOf(machine) ? "Paused" : "Ready";
 }
 
 function offered(devices: ReadonlyArray<Device>) {
@@ -79,13 +94,13 @@ export function work(
       return [];
     }
     const state = workerState(machine, assigned.length);
-    return [{ machine: { ...machine, slots }, assigned, state, free: Math.max(0, slots - assigned.length) } as const];
+    const free = Math.max(0, slots - assigned.length);
+    return [{ machine: { ...machine, slots }, assigned, state, pause: pauseOf(machine), free } as const];
   });
   const online = workers.filter((w) => w.state !== "Offline");
 
   const recipes = offered(devices);
 
-  const finished = jobStats && new Map(jobStats.finishedByProject.map((p) => [p.project, p.count]));
   // The snapshot holds only the newest queued jobs, so the queues come from the hub's counts.
   const queues = jobStats?.queuedByProject ?? [];
   const waiting = new Map(queues.map((queue) => [queue.project, queue]));
@@ -97,16 +112,11 @@ export function work(
   const projects = Array.from(names, (name) => {
     const mine = byProject.get(name) ?? [];
     const queued = waiting.get(name);
-    const count = queued?.count ?? 0;
-    const active = mine.filter(busy).length;
-    // The snapshot holds only the latest finished jobs, so the hub's count wins when it is there.
-    const ended = Math.max(mine.filter((job) => job.finished !== null).length, finished?.get(name) ?? 0);
     return {
       name,
-      waiting: count,
-      active,
+      waiting: queued?.count ?? 0,
+      active: mine.filter(busy).length,
       pins: queued?.pins ?? [],
-      progress: Math.round((100 * ended) / (ended + active + count || 1)),
     };
   });
 
@@ -126,22 +136,19 @@ export function work(
 export type Worker = ReturnType<typeof work>["workers"][number];
 export type ProjectQueue = ReturnType<typeof work>["projects"][number];
 
-export function blocked(worker: Worker, task: Recipe) {
-  const { machine, free, state } = worker;
+/** Why a worker would not take a job now. */
+export type Block = "unavailable" | "offline" | "reserved" | Pause | "full";
+
+export function blocked(worker: Worker, task: Recipe): Block | null {
+  const { machine, free, state, pause } = worker;
   if (!machine.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)) {
-    return "Job unavailable";
+    return "unavailable";
   }
   if (state === "Offline") {
-    return "Worker offline";
+    return "offline";
   }
-  if (machine.reserved) {
-    return machine.host.reserved ? "Reserved" : "Reserved on battery";
+  if (machine.host.reserved) {
+    return "reserved";
   }
-  if (machine.free < machine.reserve) {
-    return "Below disk reserve";
-  }
-  if (!free) {
-    return "All slots in use";
-  }
-  return null;
+  return pause ?? (free ? null : "full");
 }

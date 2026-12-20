@@ -17,7 +17,7 @@ export function presentation(finding: Finding) {
   }
   const { code } = finding;
   return {
-    label: code.replaceAll("-", " "),
+    label: code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " "),
     icon: code.startsWith("timer") || code.startsWith("upgrade") ? Wrench : Branch,
   };
 }

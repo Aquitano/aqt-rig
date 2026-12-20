@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Heartbeat, Host, Job, Rig } from "../src/contract/index.ts";
-import { agentLabels, device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
+import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
 
@@ -63,20 +63,60 @@ const stats = (finishedByProject: Array<{ project: string; count: number }> = []
   queued: [],
 });
 
-await test("project progress counts every finished and queued job the hub reports, not only the ones in the snapshot", () => {
-  const jobs = [
-    job("Atlas", 4, "running"),
-    finished(2),
-    finished(1),
-  ];
-  const project = (stats: Parameters<typeof work>[2]) =>
-    work(machines, jobs, stats).projects.find((p) => p.name === "aqt-rig");
-
-  assert.equal(project(stats())?.progress, 50);
-  const counted = project(stats([{ project: "aqt-rig", count: 18 }]));
+await test("a project counts every queued job the hub reports, not only the ones in the snapshot", () => {
+  const jobs = [job("Atlas", 4, "running"), finished(2), finished(1)];
+  const counted = work(machines, jobs, stats()).projects.find((p) => p.name === "aqt-rig");
   assert.deepEqual(
-    { progress: counted?.progress, active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
-    { progress: 90, active: 1, waiting: 1, pins: ["Atlas"] },
+    { active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
+    { active: 1, waiting: 1, pins: ["Atlas"] },
+  );
+});
+
+await test("a worker that takes no new job says whether the operator reserved it or why it paused", () => {
+  const sample: Sample = {
+    os: "linux",
+    system: "Linux",
+    arch: "amd64",
+    chip: "",
+    cores: 4,
+    cpu: 10,
+    memory: 16,
+    ram: 20,
+    gpu: null,
+    cpuTemp: null,
+    gpuTemp: null,
+    power: null,
+    battery: null,
+    read: null,
+    write: null,
+    received: null,
+    sent: null,
+    volume: "/",
+    free: 100,
+    total: 200,
+  };
+  const info = (over: Partial<Sample>, onBattery = false) => ({
+    slots: 2,
+    reserve: 20,
+    onBattery,
+    active: [],
+    offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
+    sample: { ...sample, ...over },
+  });
+  const states = [
+    liveHost({ id: "reserved", reserved: true, info: info({}) }),
+    liveHost({ id: "battery", info: info({ battery: true }) }),
+    liveHost({ id: "allowed", info: info({ battery: true }, true) }),
+    liveHost({ id: "disk", info: info({ free: 5 }) }),
+  ].map((host) => work([device(host, now)], [], stats()).workers[0]);
+  assert.deepEqual(
+    states.map((w) => [w.machine.name, w.state, w.pause]),
+    [
+      ["reserved", "Reserved", null],
+      ["battery", "Paused", "battery"],
+      ["allowed", "Ready", null],
+      ["disk", "Paused", "disk"],
+    ],
   );
 });
 
@@ -208,6 +248,32 @@ await test("an unresolved rejection outranks an accepted, failed or stale report
     findings(rejected, 8).map((f) => f.code),
     ["report-rejected", "status-failed"],
   );
+});
+
+const report = (id: string, head: string, over: Partial<ReportEvent> = {}) => ({ ...event, id, head, ...over });
+
+await test("the report log folds an ok sync or apply that repeats its machine's previous result", () => {
+  const log = [
+    report("atlas", "a"),
+    report("atlas", "a"),
+    report("haven", "b"),
+    report("atlas", "a", { verdict: "attention" }),
+    report("haven", "a"),
+    report("haven", "a", { summary: "Pulled 2 commits" }),
+    report("haven", "a", { summary: "Pulled 2 commits" }),
+    report("haven", "a", { event: "apply", summary: "Pulled 2 commits" }),
+    report("atlas", "a"),
+  ];
+  const { shown, quiet } = eventful(log);
+  assert.deepEqual(shown, [log[1], log[2], log[3], log[4], log[6], log[7], log[8]]);
+  assert.deepEqual(quiet, [log[0], log[5]]);
+});
+
+await test("partial agent data says whether the worker or the config repo is missing", () => {
+  const bare = inspect(device(liveHost({}), now));
+  assert.deepEqual([bare.label, bare.gap], ["Partial data", "worker reports no agent folders"]);
+  const unlinked = inspect(device(liveHost({ agents: ["Claude"] }), now), { id: "atlas", inventory: null, skills: null });
+  assert.deepEqual([unlinked.label, unlinked.gap], ["Partial data", "no config repo linked"]);
 });
 
 await test("a machine that links the folder Codex and OpenCode share shows both and checks that folder", () => {

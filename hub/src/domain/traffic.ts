@@ -43,6 +43,9 @@ function group(calls: ReadonlyArray<Call>, key: (c: Call) => string) {
   );
 }
 
+/** How many models, busiest first, the traffic summary lists. */
+export const reportedModels = 50;
+
 export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped: number, limited = false): Traffic {
   return {
     seen,
@@ -53,7 +56,7 @@ export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped
     providers: group(calls, (c) => c.provider).toSorted((a, b) => b.count - a.count),
     models: group(calls, (c) => c.model)
       .toSorted((a, b) => b.count - a.count)
-      .slice(0, 50),
+      .slice(0, reportedModels),
     sessions: group(
       calls.filter((c) => c.sessionId),
       (c) => c.sessionId ?? "",
@@ -62,6 +65,12 @@ export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped
     failures: calls.filter((c) => c.failed).slice(0, 30),
   };
 }
+
+// A model API fails a few calls in a normal hour. Only a larger share of failures is worth a look.
+const failureLimit = 0.05;
+/** Whether calls failed often enough to look into. */
+export const failingOften = ({ failed, count }: { failed: number; count: number }) =>
+  count > 0 && failed / count > failureLimit;
 
 export function routerHealth({ router, traffic }: Sources, now: number) {
   if (!router) {
@@ -85,7 +94,7 @@ export function routerHealth({ router, traffic }: Sources, now: number) {
   if (!traffic.count) {
     return { state: "No calls", tone: "muted" };
   }
-  if (traffic.failed) {
+  if (failingOften(traffic)) {
     return { state: traffic.failed === traffic.count ? "All failed" : "Some failed", tone: "amber" };
   }
   return { state: "Serving", tone: "green" };

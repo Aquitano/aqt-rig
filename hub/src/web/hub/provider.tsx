@@ -5,17 +5,21 @@ import type { BadgeChoice, Finding, HubData, Job, Sources, Submission } from "..
 import { rebadge, type Device } from "../../domain/fleet";
 import { work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
+import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
-import { fleetQuery, inTurn, queryClient, sourcesQuery, useSession, type Panel } from "./state";
+import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, useSession, type Panel } from "./state";
 
-export type Open = (view: Page | Panel) => void;
+export type Open = (view: Page | Panel | Device) => void;
 /** A finding with the machine it belongs to. */
 export type MachineFinding = Finding & { id: string };
 
 // Written out, not inferred: the views read this type, and the router's type is built from the views.
 export type Hub = {
-  /** When the readings on screen were taken. It moves with each answer from the hub, not with the clock. */
+  /**
+   * The hub's time of the readings on screen. It moves with each answer from the hub, and with the wall clock while
+   * the hub does not answer, so the ages on screen keep counting.
+   */
   now: number;
   revision: number;
   devices: Array<Device>;
@@ -30,6 +34,7 @@ export type Hub = {
   refresh: () => void;
   open: Open;
   setJobId: (id: string | null) => void;
+  setMachineId: (id: string | null) => void;
   setTraceId: (id: string | null) => void;
   setProject: (name: string | null) => void;
   submit: (recipe: Recipe, pin?: string) => Promise<void>;
@@ -62,7 +67,9 @@ function useHubValue(): Hub {
     [fleet.data, badges],
   );
   const sources = feeds.data ?? noSources;
-  const now = real?.at ?? started;
+  const behind = !!real && isBehind(fleet);
+  const wall = useNow(behind);
+  const now = real ? real.at + (behind ? Math.max(0, wall - fleet.dataUpdatedAt) : 0) : started;
   const jobs = real?.jobs ?? noJobs;
   const findings = useMemo(() => {
     const all = devices.flatMap((machine) => machine.host.findings.map((f) => ({ ...f, id: machine.name })));
@@ -76,8 +83,11 @@ function useHubValue(): Hub {
       void queryClient.invalidateQueries();
     };
     const setJobId = (id: string | null) => move({ job: id });
+    const setMachineId = (id: string | null) => move({ machine: id });
     const open: Open = (view) => {
-      if (typeof view === "object" || view === "Connect" || view === "Guide") {
+      if (typeof view === "object") {
+        setMachineId(view.name);
+      } else if (view === "Connect" || view === "Guide") {
         useSession.setState({ panel: view });
       } else {
         move({ page: view });
@@ -87,6 +97,7 @@ function useHubValue(): Hub {
       refresh,
       open,
       setJobId,
+      setMachineId,
       setTraceId: (id: string | null) => move({ session: id }),
       setProject: (name: string | null) => move({ project: name }),
       async submit(recipe: Recipe, pin?: string) {

@@ -3,26 +3,28 @@ import { age, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
 import { usePreference } from "../hub";
 import { Badge } from "../ui";
+import { reportStates } from "./words";
 
 /** A tab choice this browser tab remembers. The first choice is the one a new tab starts with. */
 export function useChoice<const T extends string>(key: string, choices: readonly [T, ...Array<T>]) {
   return usePreference<T>(key, choices[0], (value): value is T => choices.some((choice) => choice === value));
 }
 
-export const ago = (now: number, at: number) => age((now - at) / 1000);
+export const ago = (now: number, at: number | null) => age(at === null ? Infinity : (now - at) / 1000);
 
+/** Where a machine's rig reports stand, with how long ago the hub last heard of one. */
 export function reportLine(report: ReportState, now: number) {
+  const { label } = reportStates[report.kind];
   switch (report.kind) {
     case "none":
-      return "None yet";
+      return label;
     case "rejected":
-      return `Rejected ${ago(now, report.rejection.at)}`;
-    case "failed":
-      return `Collection failed ${ago(now, report.accepted)}`;
+      return `${label} ${ago(now, report.rejection.at)}`;
     case "stale":
-      return `Overdue · accepted ${ago(now, report.accepted)}`;
+      return `${label} · accepted ${ago(now, report.accepted)}`;
+    case "failed":
     case "accepted":
-      return `Accepted ${ago(now, report.accepted)}`;
+      return `${label} ${ago(now, report.accepted)}`;
   }
 }
 

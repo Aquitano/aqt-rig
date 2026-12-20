@@ -2,6 +2,7 @@ import { ArrowUpRight } from "lucide-react";
 import type { Catalog } from "../../../contract";
 import { useHub } from "../../hub";
 import { Detail } from "../../ui";
+import { changeStates } from "../words";
 
 export function Rollout({ changes }: { changes: Catalog["changes"] }) {
   const { devices } = useHub();
@@ -17,8 +18,8 @@ export function Rollout({ changes }: { changes: Catalog["changes"] }) {
             <span>
               #{change.number} · {change.path}
             </span>
-            <span className={change.state === "merged" ? "green" : "blue"}>
-              {change.state}
+            <span className={changeStates[change.state].tone}>
+              {changeStates[change.state].label}
               {change.merge && ` · ${change.applied.length} / ${devices.length} applied`}
             </span>
           </summary>
@@ -39,7 +40,7 @@ export function Rollout({ changes }: { changes: Catalog["changes"] }) {
                       : change.checkedOut.includes(m.name)
                         ? "Checked out"
                         : change.unknown.includes(m.name)
-                          ? "Unknown"
+                          ? "No data"
                           : "Pending"}
                   </span>
                 </Detail>

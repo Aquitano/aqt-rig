@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { Worker } from "../../../domain/work";
 import { Tabs } from "../../ui";
 
-export const filters = ["All", "Busy", "Ready", "Reserved", "Offline"] as const;
+export const filters = ["All", "Busy", "Ready", "Paused", "Reserved", "Offline"] as const;
 export const orders = ["Fleet", "Name", "Busy first"] as const;
 export type Filter = (typeof filters)[number];
 export type Order = (typeof orders)[number];
@@ -31,7 +31,7 @@ export function Filters({
   order: Order;
   setOrder: (order: Order) => void;
 }) {
-  const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Reserved: 0, Offline: 0 };
+  const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Paused: 0, Reserved: 0, Offline: 0 };
   for (const w of workers) {
     counts[w.state]++;
   }
@@ -55,7 +55,7 @@ export function Filters({
 
 export function Legend({ low, inspectLow }: { low: number; inspectLow: () => void }) {
   return (
-    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:border-b tw:border-line tw:text-[13px] tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px] tw:max-[520px]:text-[11px]">
+    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:border-b tw:border-line tw:text-[13px] tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px]">
       <span>
         <i />
         Running <ArrowRight size={13} />
@@ -74,7 +74,7 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
       </span>
       {low > 0 && (
         <button type="button" className="tw:ml-auto tw:text-amber tw:hover:text-blue tw:max-[760px]:ml-0" onClick={inspectLow}>
-          {low} below disk reserve <ChevronRight size={14} />
+          {low} with disk below reserve <ChevronRight size={14} />
         </button>
       )}
     </div>

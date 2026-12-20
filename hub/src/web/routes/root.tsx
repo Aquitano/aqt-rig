@@ -1,8 +1,10 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { X } from "lucide-react";
 import { Menu, Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
+import { MachineDialog } from "../features/quick-view/machine";
 import {
   HubProvider,
   pageAt,
@@ -12,10 +14,12 @@ import {
   useHub,
   useNow,
   usePanel,
+  usePreference,
   useTheme,
   type Connection,
 } from "../hub";
 import { Navigation } from "../navigation";
+import { clock } from "../features/time";
 import layers from "../ui/layers.svg?inline";
 import { unsaved, useDrafts } from "./drafts";
 
@@ -37,7 +41,7 @@ function Clock() {
   const now = new Date(useNow());
   return (
     <time dateTime={now.toISOString()} className="tw:min-w-[92px] tw:font-mono tw:text-right tw:max-md:hidden">
-      {now.toLocaleTimeString("en-US")}
+      {clock(now.getTime())}
     </time>
   );
 }
@@ -46,21 +50,40 @@ function Clock() {
 function Dialogs() {
   const [panel, setPanel] = usePanel();
   const jobId = useRouterState({ select: (state): string | undefined => state.location.search.job });
+  const machineId = useRouterState({ select: (state): string | undefined => state.location.search.machine });
   return (
     <>
       {panel && <QuickView view={panel} close={() => setPanel(null)} />}
       {jobId && <JobDialog key={jobId} id={jobId} />}
+      {machineId && <MachineDialog key={machineId} id={machineId} />}
     </>
+  );
+}
+
+/** What to check when the hub has not answered once since the page opened. */
+function Unreachable({ error, retry }: { error: string; retry: () => void }) {
+  return (
+    <section className="unavailable" role="alert">
+      <h2>{error}</h2>
+      <p>
+        Check that the hub runs, with <code>node dist/server.mjs</code> or its container, and that the address of this page,{" "}
+        {location.origin}, reaches it. The page asks again every few seconds.
+      </p>
+      <button type="button" className="action" onClick={retry}>
+        <Refresh /> Retry now
+      </button>
+    </section>
   );
 }
 
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const { open, sources, refresh, real, revision } = useHub();
-  const { connection, error, sourcesError } = useConnection();
+  const { connection, stale, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
   const dirty = useDrafts((state) => unsaved(state.drafts));
+  const [trialNote, setTrialNote] = usePreference("trial-note", true);
   const state = states[connection];
   useEffect(() => {
     document.title = `${page} · Argus`;
@@ -109,18 +132,17 @@ function Frame() {
           </button>
         </div>
       </header>
-      <main id="content" tabIndex={-1} className={`${shell} tw:outline-none`}>
+      <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>
         <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
           <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
-            <button
-              type="button"
-              className={`pressable tw:flex tw:items-center tw:gap-[9px] tw:rounded-[5px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:hover:bg-hover tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
-              onClick={() => open("Guide")}
+            <span
+              role="status"
+              className={`tw:flex tw:items-center tw:gap-[9px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
             >
               <i className="dot" />
-              <span role="status">{state.label}</span>
-            </button>
+              {state.label}
+            </span>
             <Clock />
             <button
               type="button"
@@ -141,9 +163,9 @@ function Frame() {
             </button>
           </div>
         </div>
-        {error && (
+        {stale && real && (
           <div className="notice" role="alert">
-            {error} {real && "Showing the last snapshot."}{" "}
+            {error} · Showing the snapshot from {clock(real.at)}{" "}
             <button type="button" className="blue" onClick={refresh}>
               Retry
             </button>
@@ -158,26 +180,28 @@ function Frame() {
             </button>
           </div>
         )}
-        {trial && (
-          <div className="notice">
+        {trial && trialNote && (
+          <div className="notice tw:flex tw:items-start tw:justify-between tw:gap-3 tw:text-muted">
             Local trial · This worker runs real tests in a temporary Git repository. The terminal shows how to send a
             patch.
+            <button type="button" className="icon-btn tw:-my-1.5" aria-label="Hide this note" onClick={() => setTrialNote(false)}>
+              <X size={16} />
+            </button>
           </div>
         )}
         {!real ? (
-          !error && (
+          error ? (
+            <Unreachable error={error} retry={refresh} />
+          ) : (
             <p className="empty" role="status">
               Connecting to the hub…
             </p>
           )
         ) : (
-          <Outlet />
+          <div className={stale ? "snapshot" : undefined}>
+            <Outlet />
+          </div>
         )}
-        <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
-          <button type="button" onClick={() => open("Guide")}>
-            Argus · Connections
-          </button>
-        </footer>
       </main>
       <Dialogs />
     </div>

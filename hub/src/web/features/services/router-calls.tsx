@@ -6,10 +6,10 @@ import { useHub } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
 import { Records } from "../records";
 import { ago, useChoice } from "../shared";
-import { ms, success } from "./format";
+import { stamp } from "../time";
+import { ms, success, successTone } from "./format";
 
 const filters = ["Recent", "Failed"] as const;
-const breakdown = ["Providers", "Models"] as const;
 const result = (call: Call) => (call.failed ? (call.code ? `HTTP ${call.code}` : "Failed") : "Success");
 
 function CallDetail({ call, close }: { call: Call; close: () => void }) {
@@ -17,7 +17,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   const session = call.sessionId ? sources.traces?.data?.sessions.find((s) => s.id === call.sessionId) : null;
   return (
     <Modal title={call.model} close={close}>
-      <Detail name="Received">{new Date(call.at).toLocaleString()}</Detail>
+      <Detail name="Received">{stamp(call.at)}</Detail>
       <Detail name="Requested as">{call.alias ?? call.model}</Detail>
       <Detail name="Provider">{call.provider}</Detail>
       <Detail name="Result">{result(call)}</Detail>
@@ -51,12 +51,9 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
 export function RouterCalls({ data }: { data: Traffic }) {
   const { now } = useHub();
   const [filter, choose] = useChoice("router.calls", filters);
-  const [by, setBy] = useChoice("router.breakdown", breakdown);
   const [expanded, expand] = useState(false);
   const [active, select] = useState<Call | null>(null);
   const rows = filter === "Recent" ? data.recent : data.failures;
-  const groups = by === "Providers" ? data.providers : data.models;
-  const group = by === "Providers" ? "Provider" : "Model · Top 50";
   if (!data.count) {
     return (
       <p className="empty">
@@ -72,19 +69,18 @@ export function RouterCalls({ data }: { data: Traffic }) {
         <small>
           Last hour · {count(data.input)} input · {count(data.output)} output
         </small>
-        <Tabs label="Group requests" choices={breakdown} value={by} onChange={setBy} />
       </div>
       <Records
-        rows={groups}
+        rows={data.providers}
         id={(item) => item.name}
         columns={[
-          { label: group, cell: (item) => <b>{item.name}</b> },
-          { label: "Calls", cell: (item) => item.count },
-          { label: "Success", className: (item) => (item.failed ? "amber" : "green"), cell: success },
-          { label: "Median", cell: (item) => ms(item.p50) },
-          { label: "P95", cell: (item) => ms(item.p95) },
-          { label: "First token", cell: (item) => ms(item.first) },
-          { label: "Cache reads", cell: (item) => count(item.cached) },
+          { label: "Provider", cell: (item) => <b>{item.name}</b> },
+          { label: "Calls", numeric: true, cell: (item) => item.count },
+          { label: "Success", numeric: true, className: (item) => successTone(item), cell: success },
+          { label: "Median", numeric: true, cell: (item) => ms(item.p50) },
+          { label: "P95", numeric: true, cell: (item) => ms(item.p95) },
+          { label: "First token", numeric: true, cell: (item) => ms(item.first) },
+          { label: "Cache reads", numeric: true, cell: (item) => count(item.cached) },
         ]}
       />
       <div className="section-title separated">
@@ -108,8 +104,8 @@ export function RouterCalls({ data }: { data: Traffic }) {
           },
           { label: "Provider", cell: (call) => call.provider },
           { label: "Result", className: (call) => (call.failed ? "amber" : "green"), cell: result },
-          { label: "Latency", cell: (call) => ms(call.ms) },
-          { label: "First token", className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
+          { label: "Latency", numeric: true, cell: (call) => ms(call.ms) },
+          { label: "First token", numeric: true, className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
           {
             label: "Received",
             className: "aside",

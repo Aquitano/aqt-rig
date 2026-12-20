@@ -7,7 +7,9 @@ import { routerHealth } from "../../../domain/traffic";
 import { paths, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
 import { Anvil, Bot, Clock, Monitor, Network, Pulse, Route } from "../../ui/icons";
+import { Onboarding } from "../overview/overview";
 import { accepting } from "../shared";
+import { holdOf, workerWord } from "../words";
 
 function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
@@ -21,6 +23,15 @@ function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; go
       />
     </svg>
   );
+}
+
+function busySummary(data: ReadonlyArray<number | undefined>) {
+  const reported = data.filter((n) => n !== undefined);
+  if (!reported.length) {
+    return "No report in the last hour";
+  }
+  const average = reported.reduce((sum, n) => sum + n, 0) / reported.length;
+  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
 }
 
 export function Activity() {
@@ -58,6 +69,9 @@ export function Activity() {
       ok: !!sources.traces?.data,
     },
   ] as const;
+  if (!devices.length) {
+    return <Onboarding />;
+  }
   return (
     <>
       <div className="metrics activity-metrics">
@@ -115,17 +129,24 @@ export function Activity() {
             <span>Slots</span>
           </div>
           {!workers.length && <p className="empty">No workers have advertised named jobs.</p>}
-          {workers.map(({ machine: m, assigned, state }) => {
+          {workers.map((w) => {
+            const { machine: m, assigned, state } = w;
+            const { label, tone } = workerWord(w);
+            const hold = state === "Busy" && holdOf(w);
             const data = minutes(m.host, now).map((reading) => reading?.busy);
             return (
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
                 <span className="inline">
                   <Badge small machine={m} />
-                  <span className="tw:line-clamp-2" title={m.name}>
-                    {m.name}
+                  <span className="tw:min-w-0">
+                    <span className="tw:line-clamp-2" title={m.name}>
+                      {m.name}
+                    </span>
+                    {hold && <small className={`tw:block ${hold.tone}`}>{hold.label}</small>}
                   </span>
                 </span>
                 <span className="ticks">
+                  <span className="tw:sr-only">{busySummary(data)}</span>
                   {data.map((n, i) => (
                     <i
                       key={i}
@@ -137,8 +158,8 @@ export function Activity() {
                     />
                   ))}
                 </span>
-                {state === "Reserved" || state === "Offline" ? (
-                  <span className="amber">{state === "Reserved" ? "Held" : "Offline"}</span>
+                {state !== "Busy" && state !== "Ready" ? (
+                  <span className={tone}>{label}</span>
                 ) : (
                   <span className="blue">
                     {assigned.length} / {m.slots}
@@ -186,8 +207,6 @@ export function Activity() {
                     ? active[0] + (active.length > 1 ? ` +${active.length - 1}` : "")
                     : `${p.waiting} waiting`}
                 </small>
-                <small className="blue">{p.progress}% finished</small>
-                <progress value={p.progress} max={100} aria-label="Jobs finished" />
               </Link>
             );
           })}

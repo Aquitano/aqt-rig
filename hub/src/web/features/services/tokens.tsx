@@ -1,12 +1,13 @@
 import { ChevronRight } from "lucide-react";
 import type { Turnstash } from "../../../contract";
-import { count } from "../../../domain/fleet";
+import { absent, count, total } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Bars, Coin, Down, Up } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { Records, type Column } from "../records";
 import { ago, turnstashId, useChoice } from "../shared";
+import { day } from "../time";
 import { usd } from "./format";
 import { Unavailable } from "./unavailable";
 
@@ -32,7 +33,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
           ),
         },
         {
-          label: "Rig worker",
+          label: "Argus machine",
           cell: (m) => {
             const worker = workers.get(m.id);
             return worker ? (
@@ -45,17 +46,17 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
           },
         },
         {
-          label: "Collector",
+          label: "Turnstash agent",
           cell: (m) => (
             <>
-              {m.agentVersion ?? "N/A"}
+              {m.agentVersion ?? absent}
               <small className="machine-id">{[m.os, m.arch].filter(Boolean).join(" · ")}</small>
             </>
           ),
         },
-        { label: "Sessions", cell: (m) => m.conversations },
+        { label: "Sessions", numeric: true, cell: (m) => m.conversations },
         { label: "Last seen", cell: (m) => (m.lastSeenAt ? ago(now, Date.parse(m.lastSeenAt)) : "Never") },
-        { label: "API estimate", className: "aside", cell: (m) => usd(m.costUsd) },
+        { label: "API estimate", numeric: true, className: "aside", cell: (m) => usd(m.costUsd) },
       ]}
     />
   );
@@ -63,20 +64,20 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", cell: (m) => <b>{m.modelId}</b> },
-  { label: "Route", cell: (m) => m.route ?? "N/A" },
-  { label: "Requests", className: "numeric", cell: (m) => number(m.requests) },
-  { label: "Input", className: "numeric", cell: (m) => number(m.inputTokens) },
-  { label: "Output", className: "numeric", cell: (m) => number(m.outputTokens) },
-  { label: "Cache read", className: "numeric", cell: (m) => number(m.cacheReadTokens) },
-  { label: "Cache write", className: "numeric", cell: (m) => number(m.cacheWriteTokens) },
-  { label: "API estimate", className: "numeric aside", cell: (m) => usd(m.costUsd) },
+  { label: "Route", cell: (m) => m.route ?? absent },
+  { label: "Requests", numeric: true, cell: (m) => number(m.requests) },
+  { label: "Input", numeric: true, cell: (m) => number(m.inputTokens) },
+  { label: "Output", numeric: true, cell: (m) => number(m.outputTokens) },
+  { label: "Cache read", numeric: true, cell: (m) => number(m.cacheReadTokens) },
+  { label: "Cache write", numeric: true, cell: (m) => number(m.cacheWriteTokens) },
+  { label: "API estimate", numeric: true, className: "aside", cell: (m) => usd(m.costUsd) },
 ];
 
 const projectColumns: Array<Column<NonNullable<Turnstash["byProject"]>[number]>> = [
   { label: "Project", cell: (p) => p.projectKey },
-  { label: "Sessions", cell: (p) => p.conversations },
-  { label: "Requests", cell: (p) => number(p.requests) },
-  { label: "API estimate", className: "aside", cell: (p) => usd(p.costUsd) },
+  { label: "Sessions", numeric: true, cell: (p) => p.conversations },
+  { label: "Requests", numeric: true, cell: (p) => number(p.requests) },
+  { label: "API estimate", numeric: true, className: "aside", cell: (p) => usd(p.costUsd) },
 ];
 
 const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[number]>> = [
@@ -84,14 +85,15 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
   { label: "Plans", cell: (s) => s.plans.join(", ") || "No plan" },
   {
     label: "Prorated plan cost",
+    numeric: true,
     cell: (s) =>
       s.planCosts
         .map((c) =>
           c.amount.toLocaleString("en-US", { style: "currency", currency: c.currency, currencyDisplay: "code" }),
         )
-        .join(" + ") || "N/A",
+        .join(" + ") || absent,
   },
-  { label: "API equivalent", className: "aside", cell: (s) => usd(s.apiUsd) },
+  { label: "API equivalent", numeric: true, className: "aside", cell: (s) => usd(s.apiUsd) },
 ];
 
 export function Tokens() {
@@ -113,25 +115,25 @@ export function Tokens() {
       <div className="metrics compact">
         <Metric
           icon={Down}
-          label="Input tokens"
+          label="Input tokens · 24h"
           value={count(overall.inputTokens)}
           sub={`${count(overall.cacheReadTokens)} cache reads`}
         />
         <Metric
           icon={Up}
-          label="Output tokens"
+          label="Output tokens · 24h"
           value={count(overall.outputTokens)}
           sub={`${count(overall.reasoningTokens)} reasoning`}
         />
         <Metric
           icon={Bars}
-          label="Requests"
+          label="Requests · 24h"
           value={count(overall.requests)}
           sub={`${count(overall.conversations)} sessions`}
         />
         <Metric
           icon={Coin}
-          label="API estimate"
+          label="API estimate · 24h"
           value={usd(overall.costUsd)}
           sub={`${overall.unpricedRequests} unpriced requests`}
         />
@@ -141,8 +143,10 @@ export function Tokens() {
           title="Daily tokens"
           labels={["Input", "Output"]}
           samples={recent.map((d) => [d.inputTokens, d.outputTokens])}
-          dates={recent.map((d) => d.date.slice(5))}
-          format={(n) => (n === null ? "N/A" : count(n))}
+          summary={[total(recent, (d) => d.inputTokens), total(recent, (d) => d.outputTokens)]}
+          period={`${recent.length}-day total`}
+          dates={recent.map((d) => day(d.date))}
+          format={(n) => (n === null ? absent : count(n))}
           peak={`Peak day · ${count(peak)}`}
           controls={<small>{ago(now, turnstash.at)}</small>}
           caption="Turnstash · Last 14 days"

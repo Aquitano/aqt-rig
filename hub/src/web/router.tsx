@@ -31,6 +31,7 @@ const root = createRootRoute({
   notFoundComponent: () => <Navigate to={paths[home]} replace />,
   validateSearch: (search): Search => ({
     job: text(search.job),
+    machine: text(search.machine),
     session: text(search.session),
     project: text(search.project),
   }),

@@ -1,14 +1,15 @@
-import { age, capacity, total } from "../../../domain/fleet";
+import { capacity, total } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Traffic } from "../../ui/chart";
 import { Badge, Metric } from "../../ui";
 import { Database, HardDrive, Pulse, Warning } from "../../ui/icons";
 import { Records } from "../records";
-import { MachineName } from "../shared";
+import { ago, MachineName } from "../shared";
+import { blocks } from "../words";
 
 export function Storage() {
-  const { devices, open } = useHub();
+  const { devices, open, now } = useHub();
   const disks = devices.filter((m) => m.total > 0);
   const low = disks.filter((m) => m.free < m.reserve);
   if (!devices.length) {
@@ -67,14 +68,14 @@ export function Storage() {
         columns={[
           { label: "Machine", cell: (m) => <MachineName machine={m} /> },
           { label: "Volume", cell: (m) => m.volume },
-          { label: "Reserve", cell: (m) => capacity(m.reserve) },
-          { label: "Above reserve", cell: (m) => capacity(Math.max(0, m.free - m.reserve)) },
+          { label: "Reserve", numeric: true, cell: (m) => capacity(m.reserve) },
+          { label: "Above reserve", numeric: true, cell: (m) => capacity(Math.max(0, m.free - m.reserve)) },
           {
             label: "Worker",
             className: (m) => `tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`,
-            cell: (m) => (m.free < m.reserve ? "Held for disk space" : m.slots ? "Within reserve" : "Telemetry only"),
+            cell: (m) => (m.free < m.reserve ? blocks.disk : m.slots ? "Within reserve" : "Telemetry only"),
           },
-          { label: "Observed", className: "aside", cell: (m) => age(m.age) },
+          { label: "Observed", className: "aside", cell: (m) => ago(now, m.host.seen) },
         ]}
       />
     </>

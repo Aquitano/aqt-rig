@@ -3,11 +3,12 @@ import { ArrowUpRight } from "lucide-react";
 import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
 import { message, useHub } from "../../hub";
-import { Detail, Metric, Modal } from "../../ui";
+import { Code, Detail, Metric, Modal } from "../../ui";
 import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
 import { useAgentHosts, useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
 import { Inventory } from "./inventory";
+import { Onboarding } from "../overview/overview";
 import { Rollout } from "./rollout";
 
 export type { Drafts } from "./editor";
@@ -30,17 +31,23 @@ export function Agents(props: DraftProps) {
   const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
   const alignmentNote = (key: "files" | "skills") => {
     const unknown = profiles.filter((p) => p[key] === null).length;
-    return unknown ? `Profiles aligned · ${unknown} unknown` : "Profiles aligned";
+    return unknown ? `Agent profiles · ${unknown} without data` : "Agent profiles";
   };
   return (
     <>
-      <div className="metrics compact">
-        <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
-        <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
-        <Metric icon={Database} label="Managed files" value={aligned("files")} sub={alignmentNote("files")} />
-        <Metric icon={Tick} label="Skills" value={aligned("skills")} sub={alignmentNote("skills")} />
-      </div>
-      <Inventory rows={rows} compared={!!catalog} />
+      {devices.length ? (
+        <>
+          <div className="metrics compact">
+            <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
+            <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
+            <Metric icon={Database} label="Instructions aligned" value={aligned("files")} sub={alignmentNote("files")} />
+            <Metric icon={Tick} label="Skills aligned" value={aligned("skills")} sub={alignmentNote("skills")} />
+          </div>
+          <Inventory rows={rows} compared={!!catalog} />
+        </>
+      ) : (
+        <Onboarding />
+      )}
       {error && (
         <div className="notice" role="alert">
           {message(error)} {catalog && "Showing the last baseline."}{" "}
@@ -109,13 +116,13 @@ export function Agents(props: DraftProps) {
           <section className="unavailable">
             <h2>Connect a config repository</h2>
             <p>Set the GitHub repository and token file in the hub settings to review and propose changes.</p>
-            <pre>
+            <Code>
               {JSON.stringify(
                 { github: { repo: "owner/config", branch: "main", tokenFile: "/run/secrets/github" } },
                 null,
                 2,
               )}
-            </pre>
+            </Code>
           </section>
         ))
       )}

@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, ChevronRight, Minus } from "lucide-react";
-import { age } from "../../../domain/fleet";
+import { age, agentsIn } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
 import { Badge, Detail, Modal } from "../../ui";
+import { alignments } from "../words";
+
+const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
 
 type Profile = Inspection["profiles"][number];
 
@@ -25,8 +28,8 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
       {profiles.map((p) => (
         <div key={p.agent}>
           <h3>{p.agent}</h3>
-          <Detail name="Instructions">{p.files === null ? "Unknown" : p.files ? "Aligned" : "Differs"}</Detail>
-          <Detail name="Skills">{p.skills === null ? "Unknown" : p.skills ? "Aligned" : "Differ"}</Detail>
+          <Detail name="Instructions">{alignments[alignment(p.files)].label}</Detail>
+          <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
         </div>
       ))}
@@ -46,31 +49,52 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
   );
 }
 
-function Alignment({ profile }: { profile?: Profile }) {
+type Mark = keyof typeof alignments;
+
+const marks = {
+  aligned: <Check className="green" size={18} />,
+  differs: <b className="amber">!</b>,
+  unknown: <span className="muted">?</span>,
+  absent: <Minus size={16} />,
+} satisfies Record<Mark, ReactNode>;
+
+function markOf(profile?: Profile): Mark {
   if (!profile) {
-    return <Minus size={16} aria-label="Not configured" />;
+    return "absent";
   }
   if (profile.files === false || profile.skills === false) {
-    return (
-      <b className="amber" aria-label="Differs">
-        !
-      </b>
-    );
+    return "differs";
   }
-  if (profile.files && profile.skills) {
-    return <Check className="green" size={18} aria-label="Aligned" />;
-  }
+  return profile.files && profile.skills ? "aligned" : "unknown";
+}
+
+function Alignment({ profile }: { profile?: Profile }) {
+  const mark = markOf(profile);
   return (
-    <span className="muted" aria-label="Unknown">
-      ?
-    </span>
+    <>
+      <span aria-hidden="true">{marks[mark]}</span>
+      <span className="tw:sr-only">{alignments[mark].label}</span>
+    </>
+  );
+}
+
+function Legend() {
+  return (
+    <p className="agent-legend">
+      {(Object.keys(marks) as Array<Mark>).map((mark) => (
+        <span key={mark}>
+          <span aria-hidden="true">{marks[mark]}</span>
+          {alignments[mark].label}
+        </span>
+      ))}
+    </p>
   );
 }
 
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
-  const { devices, now } = useHub();
+  const { now } = useHub();
   const [selected, select] = useState("");
-  const names = [...new Set(rows.flatMap((r) => r.machine.agents))];
+  const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
   const elapsed = ({ machine: m, scanned }: Pick<Inspection, "machine" | "scanned">) => {
     const timestamp = scanned ? (m.host.observed ?? -Infinity) : (m.host.lastReport?.at ?? -Infinity);
@@ -82,10 +106,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         <h2>Agent inventory</h2>
         <small>{age(Math.min(...rows.map(elapsed)))}</small>
       </div>
-      {!devices.length ? (
-        <p className="empty">Connect a machine to see the instructions and skills it reports.</p>
-      ) : (
-        <div className="tw:overflow-x-auto">
+      <div className="tw:overflow-x-auto">
           <table className="inventory">
             <thead>
               <tr>
@@ -99,7 +120,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ machine: m, profiles, tone, label, scanned }) => (
+              {rows.map(({ machine: m, profiles, tone, label, gap, scanned }) => (
                 <tr key={m.name} className="row" onClick={() => select(m.name)}>
                   <td>
                     <button type="button" className="inline" aria-haspopup="dialog">
@@ -107,16 +128,14 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
                       {m.name}
                     </button>
                   </td>
-                  <td className={tone}>{label}</td>
+                  <td className={tone}>
+                    {label}
+                    {gap && <small className="tw:block tw:text-muted">{gap}</small>}
+                  </td>
                   {names.map((n) => {
-                    const profile = profiles.find((p) => p.agent === n);
+                    const profile = profiles.find((p) => agentsIn(p.agent).includes(n));
                     return (
-                      <td
-                        key={n}
-                        data-label={n}
-                        className={profile ? "" : "tw:max-[760px]:hidden"}
-                        title={profile?.observations.join(" ")}
-                      >
+                      <td key={n} data-label={n} className={profile ? "" : "tw:max-[760px]:hidden"}>
                         <Alignment profile={profile} />
                       </td>
                     );
@@ -131,8 +150,8 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
               ))}
             </tbody>
           </table>
+          <Legend />
         </div>
-      )}
       {row && <Report row={row} close={() => select("")} />}
       {!compared && (
         <p className="explain">

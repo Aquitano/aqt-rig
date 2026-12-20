@@ -34,7 +34,9 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** The wall clock, once a second. Call it in the smallest component that shows a running time. */
-export function useNow() {
-  return useSyncExternalStore(subscribe, () => current);
+const still = () => () => {};
+
+/** The wall clock, once a second while `running`. Call it in the smallest component that shows a running time. */
+export function useNow(running = true) {
+  return useSyncExternalStore(running ? subscribe : still, () => current);
 }

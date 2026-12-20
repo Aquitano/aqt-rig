@@ -1,12 +1,12 @@
 import { ArrowUpRight } from "lucide-react";
-import { count, lastHour, total } from "../../../domain/fleet";
+import { absent, count, lastHour, total } from "../../../domain/fleet";
 import { routerHealth } from "../../../domain/traffic";
 import { useHub } from "../../hub";
 import { Detail, Metric, Tabs } from "../../ui";
 import { Network } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
-import { ms, success } from "./format";
+import { ms, success, successTone } from "./format";
 
 const charts = ["Inference", "Volume", "Catalog"] as const;
 // The empty choice follows the data: inference once calls are observed, the catalog until then.
@@ -36,13 +36,17 @@ export function RouterReadings() {
       <div className="metrics framed compact">
         <Metric
           label="Models"
-          value={models ?? "N/A"}
+          value={models ?? absent}
           sub={catalog ? `${owners} catalog ${owners === 1 ? "owner" : "owners"}` : "Catalog unavailable"}
         />
         {t ? (
           <>
             <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
-            <Metric label="Success" value={success(t)} sub={`${t.failed} failed`} />
+            <Metric
+              label="Success"
+              value={<span className={successTone(t)}>{success(t)}</span>}
+              sub={`${t.failed} failed`}
+            />
             <Metric
               label="First token"
               value={ms(t.first)}
@@ -78,7 +82,7 @@ export function RouterReadings() {
             samples={minutes.map((at) => [requests.get(at)?.count ?? null, requests.get(at)?.failed ?? null])}
             summary={[t?.count ?? null, t?.failed ?? null]}
             peak="Per minute"
-            format={(n) => (n === null ? "N/A" : count(n))}
+            format={(n) => (n === null ? absent : count(n))}
             caption="Upstream executions"
             detail="Retries count separately"
           />
@@ -114,7 +118,7 @@ export function RouterReadings() {
               ? `${models} listed · ${ms(timings.at(-1)?.mean ?? null)} avg`
               : (router?.error ?? "Not linked")}
           </Detail>
-          <Detail name="Usage observer">{t ? observed : "Not configured"}</Detail>
+          <Detail name="Usage observer">{t ? observed : "Not linked"}</Detail>
           {t ? (
             <>
               <Detail name="Last call">
@@ -122,7 +126,7 @@ export function RouterReadings() {
               </Detail>
               <Detail name="Events dropped">
                 {t.seen === null ? (
-                  "N/A"
+                  absent
                 ) : (
                   <span className={t.dropped ? "amber" : ""}>{t.dropped} since start</span>
                 )}

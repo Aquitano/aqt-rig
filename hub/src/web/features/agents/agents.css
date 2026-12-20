@@ -9,6 +9,9 @@
 .inventory .numeric, .inventory td:nth-child(2) { font-size: 13px }
 .inventory td b { font-size: 17px }
 .inventory .row:has(button:focus-visible) { background: var(--hover) }
+.inventory td small { font-size: 12px }
+.agent-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0; color: var(--muted); font-size: 13px }
+.agent-legend > span { display: flex; align-items: center; gap: 7px }
 /* On a narrow screen a machine is two lines: its name and status, then one labelled mark per configured agent. */
 @media (max-width: 760px) {
   .inventory, .inventory tbody { display: block }
@@ -20,8 +23,8 @@
   .inventory tbody td:first-child { flex: 1 1 0; min-width: 0 }
   .inventory tbody td:last-child { width: auto; padding: 0; color: var(--muted) }
   .inventory tbody td[data-label] { order: 2; display: flex; align-items: center; gap: 5px; margin-top: 8px }
-  .inventory tbody td[data-label]::before { content: attr(data-label); font: 11px/1.5 var(--mono); color: var(--muted) }
-  .inventory tbody td.numeric { margin-left: auto; font-size: 11px }
+  .inventory tbody td[data-label]::before { content: attr(data-label); font: 12px/1.5 var(--mono); color: var(--muted) }
+  .inventory tbody td.numeric { margin-left: auto; font-size: 12px }
   .inventory td b { font-size: 14px }
   .inventory td[data-label] svg { width: 14px; height: 14px }
   .inventory button.inline { font-size: 15px; gap: 8px }

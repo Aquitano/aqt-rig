@@ -45,7 +45,6 @@
 .forge-project > span, .forge-worker-name { min-width: 0; flex: 1 }
 :is(.forge-project, .forge-worker) :is(small, strong) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 :is(.forge-project, .forge-worker) small { margin-top: 3px; font-size: 13.5px }
-.forge-project progress { height: 3px; margin-top: 5px }
 .forge-project > i, .forge-worker > i { position: absolute; width: 6px; height: 6px; top: calc(50% - 3px) }
 .forge-project > i { right: -4px }
 .forge-worker > i { left: -3px }
@@ -71,6 +70,10 @@
 .forge-log { max-height: 46vh; min-height: 110px; overflow-y: auto }
 .jobs td, .jobs button { font-size: 14px }
 .jobs td:last-child { color: var(--muted) }
+.modal-body p.job-summary { color: var(--text); font-size: 15px }
+.detail .icon-btn { display: inline-grid; vertical-align: middle; width: 28px; height: 28px; margin-left: 2px }
+.forge-map { margin-bottom: 30px }
+.forge-map > .section-title small { color: var(--muted) }
 
 @media (max-width: 1000px) {
   .forge-flow { grid-template-columns: minmax(0, 29fr) minmax(0, 35fr) minmax(0, 36fr) }
@@ -86,47 +89,48 @@
   .forge-totals .readout b { font-size: 26px }
   .forge-totals .metric-name { font-size: 12px }
   .forge-states button { font-size: 13px }
-  .forge-states small { font-size: 11px; margin-left: 0 }
+  .forge-states small { font-size: 12px; margin-left: 0 }
   .forge-flow { grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr); row-gap: 2px }
   .forge-flow h2 { font-size: 15px }
   .forge-legend i { width: 15px; margin-right: 0 }
   .forge-legend > span { gap: 3px }
   .forge-worker, .forge-project { font-size: 13px; gap: 7px }
   .forge-worker { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 7px; align-content: center }
-  .forge-worker-load { text-align: left; grid-column: 2; font-size: 11px; min-width: 0 }
+  .forge-worker-load { text-align: left; grid-column: 2; font-size: 12px; min-width: 0 }
   .forge-worker-load i { width: 4px; height: 4px; margin-right: 4px }
   .forge-worker small { display: none }
   .forge-worker .badge { grid-row: span 2; width: 34px; height: 32px }
   .forge-worker .badge svg:last-child { width: 20px }
   .forge-orbit { width: 31px; height: 32px }
   .forge-project { min-height: 60px }
-  .forge-project small { font-size: 11px }
-  .forge-targets small { font-size: 11px }
-  /* Each job is two lines: its name and when it was sent, then its worker and its state. Nothing scrolls sideways. */
+  .forge-project small { font-size: 12px }
+  .forge-targets small { font-size: 12px }
+  /* Each job is two lines: its name and when it was sent, then its worker, state and duration. Nothing scrolls sideways. */
   .grid-scroll table.jobs, .grid-scroll table.jobs tbody { display: block; white-space: normal }
   .grid-scroll table.jobs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   .grid-scroll table.jobs tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 14px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 3px 14px;
     padding: 11px 0; border-bottom: 1px solid var(--line);
   }
   .grid-scroll table.jobs td { display: block; min-width: 0; padding: 0; border: 0; font-size: 12px }
-  .grid-scroll table.jobs td:first-child { position: static; min-width: 0; max-width: none; background: none; box-shadow: none }
+  .grid-scroll table.jobs td:first-child { grid-column: 1 / 3; position: static; min-width: 0; max-width: none; background: none; box-shadow: none }
   .grid-scroll table.jobs td:nth-child(2) { display: none }
+  .grid-scroll table.jobs td:nth-child(5) { grid-area: 2 / 3; color: var(--muted) }
   .grid-scroll table.jobs td:nth-child(3) { grid-area: 2 / 1; color: var(--muted); overflow-wrap: anywhere }
   .grid-scroll table.jobs td:nth-child(4) { grid-area: 2 / 2; text-align: right }
-  .grid-scroll table.jobs td:last-child { display: block; grid-area: 1 / 2; padding: 0; white-space: nowrap; text-align: right }
+  .grid-scroll table.jobs td:last-child { display: block; grid-area: 1 / 3; padding: 0; white-space: nowrap; text-align: right }
 }
 @media (max-width: 520px) {
   .forge-flow h2 { font-size: 14px }
   .forge-flow h2 small { display: none }
-  .forge-totals .metric-name { font-size: 11px }
+  .forge-totals .metric-name { font-size: 12px }
   .forge-totals .readout b { font-size: 23px }
   .forge-project { display: block; text-align: center; padding: 4px 5px; min-height: 75px }
-  .forge-project small { font-size: 10px; margin-top: 0 }
+  .forge-project small { font-size: 12px; margin-top: 0 }
   .forge-project strong { font-size: 12px }
   .forge-orbit { width: 23px; height: 23px; vertical-align: middle }
   .forge-flow { grid-template-columns: minmax(0, 34fr) minmax(0, 29fr) minmax(0, 37fr) }
-  .forge-worker-load { font-size: 10px }
+  .forge-worker-load { font-size: 12px }
   .forge-worker .badge { width: 28px; height: 27px }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Copy, X } from "lucide-react";
 import type { Icon } from "./icons";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
@@ -11,24 +11,6 @@ export function Meter({ value, max }: { value: number; max: number }) {
         <i key={i} className={i < value * Math.min(1, 13 / max) ? "filled" : ""} />
       ))}
     </span>
-  );
-}
-
-export function Gauge({ value }: { value: number }) {
-  return (
-    <svg className="gauge" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <circle cx="20" cy="20" r="16" stroke="var(--track)" strokeWidth="3.6" />
-      <circle
-        cx="20"
-        cy="20"
-        r="16"
-        stroke="var(--blue)"
-        strokeWidth="3.6"
-        transform="rotate(-90 20 20)"
-        pathLength="100"
-        strokeDasharray={`${value * 100} 100`}
-      />
-    </svg>
   );
 }
 
@@ -193,6 +175,54 @@ export function LinkRow({
       <span>{children}</span>
       <ChevronRight size={14} />
     </button>
+  );
+}
+
+/** Copies `text` and says so for two seconds. A page the browser keeps from the clipboard shows no button. */
+export function CopyButton({
+  text,
+  label,
+  shown = false,
+  className = "icon-btn",
+}: {
+  text: string;
+  label: string;
+  /** Write the label next to the icon instead of only naming the button with it. */
+  shown?: boolean;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  if (!navigator.clipboard) {
+    return null;
+  }
+  const name = copied ? "Copied" : label;
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={shown ? undefined : name}
+      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+      {shown && name}
+    </button>
+  );
+}
+
+/** A command or config block to paste elsewhere, with a button that copies it. */
+export function Code({ children, className = "" }: { children: string; className?: string }) {
+  return (
+    <div className={`code ${className}`}>
+      <pre>{children}</pre>
+      <CopyButton text={children} label="Copy" />
+    </div>
   );
 }
 

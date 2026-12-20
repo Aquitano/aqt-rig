@@ -2,12 +2,13 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
-import { reportState, reportTone, type ReportState } from "../../../domain/fleet";
+import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
-import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
+import { reportStates, type Tone } from "../words";
+import { BadgeChooser, Code, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
 type Role = (typeof roles)[number];
@@ -22,7 +23,7 @@ function Step({
 }: {
   title: string;
   optional?: boolean;
-  tone: "green" | "amber" | "muted";
+  tone: Tone;
   state: string;
   children?: ReactNode;
 }) {
@@ -57,7 +58,7 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
       return (
         <>
           <p>{cause}</p>
-          <pre>aqt-rig status --json</pre>
+          <Code>aqt-rig status --json</Code>
         </>
       );
     }
@@ -69,7 +70,7 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
             <p className="amber tw:mb-1">{presentation(advice).label}</p>
             <p>{advice.message}</p>
             {advice.guide && <GuideLink href={advice.guide} />}
-            {advice.check && <pre>{advice.check}</pre>}
+            {advice.check && <Code>{advice.check}</Code>}
           </>
         )
       );
@@ -204,11 +205,11 @@ function Issued({
           >
             {managed ? (
               <>
-                <pre className="tw:mt-0">aqt-rig --repo . module add argus</pre>
+                <Code className="tw:mt-0">aqt-rig --repo . module add argus</Code>
                 <p>Run once from the folder containing rig.yaml. Import the module in rig.ts.</p>
-                <pre>{'import { argus } from "./lib/argus/index.ts";'}</pre>
+                <Code>{'import { argus } from "./lib/argus/index.ts";'}</Code>
                 <p>Call it inside the chosen profile and commit the changes.</p>
-                <pre>{`argus(m, { url: "${location.origin}" });`}</pre>
+                <Code>{`argus(m, { url: "${location.origin}" });`}</Code>
               </>
             ) : (
               <>
@@ -224,7 +225,7 @@ function Issued({
                   . Put it on your PATH as <code>argus-worker.exe</code> on Windows. On Linux and macOS, name it <code>argus-worker</code> and give it execute permission.
                 </p>
                 <p>Run it from the folder containing worker.json and worker.token.</p>
-                <pre>argus-worker --config worker.json run</pre>
+                <Code>argus-worker --config worker.json run</Code>
               </>
             )}
             {location.protocol !== "https:" && (
@@ -234,7 +235,7 @@ function Issued({
           <Step
             optional={!managed}
             title={managed ? "Enroll this machine" : "Rig reports"}
-            tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
+            tone={report.kind === "accepted" ? "green" : reportStates[report.kind].tone}
             state={reportLine(report, now)}
           >
             <ReportWarning report={report} id={id} findings={host?.findings ?? []} />
@@ -243,9 +244,9 @@ function Issued({
                 ? "Add these flags to your usual init command. Rig installs the worker and both use the same local token file."
                 : "To send reports too, add these flags to your usual init command."}
             </p>
-            <pre>
-              aqt-rig init --id {id} --report-url {location.origin}/api/worker/report --report-token-file worker.token
-            </pre>
+            <Code>
+              {`aqt-rig init --id ${id} --report-url ${location.origin}/api/worker/report --report-token-file worker.token`}
+            </Code>
           </Step>
           <Step
             optional
@@ -261,7 +262,7 @@ function Issued({
       ) : (
         <>
           <h3>Run with Node 26</h3>
-          <pre>node rig-hub.cjs -c submitter.json offers --json</pre>
+          <Code>node rig-hub.cjs -c submitter.json offers --json</Code>
         </>
       )}
       {leaving ? (
@@ -422,7 +423,7 @@ export function ConnectModal({ close }: { close: () => void }) {
     return () => removeEventListener("beforeunload", warn);
   }, [held]);
   return (
-    <Modal title="Connect a client" close={requestClose}>
+    <Modal title="Connect a machine or CLI" close={requestClose}>
       {issue.isSuccess ? (
         <Issued
           client={{ ...issue.data, kind: issue.variables.kind }}

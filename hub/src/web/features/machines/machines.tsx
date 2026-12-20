@@ -1,9 +1,10 @@
 import { Plus } from "../../ui/icons";
-import { age, capacity, io, offline, percent, rate, reported, type Device } from "../../../domain/fleet";
+import { absent, capacity, io, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Badge, Tabs } from "../../ui";
 import { ago, turnstashId, useChoice } from "../shared";
+import { named, syncStates } from "../words";
 
 export { Activity } from "./activity";
 export { Maintenance } from "./maintenance";
@@ -17,16 +18,16 @@ const columns = {
   Thermals: ["CPU", "GPU", "Fan", "Power"],
 };
 
-const temperature = (n: number | null) => (n === null ? "N/A" : `${Math.round(n)} °C`);
+const temperature = (n: number | null) => (n === null ? absent : `${Math.round(n)} °C`);
 
 function values(m: Device, mode: Mode, now: number) {
   switch (mode) {
     case "Resources":
       return [
         percent(m.cpu),
-        m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : "N/A",
+        m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : absent,
         percent(m.gpu),
-        m.total ? capacity(m.free) : "N/A",
+        m.total ? capacity(m.free) : absent,
       ];
     case "Transfers": {
       const current = m.host.info?.sample;
@@ -43,6 +44,11 @@ function values(m: Device, mode: Mode, now: number) {
   }
 }
 
+function syncTone(m: Device) {
+  const rig = rigStatus(m.host);
+  return rig ? named(syncStates, rig.sync).tone : "muted";
+}
+
 export function Machines() {
   const [mode, setMode] = useChoice("machines:mode", modes);
   const { devices, now, open, sources } = useHub();
@@ -55,7 +61,7 @@ export function Machines() {
     }
     const record = archive.get(id);
     if (!record) {
-      return "N/A";
+      return absent;
     }
     return record.lastSeenAt ? ago(now, Date.parse(record.lastSeenAt)) : "Never";
   }
@@ -66,7 +72,7 @@ export function Machines() {
     <section className="machines">
       <div className="section-title">
         <h2 className="inline">
-          Fleet telemetry <small>{age(Math.min(...devices.map((m) => m.age)))}</small>
+          Fleet telemetry <small>{ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
         </h2>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
       </div>
@@ -91,7 +97,7 @@ export function Machines() {
                   <span className="tw:min-w-0">
                     {m.name}
                     <small>
-                      <i className={offline(m) ? "dot amber" : "dot green"} /> {age(m.age)}
+                      <i className={offline(m) ? "dot amber" : "dot green"} /> {ago(now, m.host.seen)}
                     </small>
                   </span>
                 </button>
@@ -101,7 +107,7 @@ export function Machines() {
                   role="cell"
                   key={columns[mode][i]}
                   data-label={columns[mode][i]}
-                  className={value === "N/A" || offline(m) ? "reading numeric muted" : "reading numeric"}
+                  className={value === absent || offline(m) ? "reading numeric muted" : "reading numeric"}
                 >
                   {value}
                 </td>
@@ -109,9 +115,9 @@ export function Machines() {
               <td
                 role="cell"
                 data-label="Rig sync"
-                className={!reported(m) ? "numeric muted" : m.sync === "ok" ? "numeric" : "numeric amber"}
+                className={`numeric ${syncTone(m)}`}
               >
-                {age(m.syncMinutes * 60)}
+                {ago(now, m.syncAt)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>
@@ -120,7 +126,7 @@ export function Machines() {
       </table>
       <div className="section-title tw:mt-[22px] tw:max-[760px]:mt-3">
         <small>
-          Open a machine for reports, disk traffic and Forge settings. N/A means the machine did not report this
+          Open a machine for reports, disk traffic and Forge settings. A dash means the machine did not report this
           reading.
         </small>
         <button type="button" className="blue inline tw:text-sm tw:whitespace-nowrap" onClick={() => open("Connect")}>
