@@ -480,6 +480,10 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")+"\n") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
+	if !strings.Contains(f.err.String(), "the mapper needs Varlock") {
+		t.Errorf("expected a partial type check:\n%s", f.err.String())
+	}
+	f.expect(3, "--repo", dir, "validate", "--require-types")
 }
 
 // shimAdvice is what aqt-rig advises for a Varlock mise shim without a version: the download

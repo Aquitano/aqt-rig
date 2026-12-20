@@ -34,6 +34,10 @@ func (r *Report) checkTypes(ctx context.Context, tools secrets.Tools, untyped er
 		r.TypesUnchecked = "the types went unchecked, since the value types fell back to text, against which a valid value can fail"
 		return
 	}
+	if r.Unchecked != "" {
+		r.TypesUnchecked = "the types went unchecked, since the mapper needs Varlock to read " + secrets.Schema
+		return
+	}
 	out, err := tools.TypeCheck(ctx)
 	list := diagnostics(tools.Repo, string(out))
 	switch {
