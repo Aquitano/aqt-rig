@@ -225,7 +225,7 @@ func (t Tools) Codegen(ctx context.Context, dir string) error {
 	if shimRefused(stderr) {
 		return fmt.Errorf("varlock codegen did not run: %w; %s", ErrNoMiseVersion, OrPin(t.InstallHint(Varlock), "in a mise file the profile links"))
 	}
-	return fmt.Errorf("varlock codegen failed (%w); run varlock codegen --path %s in the repo to see why", err, dir)
+	return fmt.Errorf("varlock codegen failed for %s (%w). Run varlock load in the repo to check the schema", Schema, err)
 }
 
 // Describe is the description .env.schema gives name, or nothing. Of `varlock explain` it reads

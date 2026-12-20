@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
 // marker is the line that makes a pre-push hook aqt-rig's own, and earlierMarker the one releases
@@ -314,7 +315,7 @@ func kindAt(entries []git.TreeEntry, name string) string {
 // build reads.
 func buildInput(file string) bool {
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
-		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file)) ||
+		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file)) || rigdata.Supported(file) ||
 		preferenceInput(file)
 }
 

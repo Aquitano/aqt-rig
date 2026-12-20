@@ -16,7 +16,7 @@ import (
 
 var (
 	// diagnostic is a line of tsc --pretty false: a place, or none for one about the project.
-	diagnostic = regexp.MustCompile(`^(?:(.+)\((\d+),\d+\): )?error (TS\d+): (.*)$`)
+	diagnostic = regexp.MustCompile(`^(?:(.+)\((\d+),\d+\): )?error ((?:TS|RIG)\d+): (.*)$`)
 	// elaboration is a line under a diagnostic that says more about it.
 	elaboration = regexp.MustCompile(`^\s+\S`)
 )
@@ -63,7 +63,11 @@ func diagnostics(repo, out string) config.Errors {
 				file = filepath.ToSlash(inRepo(repo, found[1]))
 				number, _ = strconv.Atoi(found[2])
 			}
-			list = append(list, &config.Error{Path: file, Line: number, Message: found[3] + ": " + inRepo(repo, found[4])})
+			message := found[3] + ": " + inRepo(repo, found[4])
+			if found[3] == "TS18068" {
+				message += ` aqt-rig enables it only for a plain JSON tsconfig.json with no extends or project references and only "contentMappers": [{"package":"./.rig/mapper"}].`
+			}
+			list = append(list, &config.Error{Path: file, Line: number, Message: message})
 			continue
 		}
 		if filepath.IsAbs(line) {

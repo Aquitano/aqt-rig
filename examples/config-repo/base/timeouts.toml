@@ -1,0 +1,4 @@
+# How long an agent's shell command may run, in milliseconds.
+linux = 120_000
+mac = 120_000
+windows = 600_000

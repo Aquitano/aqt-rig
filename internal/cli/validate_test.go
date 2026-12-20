@@ -158,7 +158,7 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"profiles: {}\n")
-	want := "modules/base.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
+	want := "modules/base.ts:10: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
 		"rig.yaml:13: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s", code, f.out.String(), want)
@@ -402,17 +402,33 @@ func TestValidateWithoutTypeScriptSaysTheTypesWentUnchecked(t *testing.T) {
 	if !strings.Contains(f.err.String(), "the types went unchecked, since no tsc "+secrets.TypeScript.Version()) {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
+	if out := f.expect(3, "--repo", dir, "validate", "--require-types"); !strings.Contains(out, "the required TypeScript check did not run") {
+		t.Errorf("missing partial check: %s", out)
+	}
+}
+
+func TestRequireTypesReportsASkippedCheckAndKeepsConfigErrors(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	withoutTypeCheck(f)
+	if out := f.expect(3, "--repo", f.repo, "validate", "--require-types", "--json"); strings.TrimSpace(out) != "[]" || !strings.Contains(f.err.String(), "no tsconfig.json") {
+		t.Errorf("skipped check: %s\n%s", out, f.err.String())
+	}
+	f.write(f.repo, "rig.ts", "throw new Error('broken');\n")
+	f.expect(1, "--repo", f.repo, "validate", "--require-types")
 }
 
 // Value types that fell back to text would fail valid values, so validate checks no types then.
 func TestValidateChecksNoTypesWhenTheValueTypesFellBack(t *testing.T) {
 	t.Parallel()
 	f := exampleRepo(t)
+	f.write(f.repo, "tsconfig.json", "{}\n")
 	skipWithInstalledVarlock(f)
 	f.expect(0, "--repo", f.repo, "validate")
 	if !strings.Contains(f.err.String(), "the types went unchecked, since the value types fell back to text") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
+	f.expect(3, "--repo", f.repo, "validate", "--require-types")
 }
 
 // A tsc that runs and fails without an error of the config fails validate, so CI never passes a
@@ -461,7 +477,7 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
 
 	f.expect(0, "--repo", dir, "validate")
-	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")+", and the value types in .rig/aqt-rig.ts fell back to text\n") {
+	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")+"\n") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
@@ -497,5 +513,188 @@ func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
 	f.write(f.repo, "rig.yaml", string(rig)+"syncc: {}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.ts: not run, since rig.yaml has a problem\n") {
 		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}
+
+func TestValidateChecksTheCurrentDataAndItsLiteralTypes(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, "machines.yaml", "m-1: lin\n")
+	f.write(f.repo, "models.yaml", "free: { price: 0 }\npro: { price: 12 }\n")
+	f.write(f.repo, "prefs.toml", "selected = 'pro'\nlabels = ['a', 'b']\n")
+	f.write(f.repo, "flags.json", `{"enabled":true}`)
+	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
+import { base } from "./modules/base.ts";
+import machines from "./machines.yaml";
+import models from "./models.yaml";
+import prefs from "./prefs.toml";
+import flags from "./flags.json";
+const selected: keyof typeof models = prefs.selected;
+const price: 12 = models.pro.price;
+const labels: readonly ["a", "b"] = prefs.labels;
+const enabled: boolean = flags.enabled;
+// @ts-expect-error imported tables are deeply readonly
+if (false) models.pro.price = 12;
+const profiles = { lin: profile("linux", base) };
+machines satisfies Record<string, keyof typeof profiles>;
+export default rig({ profiles, default: { linux: "lin" } });
+`)
+	f.expect(0, "--repo", f.repo, "validate")
+	f.write(f.repo, "prefs.toml", "selected = 'prro'\nlabels = ['a', 'b']\n")
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "rig.ts:7: TS2820") || !strings.Contains(out, `Did you mean '"pro"'?`) {
+		t.Errorf("missing TypeScript suggestion:\n%s", out)
+	}
+	f.write(f.repo, "models.yaml", "free: {price: 0}\npro: {price: 13}\nprro: {price: 0}\n")
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "rig.ts:8: TS2322") || strings.Contains(out, "TS2820") {
+		t.Errorf("TypeScript should see the latest YAML:\n%s", out)
+	}
+}
+
+func TestValidateReportsDataErrorsFromTheMapperAndTheBuildOnce(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, "modules/extra.ts", `import "./broken.yml";`)
+	f.write(f.repo, "modules/broken.yml", "name: ok\nname: duplicate\n")
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "modules/broken.yml:2: RIG1: duplicate YAML key") {
+		t.Errorf("error in a module only tsc reads:\n%s", out)
+	}
+	f.write(f.repo, "modules/broken.yml", "name: ok\n")
+	f.write(f.repo, "base/timeouts.toml", "linux = 100\nmac = !\n")
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "base/timeouts.toml:2: RIG1") || strings.Count(out, "RIG1") != 1 {
+		t.Errorf("a shared parse error should appear once:\n%s", out)
+	}
+	f.write(f.repo, "base/timeouts.toml", "linux = 100\nmac = 100\n")
+	if out := f.expect(1, "--repo", f.repo, "validate", "--require-types"); !strings.Contains(out, "TS2741: Property 'windows' is missing") {
+		t.Errorf("a missing OS should fail the TypeScript check:\n%s", out)
+	}
+}
+
+func TestStarterPlanRejectsInvalidTimeoutsWithoutTypeScript(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	withoutTypeCheck(f)
+	for _, entry := range []string{"", "windows = 0", "windows = 'slow'"} {
+		f.write(f.repo, "base/timeouts.toml", "linux = 100\nmac = 100\n"+entry+"\n")
+		f.expect(1, "--repo", f.repo, "plan", "win")
+		if !strings.Contains(f.out.String()+f.err.String(), "base/timeouts.toml needs a positive integer for windows") {
+			t.Errorf("plan with %q:\n%s%s", entry, f.out.String(), f.err.String())
+		}
+	}
+}
+
+func TestValidateTreatsAnEntirelySensitiveSchemaAsSecret(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, ".env.schema", "# @defaultSensitive=true\n# ---\nTOKEN=fixture\n")
+	f.write(f.repo, "modules/base.ts", `import { env, type Machine, type Secret } from "aqt-rig";
+export function base(m: Machine) {
+  const token: Secret = env.TOKEN;
+  // @ts-expect-error testing a secret is forbidden
+  if (false) env.TOKEN.is("fixture");
+  m.text("~/token", token);
+}`)
+	f.expect(0, "--repo", f.repo, "validate")
+	if strings.Contains(f.err.String(), "unchecked") || strings.Contains(f.err.String(), "fell back") {
+		t.Fatalf("secret types were not checked: %s", f.err.String())
+	}
+}
+
+func TestMapperReportsSchemaFailuresWithoutPrivateDataOrScratchPaths(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	needVarlock(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, ".env.schema", "# @defaultSensitive=oops\n# ---\nTOKEN=private-sentinel\n")
+	out := f.expect(1, "--repo", f.repo, "validate", "--require-types")
+	if !strings.Contains(out, "RIG1: varlock codegen failed for .env.schema") || strings.Contains(out, ".rig/types-") || strings.Contains(out+f.err.String(), "private-sentinel") {
+		t.Errorf("unexpected schema error:\n%s\n%s", out, f.err.String())
+	}
+}
+
+func TestValidateDoesNotEnableAdditionalContentMappers(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.expect(0, "--repo", f.repo, "validate")
+	cfg := mustRead(t, filepath.Join(f.repo, "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(cfg, `"contentMappers": [`, `"contentMappers": [{"package":"./other"},`, 1))
+	f.write(f.repo, "other/package.json", `{"name":"other","version":"1.0.0","typescript":{"contentMapper":{"exec":["never-start-me"],"extensions":[".other"],"compilerOptions":[]}}}`)
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "runExternalCode") {
+		t.Errorf("expected tsc to require explicit permission:\n%s", out)
+	}
+}
+
+func TestTypeScriptReadsTheRepoWithoutRebuildingTheHelper(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	needVarlock(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.expect(0, "--repo", f.repo, "validate")
+	helper := filepath.Join(f.repo, ".rig", "aqt-rig.ts")
+	before := mustRead(t, helper)
+	check := func(fails bool, messages ...string) {
+		t.Helper()
+		cmd := exec.Command("tsc", "--noEmit", "--runExternalCode", "--pretty", "false")
+		cmd.Dir = f.repo
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != fails {
+			t.Fatalf("standalone tsc: %v\n%s", err, out)
+		}
+		for _, message := range messages {
+			if !strings.Contains(string(out), message) {
+				t.Errorf("missing %q in tsc output:\n%s", message, out)
+			}
+		}
+	}
+	f.write(f.repo, "modules/check.ts", `import { env, type RepoPath, type SkillNames } from "aqt-rig";
+const file: RepoPath = "base/another";
+const name: SkillNames<"common/agents/skills"> = "another";
+const available = env.ENABLED.is(true);
+`)
+	check(true, "base/another", "another", "ENABLED")
+	f.write(f.repo, "common/agents/skills/group/another/SKILL.md", "# another\n")
+	f.write(f.repo, "base/another", "text\n")
+	schema := mustRead(t, filepath.Join(f.repo, ".env.schema"))
+	f.write(f.repo, ".env.schema", schema+"\n# @type=boolean @sensitive=false\nENABLED=true\n")
+	check(false)
+	f.write(f.repo, ".env.schema", schema+"\n# @type=boolean @sensitive=true\nENABLED=true\n")
+	check(true, "Secret<boolean>")
+	if got := mustRead(t, helper); before != got || strings.Contains(got, "GIT_EMAIL") {
+		t.Error("the editor helper should contain no per-repo values")
+	}
+	if _, err := os.Stat(filepath.Join(f.repo, ".rig", "varlock-types.ts")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the editor should not keep copies of schema types: %v", err)
+	}
+}
+
+func TestTheTypedDataExample(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "USER": "tester"}}
+	if err := os.CopyFS(f.repo, os.DirFS(filepath.Join("..", "..", "examples", "typed-data"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ plan, want string }{
+		{"pro", `{"price": 12, "seats": 10}`},
+		{"free", `{"price": 0, "seats": 1}`},
+	} {
+		f.write(f.repo, "preferences.yaml", "plan: "+c.plan+"\n")
+		f.expect(0, "--repo", f.repo, "validate", "--require-types")
+		if out := f.expect(0, "--repo", f.repo, "plan", "lin"); !strings.Contains(out, c.want) {
+			t.Errorf("plan for %s: %s", c.plan, out)
+		}
+	}
+	f.write(f.repo, "preferences.yaml", "plan: prro\n")
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "TS2820") {
+		t.Errorf("misspelled plan: %s", out)
 	}
 }

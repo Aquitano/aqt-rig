@@ -20,7 +20,7 @@ An assigned or remembered profile the repo does not declare is an error. So is a
 
 ## The config
 
-`rig.ts` builds a plan: per profile, the calls in the order the code made them. Every machine on one commit must build the same plan. So `rig.ts` runs in an engine built into aqt-rig that has no clock, no random numbers, no environment, no network, and no files but the `.ts` and `.js` files of the repo it imports. These are guards against accidents, not a security boundary.
+`rig.ts` builds a plan: per profile, the calls in the order the code made them. Every machine on one commit must build the same plan. So `rig.ts` runs in an engine built into aqt-rig that has no clock, no random numbers, no environment, no network, and access only to the TypeScript, JavaScript and [data files](typed-data.md) it imports inside the repo. Imported TOML, YAML and JSON count as build inputs for sync and the pre-push check. Treat them as public config. Plans and diagnostics can show their contents. These are guards against accidents, not a security boundary.
 
 - `m.os` is the only fact of the machine `rig.ts` can branch on. `m.arch`, `m.home`, `env.NAME` and the like are references that `apply` fills in. `m.when` and `m.match` decide on them at apply.
 - Every target is under `~/`. A target may not replace aqt-rig's own files, and may not lie inside a folder the profile links, since it would be written into the repo.
@@ -222,4 +222,4 @@ A tag `vMAJOR.MINOR.PATCH` on `main` releases aqt-rig, and `argus-vMAJOR.MINOR.P
 | 0 | Done. Also `offline`, and `status` whenever it can read |
 | 1 | Something failed, or `validate` found a problem |
 | 2 | Wrong usage |
-| 3 | Stopped safely, and a person has to decide: a conflict or a block in `sync`, a release the pin does not allow, a repo that was not chosen, a module copy or import only a person can change. Also a difference, with `--exit-code` |
+| 3 | Stopped safely for a conflict or a block in `sync`, a release the pin does not allow, a repo that was not chosen, or a module copy or import only a person can change. Also a difference with `--exit-code` or a skipped TypeScript check with `validate --require-types` when no problems were found |

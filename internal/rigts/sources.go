@@ -2,21 +2,25 @@ package rigts
 
 import (
 	"context"
+	"encoding/json/v2"
 	"io/fs"
 	"maps"
+	"math"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 )
 
 var skippedFolders = []string{".git", ".rig", "node_modules"}
 
 const (
-	maxDepth   = 3
-	maxSources = 1000
+	fallbackDepth = 3
+	maxSources    = 1000
 )
 
 // repoFiles lists the files a link may name, as slash paths from the root. In a git checkout
@@ -45,17 +49,34 @@ func repoFiles(ctx context.Context, repo string) ([]string, error) {
 	return files, err
 }
 
-// Try fewer levels until the editor needs at most maxSources union members.
-func sourceUnion(files []string) string {
-	for depth := maxDepth; depth > 0; depth-- {
-		if union := sourcesAtDepth(files, depth); union != "" {
-			return union
-		}
-	}
-	return "string"
+type repository struct {
+	Paths   []string            `json:"paths"`
+	Folders []string            `json:"folders"`
+	Skills  map[string][]string `json:"skills"`
+	Limited bool                `json:"limited"`
 }
 
-func sourcesAtDepth(files []string, depth int) string {
+func repositoryTypes(repo string, files []string) string {
+	data := sources(files)
+	data.Skills = skillFolders(repo, files)
+	literal, _ := json.Marshal(data, json.Deterministic(true))
+	return "\nexport type Repository = " + string(literal) + ";\n"
+}
+
+// Try fewer levels until the editor needs at most maxSources union members.
+func sources(files []string) repository {
+	if exact, ok := sourcesAtDepth(files, math.MaxInt); ok {
+		return exact
+	}
+	for depth := fallbackDepth; depth > 0; depth-- {
+		if data, ok := sourcesAtDepth(files, depth); ok {
+			return data
+		}
+	}
+	return repository{Paths: []string{}, Folders: []string{}, Limited: true}
+}
+
+func sourcesAtDepth(files []string, depth int) (repository, bool) {
 	paths, folders := map[string]bool{}, map[string]bool{}
 	for _, file := range files {
 		// A name that is not UTF-8 has no exact spelling in a JavaScript string.
@@ -78,12 +99,31 @@ func sourcesAtDepth(files []string, depth int) string {
 			paths[file] = true
 		}
 		if len(paths)+len(folders) > maxSources {
-			return ""
+			return repository{}, false
 		}
 	}
-	union := stringUnion(slices.Sorted(maps.Keys(paths)))
-	if len(folders) != 0 {
-		union += " | PathIn<" + stringUnion(slices.Sorted(maps.Keys(folders))) + ">"
+	return repository{Paths: slices.Sorted(maps.Keys(paths)), Folders: slices.Sorted(maps.Keys(folders))}, true
+}
+
+// skillFolders records the paths a skill can have under each candidate source.
+func skillFolders(repo string, files []string) map[string][]string {
+	folders := map[string]bool{}
+	for _, file := range files {
+		if path.Base(file) != config.SkillFile {
+			continue
+		}
+		for _, folder := range []string{path.Dir(path.Dir(file)), path.Dir(path.Dir(path.Dir(file)))} {
+			dotted := slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool { return strings.HasPrefix(name, ".") })
+			if folder != "." && !dotted && utf8.ValidString(folder) {
+				folders[folder] = true
+			}
+		}
 	}
-	return union
+	out := map[string][]string{}
+	for folder := range folders {
+		if names := config.SkillFolders(filepath.Join(repo, filepath.FromSlash(folder))); len(names) > 0 {
+			out[folder] = names
+		}
+	}
+	return out
 }

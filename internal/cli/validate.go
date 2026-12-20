@@ -13,13 +13,14 @@ import (
 )
 
 func validateCommand(sys *System, g *globals) *cobra.Command {
+	var requireTypes bool
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Check the config and refresh editor types in a repo you chose",
 		Long: "Run rig.ts in aqt-rig's sandbox and check the config. In a repo you chose, validate also writes .rig/aqt-rig.ts " +
 			"and runs Varlock, git and tsc. In a repo it only found in the current folder, it skips these steps " +
 			"and a check without a problem ends partial with exit code 3.",
-		Example: "aqt-rig validate",
+		Example: "aqt-rig validate\naqt-rig --repo . validate --require-types",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			found, _, err := g.readRepo(sys)
@@ -42,6 +43,8 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			partial := ""
 			if tools.NotChosen {
 				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + command.PathArg(repo) + " runs them"
+			} else if requireTypes && report.TypesUnchecked != "" {
+				partial = "the required TypeScript check did not run"
 			}
 			if err := printProblems(sys, g, report.Problems, partial); err != nil {
 				return fail(ExitFailed, err)
@@ -55,6 +58,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&requireTypes, "require-types", false, "exit 3 if TypeScript was skipped and no problems were found")
 	return cmd
 }
 

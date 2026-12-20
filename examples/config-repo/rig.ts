@@ -6,7 +6,7 @@ export default rig({
   profiles: {
     lin: profile("linux", base, codingAgents),
     mac: profile("mac", base, codingAgents),
-    win: profile("windows", (m) => base(m, { bashTimeoutMs: 600_000 }), codingAgents),
+    win: profile("windows", base, codingAgents),
   },
   // The profile a machine uses until aqt-rig init --profile picks another.
   default: { linux: "lin", mac: "mac", windows: "win" },

@@ -24,6 +24,7 @@ A change is ready when `mise run check` passes.
 cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
 internal/cli       commands, flags, output for people and for --json
 internal/config    profiles and modules from what rig.ts built, rig.yaml, machine.yaml, which skills are own
+internal/rigdata   reads imported data for rig.ts and the TypeScript content mapper
 internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/aqt-rig.ts
 internal/values    per-machine values and which of them are secret
 internal/secrets   Varlock, which reads the values, and the download of the pinned tools aqt-rig runs

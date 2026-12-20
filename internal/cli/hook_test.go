@@ -26,7 +26,7 @@ const asBinary = "AQT_RIG_TEST_AS_BINARY"
 // Signing is required but impossible, as on a timer without a key agent, so any commit aqt-rig
 // makes proves it needs no key.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	switch {
 	case child:
 	case os.Getenv(asBinary) == "1":
@@ -481,5 +481,23 @@ func TestAnOwnersPrePushHookStays(t *testing.T) {
 	}
 	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
 		t.Error("apply changed the owner's hook")
+	}
+}
+
+func TestPrePushChecksTheCommittedDataEvenWhenOnlyTheDataChanged(t *testing.T) {
+	t.Parallel()
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "mods/a.ts", "import prefs from \"./prefs.toml\";\n"+moduleWith(`m.text("~/test", prefs.theme);`))
+	w.f.write(w.pc, "mods/prefs.toml", "theme = 'dark'\n")
+	w.commit(w.pc, "feat: import preferences")
+	if !w.push(w.pc) {
+		t.Fatal(w.lastPush)
+	}
+	w.f.write(w.pc, "mods/prefs.toml", "theme = !\n")
+	w.commit(w.pc, "test: break preferences")
+	w.f.write(w.pc, "mods/prefs.toml", "theme = 'dark'\n")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "mods/prefs.toml:1") {
+		t.Errorf("the push should fail on the committed TOML:\n%s", w.lastPush)
 	}
 }

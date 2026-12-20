@@ -75,7 +75,7 @@ func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
 // TestMain gives the package's tests one git config, in which signing is required but impossible,
 // as on a timer without a key agent, so any commit sync makes proves it needs no key.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if !child {
 		code = rigtest.Run(m, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
 	}

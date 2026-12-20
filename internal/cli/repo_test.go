@@ -154,7 +154,7 @@ func TestPartialValidationPreservesEditorTypes(t *testing.T) {
 	f := setup(t)
 	f.dir = f.repo
 	f.write(f.repo, ".env.schema", "WHO=\n")
-	files := []string{".rig/aqt-rig.ts", ".rig/varlock-types.d.ts"}
+	files := []string{".rig/aqt-rig.ts", ".rig/varlock-types.ts", ".rig/mapper/package.json", ".rig/mapper/repo.aqt"}
 	for _, file := range files {
 		f.write(f.repo, file, "// previous types\n")
 	}

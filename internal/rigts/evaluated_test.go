@@ -54,7 +54,7 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	t.Parallel()
 	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
-	if err != nil || !strings.Contains(text, "export type RepoPath = never;") {
+	if err != nil || !strings.Contains(text, `"paths":[],"folders":[]`) {
 		t.Errorf("expected the helper to declare RepoPath as never, got error %v", err)
 	}
 }
@@ -84,12 +84,12 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 		}
 	}
 	text, err := Helper(t.Context(), repo, ValueTypes{})
-	want := "export type SkillFolders = {\n  readonly \"mac\": \"xcode\" | \"skills/xcode\";\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\" | \"lint\" | \"tstack/lint\";\n  readonly \"shared/tstack\": \"lint\";\n};\n"
+	want := `"skills":{"mac":["skills/xcode"],"mac/skills":["xcode"],"shared":["pdf","review","tstack/lint"],"shared/tstack":["lint"]}`
 	if err != nil || !strings.Contains(text, want) {
-		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillFolders"):])
+		t.Errorf("Helper: %v, want %s", err, want)
 	}
 	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
-	if err != nil || !strings.Contains(empty, "export type SkillFolders = { readonly [folder: string]: string };") {
-		t.Errorf("Helper of a repo without skills: %v\n%s", err, empty[strings.LastIndex(empty, "export type SkillFolders"):])
+	if err != nil || !strings.Contains(empty, `"skills":{}`) {
+		t.Errorf("Helper of a repo without skills: %v", err)
 	}
 }

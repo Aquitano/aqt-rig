@@ -21,6 +21,7 @@ import (
 	"github.com/grafana/sobek/parser"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
 //go:embed prelude.js
@@ -368,20 +369,18 @@ func (g *graph) loadAt(referrer any, specifier string, line int) (sobek.ModuleRe
 	return m, nil
 }
 
-// unreadable refuses a file rig.ts may not import whatever is on disk: JSON, and the library
-// files under .rig/lib/ that an earlier aqt-rig wrote.
-func (g *graph) unreadable(from, specifier, wanted string) error {
+func (g *graph) unreadable(from, wanted string) error {
 	if module, ok := strings.CutPrefix(g.relative(wanted), legacyLib); ok {
 		module, _, _ = strings.Cut(module, "/")
 		return fmt.Errorf("aqt-rig: %s imports %s, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from %s, which aqt-rig module add %s makes", g.relative(from), g.relative(wanted), path.Join(ModulesFolder, module), module)
 	}
-	if path.Ext(wanted) == ".json" {
-		return fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
+	if strings.HasPrefix(g.relative(wanted), ".rig/") {
+		return fmt.Errorf("aqt-rig: %s is generated for the editor and cannot be imported by rig.ts", g.relative(wanted))
 	}
 	return nil
 }
 
-// resolve applies the import rules: only TypeScript and JavaScript files of the repo, outside
+// resolve applies the import rules: only code and data files of the repo, outside
 // node_modules, by their path, and not through a link, and the helper aqt-rig serves.
 func (g *graph) resolve(from, specifier string) (string, error) {
 	if specifier == helperName {
@@ -408,7 +407,7 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	if g.served(wanted) {
 		return wanted, nil
 	}
-	if err := g.unreadable(from, specifier, wanted); err != nil {
+	if err := g.unreadable(from, wanted); err != nil {
 		return "", err
 	}
 	if !g.inside(wanted) {
@@ -449,11 +448,13 @@ func (g *graph) served(wanted string) bool {
 }
 
 func (g *graph) inside(wanted string) bool {
-	return strings.HasPrefix(wanted, g.repo) && !strings.Contains(wanted, "/node_modules/") && code.MatchString(wanted)
+	name := "/" + g.relative(wanted)
+	return strings.HasPrefix(wanted, g.repo) && !strings.Contains(name, "/node_modules/") &&
+		!strings.Contains(name, "/.git/") && (code.MatchString(wanted) || rigdata.Supported(wanted))
 }
 
 func (g *graph) refused(wanted string) error {
-	return fmt.Errorf("aqt-rig: rig.ts may import only .ts, .mts, .js and .mjs files inside the repo, not %s", filePath(wanted))
+	return fmt.Errorf("aqt-rig: rig.ts may import only .ts, .mts, .js, .mjs, .toml, .yaml, .yml and .json files inside the repo, not %s", filePath(wanted))
 }
 
 // source is the JavaScript of a module: a file of the repo without its types, or the helper.
@@ -467,6 +468,15 @@ func (g *graph) source(wanted, name string) (string, error) {
 	}
 	g.loaded[wanted] = data
 	g.own[name] = true
+	if rigdata.Supported(name) {
+		literal, err := rigdata.Parse(name, data)
+		if err != nil {
+			return "", &config.Error{Path: name, Line: rigdata.Line(err), Message: "RIG1: " + err.Error(), Cause: err}
+		}
+		// JSON.parse keeps "__proto__" an ordinary data key. Its reviver sees children first.
+		quoted, _ := json.Marshal(string(literal))
+		return "export default JSON.parse(" + string(quoted) + ", (_, value) => Object.freeze(value));", nil
+	}
 	if ext := path.Ext(name); ext == ".ts" || ext == ".mts" {
 		return strip(string(data), name, api.LoaderTS)
 	}
