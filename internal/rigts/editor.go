@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
@@ -28,7 +30,7 @@ func editorProject(repo string) rigdata.Project {
 	}
 	project.Close = closeProject
 	for _, name := range files {
-		if name != secrets.Schema && name != ".gitignore" && (project.Close == nil || filepath.Ext(name) == ".schema" || filepath.Base(name) == ".gitignore") {
+		if name != secrets.Schema && name != ".gitignore" && (project.Close == nil || watchContents(name)) {
 			project.Watched = append(project.Watched, filepath.Join(repo, filepath.FromSlash(name)))
 		}
 	}
@@ -54,6 +56,11 @@ func editorProject(repo string) rigdata.Project {
 	}
 	project.Text = schema + repositoryTypes(repo, files)
 	return project
+}
+
+func watchContents(name string) bool {
+	base := filepath.Base(name)
+	return base == config.SkillFile || base == ".gitignore" || base == ".env" || strings.HasPrefix(base, ".env.")
 }
 
 // Varlock writes only to a private scratch directory while producing the schema.

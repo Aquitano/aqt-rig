@@ -121,7 +121,9 @@ func skillFolders(repo string, files []string) map[string][]string {
 	}
 	out := map[string][]string{}
 	for folder := range folders {
-		if names := config.SkillFolders(filepath.Join(repo, filepath.FromSlash(folder))); len(names) > 0 {
+		names := config.SkillFolders(filepath.Join(repo, filepath.FromSlash(folder)))
+		names = slices.DeleteFunc(names, func(name string) bool { return !utf8.ValidString(name) })
+		if len(names) > 0 {
 			out[folder] = names
 		}
 	}

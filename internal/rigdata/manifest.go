@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const (
@@ -36,14 +37,19 @@ func UsesMapper(repo string) bool {
 		Extends    any   `json:"extends"`
 		References []any `json:"references"`
 		Mappers    []struct {
-			Package string `json:"package"`
+			Package    string   `json:"package"`
+			Extensions []string `json:"extensions"`
 		} `json:"contentMappers"`
 	}
 	config, err := os.ReadFile(filepath.Join(repo, "tsconfig.json"))
 	if err != nil || json.Unmarshal(config, &project) != nil || project.Extends != nil || len(project.References) > 0 {
 		return false
 	}
-	return len(project.Mappers) == 1 && project.Mappers[0].Package == Package
+	if len(project.Mappers) != 1 || project.Mappers[0].Package != Package {
+		return false
+	}
+	extensions := project.Mappers[0].Extensions
+	return extensions == nil || slices.Contains(extensions, ".aqt")
 }
 
 func MapperReady(repo string) bool {

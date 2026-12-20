@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +53,30 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 	}
 }
 
+func TestMapperWatchesImportedEnvFilesAndSkillMarkers(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	files := []string{"shared/.env.defaults", "skills/lint/SKILL.md"}
+	for _, file := range files {
+		name := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := editorProject(repo)
+	if project.Close != nil {
+		defer project.Close()
+	}
+	for _, file := range files {
+		if !slices.Contains(project.Watched, filepath.ToSlash(filepath.Join(repo, file))) {
+			t.Errorf("no watch for %s in %v", file, project.Watched)
+		}
+	}
+}
+
 func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	t.Parallel()
 	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
@@ -64,6 +90,15 @@ func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
+	if runtime.GOOS == "linux" {
+		dir := filepath.Join(repo, "shared", "\xff")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, text := range map[string]string{
 		"rig.yaml":                      "",
 		"shared/review/SKILL.md":        "# review\n",

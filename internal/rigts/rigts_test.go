@@ -635,6 +635,19 @@ func TestBuildRefusesData(t *testing.T) {
 	}
 }
 
+func TestTheHelperNeedsItsRepoExtensionToUseTheMapper(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "tsconfig.json", `{"contentMappers":[{"package":"./.rig/mapper","extensions":[".toml"]}]}`)
+	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	helper, err := os.ReadFile(filepath.Join(repo, rigts.HelperFile))
+	if err != nil || strings.Contains(string(helper), "mapper/repo.aqt") {
+		t.Errorf("helper should not import an excluded extension: %v", err)
+	}
+}
+
 func TestTheMapperIsNeverWrittenThroughALink(t *testing.T) {
 	t.Parallel()
 	repo, outside := t.TempDir(), t.TempDir()
