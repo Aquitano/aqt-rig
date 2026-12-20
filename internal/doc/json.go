@@ -83,10 +83,11 @@ func readJSON(dec *jsontext.Decoder) (*Value, error) {
 		return &Value{Kind: String, Text: tok.String()}, nil
 	case jsontext.KindNumber:
 		text := tok.String()
+		kind := Integer
 		if strings.ContainsAny(text, ".eE") {
-			return &Value{Kind: Float, Text: text}, nil
+			kind = Float
 		}
-		return &Value{Kind: Integer, Text: text}, nil
+		return &Value{Kind: kind, Text: text, NumberOffset: int(dec.InputOffset()) - len(text)}, nil
 	case jsontext.KindTrue, jsontext.KindFalse:
 		return &Value{Kind: Bool, Text: tok.String()}, nil
 	case jsontext.KindNull:

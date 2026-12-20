@@ -81,28 +81,39 @@ func Parse(name string, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if bad := unsafeNumber(value); bad != nil {
+		return nil, &parseError{bytes.Count(data[:bad.NumberOffset], []byte("\n")) + 1, errUnsafeNumber}
+	}
 	literal, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("convert data to JSON: %w", err)
 	}
-	if err := checkNumbers(literal); err != nil {
-		return nil, err
-	}
 	return literal, nil
 }
 
-func checkNumbers(literal []byte) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(literal))
-	for dec.PeekKind() != jsontext.KindInvalid {
-		token, err := dec.ReadToken()
-		if err != nil {
-			return err
+var errUnsafeNumber = errors.New("number outside JavaScript's safe range, quote it to keep it as text")
+
+func unsafeNumber(v *doc.Value) *doc.Value {
+	if v.Kind == doc.Integer {
+		n, err := strconv.ParseInt(v.Text, 0, 64)
+		if err != nil || n <= -1<<53 || n >= 1<<53 {
+			return v
 		}
-		if token.Kind() == jsontext.KindNumber {
-			n, err := strconv.ParseFloat(token.String(), 64)
-			if err != nil || math.Abs(n) >= 1<<53 {
-				return errors.New("number outside JavaScript's safe range, quote it to keep it as text")
-			}
+	}
+	if v.Kind == doc.Float {
+		n, err := strconv.ParseFloat(v.Text, 64)
+		if err != nil || math.IsNaN(n) || math.Abs(n) >= 1<<53 {
+			return v
+		}
+	}
+	for _, m := range v.Members {
+		if bad := unsafeNumber(m.Value); bad != nil {
+			return bad
+		}
+	}
+	for _, item := range v.Items {
+		if bad := unsafeNumber(item); bad != nil {
+			return bad
 		}
 	}
 	return nil
@@ -171,7 +182,11 @@ func yamlScalar(n *yaml.Node) (*doc.Value, error) {
 		if err != nil {
 			return nil, &parseError{n.Line, err}
 		}
-		return doc.FromJSON(data)
+		value, err := doc.FromJSON(data)
+		if err == nil && unsafeNumber(value) != nil {
+			return nil, &parseError{n.Line, errUnsafeNumber}
+		}
+		return value, err
 	default:
 		return nil, &parseError{n.Line, fmt.Errorf("unsupported YAML tag %s", n.ShortTag())}
 	}

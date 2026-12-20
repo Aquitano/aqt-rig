@@ -43,6 +43,8 @@ type Value struct {
 	Text    string
 	Items   []*Value
 	Members []Member
+	// NumberOffset locates an imported JSON or TOML number before conversion.
+	NumberOffset int
 }
 
 // Member is one key of an object.
