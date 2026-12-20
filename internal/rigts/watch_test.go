@@ -29,6 +29,13 @@ func TestTypeScriptWatchDiscoversNewFilesAndSkills(t *testing.T) {
 	write(t, repo, "tsconfig.json", string(project))
 	write(t, repo, "rig.yaml", "{}\n")
 	write(t, repo, "skills/review/SKILL.md", "# review\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "skills/review/SKILL.md"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
 	write(t, repo, "base/app/layout/old", "old")
 	write(t, repo, "plans.toml", "[free]\nprice = 0\n")
 	write(t, repo, "preferences.yaml", "plan: free\n")
@@ -37,7 +44,7 @@ import plans from "./plans.toml";
 import preferences from "./preferences.yaml";
 const selected: keyof typeof plans = preferences.plan;
 const file: RepoPath = "base/app/layout/new";
-const skill: SkillNames<"skills"> = "lint";
+const skills: SkillNames<"skills">[] = ["review", "lint"];
 `)
 	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
 		t.Fatal(err)
@@ -84,6 +91,19 @@ const skill: SkillNames<"skills"> = "lint";
 	if err := os.Rename(skill+".bak", skill); err != nil {
 		t.Fatal(err)
 	}
+	expect(0)
+	review := filepath.Join(repo, "skills", "review", "SKILL.md")
+	if err := os.Remove(review); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(review, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	expect(1)
+	if err := os.Remove(review); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "skills/review/SKILL.md", "# review\n")
 	expect(0)
 	write(t, repo, "preferences.yaml", "plan: team\n")
 	expect(1)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
@@ -79,6 +80,7 @@ func pathsChanged(w *fsnotify.Watcher, event fsnotify.Event) bool {
 
 func watchNames(ctx context.Context, w *fsnotify.Watcher, repo string, files []string) {
 	var pending <-chan time.Time
+	markerChanged := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -90,14 +92,18 @@ func watchNames(ctx context.Context, w *fsnotify.Watcher, repo string, files []s
 			if !pathsChanged(w, event) {
 				continue
 			}
+			// A tracked file replaced by a directory still appears in git ls-files.
+			markerChanged = markerChanged || filepath.Base(event.Name) == config.SkillFile
 		case _, ok := <-w.Errors:
 			if !ok {
 				return
 			}
+			markerChanged = true
 		case <-pending:
 			current, err := repoFiles(ctx, repo)
-			if err == nil && !slices.Equal(files, current) && refreshIndex(repo) == nil {
+			if err == nil && (markerChanged || !slices.Equal(files, current)) && refreshIndex(repo) == nil {
 				files = current
+				markerChanged = false
 			}
 			pending = nil
 			continue
