@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, CircleDashed, Plus } from "lucide-react";
-import { useHub } from "../../hub";
-import { Metric } from "../../ui";
+import { setPreference, useHub } from "../../hub";
+import { Metric, Tabs } from "../../ui";
 import { accepting, useChoice } from "../shared";
 import { arrange, Filters, filters, Legend, orders } from "./filters";
 import { Flow } from "./flow";
+import { LastHour } from "./heat";
 import { Jobs, QueueDialog, sections, type Section } from "./jobs";
 import { SendTask } from "./send";
 import { Onboarding } from "../overview/overview";
@@ -12,6 +13,11 @@ import { Onboarding } from "../overview/overview";
 export { JobDialog } from "./jobs";
 
 const recent = 8;
+const maps = ["Now", "Last hour"] as const;
+const mapKey = "forge.map";
+
+/** Opens Forge's worker map on its last hour, the view that took over from Activity. */
+export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (typeof maps)[number]);
 
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject } = useHub();
@@ -19,7 +25,9 @@ export function Forge() {
   const [filter, setFilter] = useChoice("forge.filter", filters);
   const [order, setOrder] = useChoice("forge.order", orders);
   const [section, setSection] = useChoice("forge.section", sections);
+  const [map, setMap] = useChoice(mapKey, maps);
   const [listing, setListing] = useState(false);
+  const [mapShown, showMap] = useState(false);
   const [sending, setSending] = useState<{ project?: string } | null>(null);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
@@ -46,7 +54,10 @@ export function Forge() {
   if (!devices.length && !jobs.length) {
     return <Onboarding />;
   }
-  const workerMap = (
+  const mapChoice = <Tabs label="Worker map" choices={maps} value={map} onChange={setMap} />;
+  const workerMap = map === "Last hour" ? (
+    <LastHour workers={workers} />
+  ) : (
     <>
       <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />
       <Legend low={low.length} inspectLow={() => open(low[0])} />
@@ -82,7 +93,7 @@ export function Forge() {
         <Metric label="Running jobs" value={running} onClick={() => queue("Running")} />
         <Metric label="Queued jobs" value={queued} onClick={() => queue("Queued")} />
         <Metric label="Publishing" value={publishing} onClick={() => queue("Publishing")} />
-        <Metric label="Slots in use" value={used} unit={`/ ${slots}`} onClick={() => open("Activity")} />
+        <Metric label="Slots in use" value={used} unit={`/ ${slots}`} />
         <div className="tw:grid tw:justify-items-end tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
           <button type="button" className="action primary" onClick={() => setSending({})} disabled={!recipes.length}>
             <Plus size={16} /> Send job
@@ -104,19 +115,25 @@ export function Forge() {
       {!devices.length ? (
         <Onboarding />
       ) : workers.length > 0 && !running && !publishing ? (
-        <details className="forge-map">
+        <details
+          className="forge-map"
+          open={mapShown || map === "Last hour"}
+          onToggle={(e) => showMap(e.currentTarget.open)}
+        >
           <summary>
             Workers and projects · {takerLine}. Nothing runs now.
           </summary>
+          <div className="tw:mt-3">{mapChoice}</div>
           {workerMap}
         </details>
       ) : (
         <section className="forge-map">
           <div className="section-title">
             <h2>Workers and projects</h2>
-            <small>
+            <small className="tw:mr-auto">
               <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takerLine}
             </small>
+            {mapChoice}
           </div>
           {workerMap}
         </section>

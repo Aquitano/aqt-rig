@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
-import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
-import { message, useHub } from "../../hub";
-import { Code, Detail, Metric, Modal } from "../../ui";
-import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
+import { message, paths, useHub } from "../../hub";
+import { Detail, Modal } from "../../ui";
+import { Refresh } from "../../ui/icons";
 import { useAgentHosts, useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
 import { Inventory } from "./inventory";
@@ -16,38 +16,15 @@ export type { Drafts } from "./editor";
 const categories: Array<Category> = ["Instructions", "Configs", "Skills"];
 
 export function Agents(props: DraftProps) {
-  const { devices, now } = useHub();
+  const { devices } = useHub();
   const { catalog, error, connected, refreshing, refresh } = useCatalog();
   const [editing, edit] = useState<Category | null>(null);
   const [inventory, showInventory] = useState(false);
   const held = useAgentHosts();
   const rows = devices.map((m) => inspect(m, held.get(m.name), catalog));
-  const profiles = rows.flatMap((r) => r.profiles);
-  const reporting = rows.filter(
-    ({ machine: m, scanned }) =>
-      (!offline(m) && scanned && !m.host.info?.inventoryError) ||
-      (m.host.lastReport && now - m.host.lastReport.at < m.host.interval * 3000),
-  ).length;
-  const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
-  const alignmentNote = (key: "files" | "skills") => {
-    const unknown = profiles.filter((p) => p[key] === null).length;
-    return unknown ? `Agent profiles · ${unknown} without data` : "Agent profiles";
-  };
   return (
     <>
-      {devices.length ? (
-        <>
-          <div className="metrics compact">
-            <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
-            <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
-            <Metric icon={Database} label="Instructions aligned" value={aligned("files")} sub={alignmentNote("files")} />
-            <Metric icon={Tick} label="Skills aligned" value={aligned("skills")} sub={alignmentNote("skills")} />
-          </div>
-          <Inventory rows={rows} compared={!!catalog} />
-        </>
-      ) : (
-        <Onboarding />
-      )}
+      {devices.length ? <Inventory rows={rows} compared={!!catalog} /> : <Onboarding />}
       {error && (
         <div className="notice" role="alert">
           {message(error)} {catalog && "Showing the last baseline."}{" "}
@@ -113,17 +90,13 @@ export function Agents(props: DraftProps) {
             Loading config baseline…
           </p>
         ) : (
-          <section className="unavailable">
-            <h2>Connect a config repository</h2>
-            <p>Set the GitHub repository and token file in the hub settings to review and propose changes.</p>
-            <Code>
-              {JSON.stringify(
-                { github: { repo: "owner/config", branch: "main", tokenFile: "/run/secrets/github" } },
-                null,
-                2,
-              )}
-            </Code>
-          </section>
+          <p className="explain">
+            Link a config repository in{" "}
+            <Link className="tw:text-blue tw:underline" to={paths.Settings}>
+              Settings
+            </Link>{" "}
+            to review agent files here and propose changes as pull requests.
+          </p>
         ))
       )}
     </>

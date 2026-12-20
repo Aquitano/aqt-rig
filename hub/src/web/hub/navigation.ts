@@ -1,7 +1,6 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { pageAt, paths, type Page } from "./mode";
-import { leaveView } from "./state";
 
 export type Search = { job?: string; machine?: string; session?: string; project?: string };
 export type Move = {
@@ -30,8 +29,6 @@ export function useNavigation() {
   const page = pageAt(pathname);
   const pending = useRef<Move | null>(null);
 
-  useEffect(leaveView, [pathname]);
-
   // setTraceId("x") followed by open("Traces") is one step in the history, so Back undoes both.
   const move = useCallback(
     (change: Move) => {
@@ -58,7 +55,6 @@ export function useNavigation() {
           project: pick("project", page === "Forge"),
         };
         if (page !== from) {
-          leaveView();
           void router.navigate({ to: paths[page], search: next });
           return;
         }

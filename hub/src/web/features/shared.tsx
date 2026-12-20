@@ -1,7 +1,8 @@
+import { Link } from "@tanstack/react-router";
 import { Search as Glass } from "lucide-react";
-import { age, type Device, type ReportState } from "../../domain/fleet";
+import { age, offline, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
-import { usePreference } from "../hub";
+import { paths, useHub, usePreference, type Page } from "../hub";
 import { Badge } from "../ui";
 import { reportStates } from "./words";
 
@@ -45,12 +46,17 @@ export const accepting = (w: Worker) =>
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
+/** The first cell of a machine's row in every Machines view: its badge, its name and when it last answered. */
 export function MachineName({ machine }: { machine: Device }) {
+  const { now } = useHub();
   return (
     <button type="button" className="inline">
-      <Badge small machine={machine} />
-      <span className="tw:line-clamp-2 tw:wrap-anywhere" title={machine.name}>
+      <Badge machine={machine} />
+      <span className="tw:min-w-0 tw:wrap-anywhere">
         {machine.name}
+        <small>
+          <i className={offline(machine) ? "dot amber" : "dot green"} /> {ago(now, machine.host.seen)}
+        </small>
       </span>
     </button>
   );
@@ -78,5 +84,18 @@ export function Search({
         onChange={(event) => onChange(event.target.value)}
       />
     </label>
+  );
+}
+
+/** The views of one page, as links under its title. */
+export function Views({ label, views }: { label: string; views: ReadonlyArray<Page> }) {
+  return (
+    <nav aria-label={label} className="views">
+      {views.map((view) => (
+        <Link key={view} to={paths[view]} activeOptions={{ exact: true, includeSearch: false }}>
+          {view}
+        </Link>
+      ))}
+    </nav>
   );
 }

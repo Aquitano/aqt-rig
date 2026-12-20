@@ -5,7 +5,7 @@ import { device } from "../../domain/fleet";
 import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
 
-export type Panel = "Guide" | "Connect";
+export type Panel = "Connect";
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
 type Session = {
@@ -22,10 +22,9 @@ export const useSession = create<Session>(() => ({
   badges: {},
 }));
 
+// Connect may hold a token the hub cannot show again, so it stays through Back, Forward and any other move until it
+// is closed in the dialog itself.
 const setPanel = (panel: Panel | null) => useSession.setState({ panel });
-// A panel describes the view under it and closes with it. Connect may hold a token the hub cannot show again, so
-// it stays through Back, Forward and any other move until it is closed in the dialog itself.
-export const leaveView = () => useSession.setState((state) => (state.panel === "Connect" ? state : { panel: null }));
 
 export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;
 

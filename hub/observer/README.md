@@ -29,7 +29,7 @@ docker compose -f compose.yaml -f compose.gateway.yaml up --build
 
 The hub and gateway share a network namespace. The host publishes the hub on `127.0.0.1:8787` and the model API on `127.0.0.1:8317`. The observer uses loopback inside the containers. Keep port 8317 off public interfaces. The operator proxy still protects browser access. The hub's settings file contains only addresses and file paths.
 
-6. Open **Router**. Look for `rig-pilot` under **Model coverage** and a recent observer heartbeat. Choose [the optional Codex profile](../rig/README.md#try-one-codex-session) on this host. After a request, compare its result and latency with the catalog checks. Use regular `codex` to return to your original provider.
+6. Open **Models › Router**. Look for `rig-pilot` under **Models** and a recent observer heartbeat. Choose [the optional Codex profile](../rig/README.md#try-one-codex-session) on this host. After a request, compare its result and latency with the catalog checks. Use regular `codex` to return to your original provider.
 7. To stop both services, run `docker compose -f compose.yaml -f compose.gateway.yaml down`. Plain `docker compose up` starts the hub alone. Remove the `router` section if you retire the gateway.
 
 ## Use an existing Linux proxy

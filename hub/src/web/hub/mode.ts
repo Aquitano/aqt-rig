@@ -4,18 +4,32 @@ export const pilot = root?.dataset.pilot === "true";
 
 export const paths = {
   Overview: "/overview",
-  Machines: "/machines",
-  Activity: "/activity",
+  Telemetry: "/machines",
+  Rig: "/machines/rig",
+  Disk: "/machines/disk",
+  Agents: "/machines/agents",
   Forge: "/forge",
-  Storage: "/storage",
-  Tokens: "/tokens",
-  Router: "/router",
-  Traces: "/traces",
-  Agents: "/agents",
-  Maintenance: "/maintenance",
+  Router: "/models/router",
+  Tokens: "/models/tokens",
+  Traces: "/models/traces",
+  Settings: "/settings",
 } as const;
 export type Page = keyof typeof paths;
 export const home: Page = pilot ? "Router" : "Overview";
+
+/** The page of the navigation each view belongs to. */
+export const sectionOf = {
+  Overview: "Overview",
+  Telemetry: "Machines",
+  Rig: "Machines",
+  Disk: "Machines",
+  Agents: "Machines",
+  Forge: "Forge",
+  Router: "Models",
+  Tokens: "Models",
+  Traces: "Models",
+  Settings: "Settings",
+} as const satisfies Record<Page, string>;
 
 const byPath = new Map<string, Page>();
 for (const page of Object.keys(paths)) {
@@ -23,6 +37,8 @@ for (const page of Object.keys(paths)) {
     byPath.set(paths[page], page);
   }
 }
+// #/models waits for the linked services before it picks a view, and reads as Models while it waits.
+byPath.set("/models", "Router");
 
 function isPage(name: string): name is Page {
   return Object.hasOwn(paths, name);

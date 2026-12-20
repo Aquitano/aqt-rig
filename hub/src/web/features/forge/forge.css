@@ -86,6 +86,7 @@
   .forge-totals .readout b { font-size: 33px }
 }
 @media (max-width: 760px) {
+  .forge-map > .section-title { flex-wrap: wrap; row-gap: 10px }
   .forge-totals .readout b { font-size: 26px }
   .forge-totals .metric-name { font-size: 12px }
   .forge-states button { font-size: 13px }

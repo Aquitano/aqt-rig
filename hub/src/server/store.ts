@@ -17,7 +17,6 @@ import {
   type JobQuery,
   type Report,
   type ReportEvent,
-  type ReportLog,
   type ReportRejection,
   type Rig,
 } from "../contract/index.ts";
@@ -369,18 +368,6 @@ export function openStore(file: string, clock: Clock = Date.now) {
     };
   }
 
-  // Report rows outlive a revoke, so the log names only the workers still enrolled.
-  function reports(): ReportLog {
-    return {
-      reports: sql(
-        `SELECT id, event FROM reports WHERE id IN (SELECT id FROM clients WHERE kind='worker')
-        ORDER BY seq DESC LIMIT 100`,
-      )
-        .all()
-        .flatMap((row) => Option.toArray(storedEvent(row.event)).map((event) => ({ ...event, id: String(row.id) }))),
-    };
-  }
-
   function agents(): AgentHosts {
     return {
       hosts: sql(
@@ -430,7 +417,6 @@ export function openStore(file: string, clock: Clock = Date.now) {
     heartbeat,
     hosts,
     host,
-    reports,
     agents,
     submit: queue.submit,
     runners: queue.runners,

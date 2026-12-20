@@ -31,7 +31,6 @@ import {
   type ClientRef,
   type HostDetail,
   type HubData,
-  type ReportLog,
   type Sources,
 } from "../contract/index.ts";
 import { Forbidden, Invalid, isRouteFailure, status, TooLarge, Unauthorized } from "./errors.ts";
@@ -269,7 +268,6 @@ export function createApp({
   }
   app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
   app.get("/api/hosts/:id", (c) => c.json(store.host(c.req.param("id")) satisfies HostDetail));
-  app.get("/api/reports", (c) => c.json(store.reports() satisfies ReportLog));
   // The dashboard sends the tag it holds itself, since every reply carries Cache-Control: no-store.
   app.use("/api/agents", etag());
   app.get("/api/agents", (c) => c.json(store.agents() satisfies AgentHosts));

@@ -26,6 +26,13 @@ function save(area: Area, key: string, value: unknown) {
   }
 }
 
+function store(area: Area, key: string, value: unknown) {
+  const id = `${area}/${key}`;
+  values.set(id, value);
+  save(area, key, value);
+  listeners.get(id)?.forEach((listener) => listener());
+}
+
 function sameKind<T>(value: unknown, initial: T): value is T {
   if (initial === null || typeof initial !== "object") {
     return typeof value === typeof initial;
@@ -59,12 +66,9 @@ function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>):
     (next) => {
       const previous = read();
       const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
-      if (Object.is(value, previous)) {
-        return;
+      if (!Object.is(value, previous)) {
+        store(area, key, value);
       }
-      values.set(id, value);
-      save(area, key, value);
-      listeners.get(id)?.forEach((listener) => listener());
     },
   ];
 }
@@ -80,6 +84,9 @@ export function usePreference<T>(
 ) {
   return useStored("sessionStorage", key, initial, accepts);
 }
+
+/** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
+export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
 
 export type Theme = "dark" | "light";
 const isPicked = (value: unknown): value is Theme | null => value === "dark" || value === "light" || value === null;

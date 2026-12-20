@@ -1,14 +1,28 @@
+import { Outlet } from "@tanstack/react-router";
 import { Plus } from "../../ui/icons";
 import { absent, capacity, io, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
-import { useHub } from "../../hub";
+import { useHub, type Page } from "../../hub";
 import { Onboarding } from "../overview/overview";
-import { Badge, Tabs } from "../../ui";
-import { ago, turnstashId, useChoice } from "../shared";
+import { Tabs } from "../../ui";
+import { ago, MachineName, turnstashId, useChoice, Views } from "../shared";
 import { named, syncStates } from "../words";
 
-export { Activity } from "./activity";
-export { Maintenance } from "./maintenance";
-export { Storage } from "./storage";
+export { Disk } from "./disk";
+export { Rig } from "./rig";
+
+const sets = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
+
+/** One row per machine, with the columns of the view the address names. */
+export function Machines() {
+  return (
+    <>
+      <Views label="Machine columns" views={sets} />
+      <div className="machine-views">
+        <Outlet />
+      </div>
+    </>
+  );
+}
 
 const modes = ["Resources", "Transfers", "Thermals"] as const;
 type Mode = (typeof modes)[number];
@@ -49,7 +63,7 @@ function syncTone(m: Device) {
   return rig ? named(syncStates, rig.sync).tone : "muted";
 }
 
-export function Machines() {
+export function Telemetry() {
   const [mode, setMode] = useChoice("machines:mode", modes);
   const { devices, now, open, sources } = useHub();
   const showArchive = devices.some((d) => d.host.info?.turnstashId);
@@ -92,15 +106,7 @@ export function Machines() {
           {devices.map((m) => (
             <tr role="row" key={m.name} className="row" onClick={() => open(m)}>
               <td role="cell">
-                <button type="button" className="inline">
-                  <Badge machine={m} />
-                  <span className="tw:min-w-0">
-                    {m.name}
-                    <small>
-                      <i className={offline(m) ? "dot amber" : "dot green"} /> {ago(now, m.host.seen)}
-                    </small>
-                  </span>
-                </button>
+                <MachineName machine={m} />
               </td>
               {values(m, mode, now).map((value, i) => (
                 <td

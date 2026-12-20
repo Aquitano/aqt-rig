@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
-import type { BadgeChoice, Host } from "../../../contract";
+import type { BadgeChoice, Host, ReportEvent } from "../../../contract";
 import {
   absent,
   capacity,
   chosenBadge,
+  eventful,
   offline,
   osName,
   reported,
@@ -225,19 +226,9 @@ function Rig({ m }: { m: Device }) {
         </Detail>
       ))}
       {detail.isError && <p role="alert">{message(detail.error)}</p>}
+      {detail.data && report && <History log={detail.data.history} id={m.name} />}
       {detail.data && report && (
         <>
-          <details>
-            <summary>Rig history ({detail.data.history.length})</summary>
-            {detail.data.history.map((entry, i) => (
-              <Detail key={i} name={stamp(entry.at)}>
-                {reportEvents[entry.event].label} · {reportSources[entry.source].label} ·{" "}
-                <span className={verdicts[entry.verdict].tone}>{verdicts[entry.verdict].label}</span>
-                <br />
-                {entry.summary}
-              </Detail>
-            ))}
-          </details>
           <details>
             <summary>{m.host.reportRejection ? "Last accepted rig report" : "Latest rig report"}</summary>
             <Code>{JSON.stringify(report, null, 2)}</Code>
@@ -245,6 +236,38 @@ function Rig({ m }: { m: Device }) {
         </>
       )}
     </section>
+  );
+}
+
+const historyRow = (entry: ReportEvent, i: number) => (
+  <Detail key={i} name={stamp(entry.at)}>
+    {reportEvents[entry.event].label} · {reportSources[entry.source].label} ·{" "}
+    <span className={verdicts[entry.verdict].tone}>{verdicts[entry.verdict].label}</span>
+    <br />
+    {entry.summary}
+  </Detail>
+);
+
+/** The machine's reports, with each ok sync or apply that has the same result as the report before it folded away. */
+function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
+  const { shown, quiet } = eventful(log.map((entry) => ({ ...entry, id })));
+  return (
+    <details>
+      <summary>
+        Rig history · {log.length} {log.length === 1 ? "report" : "reports"}
+      </summary>
+      {shown.map(historyRow)}
+      {quiet.length > 0 && (
+        <details>
+          <summary>
+            {quiet.length === 1
+              ? "1 report repeats the previous result"
+              : `${quiet.length} reports repeat the previous result`}
+          </summary>
+          {quiet.map(historyRow)}
+        </details>
+      )}
+    </details>
   );
 }
 
