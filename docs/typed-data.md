@@ -59,7 +59,7 @@ TypeScript suggests `lin` on the YAML line. Change the assignment to `lin`, then
 
 In the [starter module](../examples/config-repo/modules/base.ts), `timeouts satisfies Record<Machine["os"], number>` checks that every supported OS has a number. A missing Windows timeout is an error.
 
-`satisfies` checks an expected shape and keeps the inferred literals. An imported object can still have extra keys. See [checking agent settings](modules/agents.md#check-settings-while-editing) for stricter object literals.
+`satisfies` checks an expected shape and keeps the inferred literals. An imported object can still have extra keys. See [checking agent settings](modules/agents.md#check-settings-while-editing) to catch extra top-level keys in imports and get current Claude and Codex suggestions.
 
 ## Data rules
 

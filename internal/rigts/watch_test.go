@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 func TestTypeScriptWatchTracksRepoChanges(t *testing.T) {
@@ -52,40 +54,7 @@ const linux = profile("linux", () => {});
 export default rig({ profiles: { lin: linux, "001": linux, 42: linux } });
 `
 	write(t, repo, "rig.ts", source)
-	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	cmd := exec.CommandContext(ctx, "tsc", "--noEmit", "--watch", "--runExternalCode", "--pretty", "false", "--preserveWatchOutput")
-	cmd.Dir = repo
-	reader, writer := io.Pipe()
-	cmd.Stdout, cmd.Stderr = writer, writer
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = writer.CloseWithError(command.Exec(ctx, cmd))
-	}()
-	defer func() {
-		cancel()
-		_ = reader.Close()
-		<-done
-	}()
-	scanner := bufio.NewScanner(reader)
-	expect := func(n int) string {
-		t.Helper()
-		var output strings.Builder
-		for scanner.Scan() {
-			line := scanner.Text()
-			output.WriteString(line + "\n")
-			if strings.Contains(line, fmt.Sprintf("Found %d error", n)) {
-				return output.String()
-			}
-		}
-		t.Fatalf("waiting for %d errors: %v\n%s", n, scanner.Err(), output.String())
-		return ""
-	}
-
+	expect := watchTypeScript(t, repo, nil)
 	expect(2)
 	write(t, repo, "base/app/layout/new", "new")
 	write(t, repo, "skills/group/lint/SKILL.md", "# lint\n")
@@ -133,5 +102,81 @@ export default rig({ profiles: { lin: linux, "001": linux, 42: linux } });
 	if err := os.Remove(filepath.Join(repo, "machines.yaml")); err != nil {
 		t.Fatal(err)
 	}
+	expect(0)
+}
+
+func watchTypeScript(t *testing.T, repo string, env map[string]string) func(int) string {
+	t.Helper()
+	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	cmd := exec.CommandContext(ctx, "tsc", "--noEmit", "--watch", "--runExternalCode", "--pretty", "false", "--preserveWatchOutput")
+	cmd.Dir = repo
+	cmd.Env = command.WithEnv(os.Environ(), env)
+	reader, writer := io.Pipe()
+	cmd.Stdout, cmd.Stderr = writer, writer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = writer.CloseWithError(command.Exec(ctx, cmd))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = reader.Close()
+		<-done
+	})
+	scanner := bufio.NewScanner(reader)
+	return func(n int) string {
+		t.Helper()
+		var output strings.Builder
+		for scanner.Scan() {
+			line := scanner.Text()
+			output.WriteString(line + "\n")
+			if strings.Contains(line, fmt.Sprintf("Found %d error", n)) {
+				return output.String()
+			}
+		}
+		t.Fatalf("waiting for %d errors: %v\n%s", n, scanner.Err(), output.String())
+		return ""
+	}
+}
+
+func TestTypeScriptWatchReadsNewAgentSettings(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
+		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc --watch")
+	}
+	repo, home := t.TempDir(), t.TempDir()
+	project, err := os.ReadFile(filepath.Join("..", "..", "examples", "typed-data", "tsconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "tsconfig.json", string(project))
+	write(t, repo, "rig.yaml", "{}\n")
+	write(t, repo, "settings.toml", "model = 'gpt'\nfresh_setting = 'on'\n")
+	write(t, repo, "rig.ts", `import type { KnownCodexSettings } from "aqt-rig/agents";
+import settings from "./settings.toml";
+settings satisfies KnownCodexSettings<typeof settings>;
+`)
+	if _, err := rigts.Add(t.Context(), repo, "agents", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(state.Open(home).Dir(), "schemas")
+	write(t, dir, "codex.json", "invalid cache")
+	// Read cache changes under watch without starting the network refresher.
+	expect := watchTypeScript(t, repo, map[string]string{"CI": "", "AQT_RIG_HOME": home, "AQT_RIG_AGENT_SCHEMAS": "", rigdata.Once: "1"})
+	if out := expect(1); !strings.Contains(out, "fresh_setting") {
+		t.Fatalf("expected a typo beside a known key:\n%s", out)
+	}
+	const schema = `{"type":"object","properties":{"model":{"type":"string"},"model_provider":{"type":"string"},"fresh_setting":{"enum":["on","off"]}}}`
+	write(t, dir, "codex.json", schema)
+	expect(0)
+	write(t, dir, "codex.json", strings.Replace(schema, `"on"`, `"auto"`, 1))
+	if out := expect(1); !strings.Contains(out, "auto") {
+		t.Fatalf("expected the new allowed values:\n%s", out)
+	}
+	write(t, repo, "settings.toml", "model = 'gpt'\nfresh_setting = 'auto'\n")
 	expect(0)
 }

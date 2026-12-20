@@ -23,16 +23,35 @@ You install the agents yourself. `lib/agents/adapters/` has one file per agent, 
 
 ## Check settings while editing
 
-By default the module accepts keys that a newer agent may have added. To catch spelling and value mistakes in a settings literal, use the types exported by the current module in `modules/agents.ts`.
+Start typing in `for.claude.settings` or `for.codex.settings`. TypeScript suggests keys and values from [SchemaStore's community schema for Claude Code](https://json.schemastore.org/claude-code-settings.json) and [OpenAI's Codex schema](https://developers.openai.com/codex/config-schema.json). You can use settings you have never set locally. An agent can ship a feature before its schema lists it, so the module accepts new keys and values by default.
+
+For stricter checks in `modules/agents.ts`, add `satisfies` and pass the results as `for.claude.settings` and `for.codex.settings`.
 
 ```ts
 import type { KnownClaudeSettings, KnownCodexSettings } from "../lib/agents/index.ts";
 
-const claude = { cleanupPeriodDays: 30 } satisfies KnownClaudeSettings;
-const codex = { model_context_window: 8000 } satisfies KnownCodexSettings;
+const claude = { permissions: { defaultMode: "plan" } } satisfies KnownClaudeSettings;
+const codex = { agents: { max_depth: 2 } } satisfies KnownCodexSettings;
 ```
 
-Pass these as `for.claude.settings` and `for.codex.settings`. TypeScript catches `cleanupPeriodDayz` here. This checks known top-level keys on fresh object literals. Nested options can still allow new keys, and an object imported from a file can carry extra properties.
+Try `"plna"` or `max_depth: true`. TypeScript flags both. For [imported data](../typed-data.md), pass the inferred type to catch extra top-level keys even beside a valid one.
+
+```ts
+import settings from "./config.toml";
+import type { KnownCodexSettings } from "../lib/agents/index.ts";
+
+settings satisfies KnownCodexSettings<typeof settings>;
+```
+
+These are checks for partial settings. TypeScript checks names, nested shapes, value types and many enumerated choices. You can leave required fields to the agent. Numeric limits, patterns and rules that depend on other fields still need the agent's own validation. Tables that mix named roles and reserved keys can accept extra scalar values.
+
+### Keeping suggestions up to date
+
+The module includes both schemas for immediate offline use. With the [TypeScript mapper enabled](../typed-data.md#enable-the-mapper-in-an-existing-config-repo), the editor or standalone `tsc --runExternalCode` checks for a missing or day-old copy in the background when the project opens and hourly while open. It fetches only the [Claude schema](https://www.schemastore.org/claude-code-settings.json) and [Codex schema](https://learn.chatgpt.com/docs/config-schema.json). The requests send no repo contents or settings.
+
+TypeScript watches `~/.local/state/aqt-rig/schemas/` for changes. A failed download leaves the last good copy in place. No build or repo edit is needed. `validate` uses the cache when available and never downloads schemas. The schemas have no effect on the plan or the files aqt-rig writes for the agents.
+
+Set `AQT_RIG_AGENT_SCHEMAS=pinned` before starting the editor or running `validate` to use only the copies in `lib/agents/schemas/`. This happens automatically when `CI` is nonempty. A setting that just appeared upstream can pass a strict local check and fail in CI until you update the bundled copies.
 
 ## Change what it does
 
