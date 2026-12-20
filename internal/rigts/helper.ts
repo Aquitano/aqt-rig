@@ -280,9 +280,11 @@ export interface SkillsOptions<F extends SkillSource = SkillSource> {
 declare const rigBrand: unique symbol;
 
 /** What rig.ts exports by default. */
-export interface Rig {
-  readonly [rigBrand]: true;
+export interface Rig<Name extends string = string> {
+  readonly [rigBrand]: Name;
 }
+
+type DeclaredRig<P> = Rig<`${keyof P & (string | number)}`>;
 
 // ---- What runs. Everything above is types, which the build removes. ----
 
@@ -774,7 +776,7 @@ export function profile<O extends OS>(os: O, ...modules: [Module<NoInfer<O>>, ..
 export function rig<const P extends { readonly [name: string]: Profile<OS> }>(spec: {
   readonly profiles: P;
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
-}): Rig {
+}): DeclaredRig<P> {
   for (const key of Object.keys(spec)) {
     if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles and default, not ${key}`);
   }
@@ -806,7 +808,7 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
       return result;
     };
   };
-  return Object.freeze({ [RIG]: describe }) as unknown as Rig;
+  return Object.freeze({ [RIG]: describe }) as unknown as DeclaredRig<P>;
 }
 
 /** The command whose run an extension follows. */

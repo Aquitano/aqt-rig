@@ -17,8 +17,10 @@ import (
 func editorProject(repo string) rigdata.Project {
 	ctx, cancel := context.WithTimeout(context.Background(), secrets.TypeCheckTimeout)
 	defer cancel()
+	machines := filepath.Join(repo, config.MachinesFile)
 	project := rigdata.Project{Watched: []string{
 		filepath.Join(repo, rigdata.Index),
+		machines,
 		filepath.Join(repo, secrets.Schema),
 		filepath.Join(repo, ".git", "index"),
 		filepath.Join(repo, ".gitignore"),
@@ -30,7 +32,11 @@ func editorProject(repo string) rigdata.Project {
 	}
 	project.Close = closeProject
 	for _, name := range files {
-		if name != secrets.Schema && name != ".gitignore" && (project.Close == nil || watchContents(name)) {
+		switch name {
+		case secrets.Schema, ".gitignore", config.MachinesFile:
+			continue
+		}
+		if project.Close == nil || watchContents(name) {
 			project.Watched = append(project.Watched, filepath.Join(repo, filepath.FromSlash(name)))
 		}
 	}
@@ -55,6 +61,13 @@ func editorProject(repo string) rigdata.Project {
 		}
 	}
 	project.Text = schema + repositoryTypes(repo, files)
+	// validate checks saved assignments in Go, even without TypeScript.
+	if os.Getenv(rigdata.Once) != "1" && rigdata.UsesMapper(repo, ".yaml") {
+		if info, err := os.Lstat(machines); err == nil && info.Mode().IsRegular() {
+			project.Machines = filepath.ToSlash(machines)
+			project.Text += "import type {} from \"../../machines.yaml\";\n"
+		}
+	}
 	return project
 }
 

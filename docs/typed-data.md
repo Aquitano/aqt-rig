@@ -49,14 +49,15 @@ Use the TypeScript **7.1.2** language server in a trusted workspace. The editor 
 
 ## What to check
 
-In the [starter module](../examples/config-repo/modules/base.ts), `timeouts satisfies Record<Machine["os"], number>` checks that every supported OS has a number. A missing Windows timeout is an error. For a repo that has a `machines.yaml`, you can check assignments against the profiles you already declared.
+The mapper automatically checks the repo's optional `machines.yaml` against the profiles in the default export of `rig.ts`. Try adding this file to the small example.
 
-```ts
-import machines from "./machines.yaml";
-
-// Put this after declaring the profiles object in rig.ts.
-machines satisfies Record<string, keyof typeof profiles>;
+```yaml
+laptop: liin
 ```
+
+TypeScript suggests `lin` on the YAML line. Change the assignment to `lin`, then rename the profile in `rig.ts` and the error comes back. No import or extra list of profiles is needed. Leave the profile names inferred. Annotating the default export as `Rig` hides the individual names from TypeScript. `validate` still checks the saved assignments in Go, even without TypeScript.
+
+In the [starter module](../examples/config-repo/modules/base.ts), `timeouts satisfies Record<Machine["os"], number>` checks that every supported OS has a number. A missing Windows timeout is an error.
 
 `satisfies` checks an expected shape and keeps the inferred literals. An imported object can still have extra keys. See [checking agent settings](modules/agents.md#check-settings-while-editing) for stricter object literals.
 

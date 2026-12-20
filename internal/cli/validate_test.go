@@ -556,6 +556,18 @@ export default rig({ profiles, default: { linux: "lin" } });
 	}
 }
 
+func TestValidateReportsUnknownAssignmentsOnceWithTheMapper(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, "machines.yaml", "m-1: liin\n")
+	out := f.expect(1, "--repo", f.repo, "validate", "--require-types")
+	if strings.Count(out, "machines.yaml:") != 1 || !strings.Contains(out, "machines.yaml:1: m-1: no profile is called liin; did you mean lin?") {
+		t.Errorf("expected one assignment error:\n%s", out)
+	}
+}
+
 func TestValidateReportsDataErrorsFromTheMapperAndTheBuildOnce(t *testing.T) {
 	t.Parallel()
 	needTypeScript(t)

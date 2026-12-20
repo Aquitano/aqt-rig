@@ -16,7 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
-func TestTypeScriptWatchDiscoversNewFilesAndSkills(t *testing.T) {
+func TestTypeScriptWatchTracksRepoChanges(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
 		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc --watch")
@@ -39,13 +39,19 @@ func TestTypeScriptWatchDiscoversNewFilesAndSkills(t *testing.T) {
 	write(t, repo, "base/app/layout/old", "old")
 	write(t, repo, "plans.toml", "[free]\nprice = 0\n")
 	write(t, repo, "preferences.yaml", "plan: free\n")
-	write(t, repo, "rig.ts", `import type { RepoPath, SkillNames } from "aqt-rig";
+	write(t, repo, "data/machines.yaml", "unrelated: value\n")
+	const source = `import { profile, rig, type RepoPath, type SkillNames } from "aqt-rig";
+import other from "./data/machines.yaml";
 import plans from "./plans.toml";
 import preferences from "./preferences.yaml";
+const value: "value" = other.unrelated;
 const selected: keyof typeof plans = preferences.plan;
 const file: RepoPath = "base/app/layout/new";
 const skills: SkillNames<"skills">[] = ["review", "lint"];
-`)
+const linux = profile("linux", () => {});
+export default rig({ profiles: { lin: linux, "001": linux, 42: linux } });
+`
+	write(t, repo, "rig.ts", source)
 	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
@@ -66,17 +72,18 @@ const skills: SkillNames<"skills">[] = ["review", "lint"];
 		<-done
 	}()
 	scanner := bufio.NewScanner(reader)
-	expect := func(n int) {
+	expect := func(n int) string {
 		t.Helper()
 		var output strings.Builder
 		for scanner.Scan() {
 			line := scanner.Text()
 			output.WriteString(line + "\n")
 			if strings.Contains(line, fmt.Sprintf("Found %d error", n)) {
-				return
+				return output.String()
 			}
 		}
 		t.Fatalf("waiting for %d errors: %v\n%s", n, scanner.Err(), output.String())
+		return ""
 	}
 
 	expect(2)
@@ -108,5 +115,23 @@ const skills: SkillNames<"skills">[] = ["review", "lint"];
 	write(t, repo, "preferences.yaml", "plan: team\n")
 	expect(1)
 	write(t, repo, "plans.toml", "[free]\nprice = 0\n[team]\nprice = 24\n")
+	expect(0)
+	write(t, repo, "machines.yaml", "# Büro\r\nlaptop: liin\r\nserver: 001\r\ndesktop: 42\r\n")
+	if out := expect(1); !strings.Contains(out, "machines.yaml(2,1): error TS2820") || !strings.Contains(out, `Did you mean '"lin"'?`) {
+		t.Fatalf("expected a suggestion in machines.yaml:\n%s", out)
+	}
+	write(t, repo, "machines.yaml", "laptop: lin\n")
+	expect(0)
+	write(t, repo, "rig.ts", strings.Replace(source, "lin: linux", "work: linux", 1))
+	if out := expect(1); !strings.Contains(out, "machines.yaml(1,1): error TS2322") {
+		t.Fatalf("expected a stale assignment after the rename:\n%s", out)
+	}
+	write(t, repo, "machines.yaml", "# no assignments\n")
+	expect(0)
+	write(t, repo, "machines.yaml", "laptop: lin\n")
+	expect(1)
+	if err := os.Remove(filepath.Join(repo, "machines.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	expect(0)
 }
