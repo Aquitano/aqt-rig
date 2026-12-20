@@ -39,6 +39,9 @@ type worker struct {
 	scanAt      time.Time
 	requestID   string
 	replayUntil time.Time
+	nextBeat    time.Time
+	lastReply   reply
+	offering    bool
 	active      map[string]activeJob
 	started     []string
 	done        chan string
@@ -72,6 +75,14 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 	next := time.NewTimer(0)
 	defer next.Stop()
 	lastError := ""
+	logged := func(err error) {
+		if err == nil {
+			lastError = ""
+		} else if err.Error() != lastError {
+			log.Print(err)
+			lastError = err.Error()
+		}
+	}
 	for {
 		if w.draining && len(w.active) == 0 && w.requestID == "" {
 			return nil
@@ -84,16 +95,10 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 			return nil
 		case id := <-w.done:
 			w.completed(id)
+			logged(w.refill(ctx))
 		case <-next.C:
-			if err := w.pass(ctx); err != nil {
-				if err.Error() != lastError {
-					log.Print(err)
-					lastError = err.Error()
-				}
-			} else {
-				lastError = ""
-			}
-			next.Reset(5 * time.Second)
+			logged(w.pass(ctx))
+			next.Reset(time.Until(w.nextBeat))
 		}
 	}
 }
@@ -186,7 +191,11 @@ func (w *worker) sweep(jobs string) {
 	}
 }
 
-const leaseLimit = 70 * time.Second
+const (
+	leaseLimit   = 70 * time.Second
+	beatInterval = 5 * time.Second
+	holdMargin   = 500 * time.Millisecond
+)
 
 func (w *worker) refresh(ctx context.Context) error {
 	cfg := w.cfg
@@ -221,7 +230,11 @@ func (w *worker) prepare(ctx context.Context) (unusable, err error) {
 	return unusable, w.refresh(ctx)
 }
 
+// pass sends a heartbeat and then claims work. The next pass starts beatInterval after this one started, also when
+// a claim waited for a job.
 func (w *worker) pass(ctx context.Context) error {
+	w.nextBeat = time.Now().Add(beatInterval)
+	w.lastReply = reply{}
 	w.checkReplaced()
 	unusable, issue := w.prepare(ctx)
 	if issue != nil && len(w.active) == 0 {
@@ -248,6 +261,7 @@ func (w *worker) pass(ctx context.Context) error {
 		return err
 	}
 	w.delivered(update, reply)
+	w.lastReply, w.offering = reply, len(update.Offers) != 0
 	for _, job := range w.active {
 		job.watchdog.Reset(leaseLimit)
 	}
@@ -259,7 +273,7 @@ func (w *worker) pass(ctx context.Context) error {
 	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.idle() || len(info.Offers) == 0)) {
 		return issue
 	}
-	return w.claim(ctx, reply.idle())
+	return w.claim(ctx, reply)
 }
 
 // The hub keeps the inventory it last received and answers with that inventory's digest, so a scan that finds
@@ -290,18 +304,35 @@ func (w *worker) delivered(update heartbeat, r reply) {
 	w.info.Inventory, w.info.InventoryError = nil, ""
 }
 
-func (w *worker) claim(ctx context.Context, idle bool) error {
-	until := time.Now().Add(4 * time.Second)
-	for len(w.active) < w.cfg.Slots && time.Now().Before(until) {
-		started, err := w.start(ctx)
-		if err != nil || !started || idle {
+// claim fills free slots. Toward a hub that holds claims open, each claim waits for a job for the whole seconds left
+// until shortly before the next heartbeat is due.
+func (w *worker) claim(ctx context.Context, r reply) error {
+	end := w.nextBeat.Add(-holdMargin)
+	for {
+		wait := 0
+		if !r.idle() {
+			wait = max(0, min(r.ClaimWait, int(time.Until(end)/time.Second)))
+		}
+		started, err := w.start(ctx, wait, r.ClaimWait > 0)
+		if err != nil || !started || r.idle() || len(w.active) >= w.cfg.Slots || !time.Now().Before(end) {
 			return err
 		}
 	}
-	return nil
 }
 
-func (w *worker) start(ctx context.Context) (bool, error) {
+// refill claims for the slot a finished job freed, toward a hub that holds claims open, so a job submitted since the
+// last heartbeat does not wait for the next one.
+func (w *worker) refill(ctx context.Context) error {
+	w.checkReplaced()
+	r := w.lastReply
+	if r.ClaimWait == 0 || r.Reserved || !w.offering || w.draining || len(w.active) >= w.cfg.Slots ||
+		!time.Now().Before(w.nextBeat.Add(-holdMargin)) {
+		return nil
+	}
+	return w.claim(ctx, r)
+}
+
+func (w *worker) start(ctx context.Context, wait int, holds bool) (bool, error) {
 	if w.requestID == "" {
 		// A pending request still settles: its lost reply may already have assigned work.
 		if w.draining {
@@ -315,8 +346,14 @@ func (w *worker) start(ctx context.Context) (bool, error) {
 		// Replays share one window so repeated errors cannot prevent a drain.
 		w.replayUntil = time.Now().Add(90 * time.Second)
 	}
-	attempt, cancel := context.WithDeadline(ctx, w.replayUntil)
-	job, err := w.api.claim(attempt, w.requestID)
+	deadline := w.replayUntil
+	if holds && w.nextBeat.Before(deadline) {
+		// Toward a hub that holds claims, a claim and its retries end when the next heartbeat is due, so a stalled
+		// claim never delays it.
+		deadline = w.nextBeat
+	}
+	attempt, cancel := context.WithDeadline(ctx, deadline)
+	job, err := w.api.claim(attempt, w.requestID, wait)
 	cancel()
 	if err != nil {
 		if !time.Now().Before(w.replayUntil) {

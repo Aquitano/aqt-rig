@@ -177,13 +177,22 @@ export function jobQueue(sql: Statements, clock: Clock) {
     return available();
   }
 
-  function getJob(id: string) {
+  function getJob(id: string, after = 0) {
     expire();
-    const row = sql(`SELECT ${jobFields}, log FROM jobs WHERE id=?`).get(id);
+    const row = sql(`SELECT ${jobFields} FROM jobs WHERE id=?`).get(id);
     if (!row) {
       throw new NotFound({ message: "Unknown job" });
     }
-    return detail(row);
+    const parts = sql("SELECT start, stop, text FROM job_log WHERE job=? AND stop>? ORDER BY seq").all(id, after);
+    const logEnd = Number(
+      parts.at(-1)?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
+    );
+    return detail({
+      ...row,
+      log: parts.map((part) => String(part.text)).join(""),
+      logStart: Number(parts[0]?.start ?? logEnd),
+      logEnd,
+    });
   }
 
   function submit(input: Submission) {
@@ -325,13 +334,31 @@ export function jobQueue(sql: Statements, clock: Clock) {
     return getJob(id);
   }
 
+  // logSeq, not the key of job_log, decides whether a part is new: a late repeat of a part the trim already removed
+  // would pass a key check. Only whole parts are trimmed, so the newest part always stays.
   function output(worker: string, id: string, log: string, publishing: boolean, sequence: number) {
-    const row = sql(
-      `UPDATE jobs SET log=CASE WHEN logSeq < ? THEN substr(log || ?, -?) ELSE log END, patch=NULL,
-      logSeq=max(logSeq, ?), state=CASE WHEN ? AND state='running' THEN 'publishing' ELSE state END
-      WHERE id=? AND worker=? AND state IN ${busy} AND lease>=? RETURNING state`,
-    ).get(sequence, log, maxLog, sequence, Number(publishing), id, worker, clock());
-    return { cancel: !row || row.state === "cancelling" };
+    const row = sql(`SELECT state, logSeq FROM jobs WHERE id=? AND worker=? AND state IN ${busy} AND lease>=?`).get(
+      id,
+      worker,
+      clock(),
+    );
+    if (!row) {
+      return { cancel: true };
+    }
+    if (Number(row.logSeq) < sequence && log !== "") {
+      const start = Number(sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0);
+      const stop = start + log.length;
+      sql("INSERT INTO job_log (job, seq, start, stop, text) VALUES (?,?,?,?,?)").run(id, sequence, start, stop, log);
+      sql(
+        `DELETE FROM job_log WHERE job=?1 AND seq < (
+        SELECT seq FROM job_log WHERE job=?1 AND start >= ?2 ORDER BY seq LIMIT 1)`,
+      ).run(id, stop - maxLog);
+    }
+    sql(
+      `UPDATE jobs SET patch=NULL, logSeq=max(logSeq, ?),
+      state=CASE WHEN ? AND state='running' THEN 'publishing' ELSE state END WHERE id=?`,
+    ).run(sequence, Number(publishing), id);
+    return { cancel: row.state === "cancelling" };
   }
 
   function finish(worker: string, id: string, result: Completion) {

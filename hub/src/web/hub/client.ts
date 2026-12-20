@@ -101,7 +101,8 @@ const id = encodeURIComponent;
 export const requests = {
   fleet: (signal?: AbortSignal) => get("fleet", "fleet", hubData, signal),
   sources: (signal?: AbortSignal) => get("sources", "sources", sources, signal),
-  job: (job: string, signal?: AbortSignal) => get("job", `jobs/${id(job)}`, jobDetail, signal),
+  job: (job: string, after?: number, signal?: AbortSignal) =>
+    get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),
   jobs: (input: typeof jobQuery.Encoded = {}, signal?: AbortSignal) =>
     get("jobs", `jobs${query(input)}`, jobPage, signal),
   config: (signal?: AbortSignal) => get("config", "config", catalog, signal),

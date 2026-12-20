@@ -1,17 +1,22 @@
 import { strict as assert } from "node:assert";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { assignment, jobDetail, type Heartbeat } from "../src/contract/index.ts";
+import { assignment, jobDetail, type Heartbeat, type JobDetail } from "../src/contract/index.ts";
 import { capture } from "../src/client/git.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
+const cli = fileURLToPath(new URL("../src/client/main.ts", import.meta.url));
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const bearer = (app: ReturnType<typeof createApp>, token: string) => (path: string, body: unknown) =>
   app.request(path, {
@@ -42,6 +47,25 @@ const sample: Heartbeat["sample"] = {
   free: 24,
   total: 128,
 };
+
+// Enrolls the worker "build" and gives it one job.
+function runningJob(store: ReturnType<typeof openStore>) {
+  const head = "c".repeat(40);
+  const beat: Heartbeat = {
+    slots: 1,
+    reserve: 0,
+    onBattery: false,
+    sample,
+    active: [],
+    offers: [{ project: "demo", task: "check", head, timeout: 10 }],
+  };
+  store.issue("worker", "build");
+  store.approve("build", "demo", true);
+  store.heartbeat("build", beat);
+  const { id } = store.submit({ project: "demo", task: "check", commit: head, patch: "" });
+  assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
+  return { id, beat };
+}
 
 await test("the CLI's patch carries staged, binary, non-UTF-8 and chosen untracked changes and leaves the checkout as it was", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
@@ -114,6 +138,156 @@ await test("the hub keeps one copy of a repeated output part or result and shows
   }
   assert.deepEqual([...seen(), store.getJob(job.id).exitCode], ["succeeded", "checking\ndone\n", 0]);
   assert.equal((await finish({ state: "failed", exitCode: 1, error: null })).status, 409);
+});
+
+await test("a heartbeat or an output part leaves every later write with a full fsync, also when it fails", (t) => {
+  let failing = false;
+  const store = openStore(":memory:", () => {
+    if (failing) {
+      throw new Error("The clock failed");
+    }
+    return Date.now();
+  });
+  t.after(() => store.db.close());
+  const synchronous = () => store.db.prepare("PRAGMA synchronous").get()?.synchronous;
+  const { id, beat } = runningJob(store);
+  assert.equal(synchronous(), 2);
+  store.output("build", id, "checking\n", false, 1);
+  assert.equal(synchronous(), 2);
+  failing = true;
+  assert.throws(() => store.heartbeat("build", beat), /The clock failed/);
+  failing = false;
+  assert.equal(synchronous(), 2);
+});
+
+const text = (sequence: number) => String(sequence % 10).repeat(60_000);
+
+await test("the hub stores each output part once and drops whole parts from the front past 524,288 units", (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const { id } = runningJob(store);
+  const part = (sequence: number, log = text(sequence)) => store.output("build", id, log, false, sequence);
+  for (let sequence = 1; sequence <= 9; sequence++) {
+    assert.deepEqual(part(sequence), { cancel: false });
+  }
+  const kept = [2, 3, 4, 5, 6, 7, 8, 9].map((sequence) => text(sequence)).join("");
+  assert.equal(store.getJob(id).log, kept);
+  assert.deepEqual(part(1), { cancel: false });
+  store.cancel(id);
+  assert.deepEqual(part(9, "repeated"), { cancel: true });
+  assert.equal(store.getJob(id).log, kept);
+});
+
+await test("a reader asks for the output after the last logEnd it got and learns what the trim took", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: "" });
+  const token = store.issue("submitter", "tester");
+  const { id } = runningJob(store);
+  const read = async (query = "") => {
+    const response = await app.request(`/api/submit/jobs/${id}${query}`, { headers: { authorization: `Bearer ${token}` } });
+    return response.ok ? Schema.decodeUnknownSync(jobDetail)(await response.json()) : response.status;
+  };
+  const write = (from: number, to: number) => {
+    for (let sequence = from; sequence <= to; sequence++) {
+      store.output("build", id, text(sequence), false, sequence);
+    }
+  };
+  write(1, 1);
+  const early = await read("?after=0");
+  assert.ok(typeof early === "object" && early.logEnd === 60_000);
+  write(2, 10);
+  const whole = await read();
+  assert.ok(typeof whole === "object");
+  assert.equal(whole.log, [3, 4, 5, 6, 7, 8, 9, 10].map((sequence) => text(sequence)).join(""));
+  assert.deepEqual([whole.logStart, whole.logEnd], [120_000, 600_000]);
+  assert.deepEqual(await read(`?after=${early.logEnd}`), whole);
+  const idle = await read(`?after=${whole.logEnd}`);
+  assert.ok(typeof idle === "object");
+  assert.deepEqual([idle.log, idle.logStart, idle.logEnd], ["", 600_000, 600_000]);
+  assert.equal(await read("?after=1e3"), 400);
+});
+
+await test("a job's output goes with the job, and output stored before job_log reads the same after each open", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  let now = Date.now();
+  const store = openStore(join(temp, "hub.sqlite"), () => now);
+  const { id } = runningJob(store);
+  store.output("build", id, "first\n", false, 1);
+  store.finish("build", id, { state: "succeeded", exitCode: 0, error: null });
+  store.db.prepare("UPDATE jobs SET log='stored before job_log\n', logSeq=4 WHERE id=?").run(id);
+  store.db.prepare("DELETE FROM job_log WHERE job=?").run(id);
+  store.db.close();
+  for (let open = 0; open < 2; open++) {
+    const reopened = openStore(join(temp, "hub.sqlite"), () => now);
+    assert.equal(reopened.getJob(id).log, "stored before job_log\n");
+    reopened.db.close();
+  }
+  const later = openStore(join(temp, "hub.sqlite"), () => now);
+  t.after(() => later.db.close());
+  now += 15 * 86_400_000;
+  later.sweep();
+  assert.throws(() => later.getJob(id), /Unknown job/);
+  assert.equal(later.db.prepare("SELECT count(*) AS parts FROM job_log WHERE job=?").get(id)?.parts, 0);
+});
+
+await test("a held claim takes a job submitted meanwhile, unless its request ended or its token was revoked", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: "" });
+  const submitter = bearer(app, store.issue("submitter", "tester"));
+  const head = "c".repeat(40);
+  const beat: Heartbeat = {
+    slots: 1,
+    reserve: 0,
+    onBattery: false,
+    sample,
+    active: [],
+    offers: [{ project: "demo", task: "check", head, timeout: 10 }],
+  };
+  const enroll = () => {
+    const token = store.issue("worker", "build");
+    store.approve("build", "demo", true);
+    store.heartbeat("build", beat);
+    return token;
+  };
+  const submit = async () => {
+    const response = await submitter("/api/submit/jobs", { project: "demo", task: "check", commit: head, patch: "" });
+    return Schema.decodeUnknownSync(jobDetail)(await response.json()).id;
+  };
+  // Returns once the claim is held, with its reply still to come.
+  const hold = async (token: string, signal?: AbortSignal) => {
+    const reply = app.request("/api/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ requestId: crypto.randomUUID(), wait: 4 }),
+      signal,
+    });
+    await sleep(50);
+    return { reply };
+  };
+
+  const revoked = enroll();
+  const ended = new AbortController();
+  const gone = await hold(revoked, ended.signal);
+  ended.abort();
+  await gone.reply;
+  const first = await submit();
+  assert.equal(store.getJob(first).state, "queued");
+  store.cancel(first);
+
+  const held = await hold(revoked);
+  store.revoke("worker", "build");
+  const token = enroll();
+  const second = await submit();
+  assert.equal((await held.reply).status, 401);
+  assert.equal(store.getJob(second).state, "queued");
+  store.cancel(second);
+
+  const waiting = await hold(token);
+  const third = await submit();
+  assert.equal(Schema.decodeUnknownSync(assignment)(await (await waiting.reply).json()).id, third);
 });
 
 await test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {
@@ -206,7 +380,47 @@ await test("the CLI reports a broken client config as one JSON error", async (t)
   t.after(() => rm(temp, { recursive: true, force: true }));
   const config = join(temp, "client.json");
   await writeFile(config, "{}");
-  const cli = fileURLToPath(new URL("../src/client/main.ts", import.meta.url));
   const run = spawnSync(process.execPath, [cli, "--config", config, "--json", "offers"], { encoding: "utf8" });
   assert.deepEqual([run.status, run.stderr, JSON.parse(run.stdout)], [1, "", { error: 'Missing key\n  at ["url"]' }]);
+});
+
+await test("rig-hub watch prints the output once from any hub, outlasts a failed poll and fails with its job", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await writeFile(join(temp, "token"), "submitter");
+  const id = crypto.randomUUID();
+  const running = { id, project: "demo", task: "check", commit: "a".repeat(40), pin: null, worker: "build" };
+  const times = { state: "running" as const, created: 1, started: 2, finished: null, exitCode: null, error: null, bytes: 0 };
+  const failed = { state: "failed", finished: 3, exitCode: 256 } satisfies Partial<JobDetail>;
+  const watch = async (replies: Array<Partial<JobDetail> | 503>) => {
+    const asked: Array<string | null> = [];
+    const hub = createServer((request, response) => {
+      asked.push(new URL(request.url ?? "", "http://hub").searchParams.get("after"));
+      const reply = replies.length > 1 ? replies.shift() : replies[0];
+      response.writeHead(reply === 503 ? 503 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply === 503 ? { error: "Restarting" } : { ...running, ...times, ...reply }));
+    });
+    hub.listen(0, "127.0.0.1");
+    await once(hub, "listening");
+    const config = join(temp, "client.json");
+    await writeFile(config, JSON.stringify({ url: `http://127.0.0.1:${(hub.address() as AddressInfo).port}`, tokenFile: "token" }));
+    const child = spawn(process.execPath, [cli, "--config", config, "watch", id], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const [code] = await once(child, "close");
+    hub.close();
+    return { code, stdout, stderr, asked };
+  };
+  const summary = `${id} · demo check · failed on build\n`;
+  const old = await watch([{ log: "a\nb\n" }, { log: "b\nc\n" }, { log: "x\n", ...failed }]);
+  assert.deepEqual(old, { code: 1, stdout: `a\nb\nc\nx\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "0", "0"] });
+  const current = await watch([
+    { log: "a\n", logStart: 0, logEnd: 2 },
+    503,
+    { log: "", logStart: 2, logEnd: 2 },
+    { log: "c\n", logStart: 4, logEnd: 6, ...failed },
+  ]);
+  assert.deepEqual(current, { code: 1, stdout: `a\nc\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "2", "2", "2"] });
 });

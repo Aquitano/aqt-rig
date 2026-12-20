@@ -1,9 +1,9 @@
 import { Command, CommanderError } from "commander";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Schedule, Schema } from "effect";
 import { jobDetail, submission, uuid, type JobDetail } from "../contract/index.ts";
-import { client, errorText, readConfig, request, type Client } from "./config.ts";
+import { client, errorText, HubError, readConfig, request, type Client } from "./config.ts";
 import { capture } from "./git.ts";
 
 const decodeSubmission = Schema.decodeUnknownSync(submission);
@@ -38,7 +38,8 @@ function display(job: JobDetail) {
     }
   }
   if (job.finished !== null && job.state !== "succeeded") {
-    process.exitCode = job.exitCode && job.exitCode > 0 ? job.exitCode : 1;
+    // POSIX keeps only the low byte of an exit status, so 256 would read as success.
+    process.exitCode = job.exitCode !== null && job.exitCode > 0 ? job.exitCode % 256 || 1 : 1;
   }
 }
 
@@ -61,19 +62,80 @@ const action =
     await Effect.runPromise(Effect.suspend(() => command(...args)));
   };
 
+// The longest end of `before` that `after` starts with. The prefix function of `after` keeps the search linear, also on
+// repetitive output.
+function overlap(before: string, after: string) {
+  if (after.startsWith(before)) {
+    return before.length;
+  }
+  const border = new Int32Array(after.length);
+  for (let i = 1, k = 0; i < after.length; i++) {
+    while (k > 0 && after[i] !== after[k]) {
+      k = border[k - 1];
+    }
+    if (after[i] === after[k]) {
+      k++;
+    }
+    border[i] = k;
+  }
+  let k = 0;
+  for (let i = Math.max(0, before.length - after.length); i < before.length; i++) {
+    while (k > 0 && (k === after.length || before[i] !== after[k])) {
+      k = border[k - 1];
+    }
+    if (before[i] === after[k]) {
+      k++;
+    }
+  }
+  return k;
+}
+
+// A hub that restarts, or one poll that times out, must not end the watch of a job that keeps running.
+const patiently = Effect.retry({
+  while: (error: unknown) =>
+    error instanceof HubError && (error.status === undefined || error.status === 429 || error.status >= 500),
+  schedule: Schedule.exponential("500 millis").pipe(
+    Schedule.modifyDelay(({ duration }) => Effect.succeed(Duration.min(duration, Duration.seconds(5)))),
+    Schedule.upTo({ duration: "1 minute" }),
+  ),
+});
+
 function follow(api: Client, id: string) {
-  let log = "";
-  return request(api, `/api/submit/jobs/${id}`, jobDetail).pipe(
+  let after = 0;
+  let last = "";
+  // A hub without logEnd sends all the output it kept every time, and drops its start past 524,288 characters.
+  const fresh = (job: JobDetail) => {
+    if (job.logEnd === undefined) {
+      if (json()) {
+        return { missed: false, text: "" };
+      }
+      const known = overlap(last, job.log);
+      const missed = last !== "" && known === 0;
+      last = job.log;
+      return { missed, text: job.log.slice(known) };
+    }
+    const missed = (job.logStart ?? 0) > after;
+    after = job.logEnd;
+    return { missed, text: job.log };
+  };
+  return Effect.suspend(() => request(api, `/api/submit/jobs/${id}?after=${after}`, jobDetail)).pipe(
+    patiently,
     Effect.tap((job) =>
       Effect.sync(() => {
+        const { missed, text } = fresh(job);
         if (!json()) {
-          process.stdout.write(job.log.startsWith(log) ? job.log.slice(log.length) : job.log);
+          if (missed) {
+            line("[earlier output trimmed]", process.stderr);
+          }
+          process.stdout.write(text);
         }
-        log = job.log;
       }),
     ),
     Effect.repeat({ schedule: Schedule.spaced("900 millis"), until: (job) => job.finished !== null }),
-    Effect.map((job) => display(json() ? job : { ...job, log: "" })),
+    Effect.flatMap((job) =>
+      json() ? patiently(request(api, `/api/submit/jobs/${id}`, jobDetail)) : Effect.succeed({ ...job, log: "" }),
+    ),
+    Effect.map(display),
   );
 }
 

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { Effect, Option, Predicate, Result, Schema, SchemaIssue, Struct } from "effect";
+import { Duration, Effect, Option, Predicate, Result, Schema, SchemaIssue, Struct } from "effect";
 import { Hono, type Context } from "hono";
 import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
@@ -10,11 +10,13 @@ import {
   badgeChange,
   clientRef,
   completion,
+  count,
   edit,
   events,
   heartbeat,
   inventory,
   jobQuery,
+  logQuery,
   maxPatch,
   registration,
   reportSource,
@@ -22,6 +24,7 @@ import {
   submission,
   timelineQuery,
   uuid,
+  type Assignment,
   type ClientRef,
   type HubData,
   type Sources,
@@ -33,7 +36,9 @@ import { explain, rejection, reportSchema, validReport } from "./reports.ts";
 import type { Integrations } from "./sources.ts";
 import type { Store } from "./store.ts";
 
-const claimRequest = Schema.Struct({ requestId: uuid });
+const claimRequest = Schema.Struct({ requestId: uuid, wait: Schema.optional(count) });
+// Shorter than the five seconds between heartbeats, so a worker holds a claim inside its usual loop.
+const claimWait = 4;
 const outputPart = Schema.Struct({
   log: Schema.String.check(Schema.isMaxLength(65_536)),
   publishing: Schema.Boolean,
@@ -108,6 +113,8 @@ type Options = {
   pilot?: boolean;
   proxySecret?: string;
   config?: GitHub;
+  /** Aborted when the server stops, which answers every held claim with null. */
+  shutdown?: AbortSignal;
 } & Partial<Pick<Integrations, "feeds" | "measurements" | "loadTimeline">>;
 
 export function createApp({
@@ -118,6 +125,7 @@ export function createApp({
   pilot,
   proxySecret,
   config,
+  shutdown,
   feeds,
   measurements,
   loadTimeline,
@@ -144,6 +152,41 @@ export function createApp({
     return data;
   };
   const body = async <S extends Decoder>(c: Context, schema: S): Promise<S["Type"]> => parse(schema, await json(c));
+  // A claim that names a wait and finds no job waits for a submission, at most one per worker. Another claim or a
+  // heartbeat from that worker means it stopped waiting. The token is checked again before a held claim takes a job.
+  const waiters = new Map<string, { wake: () => void; drop: () => void }>();
+  const hold = (c: Context, worker: string, requestId: string, seconds: number) =>
+    Effect.callback<Assignment | null, Unauthorized>((resume) => {
+      const token = bearerToken(c) ?? "";
+      const forget = () => waiters.get(worker) === waiter && waiters.delete(worker);
+      const settle = (result: Effect.Effect<Assignment | null, Unauthorized>) => {
+        forget();
+        resume(result);
+      };
+      const waiter = {
+        // A failure ends this claim alone, never the submission that woke it.
+        wake: () => {
+          try {
+            const sender = store.identify(token);
+            if (sender?.kind !== "worker" || sender.id !== worker) {
+              settle(Effect.fail(new Unauthorized({ message: "Invalid client token" })));
+              return;
+            }
+            const job = store.claim(worker, requestId);
+            if (job) {
+              settle(Effect.succeed(job));
+            }
+          } catch (error) {
+            settle(Effect.die(error));
+          }
+        },
+        drop: () => settle(Effect.succeed(null)),
+      };
+      waiters.set(worker, waiter);
+      return Effect.sync(forget);
+    }).pipe(Effect.timeoutOrElse({ duration: Duration.seconds(seconds), orElse: () => Effect.succeed(null) }));
+  const drop = (worker: string) => waiters.get(worker)?.drop();
+  shutdown?.addEventListener("abort", () => [...waiters.keys()].forEach(drop), { once: true });
   app.onError((error, c) => {
     if (isRouteFailure(error)) {
       return c.json({ error: error.message }, status[error._tag]);
@@ -276,19 +319,27 @@ export function createApp({
   });
   app.post("/api/worker/heartbeat", async (c) => {
     const { inventory: sent, ...beat } = await body(c, rawInventoryHeartbeat);
+    const worker = c.get("id");
+    drop(worker);
     if (sent === undefined) {
-      return c.json(store.heartbeat(c.get("id"), beat));
+      return c.json({ ...store.heartbeat(worker, beat), claimWait });
     }
     const checked = Schema.decodeUnknownResult(inventory)(sent);
-    return c.json(
-      Result.isSuccess(checked)
-        ? store.heartbeat(c.get("id"), { ...beat, inventory: checked.success })
-        : store.heartbeat(c.get("id"), beat, problem(checked.failure.issue, "inventory")),
-    );
+    const reply = Result.isSuccess(checked)
+      ? store.heartbeat(worker, { ...beat, inventory: checked.success })
+      : store.heartbeat(worker, beat, problem(checked.failure.issue, "inventory"));
+    return c.json({ ...reply, claimWait });
   });
   app.post("/api/worker/claim", async (c) => {
-    const { requestId } = await body(c, claimRequest);
-    return c.json(store.claim(c.get("id"), requestId));
+    const { requestId, wait } = await body(c, claimRequest);
+    const worker = c.get("id");
+    drop(worker);
+    const job = store.claim(worker, requestId);
+    if (job || !wait || shutdown?.aborted) {
+      return c.json(job);
+    }
+    const held = hold(c, worker, requestId, Math.min(wait, claimWait));
+    return c.json(await Effect.runPromise(held, { signal: c.req.raw.signal }));
   });
   app.post("/api/worker/:job/output", async (c) => {
     const { log, publishing, sequence } = await body(c, outputPart);
@@ -307,9 +358,11 @@ export function createApp({
       if (Buffer.byteLength(input.patch, "base64") > maxPatch) {
         throw new TooLarge({ message: "Patch exceeds 4 MiB" });
       }
-      return c.json(store.submit(input), 201);
+      const job = store.submit(input);
+      [...waiters.values()].forEach((waiter) => waiter.wake());
+      return c.json(job, 201);
     })
-    .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"))))
+    .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"), parse(logQuery, c.req.query()).after)))
     .post("/jobs/:job/cancel", (c) => c.json(store.cancel(c.req.param("job"))));
   app.route("/api", jobs);
   app.route("/api/submit", jobs);

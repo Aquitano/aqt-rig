@@ -83,13 +83,13 @@ func TestADrainingWorkerSettlesItsPendingClaimAndStartsNoOther(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}}
-	if err := w.claim(t.Context(), false); err == nil {
+	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}, nextBeat: time.Now().Add(beatInterval)}
+	if err := w.claim(t.Context(), reply{}); err == nil {
 		t.Fatal("expected a lost claim reply")
 	}
 	w.draining = true
 	for range 3 {
-		_ = w.claim(t.Context(), false)
+		_ = w.claim(t.Context(), reply{})
 	}
 	if len(ids) != 5 || ids[0] == "" || len(slices.Compact(ids)) != 1 {
 		t.Fatalf("claim IDs %v, want five requests with one ID", ids)
@@ -267,10 +267,17 @@ func runWorker(t *testing.T, hub http.HandlerFunc, settings string) (string, <-c
 	file := filepath.Join(home, "worker.json")
 	writeFile(t, file, fmt.Sprintf(`{"url":%q,"tokenFile":"token","onBattery":true%s}`, server.URL, settings))
 	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	sensors := func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, file, home, "test", binary, sensors) }()
+	done, exited := make(chan error, 1), make(chan struct{})
+	go func() {
+		done <- Run(ctx, file, home, "test", binary, sensors)
+		close(exited)
+	}()
+	// Windows cannot remove the home folder while Run holds its lock file there.
+	t.Cleanup(func() {
+		cancel()
+		<-exited
+	})
 	return binary, done
 }
 
@@ -384,12 +391,12 @@ func TestAJobHandedOutTwiceStartsOnce(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 2)}
-	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 2), nextBeat: time.Now().Add(beatInterval)}
+	if err := w.claim(t.Context(), reply{}); err == nil || !strings.Contains(err.Error(), "already started") {
 		t.Fatalf("second assignment of a running job: %v", err)
 	}
 	w.completed(<-w.done)
-	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+	if err := w.claim(t.Context(), reply{}); err == nil || !strings.Contains(err.Error(), "already started") {
 		t.Fatalf("second assignment of a finished job: %v", err)
 	}
 	server.Close()
@@ -629,9 +636,9 @@ func TestAnInventoryLeavesOutSkillsWhoseNameTheHubRefuses(t *testing.T) {
 	}
 }
 
-func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
+func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkHoldsClaimsOrDoesNotSay(t *testing.T) {
 	repo, _ := gitRepo(t, 0)
-	replies := []string{`,"queued":false`, `,"queued":true`, ``}
+	replies := []string{`,"queued":false`, `,"queued":true`, ``, `,"queued":false,"claimWait":4`}
 	var requests []string
 	passes(t, func(rw http.ResponseWriter, r *http.Request) {
 		requests = append(requests, path.Base(r.URL.Path))
@@ -641,8 +648,105 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 		}
 		fmt.Fprintf(rw, `{"cancel":[],"reserved":false%s}`, replies[0])
 		replies = replies[1:]
-	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 3, func(int) {})
-	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
+	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 4, func(int) {})
+	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q", requests, want)
+	}
+}
+
+func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.T) {
+	var waits []int
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "claim":
+			var body claimRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			waits = append(waits, body.Wait)
+			if len(waits) > 1 {
+				_, _ = io.WriteString(rw, "null")
+				return
+			}
+			time.Sleep(time.Second)
+			_, _ = io.WriteString(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"test","commit":"`+strings.Repeat("a", 40)+`"}`)
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 1), nextBeat: time.Now().Add(3 * time.Second)}
+	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err != nil {
+		t.Fatal(err)
+	}
+	w.completed(<-w.done)
+	if !slices.Equal(waits, []int{2, 1}) || time.Now().After(w.nextBeat) {
+		t.Fatalf("claims waited %v s, want 2 s and then the 1 s left before the next heartbeat", waits)
+	}
+}
+
+func TestAClaimThatCannotWaitStillEndsByTheNextHeartbeat(t *testing.T) {
+	var waits []int
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var body claimRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		waits = append(waits, body.Wait)
+		<-r.Context().Done()
+	}))
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 1}, active: map[string]activeJob{}, nextBeat: time.Now().Add(1200 * time.Millisecond)}
+	err := w.claim(t.Context(), reply{ClaimWait: 4})
+	late := time.Since(w.nextBeat)
+	server.Close()
+	if !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(waits, []int{0}) {
+		t.Fatalf("a stalled claim sent with waits %v ended with %v, want one claim without a wait that ends at the deadline", waits, err)
+	}
+	if late > time.Second {
+		t.Fatalf("the stalled claim ended %v after the next heartbeat was due", late)
+	}
+}
+
+func TestAJobThatEndsBetweenHeartbeatsIsFollowedByAClaimBeforeTheNextHeartbeat(t *testing.T) {
+	repo, head := gitRepo(t, 0)
+	var mu sync.Mutex
+	var requests []string
+	claims := 0
+	refilled := make(chan struct{})
+	runWorker(t, func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch path.Base(r.URL.Path) {
+		case "heartbeat":
+			requests = append(requests, "heartbeat")
+			_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":false,"claimWait":4}`)
+		case "claim":
+			var body claimRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			requests = append(requests, fmt.Sprintf("claim waiting %t", body.Wait > 0))
+			claims++
+			switch claims {
+			case 1:
+				fmt.Fprintf(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"other","commit":%q}`, head)
+				return
+			case 2:
+				close(refilled)
+			}
+			_, _ = io.WriteString(rw, "null")
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}, fmt.Sprintf(`,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo))
+	waitFor(t, refilled, "the worker sent no claim after its job ended")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"heartbeat", "claim waiting true", "claim waiting true"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests %q, want %q", requests, want)
 	}
 }
