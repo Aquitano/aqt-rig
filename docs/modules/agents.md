@@ -21,6 +21,19 @@ You install the agents yourself. `lib/agents/adapters/` has one file per agent, 
 - `gateway` writes an address and a key, and never stores or copies an agent's login. Without `key`, each agent sends its own login to that address. `{ url, key }` is for a gateway that serves both APIs at one address, as [CLIProxyAPI](cliproxy.md) does. `{ anthropic, openai, key }` sets each address on its own, the OpenAI one with `/v1`.
 - `settings` sets keys of the agent's own settings file. Put `local()` around a key the agent changes itself, such as the model.
 
+## Check settings while editing
+
+By default the module accepts keys that a newer agent may have added. To catch spelling and value mistakes in a settings literal, use the types exported by the current module in `modules/agents.ts`.
+
+```ts
+import type { KnownClaudeSettings, KnownCodexSettings } from "../lib/agents/index.ts";
+
+const claude = { cleanupPeriodDays: 30 } satisfies KnownClaudeSettings;
+const codex = { model_context_window: 8000 } satisfies KnownCodexSettings;
+```
+
+Pass these as `for.claude.settings` and `for.codex.settings`. TypeScript catches `cleanupPeriodDayz` here. This checks known top-level keys on fresh object literals. Nested options can still allow new keys, and an object imported from a file can carry extra properties.
+
 ## Change what it does
 
 1. Set an option on one agent: `for: { opencode: { skills: false, mcp: false } }` turns parts off, and `claude: { instructionsFile: "~/work/CLAUDE.md" }` moves one.

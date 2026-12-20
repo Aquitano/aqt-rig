@@ -2,7 +2,7 @@
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
 import { enforce, env, exists, fmt, installer, isLink, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
-import { agents, type AgentsOptions } from "aqt-rig/agents";
+import { agents, type AgentsOptions, type KnownClaudeSettings, type KnownCodexSettings } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
 import { argus } from "aqt-rig/argus";
@@ -29,6 +29,18 @@ cliproxy(lin, { key: "sk-123" });
 t3code(any, { agents: ["claude", "opencode"], limits: { url: "https://models.example.ts.net", managementKey: env.NPM_AUTH_TOKEN } });
 // @ts-expect-error T3 Code offers claude, codex and opencode
 t3code(mac, { agents: ["cursor"] });
+
+const claude = { cleanupPeriodDays: env.BASH_TIMEOUT_MS, includeGitInstructions: lin.wsl } satisfies KnownClaudeSettings;
+const codex = { model: "gpt", model_context_window: local(8000) } satisfies KnownCodexSettings;
+agents(any, { instructions: "base/editorconfig", for: { claude: { settings: claude }, codex: { settings: codex } }, skills: false });
+// @ts-expect-error a misspelled top-level key
+({ cleanupPeriodDayz: 5 } satisfies KnownClaudeSettings);
+// @ts-expect-error a public machine variable still needs the right type
+({ cleanupPeriodDays: env.GIT_EMAIL } satisfies KnownClaudeSettings);
+// @ts-expect-error model is a string
+({ model: 5 } satisfies KnownCodexSettings);
+// @ts-expect-error a misspelled key beside a valid one
+({ model: "gpt", model_providr: "local" } satisfies KnownCodexSettings);
 
 type Expr = number | ["+", Expr, Expr];
 type Row = [[string], ...[number, boolean][]];
