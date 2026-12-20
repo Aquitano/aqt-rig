@@ -5,7 +5,7 @@ import { group, inspect, type Category } from "../../../domain/inventory";
 import { message, useHub } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
 import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
-import { useCatalog } from "./catalog";
+import { useAgentHosts, useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
 import { Inventory } from "./inventory";
 import { Rollout } from "./rollout";
@@ -19,12 +19,13 @@ export function Agents(props: DraftProps) {
   const { catalog, error, connected, refreshing, refresh } = useCatalog();
   const [editing, edit] = useState<Category | null>(null);
   const [inventory, showInventory] = useState(false);
-  const rows = devices.map((m) => inspect(m, catalog));
+  const held = useAgentHosts();
+  const rows = devices.map((m) => inspect(m, held.get(m.name), catalog));
   const profiles = rows.flatMap((r) => r.profiles);
-  const reporting = devices.filter(
-    (m) =>
-      (!offline(m) && m.host.info?.inventory?.length && !m.host.info.inventoryError) ||
-      (m.host.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
+  const reporting = rows.filter(
+    ({ machine: m, scanned }) =>
+      (!offline(m) && scanned && !m.host.info?.inventoryError) ||
+      (m.host.lastReport && now - m.host.lastReport.at < m.host.interval * 3000),
   ).length;
   const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
   const alignmentNote = (key: "files" | "skills") => {

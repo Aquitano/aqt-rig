@@ -1,6 +1,7 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "../../ui/icons";
-import { reported, reportState, reportTone, status, type Device } from "../../../domain/fleet";
-import { useHub } from "../../hub";
+import { reported, reportState, reportTone, rigStatus, type Device } from "../../../domain/fleet";
+import { requests, useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge } from "../../ui";
@@ -11,9 +12,18 @@ const known = (m: Device, value: string) => (reported(m) ? value : "Unknown");
 
 export function Maintenance() {
   const { devices, real, open, now } = useHub();
-  const reports = devices
-    .flatMap((m) => m.host.history.map((r) => ({ ...r, machine: m })))
-    .sort((a, b) => b.at - a.at);
+  // The log changes only when a report arrives, which moves the newest report time of the fleet.
+  const newest = Math.max(0, ...devices.map((m) => m.host.lastReport?.at ?? 0));
+  const log = useQuery({
+    queryKey: ["reports", newest],
+    queryFn: ({ signal }) => requests.reports(signal),
+    placeholderData: keepPreviousData,
+  });
+  const machines = new Map(devices.map((m) => [m.name, m]));
+  const reports = (log.data?.reports ?? []).flatMap((r) => {
+    const machine = machines.get(r.id);
+    return machine ? [{ ...r, machine }] : [];
+  });
   return (
     <>
       <section>
@@ -40,7 +50,7 @@ export function Maintenance() {
               },
               cell: (m) => known(m, m.sync),
             },
-            { label: "Apply", cell: (m) => status(m.host)?.apply.state ?? known(m, m.revision) },
+            { label: "Apply", cell: (m) => rigStatus(m.host)?.apply ?? known(m, m.revision) },
             { label: "Timer", cell: (m) => known(m, m.timer) },
             { label: "Upgrade", cell: (m) => known(m, m.upgrade) },
             {

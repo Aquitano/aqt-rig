@@ -49,10 +49,10 @@ await test("the proxy, workers and submitters have separate access, and a collec
   assert.equal((await send("atlas", token)).status, 204);
   store.db.close();
   store = openStore(file);
-  const host = store.snapshot().hosts[0];
-  assert.equal(host.history.length, 1);
-  assert.equal(host.history[0].verdict, "failing");
-  assert.equal(host.history[0].summary, "Cannot read saved state");
+  const { history } = store.host("atlas");
+  assert.equal(history.length, 1);
+  assert.equal(history[0].verdict, "failing");
+  assert.equal(history[0].summary, "Cannot read saved state");
   store.revoke("worker", "atlas");
   assert.equal(store.identify(token), undefined);
 });

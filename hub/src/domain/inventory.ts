@@ -1,5 +1,5 @@
-import type { Catalog } from "../contract/index.ts";
-import { agentsOf, folderLabel, status, type Device } from "./fleet.ts";
+import type { AgentHosts, Catalog } from "../contract/index.ts";
+import { agentsOf, folderLabel, type Device } from "./fleet.ts";
 
 export const instructions = "common/agents/AGENTS.md";
 export const skillFolder = "common/agents/skills/";
@@ -15,9 +15,12 @@ export type Alignment = {
   observations: Array<string>;
 };
 
-function check(m: Device, agent: string, catalog?: Catalog): Alignment {
-  const a = m.host.info?.inventory?.find((a) => a.agent === agent);
-  const rule = status(m.host)?.skills.agents?.find(
+/** What /api/agents says about one machine. */
+export type AgentHost = AgentHosts["hosts"][number];
+
+function check(agent: string, held?: AgentHost, catalog?: Catalog): Alignment {
+  const a = held?.inventory?.find((a) => a.agent === agent);
+  const rule = held?.skills?.find(
     (entry) => folderLabel(entry.name) === agent || agentsOf(entry.name).includes(agent),
   );
   const file = catalog?.files.find((f) => f.path === instructions);
@@ -63,8 +66,8 @@ function check(m: Device, agent: string, catalog?: Catalog): Alignment {
   return { agent, files, skills, observations };
 }
 
-export function inspect(machine: Device, catalog?: Catalog) {
-  const profiles = machine.agents.map((agent) => check(machine, agent, catalog));
+export function inspect(machine: Device, held?: AgentHost, catalog?: Catalog) {
+  const profiles = machine.agents.map((agent) => check(agent, held, catalog));
   const differs = profiles.some((p) => p.skills === false);
   const files = profiles.some((p) => p.files === false);
   const unknown = !profiles.length || profiles.some((p) => p.skills === null || p.files === null);
@@ -78,6 +81,12 @@ export function inspect(machine: Device, catalog?: Catalog) {
         : unknown
           ? "Partial data"
           : "In sync";
-  return { machine, profiles, label, tone: failed || differs || files ? "amber" : unknown ? "muted" : "green" };
+  return {
+    machine,
+    profiles,
+    label,
+    tone: failed || differs || files ? "amber" : unknown ? "muted" : "green",
+    scanned: !!held?.inventory?.length,
+  };
 }
 export type Inspection = ReturnType<typeof inspect>;

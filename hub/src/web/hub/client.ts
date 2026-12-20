@@ -1,13 +1,17 @@
 import { Effect, Schema } from "effect";
 import {
+  agentHosts,
   type approval,
   catalog,
   change,
+  hostDetail,
   hubData,
   jobDetail,
   jobPage,
+  reportLog,
   sources,
   timeline,
+  type AgentHosts,
   type badgeChange,
   type BadgeChoice,
   type ClientRef,
@@ -37,17 +41,25 @@ function query(values: Record<string, string | undefined>) {
   return text ? `?${text}` : "";
 }
 
-const send = Effect.fnUntraced(function* (operation: string, path: string, body?: unknown) {
+/** A reply and the ETag it came with, which the next request sends back. */
+export type Tagged<A> = { tag: string | null; data: A };
+
+const send = Effect.fnUntraced(function* (
+  operation: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
   const response = yield* Effect.tryPromise({
     try: (signal) =>
       fetch(`/api/${path}`, {
         signal,
-        headers: { "X-Rig-Hub": "operator", "Content-Type": "application/json" },
+        headers: { "X-Rig-Hub": "operator", "Content-Type": "application/json", ...headers },
         ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
       }),
     catch: () => new HubError({ operation, message: "The hub cannot be reached" }),
   });
-  if (response.ok) {
+  if (response.ok || response.status === 304) {
     return response;
   }
   const reason = yield* Effect.tryPromise(() => response.json()).pipe(
@@ -98,9 +110,22 @@ function post(operation: string, path: string, body: unknown, schema?: Codec) {
 
 const id = encodeURIComponent;
 
+// The hub answers 304 without a body when the tag still matches, so the reply held before stays.
+const tagged = Effect.fnUntraced(function* (previous: Tagged<AgentHosts> | undefined) {
+  const response = yield* send("agents", "agents", undefined, previous?.tag ? { "If-None-Match": previous.tag } : {});
+  if (previous && response.status === 304) {
+    return previous;
+  }
+  const data = yield* decode("agents", agentHosts)(response);
+  return { tag: response.headers.get("ETag"), data };
+});
+
 export const requests = {
   fleet: (signal?: AbortSignal) => get("fleet", "fleet", hubData, signal),
   sources: (signal?: AbortSignal) => get("sources", "sources", sources, signal),
+  host: (machine: string, signal?: AbortSignal) => get("host", `hosts/${id(machine)}`, hostDetail, signal),
+  reports: (signal?: AbortSignal) => get("reports", "reports", reportLog, signal),
+  agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => run("agents", tagged(previous), signal),
   job: (job: string, after?: number, signal?: AbortSignal) =>
     get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),
   jobs: (input: typeof jobQuery.Encoded = {}, signal?: AbortSignal) =>

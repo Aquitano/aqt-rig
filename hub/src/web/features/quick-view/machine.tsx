@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
 import type { BadgeChoice, Host } from "../../../contract";
 import {
@@ -11,12 +11,13 @@ import {
   reported,
   reportState,
   reportTone,
-  status,
+  rigStatus,
   type Device,
 } from "../../../domain/fleet";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
+import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
@@ -95,14 +96,22 @@ function Projects({ host }: { host: Host }) {
 }
 
 export function Machine({ m }: { m: Device }) {
-  const { findings, workload, reserve, setBadge, now } = useHub();
+  const { workload, reserve, setBadge, now } = useHub();
   const [choosing, setChoosing] = useState(false);
   const chooser = useId();
   const chosen = chosenBadge(m);
   const badge = useMutation({ mutationFn: (choice: BadgeChoice | null) => setBadge(m, choice) });
   const reserving = useMutation({ mutationFn: () => reserve(m) });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
-  const s = status(m.host);
+  // The whole report is fetched when the machine opens, and again only after a new one arrived.
+  const detail = useQuery({
+    queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
+    queryFn: ({ signal }) => requests.host(m.name, signal),
+    placeholderData: (previous) => (previous?.id === m.name ? previous : undefined),
+  });
+  const report = detail.data?.report ?? null;
+  const s = report && "health" in report ? report : null;
+  const rig = rigStatus(m.host);
   const full = reported(m);
   const manual = m.host.reserved;
   const notes = s
@@ -143,23 +152,24 @@ export function Machine({ m }: { m: Device }) {
           {badge.isError && <p role="alert">{message(badge.error)}</p>}
         </div>
       )}
-      {findings
-        .filter((f) => f.id === m.name)
-        .map((f, i) => (
-          <div key={i}>
-            <h3 className="amber">{f.issue}</h3>
-            <p>{f.cause}</p>
-            {f.guide && <GuideLink href={f.guide} />}
-            {f.check && <pre>{f.check}</pre>}
-          </div>
-        ))}
+      {m.host.findings.map((f, i) => (
+        <div key={i}>
+          <h3 className="amber">{presentation(f).label}</h3>
+          <p>
+            {f.message}
+            {f.since !== undefined && <small> · {ago(now, f.since)}</small>}
+          </p>
+          {f.guide && <GuideLink href={f.guide} />}
+          {f.check && <pre>{f.check}</pre>}
+        </div>
+      ))}
       <Delivery host={m.host} offline={offline(m)} now={now} />
       {full && (
         <Detail name="Profile">
           {m.profile} · {osName[m.os]} {m.arch}
         </Detail>
       )}
-      {(full || m.host.report) && (
+      {m.host.rig && (
         <Detail name="Rig version">
           {m.version}
           {s?.machine.aqt_rig_pin && ` · ${s.machine.aqt_rig_pin_verdict} ${s.machine.aqt_rig_pin}`}
@@ -176,7 +186,7 @@ export function Machine({ m }: { m: Device }) {
             {m.sync} · {age(m.syncMinutes * 60)}
           </Detail>
           <Detail name="Apply">
-            {s && `${s.apply.state} · `}
+            {rig && `${rig.apply} · `}
             {m.revision}
           </Detail>
         </>
@@ -227,11 +237,12 @@ export function Machine({ m }: { m: Device }) {
         </Detail>
       ))}
       {m.total > 0 && <Traffic memory="machine" choices={[m]} />}
-      {m.host.report && (
+      {detail.isError && <p role="alert">{message(detail.error)}</p>}
+      {detail.data && report && (
         <>
           <details>
-            <summary>Rig history ({m.host.history.length})</summary>
-            {m.host.history.map((entry, i) => (
+            <summary>Rig history ({detail.data.history.length})</summary>
+            {detail.data.history.map((entry, i) => (
               <Detail key={i} name={new Date(entry.at).toLocaleString()}>
                 {entry.event} · {entry.source} · {entry.verdict}
                 <br />
@@ -241,7 +252,7 @@ export function Machine({ m }: { m: Device }) {
           </details>
           <details>
             <summary>{m.host.reportRejection ? "Last accepted rig report" : "Latest rig report"}</summary>
-            <pre>{JSON.stringify(m.host.report, null, 2)}</pre>
+            <pre>{JSON.stringify(report, null, 2)}</pre>
           </details>
         </>
       )}

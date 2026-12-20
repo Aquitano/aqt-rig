@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import {
   badge,
   completion,
+  hostDetail,
   hubData,
   job,
   machineId,
@@ -157,17 +158,22 @@ await test("a job decodes from a database row and drops fields outside the contr
   assert.deepEqual(Schema.decodeUnknownSync(sessions)({ items: [{ ...item, prompt: "private" }] }).items, [item]);
 });
 
-await test("the fleet response checks the report fields the dashboard reads", () => {
+await test("the fleet keeps hub codes closed and a machine's report checks the fields the dashboard reads", () => {
   const host = {
     id: ".devbox",
     reserved: false,
     seen: null,
     info: null,
     observed: null,
-    history: [],
-    report: { schema_version: 1, machine: { id: ".devbox", aqt_rig_version: "0.6.0" }, error: "status failed" },
+    rig: { version: "0.6.0", failed: "status failed" },
+    lastReport: null,
+    agents: [],
+    findings: [
+      { source: "hub", code: "status-failed", severity: "failing", message: "status failed" },
+      { source: "rig", code: "a-code-rig-adds-later", severity: "attention", message: "" },
+    ],
     interval: 600,
-    readings: [],
+    readings: { from: 0, read: [], write: [], busy: [] },
     badge: { icon: 1, color: 2 },
   };
   const data: HubData = Schema.decodeUnknownSync(hubData)({
@@ -176,19 +182,34 @@ await test("the fleet response checks the report fields the dashboard reads", ()
     jobs: [],
     config: false,
     submitters: [],
-    jobStats: { finishedByProject: [{ project: "rig", count: 2 }], running: [0], queued: [1] },
+    jobStats: {
+      finishedByProject: [{ project: "rig", count: 2 }],
+      queuedByProject: [{ project: "rig", count: 1, pinned: 0, pins: [] }],
+      running: [0],
+      queued: [1],
+    },
   });
   assert.deepEqual(data.hosts[0].badge, { icon: 1, color: 2 });
-  const broken = { ...host, report: { ...host.report, error: undefined, health: { verdict: "ok" } } };
-  assert.equal(accepts(hubData, { at: 1, hosts: [broken], jobs: [], config: false, submitters: [] }), false);
+  const unknown = { ...host, findings: [{ source: "hub", code: "a-code-rig-adds-later", severity: "failing", message: "" }] };
+  assert.equal(accepts(hubData, { at: 1, hosts: [unknown], jobs: [], config: false, submitters: [] }), false);
 
-  const shown = (report: unknown) =>
-    accepts(hubData, { at: 1, hosts: [{ ...host, report }], jobs: [], config: false, submitters: [] });
+  const detail = {
+    id: ".devbox",
+    history: [],
+    report: { schema_version: 1, machine: { id: ".devbox", aqt_rig_version: "0.6.0" }, error: "status failed" },
+  };
+  assert.equal(accepts(hostDetail, detail), true);
+  const broken = { ...detail, report: { ...detail.report, error: undefined, health: { verdict: "ok" } } };
+  assert.equal(accepts(hostDetail, broken), false);
+
+  const shown = (report: unknown) => accepts(hostDetail, { ...detail, report });
   for (const full of [false, true]) {
     const report = built(schema.oneOf[0], full);
     assert.equal(validReport(report), true);
     assert.equal(shown(report), true);
   }
+  const beforeSeverities = { health: { verdict: "attention", findings: [{ code: "linger-off", message: "" }] } };
+  assert.equal(shown(Object.assign({}, built(schema.oneOf[0], true), beforeSeverities)), true);
   for (const unreadable of [
     { files: undefined },
     { files: { differ: {} } },

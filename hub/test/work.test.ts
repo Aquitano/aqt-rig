@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Schema } from "effect";
-import { report, type Heartbeat, type Host, type Job } from "../src/contract/index.ts";
-import { device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import type { Heartbeat, Host, Job, Rig } from "../src/contract/index.ts";
+import { agentLabels, device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
 
@@ -14,11 +13,26 @@ const liveHost = (overrides: Partial<Host>): Host => ({
   seen: now - 5000,
   info: null,
   observed: null,
-  history: [],
-  report: null,
+  rig: null,
+  lastReport: null,
+  agents: [],
+  findings: [],
   interval: 3600,
-  readings: [],
+  readings: { from: 0, read: [], write: [], busy: [] },
   ...overrides,
+});
+const findings = (host: Host, schema?: number) => issues({ ...host, reported: [] }, now, schema);
+const summary = (timer: string): Rig => ({
+  version: "0.6.0",
+  profile: "lin",
+  os: "linux",
+  head: "a".repeat(40),
+  sync: "ok",
+  syncAt: null,
+  apply: "ok",
+  timer,
+  upgrade: "never",
+  verdict: "ok",
 });
 
 const machines = ["Atlas", "Haven"].map((id) => ({ ...device(liveHost({ id }), now), slots: 3 }));
@@ -42,18 +56,24 @@ const job = (worker: string, created: number, state: Job["state"]): Job => {
 };
 const finished = (created: number) => ({ ...job("Atlas", created, "succeeded"), finished: created + 1 });
 
-await test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
+const stats = (finishedByProject: Array<{ project: string; count: number }> = []) => ({
+  finishedByProject,
+  queuedByProject: [{ project: "aqt-rig", count: 1, pinned: 1, pins: ["Atlas"] }],
+  running: [],
+  queued: [],
+});
+
+await test("project progress counts every finished and queued job the hub reports, not only the ones in the snapshot", () => {
   const jobs = [
     job("Atlas", 4, "running"),
-    job("Atlas", 3, "queued"),
     finished(2),
     finished(1),
   ];
-  const project = (stats?: Parameters<typeof work>[2]) =>
+  const project = (stats: Parameters<typeof work>[2]) =>
     work(machines, jobs, stats).projects.find((p) => p.name === "aqt-rig");
 
-  assert.equal(project()?.progress, 50);
-  const counted = project({ finishedByProject: [{ project: "aqt-rig", count: 18 }], running: [], queued: [] });
+  assert.equal(project(stats())?.progress, 50);
+  const counted = project(stats([{ project: "aqt-rig", count: 18 }]));
   assert.deepEqual(
     { progress: counted?.progress, active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
     { progress: 90, active: 1, waiting: 1, pins: ["Atlas"] },
@@ -66,7 +86,7 @@ await test("a worker is busy with the running and publishing jobs assigned to it
     job("Atlas", 2, "publishing"),
     job("Haven", 1, "queued"),
   ];
-  const { workers, running, publishing, queued, used } = work(machines, jobs);
+  const { workers, running, publishing, queued, used } = work(machines, jobs, stats());
   const atlas = workers.find((w) => w.machine.name === "Atlas");
   const haven = workers.find((w) => w.machine.name === "Haven");
 
@@ -114,7 +134,6 @@ await test("a worker without approved offers stays listed and full while its job
 
 await test("only a scheduled machine is overdue after three sync intervals", () => {
   const at = now - 3 * 3_600_000;
-  const decode = Schema.decodeUnknownSync(report);
   for (const [timer, source, overdue] of [
     ["on", "manual", true],
     ["outdated", "manual", true],
@@ -123,42 +142,25 @@ await test("only a scheduled machine is overdue after three sync intervals", () 
     ["unknown", "manual", false],
     ["unknown", "scheduled", true],
   ] as const) {
-    const host = liveHost({
-      history: [{ ...event, at, source }, { ...event, at: 0 }],
-      report: decode({
-        schema_version: 8,
-        machine: { id: "atlas", aqt_rig_version: "0.6.0", profile: "lin", os: "linux", aqt_rig_pin: "", aqt_rig_pin_verdict: "unpinned" },
-        repo: { head: "a".repeat(40), branch: "main", unpushed: 0, behind: 0 },
-        sync: { state: "ok", last_attempt_at: null, reason: null },
-        waiting: { files: null },
-        apply: { state: "ok", head: "a".repeat(40) },
-        files: { differ: null },
-        skills: { agents: null },
-        upgrade: { state: "never", managers: null },
-        timer: { state: timer },
-        extensions: { failed: null },
-        health: { verdict: "ok", findings: null },
-      }),
-    });
+    const host = liveHost({ lastReport: { ...event, at, source }, rig: summary(timer) });
     const expected = overdue ? "stale" : "accepted";
     assert.deepEqual(reportState(host, now - 1), { kind: "accepted", accepted: at });
     assert.deepEqual(reportState(host, now), { kind: expected, accepted: at }, `${timer} / ${source}`);
     assert.equal(fleetReport([host], now), expected);
-    assert.deepEqual(issues(device(host, now), now).map((f) => f.issue), overdue ? ["No recent report"] : []);
+    assert.deepEqual(findings(host).map((f) => f.code), overdue ? ["report-overdue"] : []);
   }
 });
 
 await test("a rejected report replaces the overdue alert and says what to upgrade", () => {
   const accepted = now - 4 * 3_600_000;
-  const host = liveHost({ history: [{ ...event, at: accepted }] });
+  const host = liveHost({ lastReport: { ...event, at: accepted } });
   const rejected = (schema: number, version: string) =>
     liveHost({ ...host, reportRejection: { at: now - 60_000, reason: "schema", schema, version } });
-  const findings = (h: Host) => issues(device(h, now), now, 8);
 
-  assert.deepEqual(findings(host).map((f) => f.issue), ["No recent report"]);
-  const [older, ...others] = findings(rejected(7, "0.5.2"));
+  assert.deepEqual(findings(host, 8).map((f) => f.code), ["report-overdue"]);
+  const [older, ...others] = findings(rejected(7, "0.5.2"), 8);
   assert.equal(others.length, 0);
-  assert.equal(older?.issue, "Rig report rejected for schema 7");
+  assert.equal(older?.code, "report-rejected");
   assert.equal(older?.check, "aqt-rig --version");
   assert.match(older?.guide ?? "", /v0\.6\.0\/docs\/releases\/v0\.6\.0\.md#upgrading-from-050$/);
   for (const fact of [
@@ -167,12 +169,12 @@ await test("a rejected report replaces the overdue alert and says what to upgrad
     /Upgrade Rig on atlas to 0\.6\.0/,
     /If sync is scheduled.*timer off before upgrading.*timer on with the new binary/,
   ]) {
-    assert.match(older?.cause ?? "", fact);
+    assert.match(older?.message ?? "", fact);
   }
-  const [newer] = findings(rejected(9, "0.7.0"));
-  assert.match(newer?.cause ?? "", /Update Argus to a build that supports schema 9\./);
-  assert.doesNotMatch(newer?.cause ?? "", /Upgrade Rig|downgrade/i);
-  assert.equal(newer?.check, "");
+  const [newer] = findings(rejected(9, "0.7.0"), 8);
+  assert.match(newer?.message ?? "", /Update Argus to a build that supports schema 9\./);
+  assert.doesNotMatch(newer?.message ?? "", /Upgrade Rig|downgrade/i);
+  assert.equal(newer?.check, undefined);
   assert.equal(newer?.guide, undefined);
   assert.deepEqual(reportState(rejected(7, "0.5.2"), now), {
     kind: "rejected",
@@ -184,51 +186,34 @@ await test("a rejected report replaces the overdue alert and says what to upgrad
 await test("a previous rejection now supported by Argus needs a fresh report", () => {
   const rejection = { at: now, reason: "schema", schema: 8 } as const;
   const advice = rejectionAdvice(rejection, "atlas", 8);
-  assert.match(advice.cause, /now reads schema 8.*fresh report.*sync or apply/);
-  assert.equal(advice.check, "");
+  assert.match(advice.message, /now reads schema 8.*fresh report.*sync or apply/);
+  assert.equal(advice.check, undefined);
   assert.equal(advice.guide, undefined);
-  assert.doesNotMatch(rejectionAdvice({ at: now, reason: "schema" }, "atlas").cause, /now reads/);
+  assert.doesNotMatch(rejectionAdvice({ at: now, reason: "schema" }, "atlas").message, /now reads/);
 });
 
 await test("an unresolved rejection outranks an accepted, failed or stale report and is listed first", () => {
   const failed = liveHost({
-    history: [{ ...event, verdict: "failing", at: 0 }],
-    report: { schema_version: 8, machine: { id: "atlas", aqt_rig_version: "0.6.0" }, error: "git not found" },
+    lastReport: { ...event, verdict: "failing", at: 0 },
+    rig: { version: "0.6.0", failed: "git not found" },
   });
   const rejected: Host = { ...failed, reportRejection: { at: now - 1000, reason: "identity", version: "0.6.0" } };
-  const stale: Host = { ...failed, id: "haven", report: null, history: [{ ...event, verdict: "failing", at: 0 }] };
+  const stale: Host = { ...failed, id: "haven", rig: null };
 
   assert.equal(fleetReport([stale], now), "stale");
   assert.equal(fleetReport([stale, failed], now), "failed");
-  assert.deepEqual(issues(device(failed, now), now).map((f) => f.issue), ["Status collection failed"]);
+  assert.deepEqual(findings(failed).map((f) => [f.code, f.message]), [["status-failed", "git not found"]]);
   assert.equal(fleetReport([stale, failed, rejected], now), "rejected");
   assert.deepEqual(
-    issues(device(rejected, now), now, 8).map((f) => [f.issue, f.rejected ?? false]),
-    [
-      ["Rig report rejected for another machine ID", true],
-      ["Status collection failed", false],
-    ],
+    findings(rejected, 8).map((f) => f.code),
+    ["report-rejected", "status-failed"],
   );
 });
 
 await test("a machine that links the folder Codex and OpenCode share shows both and checks that folder", () => {
-  const host = liveHost({
-    report: Schema.decodeUnknownSync(report)({
-      schema_version: 8,
-      machine: { id: "atlas", aqt_rig_version: "0.9.0", profile: "lin", os: "linux", aqt_rig_pin: "", aqt_rig_pin_verdict: "unpinned" },
-      repo: { head: "a".repeat(40), branch: "main", unpushed: 0, behind: 0 },
-      sync: { state: "ok", last_attempt_at: null, reason: null },
-      waiting: { files: null },
-      apply: { state: "ok", head: "a".repeat(40) },
-      files: { differ: null },
-      skills: { agents: [{ name: "~/.agents/skills", dir: "/home/atlas/.agents/skills", linked: 3, not_linked: null, blocked: true }] },
-      upgrade: { state: "never", managers: null },
-      timer: { state: "on" },
-      extensions: { failed: null },
-      health: { verdict: "ok", findings: null },
-    }),
-  });
-  const { profiles, label } = inspect(device(host, now));
+  const host = liveHost({ agents: agentLabels([], ["~/.agents/skills"]) });
+  const skills = [{ name: "~/.agents/skills", linked: 3, not_linked: null, blocked: true }];
+  const { profiles, label } = inspect(device(host, now), { id: "atlas", inventory: null, skills });
   assert.deepEqual(
     profiles.map((p) => [p.agent, p.skills]),
     [["Codex / OpenCode", false]],

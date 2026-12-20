@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
-import type { BadgeChoice, ClientRef, Registration } from "../../../contract";
-import { rejectionAdvice, reportState, reportTone, type ReportState } from "../../../domain/fleet";
+import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
+import { reportState, reportTone, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
+import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
@@ -42,7 +43,7 @@ function Step({
   );
 }
 
-function ReportWarning({ report, id, schema }: { report: ReportState; id: string; schema?: number }) {
+function ReportWarning({ report, id, findings }: { report: ReportState; id: string; findings: ReadonlyArray<Finding> }) {
   switch (report.kind) {
     case "none":
     case "accepted":
@@ -61,14 +62,16 @@ function ReportWarning({ report, id, schema }: { report: ReportState; id: string
       );
     }
     case "rejected": {
-      const advice = rejectionAdvice(report.rejection, id, schema);
+      const advice = findings.find((f) => f.source === "hub" && f.code === "report-rejected");
       return (
-        <>
-          <p className="amber tw:mb-1">{advice.issue}</p>
-          <p>{advice.cause}</p>
-          {advice.guide && <GuideLink href={advice.guide} />}
-          {advice.check && <pre>{advice.check}</pre>}
-        </>
+        advice && (
+          <>
+            <p className="amber tw:mb-1">{presentation(advice).label}</p>
+            <p>{advice.message}</p>
+            {advice.guide && <GuideLink href={advice.guide} />}
+            {advice.check && <pre>{advice.check}</pre>}
+          </>
+        )
       );
     }
   }
@@ -234,7 +237,7 @@ function Issued({
             tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
             state={reportLine(report, now)}
           >
-            <ReportWarning report={report} id={id} schema={real?.reportSchema} />
+            <ReportWarning report={report} id={id} findings={host?.findings ?? []} />
             <p>
               {managed
                 ? "Add these flags to your usual init command. Rig installs the worker and both use the same local token file."

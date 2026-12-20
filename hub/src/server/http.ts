@@ -4,6 +4,8 @@ import { Duration, Effect, Option, Predicate, Result, Schema, SchemaIssue, Struc
 import { Hono, type Context } from "hono";
 import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
+import { etag } from "hono/etag";
 import { HTTPException } from "hono/http-exception";
 import {
   approval,
@@ -24,9 +26,12 @@ import {
   submission,
   timelineQuery,
   uuid,
+  type AgentHosts,
   type Assignment,
   type ClientRef,
+  type HostDetail,
   type HubData,
+  type ReportLog,
   type Sources,
 } from "../contract/index.ts";
 import { Forbidden, Invalid, isRouteFailure, status, TooLarge, Unauthorized } from "./errors.ts";
@@ -53,6 +58,9 @@ const maxReport = 512 * 1024;
 const client = (path: string): ClientRef["kind"] | undefined =>
   path.startsWith("/api/worker/") ? "worker" : path.startsWith("/api/submit/") ? "submitter" : undefined;
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+// Worker replies stay as protocol.md describes them. compress() skips a small reply only when it names its
+// length, which c.json does not, so the reply that carries a new token is left out by its path.
+const compressible = (path: string) => !path.startsWith("/api/worker/") && path !== "/api/clients";
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
 function problem(issue: SchemaIssue.Issue, ...at: Array<string>) {
@@ -222,6 +230,8 @@ export function createApp({
       },
     }),
   );
+  const gzip = compress();
+  app.use("/api/*", (c, next) => (compressible(c.req.path) ? gzip(c, next) : next()));
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
@@ -258,6 +268,11 @@ export function createApp({
     );
   }
   app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
+  app.get("/api/hosts/:id", (c) => c.json(store.host(c.req.param("id")) satisfies HostDetail));
+  app.get("/api/reports", (c) => c.json(store.reports() satisfies ReportLog));
+  // The dashboard sends the tag it holds itself, since every reply carries Cache-Control: no-store.
+  app.use("/api/agents", etag());
+  app.get("/api/agents", (c) => c.json(store.agents() satisfies AgentHosts));
   app.get("/api/sources", (c) =>
     c.json({
       ...(feeds ?? { router: null, turnstash: null, traces: null }),

@@ -14,9 +14,8 @@ import { paths, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
 import { Gauge, LinkRow, Meter, Metric } from "../../ui";
-import { Anvil, Bars, Bot, Branch, Database, HardDrive, Monitor, Network, Plus, Wrench } from "../../ui/icons";
-
-const issueIcons = { sync: Branch, disk: Database, upgrade: Wrench, timer: Wrench, agent: Bot };
+import { Anvil, Bars, Bot, Database, HardDrive, Monitor, Network, Plus } from "../../ui/icons";
+import { presentation } from "../findings";
 const rigStates = {
   none: "Waiting",
   accepted: "Reporting",
@@ -43,11 +42,10 @@ export function Attention({ all = false }: { all?: boolean }) {
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
   ] as const;
   const links = [
-    ...[...findings.filter((f) => f.rejected), ...findings.filter((f) => !f.rejected)].map((f) => ({
-      text: `${f.id} · ${f.issue}`,
-      icon: issueIcons[f.kind],
-      go: () => open(devices.find((m) => m.name === f.id)!),
-    })),
+    ...findings.map((f) => {
+      const { label, icon } = presentation(f);
+      return { text: `${f.id} · ${label}`, icon, go: () => open(devices.find((m) => m.name === f.id)!) };
+    }),
     ...services.flatMap(({ name, issue, icon, page }) =>
       issue ? [{ text: `${name} · ${issue}`, icon, go: () => open(page) }] : [],
     ),
@@ -154,7 +152,7 @@ export function Overview() {
       value: profiles,
       unit: "agent profiles",
       info: reportProblem ? "Report details" : "Agent inventory",
-      time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.history[0]?.at ?? 0))),
+      time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Maintenance" : "Agents",
       state: rigStates[rig],
       tone: rig === "accepted" ? "green" : reportTone[rig],

@@ -1,26 +1,81 @@
 import { createHash, randomBytes } from "node:crypto";
+import type { SQLOutputValue } from "node:sqlite";
 import { Option, Schema } from "effect";
 import {
   badge as badgeChoice,
+  inventory,
   minute,
+  report as reportBody,
+  reportEvent,
   reportRejection,
+  skillAgents,
+  type AgentHosts,
   type BadgeChoice,
   type Heartbeat,
   type Host,
+  type HostDetail,
   type JobQuery,
   type Report,
   type ReportEvent,
+  type ReportLog,
   type ReportRejection,
+  type Rig,
 } from "../contract/index.ts";
+import { agentLabels, issues } from "../domain/fleet.ts";
 import { Conflict, Invalid, NotFound } from "./errors.ts";
 import { jobHistory } from "./job-history.ts";
 import { openDatabase, type Clock } from "./persistence.ts";
-import { describe } from "./reports.ts";
+import { describe, reportSchema } from "./reports.ts";
 import { jobQueue } from "./scheduling.ts";
 
+const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
+const rounded = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+const average = (sum: SQLOutputValue, count: SQLOutputValue) => (count ? rounded(Number(sum) / Number(count), 1) : null);
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const storedBadge = Schema.decodeUnknownOption(Schema.fromJsonString(badgeChoice));
 const storedRejection = Schema.decodeUnknownOption(Schema.fromJsonString(reportRejection));
+const storedEvent = Schema.decodeUnknownOption(Schema.fromJsonString(reportEvent));
+const storedReport = Schema.decodeUnknownOption(Schema.fromJsonString(reportBody));
+const storedInventory = Schema.decodeUnknownOption(Schema.fromJsonString(inventory));
+const storedSkills = Schema.decodeUnknownOption(Schema.fromJsonString(skillAgents));
+const storedNames = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+const storedFindings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ severity: Schema.Literals(["failing", "attention"]), code: Schema.String, message: Schema.String })),
+  ),
+);
+const names = (value: SQLOutputValue) => Option.getOrElse(storedNames(value), () => []);
+const text = (value: SQLOutputValue, fallback: string) => (value === null ? fallback : String(value));
+const verdicts = ["ok", "attention", "failing"] as const;
+const workers = "m.id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY m.id COLLATE NOCASE";
+const newestReport = "LEFT JOIN reports r ON r.seq=(SELECT max(seq) FROM reports WHERE id=m.id)";
+
+// A stored body can predate the current schema, so a missing state reads as unknown and one old body never fails
+// the decode of the whole poll.
+function summary(row: Record<string, SQLOutputValue>): Rig | null {
+  if (row.lastReport === null) {
+    return null;
+  }
+  const version = text(row.version, "");
+  if (!row.full) {
+    return { version, failed: text(row.failed, "") };
+  }
+  return {
+    version,
+    profile: text(row.profile, ""),
+    os: text(row.os, "unknown"),
+    head: text(row.head, ""),
+    sync: text(row.sync, "unknown"),
+    syncAt: row.syncAt === null ? null : String(row.syncAt),
+    apply: text(row.apply, "unknown"),
+    timer: text(row.timer, "unknown"),
+    upgrade: text(row.upgrade, "unknown"),
+    verdict: verdicts.find((verdict) => verdict === row.verdict) ?? "attention",
+  };
+}
+
+/** A worker's heartbeat with its inventory and its newest accepted report, for checks that need the whole report. */
+export type StoredHost = { id: string; observed: number | null; info: Heartbeat | null; report: Report | null };
 
 export function openStore(file: string, clock: Clock = Date.now) {
   const { db, sql } = openDatabase(file);
@@ -149,10 +204,18 @@ export function openStore(file: string, clock: Clock = Date.now) {
     const error = (refusal ?? (confirmed ? inventoryError : (inventoryError ?? stored))) ?? null;
     if (arrived || error !== stored || held !== (old?.digest ?? null)) {
       sql(
-        `INSERT INTO inventories (id, inventory, digest, error) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-        inventory=CASE WHEN ? THEN NULL ELSE coalesce(excluded.inventory, inventory) END,
-        digest=excluded.digest, error=excluded.error`,
-      ).run(id, inventory ? JSON.stringify(inventory) : null, held, error, Number(refusal !== undefined));
+        `INSERT INTO inventories (id, inventory, digest, error, agents) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        inventory=CASE WHEN ?6 THEN NULL ELSE coalesce(excluded.inventory, inventory) END,
+        digest=excluded.digest, error=excluded.error,
+        agents=CASE WHEN ?6 THEN NULL ELSE coalesce(excluded.agents, agents) END`,
+      ).run(
+        id,
+        inventory ? JSON.stringify(inventory) : null,
+        held,
+        error,
+        inventory ? JSON.stringify(inventory.map((entry) => entry.agent)) : null,
+        Number(refusal !== undefined),
+      );
     }
     sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN ? ELSE observed END WHERE id=?").run(
       now,
@@ -162,14 +225,22 @@ export function openStore(file: string, clock: Clock = Date.now) {
       id,
     );
     const cancel = queue.renew(id, info.active);
-    sql("INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?)").run(
+    // Sums and counts, so the average of a minute stays exact when some samples are null.
+    const { read, write } = info.sample;
+    sql(
+      `INSERT INTO minute_readings VALUES(?,?,1,?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+1,
+      read=coalesce(read,0)+coalesce(excluded.read,0), readN=readN+excluded.readN,
+      write=coalesce(write,0)+coalesce(excluded.write,0), writeN=writeN+excluded.writeN, busy=busy+excluded.busy`,
+    ).run(
+      now - (now % minute),
       id,
-      now,
-      info.sample.read,
-      info.sample.write,
+      read,
+      Number(read !== null),
+      write,
+      Number(write !== null),
       Math.min(1, info.active.length / info.slots),
     );
-    sql("DELETE FROM readings WHERE id=? AND at<?").run(id, now - 61 * minute);
+    sql("DELETE FROM minute_readings WHERE minute<?").run(now - 61 * minute);
     return {
       reserved: !!old?.reserved,
       cancel,
@@ -178,20 +249,75 @@ export function openStore(file: string, clock: Clock = Date.now) {
     };
   }
 
-  function hosts(): Array<Host> {
-    const readings = Map.groupBy(
-      sql(
-        `SELECT id, at - at % ? AS bucket, avg(read) AS r, avg(write) AS w, avg(busy) AS load
-        FROM readings WHERE at>=? GROUP BY id, bucket ORDER BY bucket`,
-      ).iterate(minute, clock() - 60 * minute),
-      (row) => String(row.id),
+  // Rows come back as arrays and are averaged here, because building 60 row objects per machine was the slowest
+  // part of the poll. A minute with no row between a machine's first and last is null in each column.
+  function minuteReadings(since: number) {
+    const statement = sql(
+      "SELECT id, minute, read, readN, write, writeN, busy, n FROM minute_readings WHERE minute>=? ORDER BY minute",
     );
+    statement.setReturnArrays(true);
+    const byId = new Map<string, Host["readings"]>();
+    for (const row of statement.all(since)) {
+      const [id, at, read, readN, write, writeN, busy, n] = Object.values(row);
+      const key = String(id);
+      const columns = byId.get(key) ?? { from: Number(at), read: [], write: [], busy: [] };
+      while (columns.busy.length < (Number(at) - columns.from) / minute) {
+        columns.read.push(null);
+        columns.write.push(null);
+        columns.busy.push(null);
+      }
+      columns.read.push(average(read, readN));
+      columns.write.push(average(write, writeN));
+      columns.busy.push(rounded(Number(busy) / Number(n), 2));
+      byId.set(key, columns);
+    }
+    return byId;
+  }
+
+  function hosts(): Array<StoredHost> {
+    return sql(
+      `SELECT m.id, info, i.inventory, i.error, observed, r.body AS report
+      FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
+    )
+      .all()
+      .map((row) => {
+        const info: Heartbeat | null = row.info ? JSON.parse(String(row.info)) : null;
+        const held = Option.getOrUndefined(storedInventory(row.inventory));
+        return {
+          id: String(row.id),
+          observed: nullable(row.observed),
+          info: info && {
+            ...info,
+            ...(held && { inventory: held }),
+            ...(row.error !== null && { inventoryError: String(row.error) }),
+          },
+          report: Option.getOrNull(storedReport(row.report)),
+        };
+      });
+  }
+
+  // One statement per poll. SQLite reads the summary, the findings and the skill folders out of the newest report,
+  // so no report or inventory body reaches JavaScript.
+  function fleet(at: number): Array<Host> {
+    // The 60 minutes the dashboard draws, the current one included.
+    const since = at - (at % minute) - 59 * minute;
+    const readings = minuteReadings(since);
     const approvals = queue.approvals();
     return sql(
-      `SELECT m.id, reserved, seen, info, i.inventory, i.error, observed, interval, badge, rejection,
-      (SELECT body FROM reports WHERE id=m.id ORDER BY seq DESC LIMIT 1) AS report
-      FROM machines m LEFT JOIN inventories i USING (id)
-      WHERE m.id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY m.id COLLATE NOCASE`,
+      `SELECT m.id, reserved, seen, info, i.error AS inventoryError, i.agents AS found, observed, interval, badge,
+      rejection, r.event AS lastReport, r.body -> '$.health' IS NOT NULL AS full, r.body ->> '$.error' AS failed,
+      r.body ->> '$.machine.aqt_rig_version' AS version, r.body ->> '$.machine.profile' AS profile,
+      r.body ->> '$.machine.os' AS os, r.body ->> '$.apply.head' AS head, r.body ->> '$.sync.state' AS sync,
+      r.body ->> '$.sync.last_attempt_at' AS syncAt, r.body ->> '$.apply.state' AS apply,
+      r.body ->> '$.timer.state' AS timer, r.body ->> '$.upgrade.state' AS upgrade,
+      r.body ->> '$.health.verdict' AS verdict,
+      (SELECT json_group_array(json_object(
+          'severity', CASE value ->> 'severity' WHEN 'failing' THEN 'failing' ELSE 'attention' END,
+          'code', coalesce(value ->> 'code', ''), 'message', coalesce(value ->> 'message', '')))
+        FROM json_each(r.body, '$.health.findings') WHERE type='object') AS reported,
+      (SELECT json_group_array(value ->> 'name') FROM json_each(r.body, '$.skills.agents')
+        WHERE type='object' AND value ->> 'name' IS NOT NULL) AS folders
+      FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
     )
       .all()
       .map((row) => {
@@ -199,45 +325,83 @@ export function openStore(file: string, clock: Clock = Date.now) {
         const badge = Option.getOrUndefined(storedBadge(row.badge));
         const rejection = Option.getOrUndefined(storedRejection(row.rejection));
         const approved = approvals.get(id) ?? new Set<string>();
-        const info: Heartbeat | null = row.info ? JSON.parse(String(row.info)) : null;
-        const awaiting = info?.offers.filter((o) => !approved.has(o.project)) ?? [];
-        return {
+        const stored: Host["info"] = row.info ? JSON.parse(String(row.info)) : null;
+        const awaiting = stored?.offers.filter((o) => !approved.has(o.project)) ?? [];
+        const facts = {
           id,
+          seen: nullable(row.seen),
           interval: Number(row.interval),
-          reserved: !!row.reserved,
-          seen: row.seen === null ? null : Number(row.seen),
-          observed: row.observed === null ? null : Number(row.observed),
-          info: info
-            ? {
-                ...info,
-                offers: info.offers.filter((o) => approved.has(o.project)),
-                ...(row.inventory !== null && { inventory: JSON.parse(String(row.inventory)) }),
-                ...(row.error !== null && { inventoryError: String(row.error) }),
-              }
-            : null,
-          report: row.report ? JSON.parse(String(row.report)) : null,
-          history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC")
-            .all(id)
-            .map((r) => JSON.parse(String(r.event))),
-          readings: (readings.get(id) ?? []).map((r) => ({
-            at: Number(r.bucket),
-            busy: Number(r.load),
-            read: r.r === null ? null : Number(r.r),
-            write: r.w === null ? null : Number(r.w),
-          })),
-          ...(badge && { badge }),
+          info: stored && {
+            ...stored,
+            offers: stored.offers.filter((o) => approved.has(o.project)),
+            ...(row.inventoryError !== null && { inventoryError: String(row.inventoryError) }),
+          },
+          rig: summary(row),
+          lastReport: Option.getOrNull(storedEvent(row.lastReport)),
           ...(rejection && { reportRejection: rejection }),
+        };
+        const reported = Option.getOrElse(storedFindings(row.reported), () => []);
+        return {
+          ...facts,
+          reserved: !!row.reserved,
+          observed: nullable(row.observed),
+          agents: agentLabels(names(row.found), names(row.folders)),
+          findings: issues({ ...facts, reported }, at, reportSchema),
+          readings: readings.get(id) ?? { from: since, read: [], write: [], busy: [] },
+          ...(badge && { badge }),
           ...(approved.size > 0 && { approved: [...approved] }),
           ...(awaiting.length > 0 && { awaiting }),
         };
       });
   }
 
+  function host(id: string): HostDetail {
+    if (!sql("SELECT 1 FROM clients WHERE kind='worker' AND id=?").get(id)) {
+      throw new NotFound({ message: "Unknown worker" });
+    }
+    const newest = sql("SELECT body FROM reports WHERE id=? ORDER BY seq DESC LIMIT 1").get(id);
+    return {
+      id,
+      report: Option.getOrNull(storedReport(newest?.body)),
+      history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC LIMIT 96")
+        .all(id)
+        .flatMap((row) => Option.toArray(storedEvent(row.event))),
+    };
+  }
+
+  // Report rows outlive a revoke, so the log names only the workers still enrolled.
+  function reports(): ReportLog {
+    return {
+      reports: sql(
+        `SELECT id, event FROM reports WHERE id IN (SELECT id FROM clients WHERE kind='worker')
+        ORDER BY seq DESC LIMIT 100`,
+      )
+        .all()
+        .flatMap((row) => Option.toArray(storedEvent(row.event)).map((event) => ({ ...event, id: String(row.id) }))),
+    };
+  }
+
+  function agents(): AgentHosts {
+    return {
+      hosts: sql(
+        `SELECT m.id, i.inventory, r.body -> '$.skills.agents' AS skills
+        FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
+      )
+        .all()
+        .map((row) => ({
+          id: String(row.id),
+          inventory: Option.getOrNull(storedInventory(row.inventory)),
+          skills: Option.getOrNull(storedSkills(row.skills)),
+        })),
+    };
+  }
+
   function snapshot() {
     queue.expire();
+    const at = clock();
     return {
-      at: clock(),
-      hosts: hosts(),
+      at,
+      hosts: fleet(at),
       jobs: history.recent(),
       jobStats: history.stats(),
       submitters: sql("SELECT id FROM clients WHERE kind='submitter' ORDER BY id")
@@ -265,6 +429,9 @@ export function openStore(file: string, clock: Clock = Date.now) {
     rejectReport,
     heartbeat,
     hosts,
+    host,
+    reports,
+    agents,
     submit: queue.submit,
     runners: queue.runners,
     claim: queue.claim,
