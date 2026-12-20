@@ -72,13 +72,16 @@ export function work(
   const byProject = groupBy(jobs, (job) => job.project);
 
   const workers = devices.flatMap((machine) => {
-    if (machine.slots <= 0) {
+    const assigned = byWorker.get(machine.name) ?? [];
+    // A worker without approved offers still runs the jobs it took, so it stays listed, full, until they end.
+    const slots = machine.slots || assigned.length;
+    if (slots <= 0) {
       return [];
     }
-    const assigned = byWorker.get(machine.name) ?? [];
     const state = workerState(machine, assigned.length);
-    return [{ machine, assigned, state, free: Math.max(0, machine.slots - assigned.length) } as const];
+    return [{ machine: { ...machine, slots }, assigned, state, free: Math.max(0, slots - assigned.length) } as const];
   });
+  const online = workers.filter((w) => w.state !== "Offline");
 
   const recipes = offered(devices);
 
@@ -111,11 +114,8 @@ export function work(
     running,
     publishing,
     queued: inPhase("queued").length,
-    used: running + publishing,
-    slots: total(
-      workers.filter((w) => w.state !== "Offline"),
-      (w) => w.machine.slots,
-    ),
+    used: total(online, (w) => w.assigned.length),
+    slots: total(online, (w) => w.machine.slots),
   };
 }
 export type Worker = ReturnType<typeof work>["workers"][number];

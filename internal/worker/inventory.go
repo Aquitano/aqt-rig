@@ -113,11 +113,16 @@ func (item *inventory) readSkills(ctx context.Context, path string, buf []byte) 
 			if err != nil {
 				return err
 			}
-			if hash != nil {
-				item.Skills = append(item.Skills, skill{Name: entry.Name(), Hash: *hash})
-				if len(item.Skills) > 2500 {
-					return fmt.Errorf("more than 2500 skills for %s", item.Agent)
-				}
+			if hash == nil {
+				continue
+			}
+			if _, ok := label(entry.Name()); !ok {
+				log.Printf("skip skill %q of %s: the hub takes a name of 1 to 200 characters", entry.Name(), item.Agent)
+				continue
+			}
+			item.Skills = append(item.Skills, skill{Name: entry.Name(), Hash: *hash})
+			if len(item.Skills) > 2500 {
+				return fmt.Errorf("more than 2500 skills for %s", item.Agent)
 			}
 		}
 	}

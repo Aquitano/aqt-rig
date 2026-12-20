@@ -16,6 +16,9 @@ import { busy, jobFields, type Clock, type Statements } from "./persistence.ts";
 
 const lease = 90_000;
 const retention = 14 * 86_400_000;
+// A submitter waits on a job for minutes, so one still queued a day later has nobody waiting on it, and its
+// revision and patch are stale. A worker that is off overnight still finds it the next morning.
+const queueLimit = 86_400_000;
 const full = "All slots in use";
 const assigned = "id, project, task, [commit], CAST(patch AS BLOB) AS patch";
 const detail = Schema.decodeUnknownSync(jobDetail);
@@ -98,8 +101,23 @@ export function jobQueue(sql: Statements, clock: Clock) {
       ...values,
     );
   }
-  const expire = () => end("Worker stopped renewing its job", "lease<?", clock());
-  const lose = (worker: string) => end("Worker revoked", "worker=?", worker);
+  function drop(error: string, where: string, ...values: Array<string | number>) {
+    sql(`UPDATE jobs SET state='cancelled', error=?, finished=?, patch=NULL WHERE state='queued' AND ${where}`).run(
+      error,
+      clock(),
+      ...values,
+    );
+  }
+  function expire() {
+    end("Worker stopped renewing its job", "lease<?", clock());
+    drop("No worker took the job within a day", "created<?", clock() - queueLimit);
+  }
+  function lose(worker: string) {
+    end("Worker revoked", "worker=?", worker);
+    drop("Pinned worker revoked", "pin=?", worker);
+  }
+  const unpin = (worker: string, project: string) =>
+    drop("Project withdrawn from the pinned worker", "pin=? AND project=?", worker, project);
   // A job whose patch is still stored may have reached the worker or not, so it is neither sent again nor queued
   // again. Its worker stops it at the next heartbeat. A job the worker acknowledged keeps running. A hub from before
   // approvals has no withdrawal to call this, so a repeated claim calls it too.
@@ -319,20 +337,41 @@ export function jobQueue(sql: Statements, clock: Clock) {
   function finish(worker: string, id: string, result: Completion) {
     const now = clock();
     const row = sql(
-      `UPDATE jobs SET state=CASE WHEN state='cancelling' THEN 'cancelled' ELSE ? END, patch=NULL,
-      exitCode=?, error=?, finished=? WHERE id=? AND worker=? AND state IN ${busy} AND lease>=?`,
+      `UPDATE jobs SET state=?, patch=NULL, exitCode=?, error=?, finished=?
+      WHERE id=? AND worker=? AND state IN ${busy} AND lease>=?`,
     ).run(result.state, result.exitCode, result.error, now, id, worker, now);
     if (!row.changes) {
       const recorded = sql(
-        "SELECT 1 FROM jobs WHERE id=? AND worker=? AND state IN (?, 'cancelled') AND exitCode=? AND error IS ?",
+        "SELECT 1 FROM jobs WHERE id=? AND worker=? AND state=? AND exitCode=? AND error IS ?",
       ).get(id, worker, result.state, result.exitCode, result.error);
       if (recorded) {
         return;
       }
       throw new Conflict({ message: "Job is no longer assigned to this worker" });
     }
-    sql("DELETE FROM jobs WHERE finished IS NOT NULL AND finished<?").run(now - retention);
   }
 
-  return { approvals, expire, lose, withdraw, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
+  // Requests expire leases and old queued jobs on their own, but a hub nobody calls still needs this pass.
+  function sweep() {
+    expire();
+    sql("DELETE FROM jobs WHERE finished IS NOT NULL AND finished<?").run(clock() - retention);
+  }
+
+  return {
+    approvals,
+    expire,
+    lose,
+    withdraw,
+    unpin,
+    runners,
+    getJob,
+    submit,
+    claim,
+    waiting,
+    renew,
+    cancel,
+    output,
+    finish,
+    sweep,
+  };
 }

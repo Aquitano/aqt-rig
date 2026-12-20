@@ -12,7 +12,6 @@ import (
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
-	network "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/sensors"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -72,8 +71,10 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 			c.OS = "mac"
 		}
 		c.System = runtime.GOOS + " " + runtime.GOARCH
-		if chips, err := cpu.InfoWithContext(ctx); err == nil && len(chips) > 0 && strings.TrimSpace(chips[0].ModelName) != "" {
-			c.Chip = strings.TrimSpace(chips[0].ModelName)
+		if chips, err := cpu.InfoWithContext(ctx); err == nil && len(chips) > 0 {
+			if chip, _ := label(chips[0].ModelName); chip != "" {
+				c.Chip = chip
+			}
 		}
 	}
 	space, err := disk.UsageWithContext(ctx, volume)
@@ -86,7 +87,7 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 	}
 	// Free space rounds down and capacity up, so the hub never sees more room than the disk reserve allows,
 	// nor a capacity of zero.
-	c.Volume = volume
+	c.Volume, _ = label(volume)
 	c.Total, c.Free = math.Ceil(float64(space.Total)/gib*100)/100, math.Floor(float64(space.Free)/gib*100)/100
 	c.Memory, c.RAM = hundredths(float64(ram.Total)/gib), tenths(ram.UsedPercent)
 	c.CPU = nil
@@ -112,8 +113,8 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 
 func (c *collector) readIO(ctx context.Context, now time.Time) {
 	c.Received, c.Sent, c.Read, c.Write = nil, nil, nil, nil
-	if net, err := network.IOCountersWithContext(ctx, false); err == nil && len(net) != 0 {
-		c.Received, c.Sent = c.net.rates(now, net[0].BytesRecv, net[0].BytesSent)
+	if received, sent, ok := networkIO(ctx); ok {
+		c.Received, c.Sent = c.net.rates(now, received, sent)
 	}
 	if read, written, ok := diskIO(ctx); ok {
 		c.Read, c.Write = c.disk.rates(now, read, written)
@@ -125,12 +126,9 @@ func (c *collector) readSensors(ctx context.Context) {
 	// Windows reports ACPI thermal zones via WMI, with no reliable mapping to a CPU or GPU.
 	if runtime.GOOS != "windows" {
 		temperatures, _ := sensors.TemperaturesWithContext(ctx)
+		c.CPUTemp = cpuTemperature(temperatures)
 		for _, sensor := range temperatures {
-			key := strings.ToLower(sensor.SensorKey)
-			switch {
-			case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"):
-				c.CPUTemp = new(tenths(sensor.Temperature))
-			case strings.Contains(key, "gpu"):
+			if strings.Contains(strings.ToLower(sensor.SensorKey), "gpu") {
 				c.GPUTemp = new(tenths(sensor.Temperature))
 			}
 		}
@@ -143,6 +141,39 @@ func (c *collector) readSensors(ctx context.Context) {
 	if fields := strings.Split(first, ","); len(fields) == 3 {
 		c.GPU, c.GPUTemp, c.GPUFan = reading(fields[0]), reading(fields[1]), reading(fields[2])
 	}
+}
+
+// cpuTemperature takes the hottest sensor of the best kind present: one for the whole package, such as coretemp's
+// package sensor, AMD's Tctl or an Intel Mac's CPU die diode, else one for a core or near the CPU. Intel Macs read 0
+// from a sensor they lack.
+func cpuTemperature(readings []sensors.TemperatureStat) *float64 {
+	hottest, best := 0.0, 0
+	for _, r := range readings {
+		if rank := cpuSensor(strings.ToLower(r.SensorKey)); r.Temperature > 0 && rank > 0 &&
+			(rank > best || rank == best && r.Temperature > hottest) {
+			hottest, best = r.Temperature, rank
+		}
+	}
+	if best == 0 {
+		return nil
+	}
+	return new(tenths(hottest))
+}
+
+// cpuSensor ranks a lowercase sensor key: 3 for the die, 2 for the package, 1 for another CPU sensor and 0 for the
+// rest. AMD reports Tdie only where Tctl carries an offset above the real temperature. Apple Silicon names its CPU
+// cluster sensors pACC and eACC.
+func cpuSensor(key string) int {
+	switch {
+	case strings.Contains(key, "tdie"):
+		return 3
+	case strings.Contains(key, "package"), strings.Contains(key, "x86_pkg"), strings.Contains(key, "tctl"), key == "tc0d":
+		return 2
+	case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"),
+		strings.HasPrefix(key, "pacc"), strings.HasPrefix(key, "eacc"), key == "tc0p":
+		return 1
+	}
+	return 0
 }
 
 // The hub shows a tenth at most, and each extra digit is sent every five seconds.

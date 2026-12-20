@@ -608,6 +608,27 @@ func TestAnUnchangedInventoryGoesAsItsDigestWhileTheHubHoldsIt(t *testing.T) {
 	}
 }
 
+func TestAnInventoryLeavesOutSkillsWhoseNameTheHubRefuses(t *testing.T) {
+	skills := t.TempDir()
+	names := []string{"review", strings.Repeat("a", 201)}
+	if runtime.GOOS != "windows" {
+		names = append(names, "  ")
+	}
+	for _, name := range names {
+		if err := os.Mkdir(filepath.Join(skills, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(skills, name, "SKILL.md"), name)
+	}
+	items, err := observe(t.Context(), map[string]agent{"Claude": {Instructions: filepath.Join(skills, "AGENTS.md"), Skills: skills}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items[0].Skills) != 1 || items[0].Skills[0].Name != "review" {
+		t.Fatalf("skills %+v, want review alone", items[0].Skills)
+	}
+}
+
 func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 	repo, _ := gitRepo(t, 0)
 	replies := []string{`,"queued":false`, `,"queued":true`, ``}

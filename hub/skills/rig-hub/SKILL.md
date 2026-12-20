@@ -7,7 +7,7 @@ description: Offload named tests, type checks, or builds to an Argus worker when
 
 Use the installed `rig-hub` command or `node <path-to>/rig-hub.cjs`. The client reads `RIG_HUB_CONFIG` or `~/.config/rig-hub/client.json`. It needs a submitter token. A worker token cannot list or queue jobs. Leave token files out of output.
 
-Run `rig-hub offers --json`. Match the project, job name, and required platform to the user's task. Only the worker defines the command. A worker refreshes its offers once a minute, so an offer can be stale or reserved. A project shows up only after the operator approves it for that worker in the dashboard. A worker is named by its machine ID. Use `--pin <machine-id>` for a specific worker when needed.
+Run `rig-hub offers --json`. Match the project, job name, and required platform to the user's task. Only the worker defines the command. A worker refreshes its offers once a minute, so an offer can be stale or reserved. A project shows up only after the operator approves it for that worker in the dashboard. A worker is named by its machine ID. Use `--pin <machine-id>` for a specific worker when needed. A job that no worker takes within a day ends as cancelled.
 
 Check `git status --short` and `git diff HEAD` before submission. The worker receives the exact commit and all tracked edits, including staged files. Only include untracked files needed for this job with `--include <repo-relative-file>`. If the patch includes secrets or changes that must stay local, keep the job local. Sending a job transfers the patch to another machine and stores its output on the hub.
 

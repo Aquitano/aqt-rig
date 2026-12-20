@@ -106,6 +106,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     transaction(() => {
       sql("DELETE FROM approvals WHERE id=? AND project=?").run(id, project);
       queue.withdraw(id);
+      queue.unpin(id, project);
     });
   }
   const reserve = (id: string, value: boolean) => update(id, "reserved", Number(value));
@@ -113,21 +114,35 @@ export function openStore(file: string, clock: Clock = Date.now) {
 
   // A worker omits its inventory from most heartbeats, so the inventory has its own table and the machine row
   // written on every heartbeat stays small. One transaction commits the heartbeat's writes together.
-  const heartbeat = (id: string, value: Heartbeat) => transaction(() => beat(id, value));
-  function beat(id: string, { inventory, inventoryError, inventoryDigest, ...info }: Heartbeat) {
+  // A refusal says why the hub could not read the inventory the heartbeat carried.
+  const heartbeat = (id: string, value: Heartbeat, refusal?: string) =>
+    transaction(() => beat(id, value, refusal?.slice(0, 512)));
+  function beat(id: string, { inventory, inventoryError, inventoryDigest, ...info }: Heartbeat, refusal?: string) {
     const now = clock();
     queue.expire();
-    const old = sql("SELECT reserved, digest, error FROM machines LEFT JOIN inventories USING (id) WHERE id=?").get(id);
+    // A refused inventory is held as its digest alone, so its worker stops sending it until it changes.
+    const old = sql(
+      `SELECT reserved, digest, error, inventory IS NULL AND digest IS NOT NULL AS refused
+      FROM machines LEFT JOIN inventories USING (id) WHERE id=?`,
+    ).get(id);
     const stored = old?.error ?? null;
+    const arrived = inventory !== undefined || refusal !== undefined;
     // The Hub cannot reproduce the bytes a worker digests, so an inventory from an older worker is held without one.
-    const held = inventory ? (inventoryDigest ?? null) : (old?.digest ?? null);
-    const confirmed = inventory !== undefined || (inventoryDigest !== undefined && inventoryDigest === held);
-    const error = (confirmed ? inventoryError : (inventoryError ?? stored)) ?? null;
-    if (inventory || error !== stored) {
+    // A scan error replaces a refusal, and its digest goes too, so the next scan sends the inventory again.
+    const held = arrived
+      ? (inventoryDigest ?? null)
+      : old?.refused && inventoryError !== undefined
+        ? null
+        : (old?.digest ?? null);
+    const matched = !arrived && inventoryDigest !== undefined && inventoryDigest === held;
+    const confirmed = inventory !== undefined || (matched && !old?.refused);
+    const error = (refusal ?? (confirmed ? inventoryError : (inventoryError ?? stored))) ?? null;
+    if (arrived || error !== stored || held !== (old?.digest ?? null)) {
       sql(
-        `INSERT INTO inventories (id, inventory, digest, error) VALUES(?,?,?,?) ON CONFLICT(id)
-        DO UPDATE SET inventory=coalesce(excluded.inventory, inventory), digest=excluded.digest, error=excluded.error`,
-      ).run(id, inventory ? JSON.stringify(inventory) : null, held, error);
+        `INSERT INTO inventories (id, inventory, digest, error) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        inventory=CASE WHEN ? THEN NULL ELSE coalesce(excluded.inventory, inventory) END,
+        digest=excluded.digest, error=excluded.error`,
+      ).run(id, inventory ? JSON.stringify(inventory) : null, held, error, Number(refusal !== undefined));
     }
     sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN ? ELSE observed END WHERE id=?").run(
       now,
@@ -247,6 +262,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     finish: queue.finish,
     jobs,
     snapshot,
+    sweep: queue.sweep,
   };
 }
 

@@ -453,6 +453,28 @@ await test("a report is limited to 512 KiB and its event keeps at most 300 chara
   assert.equal((await host()).reportRejection, undefined);
 });
 
+await test("an oversized request and an unknown API route answer with a JSON error", async (t) => {
+  const { store, app, get, post } = hub(t);
+  const worker = { authorization: `Bearer ${store.issue("worker", "atlas")}` };
+  const huge = "x".repeat(8 * 1024 * 1024 + 1);
+  const replies = [
+    await app.request("/api/worker/heartbeat", {
+      method: "POST",
+      headers: { ...worker, "Content-Length": String(huge.length) },
+      body: huge,
+    }),
+    await post("/api/worker/nope", {}, worker),
+    await get("/api/nope"),
+  ];
+  assert.deepEqual(await Promise.all(replies.map(async (reply) => [reply.status, await reply.json()])), [
+    [413, { error: "A request is limited to 8 MiB" }],
+    [404, { error: "Not found" }],
+    [404, { error: "Not found" }],
+  ]);
+  const page = await get("/nope");
+  assert.deepEqual([page.status, await page.text()], [404, "404 Not Found"]);
+});
+
 const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
 
 await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
@@ -480,6 +502,30 @@ await test("a worker's inventory stays until it sends another, and only its dige
   send({ inventory: [] });
   assert.equal(send({ inventoryDigest: "a1" }), undefined);
   assert.deepEqual(stored(), { inventory: [], error: undefined, observed: time.now - minute });
+});
+
+await test("an inventory the hub refuses keeps the heartbeat and settles its digest until the inventory changes", async (t) => {
+  const { time, store, post, enroll } = hub(t);
+  const worker = { authorization: `Bearer ${enroll("atlas")}` };
+  const blank = [{ ...inventory[0], skills: [{ name: "  ", hash: other }] }];
+  const refused = "Invalid inventory.0.skills.0.name: Expected a value with a length of at least 1";
+  const send = async (extra: Partial<Heartbeat>) => {
+    time.now += minute;
+    const reply = await post("/api/worker/heartbeat", beat(commit, [], extra), worker);
+    const { seen, observed, info } = store.hosts()[0];
+    assert.deepEqual([reply.status, seen], [200, time.now]);
+    return { digest: (await reply.json()).inventoryDigest, observed, inventory: info?.inventory, error: info?.inventoryError };
+  };
+  const { observed } = await send({ inventory, inventoryDigest: "a1" });
+  const held = (digest?: string, error = refused) => ({ digest, observed, inventory: undefined, error });
+  assert.deepEqual(await send({ inventory: blank, inventoryDigest: "b2" }), held("b2"));
+  assert.deepEqual(await send({}), held(undefined));
+  assert.deepEqual(await send({ inventoryDigest: "b2" }), held("b2"));
+  assert.deepEqual(await send({ inventory: blank, inventoryDigest: "c3" }), held("c3"));
+  const failed = "Could not read agent files.";
+  assert.deepEqual(await send({ inventoryError: failed }), held(undefined, failed));
+  assert.deepEqual(await send({ inventoryDigest: "c3" }), held(undefined, failed), "the next scan sends the inventory again");
+  assert.deepEqual(await send({ inventory, inventoryDigest: "a1" }), { digest: "a1", observed: time.now, inventory, error: undefined });
 });
 
 await test("an existing hub keeps each worker's inventory when it moves it out of the heartbeat it rewrites", async (t) => {
@@ -558,6 +604,77 @@ await test("a worker gets jobs only for the projects the operator approved for i
   assert.notEqual(store.issue("worker", "guesser"), token);
   assert.equal(queued(), false, "a new enrolment starts without approvals");
   assert.equal((await post("/api/approve", { id: "nobody", project: "demo", approved: true })).status, 404);
+});
+
+await test("revoking a worker or withdrawing its project cancels the queued jobs pinned to it and drops their patches", (t) => {
+  const { store, enroll } = hub(t);
+  enroll("atlas", ["demo", "site"]);
+  store.heartbeat("atlas", beat(commit, ["demo", "site"]));
+  const patch = Buffer.from("diff").toString("base64");
+  const pinned = (project: string) => store.submit({ ...input(project), patch, pin: "atlas" }).id;
+  const ended = (id: string) => {
+    const { state, error } = store.getJob(id);
+    const row = store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(id);
+    return { state, error, patch: row?.patch === null ? null : "kept" };
+  };
+  const demo = pinned("demo");
+  const site = pinned("site");
+  const anywhere = store.submit({ ...input(), patch }).id;
+  store.approve("atlas", "demo", false);
+  assert.deepEqual(ended(demo), { state: "cancelled", error: "Project withdrawn from the pinned worker", patch: null });
+  assert.deepEqual([ended(site).state, ended(anywhere).state], ["queued", "queued"]);
+
+  store.revoke("worker", "atlas");
+  assert.deepEqual(ended(site), { state: "cancelled", error: "Pinned worker revoked", patch: null });
+  enroll("atlas", ["demo", "site"]);
+  store.heartbeat("atlas", beat(commit, ["demo", "site"]));
+  assert.equal(store.claim("atlas", crypto.randomUUID())?.id, anywhere, "the enrolled worker gets only the unpinned job");
+  assert.equal(store.claim("atlas", crypto.randomUUID()), null);
+});
+
+await test("a queued job ends after a day without a worker, and the sweep removes jobs finished 14 days ago", (t) => {
+  const { time, store, enroll } = hub(t);
+  enroll("atlas");
+  store.heartbeat("atlas", beat(commit));
+  const waiting = store.submit({ ...input(), patch: Buffer.from("diff").toString("base64") }).id;
+  time.now += 24 * 60 * minute;
+  store.sweep();
+  assert.equal(store.getJob(waiting).state, "queued");
+  time.now += 1;
+  store.sweep();
+  const { state, error, finished } = store.getJob(waiting);
+  assert.deepEqual([state, error, finished], ["cancelled", "No worker took the job within a day", time.now]);
+  assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(waiting)?.patch, null);
+
+  time.now += 14 * 24 * 60 * minute;
+  store.sweep();
+  assert.equal(store.getJob(waiting).state, "cancelled");
+  time.now += 1;
+  store.sweep();
+  assert.throws(() => store.getJob(waiting), /Unknown job/);
+});
+
+await test("a cancel that races the end of a command keeps the result the worker reports", (t) => {
+  const { store, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2 }));
+  const done = store.submit(input()).id;
+  const stopped = store.submit(input()).id;
+  store.claim("build", crypto.randomUUID());
+  store.claim("build", crypto.randomUUID());
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2, active: [done, stopped] }));
+  store.cancel(done);
+  store.cancel(stopped);
+  const cancelled = { state: "cancelled", exitCode: -1, error: "Cancelled" } as const;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    store.finish("build", done, succeeded);
+    store.finish("build", stopped, cancelled);
+  }
+  const result = (id: string) => {
+    const { state, exitCode, error } = store.getJob(id);
+    return { state, exitCode, error };
+  };
+  assert.deepEqual([result(done), result(stopped)], [succeeded, cancelled]);
 });
 
 await test("withdrawing a project ends its unacknowledged jobs and lets acknowledged ones finish", (t) => {

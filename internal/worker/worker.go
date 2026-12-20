@@ -63,6 +63,7 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 	if err != nil {
 		return fmt.Errorf("inspect the running worker: %w", err)
 	}
+	version, _ = label(version)
 	w := &worker{
 		file: file, home: home, info: heartbeat{Version: version, Active: []string{}},
 		metrics: collector{run: run}, active: make(map[string]activeJob), done: make(chan string, 64),
