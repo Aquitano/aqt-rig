@@ -222,4 +222,4 @@ A tag `vMAJOR.MINOR.PATCH` on `main` releases aqt-rig, and `argus-vMAJOR.MINOR.P
 | 0 | Done. Also `offline`, and `status` whenever it can read |
 | 1 | Something failed, or `validate` found a problem |
 | 2 | Wrong usage |
-| 3 | Stopped safely for a conflict or a block in `sync`, a release the pin does not allow, a repo that was not chosen, or a module copy or import only a person can change. Also a difference with `--exit-code`, a skipped TypeScript check with `validate --require-types` when no problems were found, or a file or step that waits for values with `apply --require-values` when nothing failed |
+| 3 | Stopped safely for a conflict or a block in `sync`, a release the pin does not allow, a repo that was not chosen, or a module copy or import only a person can change. Also a difference with `--exit-code`, a skipped TypeScript check with `validate --require-types` when no problems were found, or, with `apply --require-values` when nothing failed, a file or step that waits for values or a Varlock that gave none |

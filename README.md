@@ -112,7 +112,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, builds its plan, and runs `git init`. |
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock, TypeScript and Node when needed, applies the profile, and turns the timer on. |
 | `aqt-rig tools [--install-tools ask\|auto\|never]` | Downloads the Varlock, TypeScript and Node the repo needs into the state folder, and applies nothing. |
-| `aqt-rig apply [--dry-run] [--require-values]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. Add `--require-values` in a script to exit with 3 when a file or step waits for values. |
+| `aqt-rig apply [--dry-run] [--require-values]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. Add `--require-values` in a script to exit with 3 when a file or step waits for values or Varlock gave none. |
 | `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
 | `aqt-rig status` | Prints local state without fetching. |
