@@ -88,8 +88,8 @@ func (e UnreadFileError) Error() string {
 	return "varlock could not read " + e.File + seeWhy
 }
 
-// seeWhy is the advice to run Varlock by hand as aqt-rig runs it.
-const seeWhy = "; run varlock load in the repo to see why"
+// seeWhy is for the owner alone: an agent that runs varlock load puts parts of secrets in its transcript.
+const seeWhy = "; the owner can see why with varlock load in the repo, which prints parts of secret values"
 
 // rootError is why Varlock loaded nothing: the first root message that starts with a file Varlock
 // reads and a colon names that file, and any other says the schema did not load. Its own message

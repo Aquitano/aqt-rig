@@ -215,7 +215,7 @@ func TestAValueItsSourceDoesNotGiveIsNotCalledWrong(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"API_KEY got no value from the source .env.schema names, such as a password manager that is locked; run varlock load in the repo to see why",
+		"API_KEY got no value from the source .env.schema names, such as a password manager that is locked; the owner can see why with varlock load in the repo, which prints parts of secret values",
 		"MISUSED breaks its rule in .env.schema; the value is sensitive, so Varlock's message is not shown",
 	}
 	if !slices.Equal(m.Problems, want) {
