@@ -634,6 +634,9 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	if !strings.Contains(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
+	if !strings.Contains(out, "\neditor   types that follow your files need TypeScript ") {
+		t.Errorf("new does not say what the editor needs:\n%s", out)
+	}
 	_, agent, _ := strings.Cut(out, "\nagent ")
 	for _, command := range []string{"aqt-rig skill print", "aqt-rig skill install --global", "`aqt-rig --repo " + printed(dir) + " module list`"} {
 		if !strings.Contains(agent, command) {

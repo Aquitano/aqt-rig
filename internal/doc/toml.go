@@ -229,9 +229,9 @@ func tomlValue(n *unstable.Node) (*Value, error) {
 	case unstable.String:
 		return &Value{Kind: String, Text: string(n.Data)}, nil
 	case unstable.Integer:
-		return &Value{Kind: Integer, Text: string(n.Data)}, nil
+		return &Value{Kind: Integer, Text: string(n.Data), NumberOffset: int(n.Raw.Offset)}, nil
 	case unstable.Float:
-		return &Value{Kind: Float, Text: string(n.Data)}, nil
+		return &Value{Kind: Float, Text: string(n.Data), NumberOffset: int(n.Raw.Offset)}, nil
 	case unstable.Bool:
 		return &Value{Kind: Bool, Text: string(n.Data)}, nil
 	case unstable.LocalDate, unstable.LocalTime, unstable.LocalDateTime, unstable.DateTime:

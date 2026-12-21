@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,10 +53,34 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 	}
 }
 
+func TestMapperWatchesImportedEnvFilesAndSkillMarkers(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	files := []string{"shared/.env.defaults", "skills/lint/SKILL.md"}
+	for _, file := range files {
+		name := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := editorProject(repo)
+	if project.Close != nil {
+		defer project.Close()
+	}
+	for _, file := range files {
+		if !slices.Contains(project.Watched, filepath.ToSlash(filepath.Join(repo, file))) {
+			t.Errorf("no watch for %s in %v", file, project.Watched)
+		}
+	}
+}
+
 func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	t.Parallel()
 	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
-	if err != nil || !strings.Contains(text, "export type RepoPath = never;") {
+	if err != nil || !strings.Contains(text, `"paths":[],"folders":[]`) {
 		t.Errorf("expected the helper to declare RepoPath as never, got error %v", err)
 	}
 }
@@ -64,6 +90,15 @@ func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
+	if runtime.GOOS == "linux" {
+		dir := filepath.Join(repo, "shared", "\xff")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, text := range map[string]string{
 		"rig.yaml":                      "",
 		"shared/review/SKILL.md":        "# review\n",
@@ -84,12 +119,12 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 		}
 	}
 	text, err := Helper(t.Context(), repo, ValueTypes{})
-	want := "export type SkillFolders = {\n  readonly \"mac\": \"xcode\" | \"skills/xcode\";\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\" | \"lint\" | \"tstack/lint\";\n  readonly \"shared/tstack\": \"lint\";\n};\n"
+	want := `"skills":{"mac":["skills/xcode"],"mac/skills":["xcode"],"shared":["pdf","review","tstack/lint"],"shared/tstack":["lint"]}`
 	if err != nil || !strings.Contains(text, want) {
-		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillFolders"):])
+		t.Errorf("Helper: %v, want %s", err, want)
 	}
 	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
-	if err != nil || !strings.Contains(empty, "export type SkillFolders = { readonly [folder: string]: string };") {
-		t.Errorf("Helper of a repo without skills: %v\n%s", err, empty[strings.LastIndex(empty, "export type SkillFolders"):])
+	if err != nil || !strings.Contains(empty, `"skills":{}`) {
+		t.Errorf("Helper of a repo without skills: %v", err)
 	}
 }

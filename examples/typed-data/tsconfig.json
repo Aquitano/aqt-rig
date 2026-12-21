@@ -1,0 +1,17 @@
+{
+  "contentMappers": [{ "package": "./.rig/mapper" }],
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "types": [],
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"] }
+  },
+  "files": ["rig.ts"]
+}

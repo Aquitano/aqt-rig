@@ -1,25 +1,22 @@
 package rigts
 
 import (
-	"cmp"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
+
+//go:embed editor.ts
+var liveTypes string
 
 //go:embed helper.ts
 var helper string
@@ -38,16 +35,45 @@ const HelperFile = ".rig/aqt-rig.ts"
 const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
 	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
-// WriteHelper writes .rig/aqt-rig.ts with the value types given.
+// WriteHelper installs the editor files. Projects without a mapper get a snapshot.
 func WriteHelper(ctx context.Context, repo string, types ValueTypes) error {
-	text, err := Helper(ctx, repo, types)
-	if err != nil {
-		return err
+	text := helperHeader + served + liveTypes
+	if !types.live {
+		var err error
+		text, err = Helper(ctx, repo, types)
+		if err != nil {
+			return err
+		}
 	}
 	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(HelperFile))); err != nil {
 		return err
 	}
-	return writeInFolder(repo, HelperFile, []byte(text))
+	if err := writeInFolder(repo, HelperFile, []byte(text)); err != nil {
+		return err
+	}
+	if !types.live {
+		return nil
+	}
+	manifest, err := rigdata.Manifest()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	name := path.Join(rigdata.Package, "package.json")
+	if link := linkOnPath(root, name); link != "" {
+		return fmt.Errorf("cannot write the TypeScript mapper through the link %s", link)
+	}
+	if err := writeInRoot(root, name, manifest, 0o600); err != nil {
+		return err
+	}
+	if link := linkOnPath(root, rigdata.Index); link != "" {
+		return fmt.Errorf("cannot write the TypeScript mapper through the link %s", link)
+	}
+	return writeInRoot(root, rigdata.Index, []byte("// TypeScript asks aqt-rig for the current repo types here.\n"), 0o600)
 }
 
 // writeInFolder writes data to the slash path name of the repo as writeInRoot does, in its folder,
@@ -100,39 +126,28 @@ func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("list the files of the repo: %w", err)
 	}
-	var tail strings.Builder
-	tail.WriteString("\n// ---- Written for this repo: from .env.schema, the repo's files and the skills. ----\n")
-	tail.WriteString(types.declarations())
-	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + sourceUnion(files) + ";\n")
-	tail.WriteString("\n/** The folders of the repo that hold skills, each with the names of its skills and the folders of those in a group. */\nexport type SkillFolders = " + skillFolders(repo, files) + ";\n")
-	return helperHeader + served + tail.String(), nil
+	return helperHeader + served + types.declarations() + repositoryTypes(repo, files), nil
 }
 
 const (
 	// typesSchema is the schema aqt-rig gives Varlock. It imports .env.schema and asks for its
 	// types in typesFile, which auto=false keeps a plain varlock load from writing.
 	typesSchema     = ".rig/varlock/.env.schema"
-	typesFile       = ".rig/varlock-types.d.ts"
-	typesSchemaText = "# Written by aqt-rig, so that varlock codegen --path .rig/varlock/ writes the types of\n" +
-		"# .env.schema for .rig/aqt-rig.ts. Do not edit or commit it.\n" +
+	typesFile       = ".rig/varlock-types.ts"
+	typesSchemaText = "# Written by aqt-rig for Varlock. Do not edit or commit it.\n" +
 		"# @import(../../.env.schema)\n" +
-		"# @generateTsTypes(path=../varlock-types.d.ts, auto=false)\n" +
+		"# @generateTsTypes(path=%s, auto=false, exposeEnv=local, processEnv=strict, importMetaEnv=strict)\n" +
 		"# ---\n"
 )
 
 // ValueTypes are the types of the values .env.schema declares, for the helper. The zero value is a
 // repo without values.
 type ValueTypes struct {
-	// publicNames is a TypeScript union, "never" for a schema with no public names.
-	publicNames string
+	live      bool
+	generated bool
 	// Loose says why Varlock wrote no types, so that the helper allows every name as public text.
 	Loose error
 }
-
-var (
-	publicSchema = regexp.MustCompile(`interface PublicTypedEnvSchema extends Readonly<(Pick<\w+, ([^>]*)>|Record<string, never>)>`)
-	quotedName   = regexp.MustCompile(`'([^']+)'`)
-)
 
 // GenerateTypes has Varlock write the types of the values .env.schema declares, as Varlock decides
 // their type, sensitivity and whether a machine may leave them unset.
@@ -150,84 +165,34 @@ func GenerateTypes(ctx context.Context, tools secrets.Tools) ValueTypes {
 	if err := os.Remove(generated); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return ValueTypes{Loose: err}
 	}
-	if err := writeInFolder(tools.Repo, typesSchema, []byte(typesSchemaText)); err != nil {
-		return ValueTypes{Loose: err}
+	_, err := codegen(ctx, tools, path.Dir(typesSchema), "../varlock-types.ts")
+	return ValueTypes{generated: err == nil, Loose: err}
+}
+
+func codegen(ctx context.Context, tools secrets.Tools, dir, output string) (string, error) {
+	schema := fmt.Sprintf(typesSchemaText, output)
+	if err := writeInFolder(tools.Repo, path.Join(dir, ".env.schema"), []byte(schema)); err != nil {
+		return "", err
 	}
-	if err := tools.Codegen(ctx, path.Dir(typesSchema)+"/"); err != nil {
-		return ValueTypes{Loose: err}
+	if err := tools.Codegen(ctx, dir+"/"); err != nil {
+		return "", err
 	}
-	data, err := os.ReadFile(generated)
+	data, err := os.ReadFile(filepath.Join(tools.Repo, dir, output))
 	if err != nil {
-		return ValueTypes{Loose: fmt.Errorf("varlock codegen wrote no %s: %w", typesFile, err)}
+		return "", fmt.Errorf("varlock codegen wrote no %s: %w", output, err)
 	}
-	found := publicSchema.FindStringSubmatch(string(data))
-	if found == nil {
-		return ValueTypes{Loose: fmt.Errorf("%s holds no PublicTypedEnvSchema, so the version of varlock writes types aqt-rig cannot read", typesFile)}
-	}
-	var public []string
-	for _, name := range quotedName.FindAllStringSubmatch(found[2], -1) {
-		public = append(public, name[1])
-	}
-	return ValueTypes{publicNames: stringUnion(public)}
+	return string(data), nil
 }
 
 // declarations are the TypeScript of the values: the types Varlock wrote, every name as public
 // text when it wrote none, and no name without .env.schema.
 func (v ValueTypes) declarations() string {
 	switch {
-	case v.publicNames != "":
-		return "\nimport type { CoercedEnvSchema } from \"./" + path.Base(typesFile) + "\";\n" +
-			"/** The values Varlock may show. */\n" +
-			"type PublicNames = " + v.publicNames + ";\n" +
-			"type Env = EnvOf<CoercedEnvSchema, PublicNames>;\n"
+	case v.generated:
+		return "\nimport type { CoercedEnvSchema, PublicCoercedEnvSchema as Public } from \"./" + path.Base(typesFile) + "\";\ntype Env = EnvOf<CoercedEnvSchema, Public>;\n"
 	case v.Loose != nil:
 		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\n" +
 			"type Env = { readonly [name: string]: OptionalVar<string> };\n"
 	}
 	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
-}
-
-// skillFolders maps each folder of the repo with a skill in it, directly or in a group, to the
-// union of the names of its skills and the folders of those in a group, and any folder to any name when the repo has no skill. A
-// folder in a dot folder is left out, as are the folders repoFiles skips.
-func skillFolders(repo string, files []string) string {
-	folders := map[string]bool{}
-	for _, file := range files {
-		if path.Base(file) != config.SkillFile {
-			continue
-		}
-		for _, folder := range []string{path.Dir(path.Dir(file)), path.Dir(path.Dir(path.Dir(file)))} {
-			dotted := slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool { return strings.HasPrefix(name, ".") })
-			if folder != "." && !dotted && utf8.ValidString(folder) {
-				folders[folder] = true
-			}
-		}
-	}
-	var entries strings.Builder
-	for _, folder := range slices.Sorted(maps.Keys(folders)) {
-		var names, grouped []string
-		for _, skill := range config.SkillFolders(filepath.Join(repo, filepath.FromSlash(folder))) {
-			names = append(names, path.Base(skill))
-			if path.Base(skill) != skill {
-				grouped = append(grouped, skill)
-			}
-		}
-		if names = append(names, grouped...); len(names) > 0 {
-			key, _ := json.Marshal(folder)
-			fmt.Fprintf(&entries, "  readonly %s: %s;\n", key, stringUnion(names))
-		}
-	}
-	if entries.Len() == 0 {
-		return "{ readonly [folder: string]: string }"
-	}
-	return "{\n" + entries.String() + "}"
-}
-
-func stringUnion(names []string) string {
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		literal, _ := json.Marshal(name)
-		quoted[i] = string(literal)
-	}
-	return cmp.Or(strings.Join(quoted, " | "), "never")
 }

@@ -281,3 +281,11 @@ export type ClaudeKeys = Doc<Hints<ClaudeSettings, OtherJson>>;
 
 /** Keys of ~/.codex/config.toml, as for.codex.settings takes them, any of them or all in local() or enforce(). */
 export type CodexKeys = Doc<Hints<CodexConfig, OtherToml>>;
+
+type Known<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K] };
+
+/** Check a Claude settings literal against the top-level keys and types this copy knows. */
+export type KnownClaudeSettings = Doc<Known<ClaudeSettings>>;
+
+/** Check a Codex settings literal against the top-level keys and types this copy knows. */
+export type KnownCodexSettings = Doc<Known<CodexConfig>>;

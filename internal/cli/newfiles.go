@@ -179,7 +179,7 @@ jobs:
           sudo install aqt-rig /usr/local/bin/aqt-rig
       # The Varlock and TypeScript this aqt-rig pins, so validate checks the values and the types.
       - run: aqt-rig tools --install-tools auto
-      - run: aqt-rig validate
+      - run: aqt-rig validate --require-types
 `, o.release, archive, config.Releases)
 }
 

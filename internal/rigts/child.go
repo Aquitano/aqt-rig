@@ -18,6 +18,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
 // childArgument, as the first of two arguments, makes aqt-rig the child that evaluates the rig.ts
@@ -56,10 +57,17 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Child evaluates rig.ts when this process is the child Evaluate starts: it writes the result to
+// Child serves TypeScript or evaluates rig.ts for the parent process. It writes the result to
 // stdout, and what rig.ts prints and why it failed to stderr. It returns the code to exit with,
 // and ok is false for any other arguments.
-func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
+func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, ok bool) {
+	if len(args) == 1 && args[0] == rigdata.Argument {
+		if err := rigdata.Serve(stdin, stdout, editorProject); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1, true
+		}
+		return 0, true
+	}
 	if len(args) != 2 || args[0] != childArgument {
 		return 0, false
 	}

@@ -1156,3 +1156,24 @@ func Test_s75_unrecorded_skill_link_follows_a_move(t *testing.T) {
 		t.Errorf("an unattended sync repoints a link aqt-rig did not record to the moved skill and records it: points at %s, recorded %v\n%s", target, recorded, strings.Join(dev.lines, "\n"))
 	}
 }
+
+func Test_s76_imported_data_is_a_build_input(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	const input = "common/values.toml"
+	pc.write(module, "import cfg from \"./values.toml\";\n"+strings.Replace(pc.read(module), `"opus"`, "cfg.model", 1))
+	pc.write(input, "model = 'sonnet'\n")
+	pc.commitAll("feat: read model from TOML")
+	pc.git("push", "-q", "origin", "main")
+	if result := mac.sync(); result.State != state.SyncOK || mac.setting("model") != "sonnet" {
+		t.Fatalf("sync with a new input: %s, model %v", reason(result), mac.setting("model"))
+	}
+	mac.write(input, "model = 'haiku'\n")
+	pc.write("rig.ts", pc.read("rig.ts")+"// from pc\n")
+	pc.commitAll("feat: rig.ts on pc")
+	pc.git("push", "-q", "origin", "main")
+	result := mac.sync()
+	if result.Apply == nil || !slices.Contains(result.Apply.HeldBack, input) || mac.setting("model") != "sonnet" {
+		t.Errorf("sync should hold back local data: %+v, model %v", result.Apply, mac.setting("model"))
+	}
+}

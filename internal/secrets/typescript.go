@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
 // TSConfig is the file that tells tsc what to check. A repo without one has no type check.
@@ -62,12 +63,20 @@ func (t Tools) TypeCheck(ctx context.Context) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, TypeCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--project", TSConfig, "--noEmit", "--incremental", "false",
+	args := []string{
+		"--project", TSConfig, "--noEmit", "--incremental", "false",
 		"--composite", "false", "--pretty", "false", "--noCheck", "false", "--listFilesOnly", "false",
-		"--explainFiles", "false", "--listFiles")
+		"--explainFiles", "false", "--listFiles",
+	}
+	if rigdata.MapperReady(t.Repo) {
+		args = append(args, "--runExternalCode")
+	}
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = t.Repo
 	// The PATH it was found on, since an npm tsc starts node from there.
-	cmd.Env = command.WithEnv(t.Environ, map[string]string{"PATH": t.typeScriptPath()})
+	cmd.Env = command.WithEnv(t.Environ, map[string]string{
+		"PATH": t.typeScriptPath(), "AQT_RIG_HOME": t.Home, rigdata.Once: "1",
+	})
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = command.Exec(ctx, cmd)

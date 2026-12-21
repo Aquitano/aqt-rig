@@ -22,7 +22,7 @@ import (
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if !child {
 		code = rigtest.Run(m, "")
 	}
@@ -409,7 +409,7 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 }
 
 // The example in the README must build and load on every OS, and its rig.yaml must spell out the
-// defaults. Its win profile passes its own timeout to the module the profiles share.
+// defaults. The shared module reads each operating system's timeout from TOML.
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {

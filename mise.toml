@@ -6,7 +6,7 @@ goreleaser = "2.20.3"
 # The Node the extension tests run with, 22.18 or later, and the TypeScript the tsc tests use,
 # the version aqt-rig pins.
 node = "26.14.0"
-"npm:typescript" = "7.0.2"
+"npm:typescript" = "7.1.2"
 
 [tasks.test]
 description = "Run every Go test"

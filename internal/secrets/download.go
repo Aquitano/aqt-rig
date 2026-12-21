@@ -114,19 +114,18 @@ type pinnedTool struct {
 
 const (
 	varlockVersion    = "1.25.0"
-	typescriptVersion = "7.0.2"
+	typescriptVersion = "7.1.2"
 	nodeVersion       = "26.14.0"
 	varlockRelease    = "https://github.com/dmno-dev/varlock/releases/download/varlock%40" + varlockVersion + "/"
-	typescriptRelease = "https://github.com/microsoft/typescript-go/releases/download/typescript%2Fv" + typescriptVersion + "/"
+	typescriptRelease = "https://github.com/microsoft/TypeScript/releases/download/v" + typescriptVersion + "/"
 	nodeRelease       = "https://nodejs.org/dist/v" + nodeVersion + "/"
 )
 
 // The sums are those of each release's own checksum file: checksums.txt of
 // github.com/dmno-dev/varlock/releases/tag/varlock@1.25.0 (its SHA256SUMS.txt lists only the
 // native helpers), and SHASUMS256.txt of nodejs.org/dist/v26.14.0, the latest LTS release on
-// 2026-12-05. TypeScript publishes no checksum file: its sums are the digests GitHub gives the
-// assets of github.com/microsoft/typescript-go/releases/tag/typescript/v7.0.2, the latest 7.0
-// release on 2026-12-10, which match the integrity npm records for the same tarballs.
+// 2026-12-05. The TypeScript sums and sizes are those of the assets GitHub lists for
+// github.com/microsoft/TypeScript/releases/tag/v7.1.2.
 var pinned = map[Tool]pinnedTool{
 	Varlock: {version: varlockVersion, assets: map[string]Asset{
 		"linux/amd64":      {varlockRelease + "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566, TarGz, ""},
@@ -138,14 +137,14 @@ var pinned = map[Tool]pinnedTool{
 		"windows/amd64":    {varlockRelease + "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246, Zip, ""},
 	}},
 	TypeScript: {version: typescriptVersion, assets: map[string]Asset{
-		"linux/amd64":      typescriptAsset("linux-x64", "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3", 9669334),
-		"linux/arm64":      typescriptAsset("linux-arm64", "c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea", 8900516),
-		"linux-musl/amd64": typescriptAsset("linux-x64", "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3", 9669334),
-		"linux-musl/arm64": typescriptAsset("linux-arm64", "c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea", 8900516),
-		"darwin/amd64":     typescriptAsset("darwin-x64", "eba158cb54050f723d5ff781438f33de5640054440bb4f2bd170cfe9bc2eb551", 10057523),
-		"darwin/arm64":     typescriptAsset("darwin-arm64", "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd", 9270373),
-		"windows/amd64":    typescriptAsset("win32-x64", "61fc4e141d2bc687db580e71bbfa63b9c209f0310645d82ca1b457eb3a24fd19", 9776626),
-		"windows/arm64":    typescriptAsset("win32-arm64", "0a73534e6ee50cdbb2a29ac48657ca0ad13cf0f424cf63808e4df7baeb87b8be", 8900840),
+		"linux/amd64":      typescriptAsset("linux-x64", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
+		"linux/arm64":      typescriptAsset("linux-arm64", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
+		"linux-musl/amd64": typescriptAsset("linux-x64", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
+		"linux-musl/arm64": typescriptAsset("linux-arm64", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
+		"darwin/amd64":     typescriptAsset("darwin-x64", "d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60", 11622209),
+		"darwin/arm64":     typescriptAsset("darwin-arm64", "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673", 10658185),
+		"windows/amd64":    typescriptAsset("win32-x64", "8b337c0f12bdd65c6377bee8a9457e0f9ad5684d738601af0557de550f4b6b66", 11301666),
+		"windows/arm64":    typescriptAsset("win32-arm64", "48b913856b0a9dc61c41e755db47c19b41d32b39eb07200617aee8ee173b4646", 10252489),
 	}},
 	Node: {version: nodeVersion, assets: map[string]Asset{
 		"linux/amd64":      nodeAsset("linux-x64", "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c", 63855950),

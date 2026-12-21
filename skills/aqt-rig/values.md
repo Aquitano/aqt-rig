@@ -13,14 +13,16 @@
 
 ## Per profile or per machine
 
-A constant that differs per profile is no value. Make it an argument of the module that uses it, and pass it from the profile in `rig.ts`, as the example does:
+A constant that differs per profile can be an argument of the module that uses it. For one value per OS, the starter keeps a public table in `base/timeouts.toml` and reads it in `modules/base.ts`.
 
 ```ts
-export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) { ... }
-win: profile("windows", (m) => base(m, { bashTimeoutMs: 600_000 }), codingAgents),
+import type { Machine } from "aqt-rig";
+import timeouts from "../base/timeouts.toml";
+
+const bashTimeoutMs = timeouts satisfies Record<Machine["os"], number>;
 ```
 
-`aqt-rig plan win --from lin` then shows the difference, and tsc checks the argument's type.
+Use `bashTimeoutMs[m.os]` in the module. TypeScript checks every OS has a number. `aqt-rig plan win --from lin` shows the difference.
 
 A value that only some profiles read, such as a token only the `devbox` profile needs, is `@optional` in `.env.schema`. `apply` asks every machine for a required value that has none, but asks for an optional one only when a call of the machine's profile reads it without `.or()`.
 

@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -58,9 +59,13 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 // RefreshHelper writes .rig/aqt-rig.ts for an editor and tsc with the types Varlock gives the
 // values, and returns those types. Running rig.ts never reads the file.
 func (rt Runtime) RefreshHelper(ctx context.Context, repo string) (ValueTypes, error) {
-	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
-	if rt.Getenv != nil {
-		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+	types := ValueTypes{live: rigdata.UsesMapper(repo)}
+	if !types.live {
+		if rt.Getenv != nil {
+			types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+		} else {
+			types.Loose = errors.New("aqt-rig ran varlock in no environment")
+		}
 	}
 	return types, WriteHelper(ctx, repo, types)
 }

@@ -1,14 +1,12 @@
 import { env, onPath, shell, type Machine } from "aqt-rig";
+import timeouts from "../base/timeouts.toml";
 
-export interface BaseOptions {
-  /** How long an agent's shell command may run. */
-  readonly bashTimeoutMs?: number;
-}
+const bashTimeoutMs = timeouts satisfies Record<Machine["os"], number>;
 
 // Every machine: the editor settings, git's settings, npm's, and the keys of Claude's settings this
 // repo decides. A module is a function that makes calls on the machine; paths in the repo start at
 // its root.
-export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) {
+export function base(m: Machine) {
   m.link("~/.editorconfig", "base/editorconfig");
 
   // aqt-rig writes ~/.gitconfig whole for this machine, so git config --global edits that file and
@@ -24,8 +22,12 @@ export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) 
   m.ini("~/.npmrc", { fund: false, "update-notifier": false });
 
   // The app's own file, with these keys set. Claude keeps every other key it writes.
+  const timeout = bashTimeoutMs[m.os];
+  if (!Number.isSafeInteger(timeout) || timeout <= 0) {
+    throw new Error(`base/timeouts.toml needs a positive integer for ${m.os}`);
+  }
   m.json("~/.claude/settings.json", {
-    env: { BASH_DEFAULT_TIMEOUT_MS: String(bashTimeoutMs) },
+    env: { BASH_DEFAULT_TIMEOUT_MS: String(timeout) },
     attribution: { commit: "", pr: "" },
   });
 

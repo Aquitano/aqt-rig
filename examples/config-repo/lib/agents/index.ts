@@ -6,7 +6,7 @@ import { opencode, type OpencodeAdapter } from "./adapters/opencode.ts";
 import type { ClaudeKeys, CodexKeys } from "./settings.ts";
 
 export type { Adapter, FileKeys, Gateway, Keys, McpServer, Url } from "./adapter.ts";
-export type { ClaudeKeys, CodexKeys } from "./settings.ts";
+export type { ClaudeKeys, CodexKeys, KnownClaudeSettings, KnownCodexSettings } from "./settings.ts";
 
 const shipped: { readonly [name: string]: Adapter | undefined } = { claude, codex, opencode };
 

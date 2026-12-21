@@ -3,6 +3,10 @@ export type OS = ProfilePlan["os"];
 
 type PathIn<Folder extends string> = `${Folder}/${string}`;
 
+/** The paths of files and folders in this checkout. */
+export type RepoPath = Repository["limited"] extends true ? string
+  : Repository["paths"][number] | PathIn<Repository["folders"][number]>;
+
 /** A path in the home folder, such as ~/.gitconfig. */
 export type HomePath = PathIn<"~">;
 
@@ -32,9 +36,12 @@ export type Secret<T = string> = Ref<T, "secret">;
 /** A literal, or a public value of the machine. */
 export type Val<T> = T | Var<T>;
 
+// Varlock emits Record<string, never> when every value is sensitive.
+type PublicNames<T> = string extends keyof T ? never : keyof T;
+
 /** The values of a schema by name, as Varlock types them: a public one is a Var, or an OptionalVar when a machine may leave it unset, and any other a Secret. */
 type EnvOf<Schema, Public> = {
-  readonly [K in keyof Schema]-?: K extends Public
+  readonly [K in keyof Schema]-?: K extends PublicNames<Public>
     ? undefined extends Schema[K]
       ? OptionalVar<NonNullable<Schema[K]>>
       : Var<Schema[K]>
@@ -237,6 +244,17 @@ export interface Profile<O extends OS> {
   readonly [profileBrand]: O;
 }
 
+type Directories = Repository["skills"];
+type SkillDirectories = keyof Directories extends never ? { readonly [folder: string]: string }
+  : { readonly [F in keyof Directories]: Directories[F][number] };
+
+type SkillName<Path> = Path extends `${string}/${infer Name}` ? Name : Path;
+
+/** Each source folder with its skill names and the paths of grouped skills. */
+export type SkillFolders = {
+  readonly [F in keyof SkillDirectories]: SkillDirectories[F] | SkillName<SkillDirectories[F]>;
+};
+
 /** A folder of the repo to take skills from: one that holds skills, folders with a SKILL.md directly in it or in a group there, or another, such as a new one. */
 export type SkillSource = (keyof SkillFolders & string) | (string & {});
 
@@ -244,7 +262,7 @@ export type SkillSource = (keyof SkillFolders & string) | (string & {});
 type SkillPaths<F extends SkillSource> = F extends keyof SkillFolders ? SkillFolders[F] : never;
 
 /** The names of the skills in the folder F. */
-type SkillNames<F extends SkillSource> = Exclude<SkillPaths<F>, `${string}/${string}`>;
+export type SkillNames<F extends SkillSource> = F extends keyof SkillDirectories ? SkillName<SkillDirectories[F]> : never;
 
 /** A skill of the folder F, by name or by folder, or a glob pattern of either. */
 export type SkillPattern<F extends SkillSource = SkillSource> = SkillPaths<F> | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
@@ -549,6 +567,8 @@ function encode(value: unknown, where: string, modes: "taken" | "in-list" | "ref
       return value;
     case "boolean":
       return value;
+    case "undefined":
+      return fail(`${where} is undefined, which no file can hold`);
     case "object": {
       if (value === null) return null;
       if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`, modes === "taken" ? "in-list" : modes));

@@ -6,6 +6,8 @@
     "lib": ["es2022", "dom"],
     "types": [],
     "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,

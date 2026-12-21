@@ -34,7 +34,7 @@ func write(t *testing.T, root, path, text string) {
 
 // TestMain is also the child that evaluates rig.ts, since Evaluate starts this test binary again.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if !child {
 		code = rigtest.Run(m, "")
 	}
@@ -130,12 +130,9 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "node:child_process", body: `import cp from "node:child_process";`, want: "not node:child_process"},
 		{name: "node:fs", body: `import fs from "node:fs";`, want: "not node:fs"},
 		{name: "require", body: `import "./base/plain.ts";`, want: "require is not defined", extra: []string{"base/plain.ts", "require(\"fs\").writeFileSync(\"x\", \"\");\n"}},
-		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .mts, .js and .mjs files inside the repo"},
+		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .mts, .js, .mjs, .toml, .yaml, .yml and .json files inside the repo"},
 		{name: "a package", body: `import "left-pad";`, want: "not left-pad"},
-		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .mts, .js and .mjs files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
-		{name: "JSON", body: `import "./base/data.json";`, want: "cannot import JSON, as rig.ts does with ./base/data.json; export the data from a .ts file instead", extra: []string{"base/data.json", "{}\n"}},
-		{name: "JSON with import attributes", body: `import data from "./base/data.json" with { type: "json" };`, want: "cannot import JSON", extra: []string{"base/data.json", "{}\n"}},
-		{name: "an import computed to JSON", body: `await import("./base/" + "data.json");`, want: "cannot import JSON", extra: []string{"base/data.json", "{}\n"}},
+		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .mts, .js, .mjs, .toml, .yaml, .yml and .json files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
 		{name: "a URL", body: `import "https://example.com/x.ts";`, want: "not https://example.com/x.ts"},
 		{name: "a query", body: `import "./base/rig.ts?v=1";`, want: "without a query or fragment, not ./base/rig.ts?v=1"},
 		{name: "a fragment", body: `import "./base/rig.ts#v";`, want: "without a query or fragment, not ./base/rig.ts#v"},
@@ -580,5 +577,89 @@ func TestARepoWithoutRigTsIsNamed(t *testing.T) {
 	_, err := rigts.Runtime{Home: t.TempDir(), Stderr: &bytes.Buffer{}}.Build(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "cannot find rig.ts at the root of the repo") || strings.Contains(err.Error(), root) {
 		t.Errorf("got %v, want cannot find rig.ts at the root of the repo, without its path", err)
+	}
+}
+
+func TestBuildImportsData(t *testing.T) {
+	t.Parallel()
+	_, _, built, err := build(t, `
+import prefs from "./base/user.toml";
+import models from "./base/models.yaml";
+import flags from "./base/flags.json" with { type: "json" };
+const {default: labels} = await import("./base/" + "labels.yml");
+const model = models[prefs.model];
+`, `[model.price, model.since, labels[1], flags.enabled, flags.__proto__, Object.isFrozen(model), Object.isFrozen(labels)].join("|")`,
+		"base/user.toml", "model = \"pro\"\n",
+		"base/models.yaml", "pro:\n  price: 12\n  since: 2026-01-15\n",
+		"base/flags.json", `{"enabled":true, "__proto__":"mine"}`,
+		"base/labels.yml", "- free\n- '🧑‍💻 ${text}'\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"base/user.toml", "base/models.yaml", "base/flags.json", "base/labels.yml"} {
+		if !slices.Contains(built.Files, name) {
+			t.Errorf("missing build input %s in %v", name, built.Files)
+		}
+	}
+	if plan := indented(t, built); !strings.Contains(plan, `"LEAK": "12|2026-01-15|🧑‍💻 ${text}|true|mine|true|true"`) {
+		t.Errorf("imported data in the plan:\n%s", plan)
+	}
+}
+
+func TestBuildRefusesData(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, want string
+		extra      []string
+	}{
+		{"../outside.toml", "files inside the repo", nil},
+		{"./node_modules/test/data.yaml", "files inside the repo", nil},
+		{"./.git/config.json", "files inside the repo", nil},
+		{"./.rig/mapper/package.json", "generated for the editor", nil},
+		{"./.env.local", "files inside the repo", nil},
+		{"./base/data.yaml", "may not import through a link", []string{"base/user.yaml", "visible", "->base/data.yaml", "user.yaml"}},
+		{"./base/prefs.toml", "base/prefs.toml:2", []string{"base/prefs.toml", "a = 1\nb = !\n"}},
+		{"./base/prefs.yaml", "duplicate YAML key", []string{"base/prefs.yaml", "a: 1\na: 2\n"}},
+		{"./base/prefs.yml", "anchors and aliases", []string{"base/prefs.yml", "a: &a 1\nb: *a\n"}},
+		{"./base/many.yml", "RIG1", []string{"base/many.yml", "---\na: 1\n---\na: 2\n"}},
+		{"./base/prefs.json", "base/prefs.json:2", []string{"base/prefs.json", "{\ninvalid}"}},
+		{"./base/large.json", "safe range", []string{"base/large.json", "9007199254740993"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, _, err := build(t, fmt.Sprintf("import %q;", c.name), "", c.extra...)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want %s", err, c.want)
+			}
+		})
+	}
+}
+
+func TestTheHelperNeedsItsRepoExtensionToUseTheMapper(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "tsconfig.json", `{"contentMappers":[{"package":"./.rig/mapper","extensions":[".toml"]}]}`)
+	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	helper, err := os.ReadFile(filepath.Join(repo, rigts.HelperFile))
+	if err != nil || strings.Contains(string(helper), "mapper/repo.aqt") {
+		t.Errorf("helper should not import an excluded extension: %v", err)
+	}
+}
+
+func TestTheMapperIsNeverWrittenThroughALink(t *testing.T) {
+	t.Parallel()
+	repo, outside := t.TempDir(), t.TempDir()
+	write(t, repo, ".rig/aqt-rig.ts", "")
+	write(t, repo, "tsconfig.json", `{"contentMappers":[{"package":"./.rig/mapper"}]}`)
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig", "mapper")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if _, err := (rigts.Runtime{}).RefreshHelper(t.Context(), repo); err == nil || !strings.Contains(err.Error(), ".rig/mapper") {
+		t.Errorf("WriteHelper = %v", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("wrote outside the repo: %v", entries)
 	}
 }

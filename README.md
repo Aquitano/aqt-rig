@@ -76,7 +76,7 @@ For help migrating existing dotfiles, use the [setup prompt for a coding agent](
 
 ## Try a change across machines
 
-The [starter profiles](examples/config-repo/rig.ts) share their modules. Windows gives the agent a longer shell timeout as an argument of the shared module, which is how any constant differs per profile.
+The [starter profiles](examples/config-repo/rig.ts) share their modules. The [timeout table](examples/config-repo/base/timeouts.toml) gives Windows a longer shell timeout. The [base module](examples/config-repo/modules/base.ts) imports it directly. TypeScript checks that every OS has a number, and aqt-rig reads the same TOML when it runs the profile. Try the [small example](docs/typed-data.md) or see [editor setup](docs/typed-data.md#set-up-your-editor).
 
 ```ts
 import { profile, rig } from "aqt-rig";
@@ -87,7 +87,7 @@ export default rig({
   profiles: {
     lin: profile("linux", base, codingAgents),
     mac: profile("mac", base, codingAgents),
-    win: profile("windows", (m) => base(m, { bashTimeoutMs: 600_000 }), codingAgents),
+    win: profile("windows", base, codingAgents),
   },
   default: { linux: "lin", mac: "mac", windows: "win" },
 });

@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigdata"
 )
 
 // marker is the line that makes a pre-push hook aqt-rig's own, and earlierMarker the one releases
@@ -215,12 +216,12 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if err != nil {
 		return err
 	}
-	changed, paths, err := changesInput(ctx, r, base, local)
-	if err != nil || !changed {
-		return err
-	}
 	entries, err := r.Tree(ctx, local, "")
 	if err != nil {
+		return err
+	}
+	changed, paths, err := changesInput(ctx, r, base, local, entries)
+	if err != nil || !changed {
 		return err
 	}
 	short := local[:min(7, len(local))]
@@ -277,7 +278,7 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 // in what a link or a template may name: a path deleted or turned into another kind of entry, or
 // a link added or pointed elsewhere, and lists the paths that differ. Without a base, every file
 // counts as changed, and paths is nil.
-func changesInput(ctx context.Context, r git.Repo, base, local string) (changed bool, paths []string, err error) {
+func changesInput(ctx context.Context, r git.Repo, base, local string, entries []git.TreeEntry) (changed bool, paths []string, err error) {
 	if base == "" {
 		return true, nil, nil
 	}
@@ -286,7 +287,7 @@ func changesInput(ctx context.Context, r git.Repo, base, local string) (changed 
 		paths = append(paths, c.Path)
 	}
 	return slices.ContainsFunc(changes, func(c git.TreeChange) bool {
-		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || buildInput(c.Path)
+		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || (buildInput(c.Path) && !inSkill(entries, c.Path))
 	}), paths, err
 }
 
@@ -314,8 +315,19 @@ func kindAt(entries []git.TreeEntry, name string) string {
 // build reads.
 func buildInput(file string) bool {
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
-		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file)) ||
+		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file)) || rigdata.Supported(file) ||
 		preferenceInput(file)
+}
+
+// inSkill says whether file is in the folder of a skill. rig.ts can import it, but a push that only
+// adds or edits skills passes without a build.
+func inSkill(entries []git.TreeEntry, file string) bool {
+	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+		if slices.ContainsFunc(entries, func(e git.TreeEntry) bool { return e.Path == path.Join(dir, config.SkillFile) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // preferenceInput says whether file is the file of a value sync() shares, or is under its path,

@@ -122,7 +122,7 @@ var errQuiet = errors.New("")
 // Run runs the command line and returns the exit code. Ending ctx stops the run as an interrupt
 // does.
 func Run(ctx context.Context, args []string, sys System) int {
-	if code, child := rigts.Child(args, sys.Stdout, sys.Stderr); child {
+	if code, child := rigts.Child(args, sys.Stdin, sys.Stdout, sys.Stderr); child {
 		return code
 	}
 	sys.ownHome = sys.Home
