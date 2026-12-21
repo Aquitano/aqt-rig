@@ -19,10 +19,14 @@ func TestTheExampleManifestMatchesTheAgentsModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copied := CopiedModule{Name: "agents", Path: path.Join(ModulesFolder, "agents"), Version: "dev", Requires: shippedModule("agents").Requires, Hash: hashFiles(shipped)}
-	if want := (Manifest{}).with(copied).bytes(); !bytes.Equal(manifest, want) {
+	if want := exampleManifest(shipped); !bytes.Equal(manifest, want) {
 		t.Errorf("examples/config-repo/%s:\n%s\nwant what aqt-rig module add agents writes:\n%s", ModulesManifest, manifest, want)
 	}
+}
+
+func exampleManifest(shipped map[string][]byte) []byte {
+	copied := CopiedModule{Name: "agents", Path: path.Join(ModulesFolder, "agents"), Version: "dev", Requires: shippedModule("agents").Requires, Hash: hashFiles(shipped)}
+	return (Manifest{}).with(copied).bytes()
 }
 
 // module list and module add read what a module needs and does from libmeta, so each module of

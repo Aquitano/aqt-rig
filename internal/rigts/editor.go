@@ -44,6 +44,7 @@ func editorProject(repo string) rigdata.Project {
 		}
 	}
 	project.Text = schema + repositoryTypes(repo, files)
+	agentSchemaTypes(&project, home, files)
 	// validate checks saved assignments in Go, even without TypeScript.
 	if os.Getenv(rigdata.Once) != "1" && rigdata.UsesMapper(repo, ".yaml") {
 		machines := filepath.Join(repo, config.MachinesFile)

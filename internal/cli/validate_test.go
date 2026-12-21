@@ -661,6 +661,7 @@ func TestTypeScriptReadsTheRepoWithoutRebuildingTheHelper(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command("tsc", "--noEmit", "--runExternalCode", "--pretty", "false")
 		cmd.Dir = f.repo
+		cmd.Env = command.WithEnv(os.Environ(), map[string]string{"AQT_RIG_AGENT_SCHEMAS": "pinned"})
 		out, err := cmd.CombinedOutput()
 		if (err != nil) != fails {
 			t.Fatalf("standalone tsc: %v\n%s", err, out)

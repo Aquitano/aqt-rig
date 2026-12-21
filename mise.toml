@@ -24,6 +24,10 @@ run = "golangci-lint run"
 description = "Format the code the way the linter expects"
 run = "golangci-lint fmt"
 
+[tasks.update-agent-schemas]
+description = "Refresh the bundled Claude Code and Codex schemas and the example module manifest"
+run = "go test -count=1 ./internal/rigts -run ^TestBundledAgentSchemas$ -update-agent-schemas"
+
 [tasks.release-check]
 description = "Check the GoReleaser config and build every archive into dist/ without publishing"
 run = ["goreleaser check", "goreleaser release --snapshot --clean"]

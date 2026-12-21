@@ -41,6 +41,29 @@ agents(any, { instructions: "base/editorconfig", for: { claude: { settings: clau
 ({ model: 5 } satisfies KnownCodexSettings);
 // @ts-expect-error a misspelled key beside a valid one
 ({ model: "gpt", model_providr: "local" } satisfies KnownCodexSettings);
+const allowed = { permissions: { defaultMode: "plan", allow: ["Bash(ls)"] }, env: { TOKEN: env.NPM_AUTH_TOKEN } } satisfies KnownClaudeSettings;
+const roles = {
+  agents: { max_depth: 2, reviewer: { description: "Review changes" } },
+  sandbox_mode: sync("read-only", ["read-only", "workspace-write"]),
+  tui: { animations: enforce(true) },
+} satisfies KnownCodexSettings;
+agents(any, { instructions: "base/editorconfig", for: { claude: { settings: allowed }, codex: { settings: roles } }, skills: false });
+// @ts-expect-error the schema lists the supported permission modes
+({ permissions: { defaultMode: "plna" } } satisfies KnownClaudeSettings);
+// @ts-expect-error the sandbox mode is an enum behind a reference
+({ sandbox_mode: "anything" } satisfies KnownCodexSettings);
+// @ts-expect-error a named role has its own schema
+({ agents: { reviewer: { deskription: "Review changes" } } } satisfies KnownCodexSettings);
+// @ts-expect-error named roles do not widen the reserved keys
+({ agents: { max_depth: true } } satisfies KnownCodexSettings);
+// @ts-expect-error a nested key takes a boolean
+({ tui: { animations: "yes" } } satisfies KnownCodexSettings);
+// @ts-expect-error Claude settings can take null only where the schema allows it
+({ cleanupPeriodDays: null } satisfies KnownClaudeSettings);
+// @ts-expect-error TOML has no null
+({ model: null } satisfies KnownCodexSettings);
+// @ts-expect-error modes apply to entire lists
+({ permissions: { allow: [local("Bash(ls)")] } } satisfies KnownClaudeSettings);
 
 type Expr = number | ["+", Expr, Expr];
 type Row = [[string], ...[number, boolean][]];
