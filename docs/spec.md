@@ -20,7 +20,7 @@ An assigned or remembered profile the repo does not declare is an error. So is a
 
 ## The config
 
-`rig.ts` builds a plan: per profile, the calls in the order the code made them. Every machine on one commit must build the same plan. So `rig.ts` runs in an engine built into aqt-rig that has no clock, no random numbers, no environment, no network, and access only to the TypeScript, JavaScript and [data files](typed-data.md) it imports inside the repo. Imported TOML, YAML and JSON count as build inputs for sync and the pre-push check. Treat them as public config. Plans and diagnostics can show their contents. These are guards against accidents, not a security boundary.
+`rig.ts` builds a plan: per profile, the calls in the order the code made them. Every machine on one commit must build the same plan. So `rig.ts` runs in an engine built into aqt-rig that has no clock, no random numbers, no environment, no network, and access only to the TypeScript, JavaScript and [data files](typed-data.md) it imports inside the repo. Imported TOML, YAML and JSON count as build inputs for sync and the pre-push check, but a push that only adds or edits skills passes without a build. Treat them as public config. Plans and diagnostics can show their contents. These are guards against accidents, not a security boundary.
 
 - `m.os` is the only fact of the machine `rig.ts` can branch on. `m.arch`, `m.home`, `env.NAME` and the like are references that `apply` fills in. `m.when` and `m.match` decide on them at apply.
 - Every target is under `~/`. A target may not replace aqt-rig's own files, and may not lie inside a folder the profile links, since it would be written into the repo.
