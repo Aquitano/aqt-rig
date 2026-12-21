@@ -390,6 +390,7 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
 	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
 	w.f.write(w.mac, "common/agents/skills/review/agents/openai.yaml", "interface:\n  display_name: Review\n")
+	w.f.write(w.mac, "common/agents/skills/review/scripts/run.ts", "export {};\n")
 	w.commit(w.mac, "chore(skills): sync review from mac")
 	if !w.push(w.mac) {
 		t.Errorf("a push of skills alone over a rig.ts that does not build:\n%s", w.lastPush)

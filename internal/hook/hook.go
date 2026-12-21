@@ -287,7 +287,7 @@ func changesInput(ctx context.Context, r git.Repo, base, local string, entries [
 		paths = append(paths, c.Path)
 	}
 	return slices.ContainsFunc(changes, func(c git.TreeChange) bool {
-		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || (buildInput(c.Path) && !skillData(entries, c.Path))
+		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || (buildInput(c.Path) && !inSkill(entries, c.Path))
 	}), paths, err
 }
 
@@ -319,12 +319,9 @@ func buildInput(file string) bool {
 		preferenceInput(file)
 }
 
-// skillData says whether file is data inside a skill, such as its agents/openai.yaml. The build
-// can import it, but a push that only adds or edits skills passes without one.
-func skillData(entries []git.TreeEntry, file string) bool {
-	if !rigdata.Supported(file) {
-		return false
-	}
+// inSkill says whether file is in the folder of a skill. rig.ts can import it, but a push that only
+// adds or edits skills passes without a build.
+func inSkill(entries []git.TreeEntry, file string) bool {
 	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
 		if slices.ContainsFunc(entries, func(e git.TreeEntry) bool { return e.Path == path.Join(dir, config.SkillFile) }) {
 			return true
