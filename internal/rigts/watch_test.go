@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
-	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -163,17 +162,22 @@ settings satisfies KnownCodexSettings<typeof settings>;
 	if _, err := rigts.Add(t.Context(), repo, "agents", "dev"); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(state.Open(home).Dir(), "schemas")
-	write(t, dir, "codex.json", "invalid cache")
-	// Read cache changes under watch without starting the network refresher.
-	expect := watchTypeScript(t, repo, map[string]string{"CI": "", "AQT_RIG_HOME": home, "AQT_RIG_AGENT_SCHEMAS": "", rigdata.Once: "1"})
+	// The refresher writes a cache this way, first where there is none and then over the old one.
+	download := func(schema string) {
+		t.Helper()
+		if err := state.WriteFile(filepath.Join(state.Open(home).Dir(), "schemas", "codex.json"), []byte(schema)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The proxy that refuses connections keeps the refresher off the network.
+	expect := watchTypeScript(t, repo, map[string]string{"CI": "", "AQT_RIG_HOME": home, "AQT_RIG_AGENT_SCHEMAS": "", "HTTPS_PROXY": "http://127.0.0.1:1"})
 	if out := expect(1); !strings.Contains(out, "fresh_setting") {
 		t.Fatalf("expected a typo beside a known key:\n%s", out)
 	}
 	const schema = `{"type":"object","properties":{"model":{"type":"string"},"model_provider":{"type":"string"},"fresh_setting":{"enum":["on","off"]}}}`
-	write(t, dir, "codex.json", schema)
+	download(schema)
 	expect(0)
-	write(t, dir, "codex.json", strings.Replace(schema, `"on"`, `"auto"`, 1))
+	download(strings.Replace(schema, `"on"`, `"auto"`, 1))
 	if out := expect(1); !strings.Contains(out, "auto") {
 		t.Fatalf("expected the new allowed values:\n%s", out)
 	}

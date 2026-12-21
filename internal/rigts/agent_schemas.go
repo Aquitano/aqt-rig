@@ -28,6 +28,8 @@ var agentSchemas = []agentSchema{
 const (
 	schemaLimit    = 1 << 20
 	schemaInterval = 24 * time.Hour
+	// tsc --watch misses a watched file that changes during its first compile.
+	schemaDelay = 10 * time.Second
 )
 
 // The TypeScript module already holds both schemas. Only extend it with checked
@@ -113,22 +115,23 @@ func agentSchemaTypes(project *rigdata.Project, home string, files []string) {
 	if len(installed) == 0 || os.Getenv(rigdata.Once) == "1" {
 		return
 	}
+	// TypeScript never sees a watched file whose folder is made later.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		client := schemaClient()
-		for {
-			for _, cache := range installed {
-				if ctx.Err() != nil {
-					return
-				}
-				_ = cache.refresh(ctx, client)
-			}
+		for wait := schemaDelay; ; wait = time.Hour {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Hour):
+			case <-time.After(wait):
+			}
+			for _, cache := range installed {
+				_ = cache.refresh(ctx, client)
 			}
 		}
 	}()

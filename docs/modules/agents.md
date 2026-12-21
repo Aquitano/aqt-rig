@@ -47,7 +47,7 @@ These are checks for partial settings. TypeScript checks names, nested shapes, v
 
 ### Keeping suggestions up to date
 
-The module includes both schemas for immediate offline use. With the [TypeScript mapper enabled](../typed-data.md#enable-the-mapper-in-an-existing-config-repo), the editor or standalone `tsc --runExternalCode` checks for a missing or day-old copy in the background when the project opens and hourly while open. It fetches only the [Claude schema](https://www.schemastore.org/claude-code-settings.json) and [Codex schema](https://learn.chatgpt.com/docs/config-schema.json). The requests send no repo contents or settings.
+The module includes both schemas for immediate offline use. With the [TypeScript mapper enabled](../typed-data.md#enable-the-mapper-in-an-existing-config-repo), the editor or `tsc --runExternalCode --watch` checks for a missing or day-old copy in the background 10 seconds after the project opens and hourly while open. It fetches only the [Claude schema](https://www.schemastore.org/claude-code-settings.json) and [Codex schema](https://learn.chatgpt.com/docs/config-schema.json). The requests send no repo contents or settings.
 
 TypeScript watches `~/.local/state/aqt-rig/schemas/` for changes. A failed download leaves the last good copy in place. No build or repo edit is needed. `validate` uses the cache when available and never downloads schemas. The schemas have no effect on the plan or the files aqt-rig writes for the agents.
 
