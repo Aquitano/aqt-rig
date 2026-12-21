@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
 )
@@ -62,6 +63,8 @@ type newOptions struct {
 	// is no release.
 	release string
 }
+
+const editorSetup = "https://github.com/Aquitano/aqt-rig/blob/main/docs/typed-data.md#set-up-your-editor"
 
 var agentChoices = []string{"claude", "codex", "opencode"}
 
@@ -119,6 +122,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			for i, line := range nextSteps(sys, g, dir, remembered, other) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
+			p.line(apply.Info, "editor", "types that follow your files need TypeScript "+secrets.TypeScript.Version()+" with content mappers allowed; see "+editorSetup)
 			printAgentPrompt(sys, g, p, dir)
 			return nil
 		},
