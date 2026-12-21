@@ -52,6 +52,10 @@ func Line(err error) int {
 // Parse returns JSON, including for a scalar or list. The checker and the engine
 // must see the same numbers, dates and strings, even for an unsaved editor buffer.
 func Parse(name string, data []byte) ([]byte, error) {
+	return parse(name, data, &yaml.Node{})
+}
+
+func parse(name string, data []byte, root *yaml.Node) ([]byte, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if !utf8.Valid(data) {
 		return nil, errors.New("expected UTF-8 data")
@@ -71,9 +75,8 @@ func Parse(name string, data []byte) ([]byte, error) {
 			return nil, syntax
 		}
 	case ".yaml", ".yml":
-		var root yaml.Node
-		if err = yaml.Load(data, &root); err == nil {
-			value, err = fromYAML(&root)
+		if err = yaml.Load(data, root); err == nil {
+			value, err = fromYAML(root)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported data file %s", name)

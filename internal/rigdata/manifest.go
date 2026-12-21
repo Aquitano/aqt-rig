@@ -32,7 +32,7 @@ func Manifest() ([]byte, error) {
 
 // --runExternalCode allows every mapper the project names to start a program.
 // Enable it only for a standalone project with a single registration of our own mapper.
-func UsesMapper(repo string) bool {
+func UsesMapper(repo string, required ...string) bool {
 	var project struct {
 		Extends    any   `json:"extends"`
 		References []any `json:"references"`
@@ -49,7 +49,15 @@ func UsesMapper(repo string) bool {
 		return false
 	}
 	extensions := project.Mappers[0].Extensions
-	return extensions == nil || slices.Contains(extensions, ".aqt")
+	if extensions == nil {
+		return true
+	}
+	for _, extension := range required {
+		if !slices.Contains(extensions, extension) {
+			return false
+		}
+	}
+	return slices.Contains(extensions, ".aqt")
 }
 
 func MapperReady(repo string) bool {

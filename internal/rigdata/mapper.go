@@ -11,6 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
 type request struct {
@@ -26,10 +30,11 @@ type request struct {
 
 // Project holds the types of one checkout for the lifetime of a TypeScript project.
 type Project struct {
-	Text    string
-	Watched []string
-	Err     error
-	Close   func()
+	Text     string
+	Machines string
+	Watched  []string
+	Err      error
+	Close    func()
 }
 
 // Serve handles TypeScript 7.1's content mapper protocol over framed JSON-RPC.
@@ -104,7 +109,9 @@ func (projects session) reply(req request, open func(string) Project) map[string
 				response["result"] = map[string]any{"extension": ".ts", "text": p.Text}
 			}
 		} else {
-			response["result"] = transform(req.Params.FileName, req.Params.Content)
+			machines := projects[handle].Machines
+			check := machines != "" && filepath.ToSlash(req.Params.FileName) == machines
+			response["result"] = transform(req.Params.FileName, req.Params.Content, check)
 		}
 	case "closeProject":
 		projects.close(handle)
@@ -147,26 +154,70 @@ func readMessage(reader *bufio.Reader) ([]byte, error) {
 	return body, err
 }
 
-func transform(name, content string) map[string]any {
-	literal, err := Parse(name, []byte(content))
-	if err == nil {
-		return map[string]any{"extension": ".ts", "text": "const data = { value: " + string(literal) + " } as const; export default data.value;"}
+func transform(name, content string, machines bool) map[string]any {
+	var root yaml.Node
+	literal, err := parse(name, []byte(content), &root)
+	if err != nil {
+		// An optional machines.yaml can contain just comments.
+		var node yaml.Node
+		if machines && yaml.Unmarshal([]byte(content), &node) == nil && node.IsZero() {
+			return map[string]any{"extension": ".ts", "text": "export default undefined;"}
+		}
+		return problem(content, err)
 	}
-	return problem(content, err)
+	text := "const data = { value: " + string(literal) + " } as const; export default data.value;"
+	result := map[string]any{"extension": ".ts", "text": text}
+	if machines && len(root.Content) == 1 {
+		result["text"], result["mappings"] = checkProfiles(text, content, root.Content[0])
+	}
+	return result
 }
 
-func problem(content string, err error) map[string]any {
+// Map each virtual string to its YAML line for diagnostics only. A TypeScript
+// quick fix that replaces the whole line would also remove the machine id.
+func checkProfiles(module, content string, top *yaml.Node) (string, [][6]int) {
+	var text strings.Builder
+	text.WriteString(module)
+	text.WriteString(`
+type Name = import("aqt-rig").ProfileNames<typeof import("./rig.ts").default>;
+[`)
+	var mappings [][6]int
+	start, line := 0, 1
+	for number, profile := range config.AssignedProfiles(top) {
+		offset, length := sourceLine(content[start:], number-line+1)
+		start, line = start+offset, number
+		name, _ := json.Marshal(profile)
+		mappings = append(mappings, [6]int{text.Len(), len(name), start, length, 1, 0})
+		text.Write(name)
+		text.WriteByte(',')
+	}
+	text.WriteString("] satisfies readonly Name[];")
+	return text.String(), mappings
+}
+
+func sourceLine(content string, number int) (int, int) {
 	start := 0
-	for range Line(err) - 1 {
-		n := strings.IndexByte(content[start:], '\n')
+	for range number - 1 {
+		n := strings.IndexAny(content[start:], "\r\n")
 		if n < 0 {
 			break
 		}
 		start += n + 1
+		if strings.HasPrefix(content[start-1:], "\r\n") {
+			start++
+		}
 	}
-	line, _, _ := strings.Cut(content[start:], "\n")
+	length := strings.IndexAny(content[start:], "\r\n")
+	if length < 0 {
+		length = len(content) - start
+	}
+	return start, length
+}
+
+func problem(content string, err error) map[string]any {
+	start, length := sourceLine(content, Line(err))
 	return map[string]any{
 		"extension": ".ts", "text": "declare const data: any; export default data;",
-		"diagnostics": []any{map[string]any{"start": start, "length": len(line), "messageText": err.Error(), "code": 1}},
+		"diagnostics": []any{map[string]any{"start": start, "length": length, "messageText": err.Error(), "code": 1}},
 	}
 }

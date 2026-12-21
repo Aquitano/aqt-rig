@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -17,26 +18,14 @@ import (
 func editorProject(repo string) rigdata.Project {
 	ctx, cancel := context.WithTimeout(context.Background(), secrets.TypeCheckTimeout)
 	defer cancel()
-	project := rigdata.Project{Watched: []string{
-		filepath.Join(repo, rigdata.Index),
-		filepath.Join(repo, secrets.Schema),
-		filepath.Join(repo, ".git", "index"),
-		filepath.Join(repo, ".gitignore"),
-	}}
+	project := rigdata.Project{Watched: watchedFiles(repo, nil, false)}
 	files, closeProject, err := editorFiles(ctx, repo)
 	if err != nil {
 		project.Err = fmt.Errorf("list the files of the repo: %w", err)
 		return project
 	}
 	project.Close = closeProject
-	for _, name := range files {
-		if name != secrets.Schema && name != ".gitignore" && (project.Close == nil || watchContents(name)) {
-			project.Watched = append(project.Watched, filepath.Join(repo, filepath.FromSlash(name)))
-		}
-	}
-	for i, name := range project.Watched {
-		project.Watched[i] = filepath.ToSlash(name)
-	}
+	project.Watched = watchedFiles(repo, files, closeProject != nil)
 	home := os.Getenv("AQT_RIG_HOME")
 	if home == "" {
 		home, err = os.UserHomeDir()
@@ -55,7 +44,35 @@ func editorProject(repo string) rigdata.Project {
 		}
 	}
 	project.Text = schema + repositoryTypes(repo, files)
+	// validate checks saved assignments in Go, even without TypeScript.
+	if os.Getenv(rigdata.Once) != "1" && rigdata.UsesMapper(repo, ".yaml") {
+		machines := filepath.Join(repo, config.MachinesFile)
+		if info, err := os.Lstat(machines); err == nil && info.Mode().IsRegular() {
+			project.Machines = filepath.ToSlash(machines)
+			project.Text += "import type {} from \"../../machines.yaml\";\n"
+		}
+	}
 	return project
+}
+
+// watchedFiles are the files that make TypeScript open the project again when they change. The
+// directory watcher reports files that come and go, so only contents matter while it runs.
+func watchedFiles(repo string, files []string, watcher bool) []string {
+	names := []string{rigdata.Index, secrets.Schema, ".git/index", ".gitignore"}
+	if !watcher {
+		names = append(names, config.MachinesFile)
+	}
+	for _, name := range files {
+		if !watcher || watchContents(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for i, name := range names {
+		names[i] = filepath.ToSlash(filepath.Join(repo, filepath.FromSlash(name)))
+	}
+	return names
 }
 
 func watchContents(name string) bool {

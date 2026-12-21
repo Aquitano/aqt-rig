@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -55,7 +56,24 @@ func readAssignments(repo string, list *Errors) []assignment {
 	if !isFile(path) {
 		return nil
 	}
-	top, p := readPlain(path, list)
+	return assignments(readPlain(path, list))
+}
+
+// AssignedProfiles gives the editor the same profile spellings as ChooseProfile,
+// including YAML scalars such as 001 that an ordinary data import reads as numbers.
+func AssignedProfiles(top *yaml.Node) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		var list Errors
+		for _, a := range assignments(top, problems{path: MachinesFile, list: &list}) {
+			if len(a.problems) == 0 && !yield(a.line, a.profile) {
+				return
+			}
+		}
+	}
+}
+
+func assignments(top *yaml.Node, p problems) []assignment {
+	path := p.path
 	seen := map[string]int{}
 	var found []assignment
 	for _, e := range p.pairs(top) {
