@@ -1,6 +1,6 @@
 # Typed data in rig.ts
 
-Try the [interactive before and after](typed-data.html) or open the [small example](../examples/typed-data). YAML chooses a plan. The [TOML table](../examples/typed-data/plans.toml) defines the available plans.
+Open the [small example](../examples/typed-data). YAML chooses a plan. The [TOML table](../examples/typed-data/plans.toml) defines the available plans.
 
 ```ts
 import plans from "./plans.toml";
@@ -34,6 +34,8 @@ Add `"contentMappers": [{ "package": "./.rig/mapper" }]` beside `compilerOptions
 
 Run the first two commands above in that checkout. Keep `.rig/` ignored. The initial setup writes the helper, a small mapper manifest pointing at your local aqt-rig binary and a marker file that TypeScript uses to request repo types. Repeat setup if you move the binary or change versions. Existing projects without the mapper still get a snapshot when aqt-rig writes their helper.
 
+## Set up your editor
+
 Use the TypeScript **7.1.2** language server in a trusted workspace. The editor must allow content mappers and forward changes to their files, including those under `.rig/`. For an LSP client this means `initializationOptions.runExternalCode` and file watching. To see the same checks in a terminal, run `tsc --noEmit --runExternalCode --watch` with that version on PATH.
 
 **Only allow external code in a checkout you trust.** The flag lets TypeScript start mapper programs. For this reason `validate` enables it only for a standalone, plain JSON project without comments, trailing commas, `extends` or project references, with aqt-rig as the sole mapper and its generated manifest intact. A repo discovered only from the current folder still gets a partial check.
@@ -60,7 +62,7 @@ machines satisfies Record<string, keyof typeof profiles>;
 
 ## Data rules
 
-Use a default import with an explicit relative path. The engine reads repo files directly. No npm package, Motherload installation or Node loader is needed. This applies to `rig.ts` and its modules. Extensions still run in Node.
+Use a default import with an explicit relative path. The engine reads repo files directly. No npm package or Node loader is needed. This applies to `rig.ts` and its modules. Extensions still run in Node.
 
 - TOML, YAML and YML get readonly literal types. JSON uses TypeScript's built-in JSON support, so a numeric field has type `number`. The engine freezes imported data in all four formats. Copy it before making edits.
 - Use UTF-8, a single YAML document with simple keys, and ordinary finite numbers in JavaScript's safe range. Quote larger identifiers. Dates are strings. Duplicate keys, YAML anchors, aliases and merges are rejected.

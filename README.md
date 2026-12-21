@@ -76,7 +76,7 @@ For help migrating existing dotfiles, use the [setup prompt for a coding agent](
 
 ## Try a change across machines
 
-The [starter profiles](examples/config-repo/rig.ts) share their modules. The [timeout table](examples/config-repo/base/timeouts.toml) gives Windows a longer shell timeout. The [base module](examples/config-repo/modules/base.ts) imports it directly. TypeScript checks that every OS has a number, and aqt-rig reads the same TOML when it runs the profile. Try the [interactive example](docs/typed-data.html) or see [editor setup](docs/typed-data.md).
+The [starter profiles](examples/config-repo/rig.ts) share their modules. The [timeout table](examples/config-repo/base/timeouts.toml) gives Windows a longer shell timeout. The [base module](examples/config-repo/modules/base.ts) imports it directly. TypeScript checks that every OS has a number, and aqt-rig reads the same TOML when it runs the profile. Try the [small example](docs/typed-data.md) or see [editor setup](docs/typed-data.md#set-up-your-editor).
 
 ```ts
 import { profile, rig } from "aqt-rig";
