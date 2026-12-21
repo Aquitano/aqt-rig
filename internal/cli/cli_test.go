@@ -181,6 +181,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"--repo", f.repo, "diff"}, 0},
 		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 3},
 		{[]string{"--repo", f.repo, "apply", "--dry-run"}, 0},
+		{[]string{"--repo", f.repo, "apply", "--dry-run", "--require-values"}, 0},
 		{[]string{"--repo", f.repo, "apply"}, 0},
 		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 0},
 		{[]string{"--repo", filepath.Join(f.repo, "missing"), "apply"}, 1},
@@ -307,6 +308,24 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: ~/.npmrc") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
+}
+
+func TestRequireValuesExitsWith3WhenAFileWaitsAndNothingFailed(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	bin := t.TempDir()
+	failingVarlock(t, bin, "", "")
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.setFile(npmrcWithToken)
+	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+	if decided, _ := f.decisions(3, "--repo", f.repo, "apply", "--dry-run", "--require-values"); decided.file(t, "~/.npmrc").Action != "wait" || !slices.Contains(decided.Result.Incomplete, "values-unread") {
+		t.Errorf("apply --dry-run --require-values --json: %+v", decided.Result)
+	}
+	f.expect(3, "--repo", f.repo, "apply", "--require-values")
+	f.write(f.home, ".broken.json", "{")
+	f.setFile(rigtest.File{Target: "~/.broken.json", JSON: map[string]any{"a": 1}})
+	f.expect(1, "--repo", f.repo, "apply", "--dry-run", "--require-values")
 }
 
 func TestMatchAppliesOnlyTheModuleForThisMachinesValue(t *testing.T) {
