@@ -368,12 +368,18 @@ func (m *machine) sync() state.SyncResult {
 
 func (m *machine) syncWith(opts sync.Options) state.SyncResult {
 	m.w.t.Helper()
-	m.lines = nil
-	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	result, err := m.trySync(opts)
 	if err != nil {
 		m.w.t.Fatalf("sync on %s: %v", m.name, err)
 	}
-	return result.SyncResult
+	return result
+}
+
+func (m *machine) trySync(opts sync.Options) (state.SyncResult, error) {
+	m.w.t.Helper()
+	m.lines = nil
+	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	return result.SyncResult, err
 }
 
 func (m *machine) printed(text string) bool {

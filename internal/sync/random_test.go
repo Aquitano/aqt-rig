@@ -237,7 +237,10 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 	if is("after a dry run") {
 		_ = m.tryGit("fetch", "-q")
 		before := contents(z.t, z.base, "FETCH_HEAD")
-		result := m.syncWith(sync.Options{NoPush: opts.NoPush, DryRun: true})
+		result, err := m.trySync(sync.Options{NoPush: opts.NoPush, DryRun: true})
+		if err != nil {
+			return result, &broken{rule: "error", what: "the dry run: " + err.Error()}
+		}
 		if diff := differing(before, contents(z.t, z.base, "FETCH_HEAD")); len(diff) > 0 {
 			return result, &broken{rule: "preview", what: fmt.Sprintf("the dry run changed %v", diff)}
 		}
@@ -248,9 +251,12 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 	}
 	remote := func() string { return gitIn(z.t, z.remote, "rev-parse", "main") }
 	sent, head := remote(), m.head()
-	result := m.syncWith(opts)
+	result, err := m.trySync(opts)
 	fails := func(rule, what string) (state.SyncResult, *broken) {
 		return result, &broken{rule: rule, what: what + "\n" + strings.Join(m.lines, "\n")}
+	}
+	if err != nil {
+		return fails("error", err.Error())
 	}
 	if result.State == state.SyncError || result.State == state.SyncPushFailed {
 		return fails("error", reason(result))
@@ -264,7 +270,7 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 	if what := z.pushed(sent, remote(), opts.NoPush); what != "" {
 		return fails("pushed", what)
 	}
-	_, err := tryGitIn(z.remote, "merge-base", "--is-ancestor", sent, "main")
+	_, err = tryGitIn(z.remote, "merge-base", "--is-ancestor", sent, "main")
 	if err != nil || m.tryGit("merge-base", "--is-ancestor", head, "HEAD") != nil {
 		return fails("lost", "the remote or the checkout dropped commits")
 	}
@@ -278,7 +284,9 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 		// A run git refuses leaves the commit of its merge behind as an object that nothing refers to.
 		skip := []string{"FETCH_HEAD", "objects", records}
 		before := contents(z.t, z.base, skip...)
-		m.syncWith(opts)
+		if _, err := m.trySync(opts); err != nil {
+			return fails("error", "the second run: "+err.Error())
+		}
 		if diff := differing(before, contents(z.t, z.base, skip...)); len(diff) > 0 {
 			return fails("again", fmt.Sprintf("the second run changed %v", diff))
 		}
