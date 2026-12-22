@@ -58,6 +58,7 @@ Check `exit_code` and `result.complete` first. A stopped run can have an empty l
 - A file that waits for values has `action` `wait`, `reason` `waits-for-values` and the names in `missing`.
 - A file can keep a local key and still have `action` `update` for another key. Check each `keys[].outcome` and use `segments` to distinguish a literal dot from nesting.
 - `result.complete` is false when a part was not evaluated, which `result.incomplete` names, such as `values-unread` in a repo that was not chosen. Then the items do not say all a real apply would do.
+- The exit code stays 0 while files wait for values or Varlock gave none. Add `--require-values` to exit 3 then. Planned changes alone still exit 0, and a failure exits 1 even when files wait.
 - A real `apply --json` gives the same keys and adds the `apply` part of `status --json`. Read what each target did from `items` either way.
 - A codes list can grow. Act on the `action` or `outcome` beside an unknown `reason`, read an unknown key `outcome` as `failed`, and an unknown gap still makes `complete` false.
 

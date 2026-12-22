@@ -181,6 +181,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"--repo", f.repo, "diff"}, 0},
 		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 3},
 		{[]string{"--repo", f.repo, "apply", "--dry-run"}, 0},
+		{[]string{"--repo", f.repo, "apply", "--dry-run", "--require-values"}, 0},
 		{[]string{"--repo", f.repo, "apply"}, 0},
 		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 0},
 		{[]string{"--repo", filepath.Join(f.repo, "missing"), "apply"}, 1},
@@ -309,6 +310,24 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	}
 }
 
+func TestRequireValuesExitsWith3WhenAFileWaitsAndNothingFailed(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	bin := t.TempDir()
+	failingVarlock(t, bin, "", "")
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.setFile(npmrcWithToken)
+	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+	if decided, _ := f.decisions(3, "--repo", f.repo, "apply", "--dry-run", "--require-values"); decided.file(t, "~/.npmrc").Action != "wait" || !slices.Contains(decided.Result.Incomplete, "values-unread") {
+		t.Errorf("apply --dry-run --require-values --json: %+v", decided.Result)
+	}
+	f.expect(3, "--repo", f.repo, "apply", "--require-values")
+	f.write(f.home, ".broken.json", "{")
+	f.setFile(rigtest.File{Target: "~/.broken.json", JSON: map[string]any{"a": 1}})
+	f.expect(1, "--repo", f.repo, "apply", "--dry-run", "--require-values")
+}
+
 func TestMatchAppliesOnlyTheModuleForThisMachinesValue(t *testing.T) {
 	t.Parallel()
 	needVarlock(t)
@@ -377,11 +396,11 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 		},
 		{
 			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+			"varlock could not load .env.schema (exit status 1); the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 		{
 			"broken JSON", `{"config": {"NPM_AUTH_TOKEN": "` + secret, "\n  └ " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+			"varlock could not load .env.schema (exit status 1); the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 	}
 	for _, test := range tests {
@@ -410,19 +429,19 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 	}{
 		{
 			"a .env.local that does not parse", `.env.local: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.local",
-			"varlock could not read .env.local; run varlock load in the repo to see why",
+			"varlock could not read .env.local; the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 		{
 			"a loader that fails", `Loader failed: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 		{
 			"a Windows path", `C:\\repo\\.env.local: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 		{
 			"a label that is another repo file", `rig.yaml: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; the owner can see why with varlock load in the repo, which prints parts of secret values",
 		},
 	}
 	for _, test := range tests {

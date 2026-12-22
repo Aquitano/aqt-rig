@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -465,6 +466,7 @@ func (g *globals) printer(sys *System) printer {
 
 func applyCommand(sys *System, g *globals) *cobra.Command {
 	var opts apply.Options
+	var requireValues bool
 	cmd := &cobra.Command{
 		Use:     "apply",
 		Short:   "Make this machine match the checkout as it is",
@@ -516,20 +518,17 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			default:
 				g.result = unsavedResult{decisionsOf(report, opts.DryRun), report.Waiting}
 			}
-			switch {
-			case errors.Is(err, apply.ErrUnknownFile):
+			if err := applyEnd(sys, p, m, report, err, opts.DryRun); err != nil {
 				return err
-			case err != nil:
-				return fail(ExitFailed, err)
-			case len(report.Failed) > 0:
-				p.line(apply.Fail, "failed", joinNames(report.Failed))
-				return fail(ExitFailed, errQuiet)
 			}
-			applyDone(sys, p, m, report, opts.DryRun)
+			if requireValues && lacksValues(report) {
+				return fail(ExitAttention, errQuiet)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
+	cmd.Flags().BoolVar(&requireValues, "require-values", false, "exit 3 if a file or step waits for values or Varlock gave none, and nothing failed")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
 }
@@ -547,6 +546,25 @@ func (g *globals) saveStopped(sys *System, remembered config.Machine, err error)
 	}
 	g.result = applyResultOf(apply.Report{Saved: stopped, Incomplete: []apply.Gap{apply.GapStopped}}, "", sys.Home)
 	return err
+}
+
+// applyEnd says how an apply ended, and returns why it failed.
+func applyEnd(sys *System, p printer, m machine, done apply.Report, err error, dryRun bool) error {
+	switch {
+	case errors.Is(err, apply.ErrUnknownFile):
+		return err
+	case err != nil:
+		return fail(ExitFailed, err)
+	case len(done.Failed) > 0:
+		p.line(apply.Fail, "failed", joinNames(done.Failed))
+		return fail(ExitFailed, errQuiet)
+	}
+	applyDone(sys, p, m, done, dryRun)
+	return nil
+}
+
+func lacksValues(done apply.Report) bool {
+	return len(done.Waiting) > 0 || slices.Contains(done.Incomplete, apply.GapValuesUnread)
 }
 
 // applyDone says how an apply that did not fail ended.
