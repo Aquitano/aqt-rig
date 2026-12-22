@@ -136,6 +136,11 @@ func (m *machine) declareAged(age time.Duration, settings, gitconfig string, mor
 func setup(t *testing.T) *world {
 	t.Helper()
 	t.Parallel()
+	return newWorld(t)
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
 	base := links.Canonical(t.TempDir())
 	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git"), clock: time.Now()}
 	gitIn(t, base, "init", "-q", "--bare", "remote.git")
@@ -363,12 +368,18 @@ func (m *machine) sync() state.SyncResult {
 
 func (m *machine) syncWith(opts sync.Options) state.SyncResult {
 	m.w.t.Helper()
-	m.lines = nil
-	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	result, err := m.trySync(opts)
 	if err != nil {
 		m.w.t.Fatalf("sync on %s: %v", m.name, err)
 	}
-	return result.SyncResult
+	return result
+}
+
+func (m *machine) trySync(opts sync.Options) (state.SyncResult, error) {
+	m.w.t.Helper()
+	m.lines = nil
+	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	return result.SyncResult, err
 }
 
 func (m *machine) printed(text string) bool {
