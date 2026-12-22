@@ -115,6 +115,35 @@ func TestADryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func TestADryRunUpdatesFromTheCommitsItPlans(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		incoming, local string
+		state           state.SyncState
+		update          state.Update
+		pushed          int
+	}{
+		"another skill":                  {ownB, ownA, state.SyncOK, state.MergeCommit, 2},
+		"another file of the same skill": {skills + "/own-a/notes.md", ownA, state.SyncOK, state.MergeCommit, 2},
+		"the same file":                  {ownA, ownA, state.SyncConflict, "", 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := setup(t)
+			m.mac.write(c.incoming, "from mac\n")
+			m.mac.commitAll("chore: from mac")
+			m.mac.git("push", "-q", "origin", "main")
+			m.pc.write(c.local, "from pc\n")
+			preview, result := m.pc.syncWith(sync.Options{DryRun: true}), m.pc.sync()
+			for run, got := range map[string]state.SyncResult{"dry run": preview, "real run": result} {
+				if got.State != c.state || got.Update != c.update || got.Pushed != c.pushed {
+					t.Errorf("%s: %s, update %q, pushed %d", run, reason(got), got.Update, got.Pushed)
+				}
+			}
+		})
+	}
+}
+
 func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	m := setup(t)
 	m.mac.write("zshrc", "alias from mac\n")

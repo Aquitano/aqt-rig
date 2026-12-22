@@ -122,13 +122,19 @@ type run struct {
 	// checkout is what step 0 read.
 	checkout git.Checkout
 	result   Result
-	// planned is what a dry run would commit: a skill's folder with a slash at its end, and a
-	// marked file's path. Push and apply count them as commits.
-	planned []string
+	// planned is what a dry run would commit, in order.
+	planned []plannedCommit
 	// target is the commit the checkout is on after the update, or would be in a dry run.
 	target string
 	// scratch receives the objects a dry run writes.
 	scratch string
+}
+
+// plannedCommit is a commit of path, a skill's folder or a marked file, that a dry run leaves out.
+type plannedCommit struct{ path, message string }
+
+func (p plannedCommit) holds(path string) bool {
+	return path == p.path || strings.HasPrefix(path, p.path+"/")
 }
 
 // stopError ends a run in a planned state, such as offline or conflict.
@@ -190,7 +196,7 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply, r.share}
+	steps := []func() error{r.commit, r.fetch, r.update, r.ensureHook, r.push, r.apply, r.share}
 	if r.result.LocalOnly {
 		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply, r.share}
 	}
@@ -289,12 +295,12 @@ func (r *run) commit() error {
 		return nil
 	}
 	for _, skill := range pending.Ready {
-		if err := r.commitPath("skills", skill.Name, skill.Folder, skill.Folder+"/", state.Commit{Skill: skill.Name}); err != nil {
+		if err := r.commitPath("skills", skill.Name, skill.Folder, state.Commit{Skill: skill.Name}); err != nil {
 			return err
 		}
 	}
 	for _, mark := range pending.Files {
-		if err := r.commitPath("files", mark.Path, mark.Path, mark.Path, state.Commit{File: mark.Path}); err != nil {
+		if err := r.commitPath("files", mark.Path, mark.Path, state.Commit{File: mark.Path}); err != nil {
 			return err
 		}
 	}
@@ -302,10 +308,11 @@ func (r *run) commit() error {
 }
 
 // commitPath commits path, which holds the skill or file name, in a commit of its own of type
-// chore(kind). A dry run counts planned in its place. done is the commit without its hash.
-func (r *run) commitPath(kind, name, path, planned string, done state.Commit) error {
+// chore(kind). A dry run only plans it. done is the commit without its hash.
+func (r *run) commitPath(kind, name, path string, done state.Commit) error {
+	message := fmt.Sprintf("chore(%s): sync %s from %s", kind, name, r.env.Machine)
 	if r.opts.DryRun {
-		r.planned = append(r.planned, planned)
+		r.planned = append(r.planned, plannedCommit{path, message})
 		r.result.Committed = append(r.result.Committed, done)
 		r.print(apply.OK, "commit", name+": would be committed")
 		return nil
@@ -314,7 +321,7 @@ func (r *run) commitPath(kind, name, path, planned string, done state.Commit) er
 	if err := r.ctx.Err(); err != nil {
 		return err
 	}
-	hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(%s): sync %s from %s", kind, name, r.env.Machine), path)
+	hash, err := r.repo.Commit(r.ctx, message, path)
 	if err != nil {
 		return err
 	}
@@ -390,20 +397,29 @@ func (r *run) fetch() error {
 	return nil
 }
 
-// useScratch makes a dry run's later git commands write their objects into the scratch folder.
-func (r *run) useScratch() error {
-	if !r.opts.DryRun {
-		return nil
+// headToUpdate is the commit the update starts from: HEAD, or in a dry run HEAD with the planned
+// commits on top. A dry run writes those, and every later object, into the scratch folder. That
+// starts after the fetch, whose objects the refs of the clone need.
+func (r *run) headToUpdate() (string, error) {
+	head, err := r.repo.Resolve(r.ctx, "HEAD")
+	if err != nil || !r.opts.DryRun {
+		return head, err
 	}
-	var err error
-	r.repo, err = r.repo.Scratch(r.ctx, r.scratch)
-	return err
+	if r.repo, err = r.repo.Scratch(r.ctx, r.scratch); err != nil {
+		return "", err
+	}
+	for _, p := range r.planned {
+		if head, err = r.repo.CommitPath(r.ctx, head, p.message, p.path); err != nil {
+			return "", err
+		}
+	}
+	return head, nil
 }
 
 // update is step 3: take in what the remote has without opening a merge in the working tree.
 // A merge is tested in memory and, when clean, committed and fast-forwarded to.
 func (r *run) update() error {
-	head, err := r.repo.Resolve(r.ctx, "HEAD")
+	head, err := r.headToUpdate()
 	if err != nil {
 		return err
 	}
@@ -524,7 +540,6 @@ func (r *run) push() error {
 	if err != nil {
 		return err
 	}
-	ahead += len(r.planned)
 	if ahead == 0 {
 		return nil
 	}
@@ -532,7 +547,6 @@ func (r *run) push() error {
 	if err != nil {
 		return err
 	}
-	touched = append(touched, r.planned...)
 	scope, err := PushScope(r.ctx, r.repo, upstream, r.target)
 	if err != nil {
 		return err
@@ -721,6 +735,9 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	changes = slices.DeleteFunc(changes, func(c git.Change) bool {
+		return slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
+	})
 	ignored, err := r.repo.Ignored(r.ctx)
 	if err != nil {
 		return nil, err
