@@ -136,6 +136,11 @@ func (m *machine) declareAged(age time.Duration, settings, gitconfig string, mor
 func setup(t *testing.T) *world {
 	t.Helper()
 	t.Parallel()
+	return newWorld(t)
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
 	base := links.Canonical(t.TempDir())
 	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git"), clock: time.Now()}
 	gitIn(t, base, "init", "-q", "--bare", "remote.git")
