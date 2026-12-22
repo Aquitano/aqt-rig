@@ -56,7 +56,7 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 
 ## Rules
 
-- Before building something that changes what people type, what the timer does unattended or what programs read, show the owner the usage before and after, the real config that needs it, and what it replaces. Put the same at the top of the pull request.
+- Before building something that changes what people type, what the timer does unattended or what programs read, show the owner the usage before and after, the real config that needs it, and what it replaces. Put the same at the top of the pull request, with placeholders for anything private: this repo is public, a config repo is not.
 - Remove what a change replaces in the same pull request, so there is one way to do each thing. When repos outside this one still call the old name, keep it as a deprecated alias and say in which release it goes.
 - A change that reverses an earlier one names that pull request and says what was learned since.
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
