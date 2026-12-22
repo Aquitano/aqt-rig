@@ -68,5 +68,5 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - Comments are rare. Write one only where a careful reader would otherwise change the code wrongly.
 - Paths work on Windows, macOS and Linux. Tests run on all three in CI.
 - Commits follow Conventional Commits, one logical change each.
-- Pullfrog labels each pull request by `.github/pullfrog-review.md`. One labelled `needs-owner` is merged only after the owner has answered its question.
+- Pullfrog labels each pull request by `.github/pullfrog-review.md`. One labelled `needs-owner` waits for the owner, who agrees by removing the label. An agent never removes it, unless the owner told it to.
 - A release that breaks a repo, the JSON output or the report gets `docs/releases/<tag>.md`: what breaks and the steps to upgrade. The release workflow puts it above the changelog.

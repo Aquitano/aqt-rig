@@ -46,10 +46,15 @@ Write for someone who does not read the code: short, plain sentences, in the wor
 
 In both cases, name anything a user would notice that the description leaves out. Put the list of reviewed changes inside `<details>`.
 
-Then set the label, and remove the other one:
+Then set the label, and remove any other of these two:
 
 - `needs-owner` when it needs the owner
 - `can-merge` when it does not and you approve
 - neither when it does not, but a bug has to be fixed first
 
-On a later review, a pull request keeps `needs-owner` until the owner has answered the question in the pull request, or the change it was about is gone.
+## After the owner has decided
+
+The owner says yes by removing `needs-owner`. A comment is not a yes, because agents write under the owner's account too.
+
+- An earlier review asked the question and the label is gone: the owner has agreed. Do not ask again, review for bugs as usual, and end with `can-merge` or no label. Ask anew only when a later commit changes what the owner agreed to.
+- The label is still there: keep it and do not approve, unless the change the question was about is gone. Then remove it yourself.
