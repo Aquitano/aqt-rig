@@ -201,18 +201,20 @@ Each release that breaks a repo has a page in the [release notes](docs/releases)
 To let a coding agent change the config repository, install the new release on one machine and paste this prompt there:
 
 ```text
-Upgrade my aqt-rig config repo to the release `aqt-rig --version` prints.
-First read the aqt-rig skill (`aqt-rig skill print`), then the release notes in
-https://github.com/Aquitano/aqt-rig/tree/main/docs/releases for every release
-after the one `rig:` in rig.yaml names, up to the installed one. If there is no
-`rig:`, ask me which release I used before.
-Make the changes to the repo that they ask for, oldest release first. You may
-run `aqt-rig pin`, `aqt-rig module update` and `aqt-rig skill install --local`.
-Then run `aqt-rig tools --install-tools auto`, `aqt-rig validate --require-types`
-and `aqt-rig apply --dry-run`.
-Stage the changes with `git add`, so the timer's sync does not commit them. Do not
-commit, push or apply. Show me the diff, what the dry run would change, and the
-steps left for me on each machine.
+Prepare my config repo for the version shown by `aqt-rig --version`.
+Read `aqt-rig skill print`. Check rig.yaml and Git history for the last
+version I used. If a partial upgrade or a version range makes that unclear,
+ask me. Read the relevant notes in order, through the installed version, at
+https://github.com/Aquitano/aqt-rig/tree/main/docs/releases.
+
+Preserve my edits. Update the pin, modules, workflow and local skill where
+the notes call for it. Ask before overwriting a customized skill. Stage each
+skill update immediately so scheduled sync leaves it alone. Stage only your
+own changes. Run `aqt-rig tools --install-tools auto`, then
+`aqt-rig validate --require-types` and `aqt-rig apply --dry-run`.
+
+Show me the diff, the dry run and what remains on each machine.
+Do not commit, push, sync or apply changes.
 ```
 
 ## Learn more
