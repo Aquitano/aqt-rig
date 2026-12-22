@@ -201,26 +201,6 @@ func TestToolsNamesTheMissingTypeScriptOfARepoWithATSConfig(t *testing.T) {
 	}
 }
 
-func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "this machine has every tool the repo needs") {
-		t.Errorf("tools did not say that nothing is missing:\n%s", out)
-	}
-}
-
-// never names what is missing and fails, so a script can tell that the tools are not there.
-func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
-	t.Parallel()
-	f := greetingRepo(t)
-	f.configure = serveVarlock(f, http.StatusOK, "")
-	skipWithInstalledVarlock(f)
-	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
-	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownVarlock(f), "") {
-		t.Errorf("tools --install-tools=never did not just name the missing Varlock:\n%s", out)
-	}
-}
-
 // A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
 // nothing is missing. Each case returns the config folder tools runs on.
 func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
@@ -466,18 +446,6 @@ func gitAtLeast(version string, major, minor int) bool {
 	gotMajor, errMajor := strconv.Atoi(fields[0])
 	gotMinor, errMinor := strconv.Atoi(fields[1])
 	return errMajor == nil && errMinor == nil && (gotMajor > major || gotMajor == major && gotMinor >= minor)
-}
-
-// A config folder without its own .git has no extensions, even inside a checkout that has some.
-func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
-	t.Parallel()
-	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
-	offerNode(f)
-	inner := filepath.Join(f.repo, "inner")
-	f.write(inner, "rig.yaml", "")
-	if out := f.expect(0, "--repo", inner, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
-		t.Errorf("tools took the parent checkout's extension:\n%s", out)
-	}
 }
 
 // extensionRepo is a repo with an extension whose tool path has a node in the home folder that

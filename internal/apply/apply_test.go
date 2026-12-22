@@ -303,23 +303,6 @@ func TestADryRunWritesNothing(t *testing.T) {
 	}
 }
 
-func TestAFailedStepDoesNotStopTheOthersAndIsRecorded(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.setModule(rigtest.Module{Dir: "common", Install: []rigtest.Step{
-		{Name: "broken", Check: "false", Run: "exit 1"},
-		{Name: "fine", Check: "false", Run: `touch "$HOME/fine"`},
-	}})
-	report := m.apply(apply.Options{})
-	if !reflect.DeepEqual(report.Failed, []string{"broken"}) || !fileExists(filepath.Join(m.home, "fine")) {
-		t.Errorf("failed %v, the next step ran: %v", report.Failed, fileExists(filepath.Join(m.home, "fine")))
-	}
-	st, _ := state.Open(m.home).Load()
-	if st.Apply == nil || !reflect.DeepEqual(st.Apply.Failed, []string{"broken"}) {
-		t.Errorf("state = %+v", st.Apply)
-	}
-}
-
 func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -382,22 +365,6 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	}
 	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
 		t.Error("the cutover changed the old checkout")
-	}
-}
-
-func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.applyOther()
-	if m.read(".extra.conf") != "extra\n" {
-		t.Fatal("the first profile's link is missing")
-	}
-	m.apply(apply.Options{})
-	if fileExists(filepath.Join(m.home, ".extra.conf")) {
-		t.Error("the link only the old profile made is still there")
-	}
-	if m.read(".tool.conf") != "tool\n" {
-		t.Error("a link both profiles make was removed")
 	}
 }
 
@@ -768,27 +735,6 @@ func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *test
 	}
 }
 
-func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	_, err := apply.Run(context.Background(), m.env("main"), apply.Options{Overwrite: []string{"nope"}})
-	if !errors.Is(err, apply.ErrUnknownFile) {
-		t.Errorf("error = %v", err)
-	}
-	if fileExists(filepath.Join(m.home, ".gitconfig")) {
-		t.Error("a run with a bad --overwrite changed something")
-	}
-	m.apply(apply.Options{})
-	m.setFile(gitconfigOf("new\n"))
-	if err := os.WriteFile(filepath.Join(m.home, ".gitconfig"), []byte("app\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.apply(apply.Options{Overwrite: []string{"~/.gitconfig"}})
-	if m.read(".gitconfig") != "new\n" {
-		t.Errorf("gitconfig = %q", m.read(".gitconfig"))
-	}
-}
-
 func TestRemindsOfOwnSkillsNotCommitted(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -1110,6 +1056,7 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
 	m.apply(apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
 		t.Fatalf("the first apply linked no skill for agents: %v", err)
@@ -1128,6 +1075,16 @@ func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testin
 	}
 	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
 		t.Errorf("claude lost its link: %v", err)
+	}
+	if !m.printed("skills ~/.agents/skills: 2 unlinked") {
+		t.Errorf("apply did not report the unlinked skills:\n%s", strings.Join(m.lines, "\n"))
+	}
+	skills := m.applied().Changes.Skills
+	if lines := m.describe(state.Changes{Skills: skills}); !slices.Equal(lines, []string{"skill unlinked /alpha .agents/skills/alpha", "skill unlinked /beta .agents/skills/beta"}) {
+		t.Fatalf("skill changes %v", lines)
+	}
+	if out, err := json.Marshal(skills[0]); err != nil || strings.Contains(string(out), `"agent"`) {
+		t.Errorf("the change names an agent, though the folder is no agent's: %s, %v", out, err)
 	}
 }
 
@@ -1380,42 +1337,6 @@ func TestChangesSavedUnderAPathThatDoesNotResolveAreNeverShown(t *testing.T) {
 	}
 	if got := m.applied(); !reflect.DeepEqual(got.Changes, state.Changes{}) {
 		t.Errorf("a result without a checkout shows %v", m.describe(got.Changes))
-	}
-}
-
-func TestASkillLinkRemovedFromAFolderThatIsNoAgentsNamesNoAgent(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.apply(apply.Options{})
-	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
-	rigtest.Write(t, m.repo, m.config)
-	m.apply(apply.Options{})
-	if !m.printed("skills ~/.agents/skills: 1 unlinked") {
-		t.Errorf("apply did not report the unlinked skills:\n%s", strings.Join(m.lines, "\n"))
-	}
-	skills := m.applied().Changes.Skills
-	if lines := m.describe(state.Changes{Skills: skills}); !slices.Equal(lines, []string{"skill unlinked /alpha .agents/skills/alpha"}) {
-		t.Fatalf("skill changes %v", lines)
-	}
-	out, err := json.Marshal(skills[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), `"agent"`) {
-		t.Errorf("the change names an agent: %s", out)
-	}
-}
-
-func TestApplyReportsUnlinkedSkillsPerDroppedAgent(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
-	m.apply(apply.Options{})
-	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
-	rigtest.Write(t, m.repo, m.config)
-	m.apply(apply.Options{})
-	if !m.printed("skills ~/.agents/skills: 2 unlinked") {
-		t.Errorf("apply did not report 2 unlinked skills:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
 

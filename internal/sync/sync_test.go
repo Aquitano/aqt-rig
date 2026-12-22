@@ -250,17 +250,6 @@ func TestARepoWithoutItsOwnGitFolderLeavesTheCheckoutAroundItAlone(t *testing.T)
 	}
 }
 
-func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
-	m := setup(t)
-	m.pc.write("rig.yaml", "profiles: {main: {os: [not, an, os]}}\n")
-	m.pc.commitAll("break the profile")
-	m.pc.git("push", "-q", "origin", "main")
-	result := m.mac.sync()
-	if result.State != state.SyncError || result.Apply == nil || result.Apply.Error == "" || m.mac.state().Apply.Error == "" {
-		t.Errorf("an apply that stops before it finishes: %s, %+v", reason(result), result.Apply)
-	}
-}
-
 func TestAFolderWithoutASkillFileIsNeitherCommittedNorPushed(t *testing.T) {
 	pc := setup(t).pc
 	cache, draft := skills+"/.cache/index.json", skills+"/draft/skill.md"

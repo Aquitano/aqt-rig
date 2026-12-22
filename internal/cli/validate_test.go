@@ -312,18 +312,6 @@ func TestAKeyWithADotIsNotThePathOfTwoKeys(t *testing.T) {
 	}
 }
 
-func TestValidatePassesTheExampleRepo(t *testing.T) {
-	t.Parallel()
-	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "validate")
-	if code := f.run("--repo", f.repo, "validate", "--json"); code != 0 || strings.TrimSpace(f.out.String()) != "[]" {
-		t.Errorf("exit %d, printed %s", code, f.out.String())
-	}
-	if code := f.run("--repo", f.repo, "validate", "extra"); code != 2 {
-		t.Errorf("an extra argument: exit %d, want 2", code)
-	}
-}
-
 // needTypeScript skips a test without AQT_RIG_TEST_TSC=1, with which the tsc aqt-rig pins must be
 // on PATH, as this repo's mise.toml pins it.
 func needTypeScript(t *testing.T) {

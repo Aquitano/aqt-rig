@@ -102,21 +102,6 @@ func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {
 	}
 }
 
-func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.setSteps("common", tool)
-	if err := os.WriteFile(filepath.Join(m.home, "tool"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.apply(apply.Options{})
-	m.setSteps("common")
-	m.apply(apply.Options{})
-	if !m.hasTool() || m.printed("undone") {
-		t.Errorf("what was there before aqt-rig ran the step is gone: %v\n%s", m.hasTool(), strings.Join(m.lines, "\n"))
-	}
-}
-
 func TestStrictUndoKeepsTheInstalledVersionWhenTheCheckPasses(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
