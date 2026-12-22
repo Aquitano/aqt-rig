@@ -96,6 +96,7 @@ func TestADryRunChangesNothing(t *testing.T) {
 	pc.git("commit", "-qam", "own-b by hand")
 	pc.write(ownA, "own-a ready to commit\n")
 	pc.git("fetch", "-q")
+	pc.git("config", "core.splitIndex", "true")
 	if err := os.RemoveAll(state.Open(pc.home).Dir()); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +116,35 @@ func TestADryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func TestADryRunUpdatesFromTheCommitsItPlans(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		incoming, local string
+		state           state.SyncState
+		update          state.Update
+		pushed          int
+	}{
+		"another skill":                  {ownB, ownA, state.SyncOK, state.MergeCommit, 2},
+		"another file of the same skill": {skills + "/own-a/notes.md", ownA, state.SyncOK, state.MergeCommit, 2},
+		"the same file":                  {ownA, ownA, state.SyncConflict, "", 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := setup(t)
+			m.mac.write(c.incoming, "from mac\n")
+			m.mac.commitAll("chore: from mac")
+			m.mac.git("push", "-q", "origin", "main")
+			m.pc.write(c.local, "from pc\n")
+			preview, result := m.pc.syncWith(sync.Options{DryRun: true}), m.pc.sync()
+			for run, got := range map[string]state.SyncResult{"dry run": preview, "real run": result} {
+				if got.State != c.state || got.Update != c.update || got.Pushed != c.pushed {
+					t.Errorf("%s: %s, update %q, pushed %d", run, reason(got), got.Update, got.Pushed)
+				}
+			}
+		})
+	}
+}
+
 func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	m := setup(t)
 	m.mac.write("zshrc", "alias from mac\n")
@@ -126,6 +156,35 @@ func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	}
 	if result := m.pc.sync(); result.State != state.SyncBlocked {
 		t.Errorf("real run: %s", reason(result))
+	}
+}
+
+func TestADryRunPredictsAnUpdateOfADeletedFile(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.Update != state.FastForward {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
+	}
+}
+
+func TestADryRunPredictsAnEmptyFolderInTheWay(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	if err := os.Mkdir(filepath.Join(m.pc.repo, "zshrc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.State != state.SyncBlocked {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
 	}
 }
 

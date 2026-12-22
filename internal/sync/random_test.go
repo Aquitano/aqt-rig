@@ -244,10 +244,7 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 		if diff := differing(before, contents(z.t, z.base, "FETCH_HEAD")); len(diff) > 0 {
 			return result, &broken{rule: "preview", what: fmt.Sprintf("the dry run changed %v", diff)}
 		}
-		// A dry run tests the update without the commits it plans, so it mispredicts the two together.
-		if len(result.Committed) == 0 || m.git("rev-list", "--count", "HEAD..origin/main") == "0" {
-			planned = &result
-		}
+		planned = &result
 	}
 	remote := func() string { return gitIn(z.t, z.remote, "rev-parse", "main") }
 	sent, head := remote(), m.head()
