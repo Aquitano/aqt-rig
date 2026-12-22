@@ -172,6 +172,22 @@ func TestADryRunPredictsAnUpdateOfADeletedFile(t *testing.T) {
 	}
 }
 
+func TestADryRunPredictsAnEmptyFolderInTheWay(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	if err := os.Mkdir(filepath.Join(m.pc.repo, "zshrc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.State != state.SyncBlocked {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
+	}
+}
+
 func TestAnIgnoredLocalFileBlocksAnIncomingFileOfTheSameName(t *testing.T) {
 	m := setup(t)
 	if err := os.WriteFile(filepath.Join(m.pc.repo, ".git", "info", "exclude"), []byte("local.txt\n"), 0o644); err != nil {

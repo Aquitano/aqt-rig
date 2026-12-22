@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -736,7 +737,8 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 		return nil, err
 	}
 	changes = slices.DeleteFunc(changes, func(c git.Change) bool {
-		return c.Gone && !c.Staged || slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
+		_, err := os.Lstat(filepath.Join(r.repo.Dir, filepath.FromSlash(c.Path)))
+		return !c.Staged && errors.Is(err, fs.ErrNotExist) || slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
 	})
 	ignored, err := r.repo.Ignored(r.ctx)
 	if err != nil {

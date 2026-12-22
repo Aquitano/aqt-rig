@@ -136,8 +136,6 @@ type Change struct {
 	Path string
 	// Staged says the index differs from HEAD for this path.
 	Staged bool
-	// Gone says the working tree lacks a file the index has.
-	Gone bool
 }
 
 // Status lists the paths with uncommitted changes, untracked ones included. It does not touch
@@ -152,7 +150,7 @@ func (r Repo) Status(ctx context.Context) ([]Change, error) {
 		if len(entry) < 4 {
 			continue
 		}
-		changes = append(changes, Change{Path: entry[3:], Staged: entry[0] != ' ' && entry[0] != '?', Gone: entry[1] == 'D'})
+		changes = append(changes, Change{Path: entry[3:], Staged: entry[0] != ' ' && entry[0] != '?'})
 	}
 	return changes, nil
 }
