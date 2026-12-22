@@ -280,6 +280,10 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 	if is("twice") {
 		// A run git refuses leaves the commit of its merge behind as an object that nothing refers to.
 		skip := []string{"FETCH_HEAD", "objects", records}
+		// The clock of the test runs ahead, so a folder the first run touched would look long quiet.
+		if err := os.Chtimes(filepath.Join(m.repo, skills), z.clock, z.clock); err != nil && !os.IsNotExist(err) {
+			z.t.Fatal(err)
+		}
 		before := contents(z.t, z.base, skip...)
 		if what := failed(m.trySync(opts)); what != "" {
 			return fails("error", "the second run: "+what)
