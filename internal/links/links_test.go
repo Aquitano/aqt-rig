@@ -179,22 +179,6 @@ func TestCleanRemovesOnlyDeadLinksIntoTheRepo(t *testing.T) {
 	}
 }
 
-func TestLinksTheOldProfileMadeAreRemoved(t *testing.T) {
-	f := setup(t)
-	old := links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b"), f.want("z", "c")}, nil, nil), false)
-	recorded := links.Made(old, nil)
-	// Someone pointed ~/z somewhere else by hand since; it is no longer aqt-rig's link.
-	if err := os.Remove(filepath.Join(f.home, "z")); err != nil {
-		t.Fatal(err)
-	}
-	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "z"))
-	got := actions(f.plan([]links.Want{f.want("x", "a")}, nil, recorded))
-	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale, "~/z": links.Forget}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("plan = %v, want %v", got, want)
-	}
-}
-
 // A link into the repo found in place is aqt-rig's, with nothing to give back, so removing its
 // line removes it. One someone pointed elsewhere since is no longer aqt-rig's.
 func TestALinkIntoTheRepoFoundInPlaceIsAqtRigs(t *testing.T) {

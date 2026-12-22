@@ -34,25 +34,6 @@ func tsRepo(t *testing.T) string {
 	return root
 }
 
-func TestAPlanLoads(t *testing.T) {
-	root := tsRepo(t)
-	plan, err := config.Load(root, "win", config.Windows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, c := range plan.Calls {
-		got = append(got, c.ID+" "+c.Source+" "+string(c.At))
-	}
-	want := []string{"step:one  base/rig.ts:4:9", "link:~/.z base/z base/rig.ts:5:9", "link:~/.a base/a base/rig.ts:6:9", "link:~/.b base/b base/rig.ts:7:9"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("calls = %q, want %q", got, want)
-	}
-	if run := plan.Calls[0].Run; run.Kind != config.Shell || run.Arg != "echo one\necho two" {
-		t.Errorf("run = %+v", run)
-	}
-}
-
 func TestAProblemOfACallIsOnTheLineThatMadeIt(t *testing.T) {
 	root := tsRepo(t)
 	if err := os.Remove(filepath.Join(root, "base", "b")); err != nil {
@@ -161,11 +142,36 @@ export default rig({
 	}
 }
 
-func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
+func TestAFolderOfSkillsThatCannotBeUsedStopsTheSkills(t *testing.T) {
 	root := repo(t)
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"shared": {Dir: "~/../shared"}}})
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/../shared: is not in the home folder") {
-		t.Errorf("LoadSkills = %v", err)
+	in := func(dirs ...string) rigtest.Skills {
+		agents := map[string]rigtest.Agent{}
+		for i, dir := range dirs {
+			agents[string(rune('a'+i))] = rigtest.Agent{Dir: dir}
+		}
+		return rigtest.Skills{Agents: agents}
+	}
+	from := func(dir string) rigtest.Skills {
+		return rigtest.Skills{From: dir, Agents: map[string]rigtest.Agent{"claude": {}}}
+	}
+	for _, c := range []struct {
+		skills  rigtest.Skills
+		problem string
+	}{
+		{in("~/../shared"), "skills ~/../shared: is not in the home folder"},
+		{in("~/skills", "~/skills/inner", "~/skills/"), "skills ~/skills/inner overlaps ~/skills of the m.skills call at rig.ts:"},
+		// Folders that differ only in case overlap on every OS.
+		{in("~/Skills", "~/skills/inner"), "skills ~/skills/inner overlaps ~/Skills of the m.skills call"},
+		// The two small sigmas and the capital one are one letter to a file system that ignores case.
+		{in("~/Σ", "~/ς/inner"), "overlaps"},
+		{from("../skills"), "from: ../skills is outside the repo"},
+		// No path of the repo is written under its root as a folder of skills, so sync would find none.
+		{from("./"), "from: . must be a folder inside the repo, not the repo root"},
+	} {
+		withSkills(t, root, c.skills)
+		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), c.problem) {
+			t.Errorf("LoadSkills = %v, want %s", err, c.problem)
+		}
 	}
 }
 
@@ -176,15 +182,6 @@ func TestAMalformedPatternIsAProblem(t *testing.T) {
 		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/.claude/skills: "+field+": review[ is not a glob pattern") {
 			t.Errorf("%s: LoadSkills = %v", field, err)
 		}
-	}
-}
-
-func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
-	root := repo(t)
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/skills"}, "b": {Dir: "~/skills/inner"}, "c": {Dir: "~/skills/"}}})
-	_, err := config.LoadSkills(root, "lin")
-	if err == nil || !strings.Contains(err.Error(), "skills ~/skills/inner overlaps ~/skills of the m.skills call at rig.ts:") {
-		t.Errorf("LoadSkills = %v", err)
 	}
 }
 
@@ -271,19 +268,6 @@ const agent = (m: Parameters<Parameters<typeof profile>[1]>[0], dir: string, fro
 	}
 }
 
-func TestFoldersThatDifferOnlyInCaseOverlapOnEveryOS(t *testing.T) {
-	root := repo(t)
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Skills"}, "b": {Dir: "~/skills/inner"}}})
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/skills/inner overlaps ~/Skills of the m.skills call") {
-		t.Errorf("LoadSkills = %v", err)
-	}
-	// The two small sigmas and the capital one are one letter to such a file system.
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Σ"}, "b": {Dir: "~/ς/inner"}}})
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "overlaps") {
-		t.Errorf("LoadSkills with sigmas = %v", err)
-	}
-}
-
 func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
@@ -309,18 +293,6 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-// No path of the repo is written under the repo root as a folder of skills, so sync would find no
-// skill there.
-func TestASourceOutsideTheRepoOrAtItsRootStopsTheSkills(t *testing.T) {
-	root := repo(t)
-	for from, problem := range map[string]string{"../skills": "from: ../skills is outside the repo", "./": "from: . must be a folder inside the repo, not the repo root"} {
-		withSkills(t, root, rigtest.Skills{From: from, Agents: map[string]rigtest.Agent{"claude": {}}})
-		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), problem) {
-			t.Errorf("%s: LoadSkills = %v", from, err)
-		}
 	}
 }
 

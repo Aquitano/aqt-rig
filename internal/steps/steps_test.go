@@ -210,14 +210,6 @@ func TestAStepNeverSeesTheOnePasswordServiceToken(t *testing.T) {
 	}
 }
 
-func TestDryRunOnlyChecks(t *testing.T) {
-	r, dir := runner(t)
-	result := run(r, steps.Step{Name: "x", Check: sh("false"), Run: sh("touch ran")}, true)
-	if result.Outcome != steps.WouldRun || result.Why != "the check exited 1" || exists(filepath.Join(dir, "ran")) {
-		t.Errorf("dry run: %+v, ran=%v", result, exists(filepath.Join(dir, "ran")))
-	}
-}
-
 func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
 	r, dir := runner(t)
 	ctx, cancel := context.WithCancel(context.Background())

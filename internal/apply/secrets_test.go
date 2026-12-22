@@ -242,16 +242,22 @@ const onlyInContent = "env.NPM_AUTH_TOKEN is sensitive, so it may go only into a
 
 func TestAConditionThatReadsASensitiveValueFailsTheCall(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	m.withSchema()
-	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
-	m.setModule(rigtest.Module{
-		Dir:   "common",
-		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{Env: "NPM_AUTH_TOKEN", Is: "fake-token"}}},
-	})
-	report := m.apply(apply.Options{})
-	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed(onlyInContent) {
-		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
+	for name, when := range map[string]rigtest.Cond{
+		"itself":        {Env: "NPM_AUTH_TOKEN", Is: "fake-token"},
+		"as a fallback": {On: rigtest.Env("OPTIONAL").Or(rigtest.Env("NPM_AUTH_TOKEN")), Is: "fake-token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.withSchema()
+			m.write(secrets.Schema, schema+"# @optional @sensitive=false\nOPTIONAL=\n")
+			m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
+			m.setModule(rigtest.Module{Dir: "common", Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &when}}})
+			report := m.apply(apply.Options{})
+			if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed(onlyInContent) {
+				t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
+			}
+		})
 	}
 }
 
@@ -269,22 +275,6 @@ func TestAStepWhoseEnvTakesASensitiveValueFailsBeforeItRuns(t *testing.T) {
 	report := m.apply(apply.Options{})
 	if fileExists(filepath.Join(m.home, "checked")) || m.hasTool() || !slices.Contains(report.Failed, "tool") || !m.printed("tool: "+onlyInContent) || m.printed("fake-token") {
 		t.Errorf("checked %v, tool %v, failed %v, printed %v", fileExists(filepath.Join(m.home, "checked")), m.hasTool(), report.Failed, m.lines)
-	}
-}
-
-func TestAConditionThatReadsASensitiveFallbackFailsTheCall(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.withSchema()
-	m.write(secrets.Schema, schema+"# @optional @sensitive=false\nOPTIONAL=\n")
-	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
-	m.setModule(rigtest.Module{
-		Dir:   "common",
-		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{On: rigtest.Env("OPTIONAL").Or(rigtest.Env("NPM_AUTH_TOKEN")), Is: "fake-token"}}},
-	})
-	report := m.apply(apply.Options{})
-	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed(onlyInContent) {
-		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
 	}
 }
 

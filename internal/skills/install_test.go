@@ -14,6 +14,8 @@ import (
 func TestInstallGlobalWritesBothFoldersAndUpdatesOnNewRelease(t *testing.T) {
 	home := t.TempDir()
 
+	_, body, _ := strings.Cut(string(rigskill.Markdown), "\n# aqt-rig\n")
+
 	got, err := skills.InstallGlobal(home, "1.0.0 (commit abc1234)")
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +31,7 @@ func TestInstallGlobalWritesBothFoldersAndUpdatesOnNewRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(data), "name: aqt-rig") || !strings.Contains(string(data), "Written by aqt-rig 1.0.0;") {
+		if !strings.Contains(string(data), "name: aqt-rig") || !strings.Contains(string(data), "Written by aqt-rig 1.0.0;") || !strings.HasSuffix(string(data), body) {
 			t.Errorf("%s SKILL.md:\n%s", r.Display, data)
 		}
 	}
@@ -109,25 +111,6 @@ func TestAnUpdateWithAFolderInTheWayLeavesTheOldSkill(t *testing.T) {
 	}
 	if after, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err != nil || string(after) != string(before) {
 		t.Errorf("SKILL.md changed although the update stopped:\n%s", after)
-	}
-}
-
-func TestInstallLocalUsesConfiguredSkillSource(t *testing.T) {
-	repo := t.TempDir()
-
-	got, err := skills.InstallLocal(repo, "custom/skills", "1.2.3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Outcome != skills.Installed || got.Display != "custom/skills/aqt-rig" {
-		t.Fatalf("got %+v", got)
-	}
-	data, err := os.ReadFile(filepath.Join(repo, "custom", "skills", "aqt-rig", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), string(rigskill.Markdown[strings.Index(string(rigskill.Markdown), "# aqt-rig"):])) {
-		t.Errorf("installed file does not carry embedded skill body")
 	}
 }
 

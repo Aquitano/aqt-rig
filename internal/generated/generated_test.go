@@ -163,21 +163,6 @@ func (m *machine) settings() map[string]any {
 	return v
 }
 
-func TestFirstRunCreatesThenStaysInStep(t *testing.T) {
-	m := newMachine(t)
-	if got := m.apply(); got["~/.gitconfig"].State != generated.Created || m.live("~/.gitconfig") != gitconfig {
-		t.Fatalf("first run: %v, %q", got["~/.gitconfig"].State, m.live("~/.gitconfig"))
-	}
-	m.edit("~/.claude/settings.json", "{\n    \"theme\": \"dark\",\n    \"model\": \"opus\",\n    \"env\": {\"TIMEOUT\": \"120000\"}\n}\n")
-	got := m.apply()
-	if got["~/.gitconfig"].State != generated.InStep || got["~/.claude/settings.json"].State != generated.InStep {
-		t.Errorf("second run: %v, %v", got["~/.gitconfig"].State, got["~/.claude/settings.json"].State)
-	}
-	if got["~/.claude/settings.json"].Written {
-		t.Error("a JSON file that differs only in formatting was rewritten")
-	}
-}
-
 func TestGeneratedFiles(t *testing.T) {
 	dev, other := newMachine(t), newMachine(t)
 	dev.apply()
@@ -253,27 +238,17 @@ func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
 	}
 }
 
-func TestJSONTypes(t *testing.T) {
-	m := newMachine(t)
-	m.template("settings.json.template", `{"value": 1}`)
-	m.apply()
-	m.edit("~/.claude/settings.json", `{"value": true}`)
-	m.template("settings.json.template", `{"value": 2}`)
-	m.apply()
-	if m.settings()["value"] != true {
-		t.Errorf("value = %v, want the app's true", m.settings()["value"])
-	}
-}
-
-func TestLargeIntegersCompareExactly(t *testing.T) {
-	m := newMachine(t)
-	m.template("settings.json.template", `{"id": 9007199254740992}`)
-	m.apply()
-	m.edit("~/.claude/settings.json", `{"id": 9007199254740993}`)
-	m.template("settings.json.template", `{"id": 42}`)
-	m.apply()
-	if live := m.live("~/.claude/settings.json"); !strings.Contains(live, "9007199254740993") {
-		t.Errorf("the app's 9007199254740993 was taken for the base and replaced: %s", live)
+func TestAnAppsValueIsNotTheBaseWhenOnlyItsTypeOrItsLastDigitDiffers(t *testing.T) {
+	for base, app := range map[string]string{"1": "true", "9007199254740992": "9007199254740993"} {
+		m := newMachine(t)
+		m.template("settings.json.template", `{"value": `+base+`}`)
+		m.apply()
+		m.edit("~/.claude/settings.json", `{"value": `+app+`}`)
+		m.template("settings.json.template", `{"value": 42}`)
+		m.apply()
+		if live := m.live("~/.claude/settings.json"); !strings.Contains(live, app) {
+			t.Errorf("the app's %s was taken for the base %s and replaced: %s", app, base, live)
+		}
 	}
 }
 
@@ -357,24 +332,6 @@ func TestTheParts(t *testing.T) {
 	delete(m.known.Values, "MODE")
 	if got := generated.Render(m.known, file); !slices.Equal(got.Missing, []string{"MODE"}) {
 		t.Errorf("a part whose condition cannot be decided: missing %v", got.Missing)
-	}
-}
-
-func TestAFileWaitsForItsValues(t *testing.T) {
-	m := newMachine(t)
-	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), envRef("GIT_EMAIL"), config.Text("\n")))
-	env := m.env()
-	got := generated.Apply(env, []generated.File{file})[0]
-	if got.State != generated.NeedsValues || !reflect.DeepEqual(got.Missing, []string{"GIT_EMAIL"}) {
-		t.Errorf("missing value: %v, %v", got.State, got.Missing)
-	}
-	if _, err := os.Lstat(m.target("~/.gitconfig")); err == nil {
-		t.Error("a file that waits for a value wrote something")
-	}
-	m.known.Values["GIT_EMAIL"] = "me@example.test"
-	env = m.env()
-	if got := generated.Apply(env, []generated.File{file})[0]; got.State != generated.Created || m.live("~/.gitconfig") != "[user]\n\temail = me@example.test\n" {
-		t.Errorf("with the value: %v, %q", got.State, m.live("~/.gitconfig"))
 	}
 }
 

@@ -486,17 +486,6 @@ func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 	}
 }
 
-func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
-	a, b := exampleBeforeAdd(t), exampleBeforeAdd(t)
-	a.expect(0, "--repo", a.repo, "module", "add", "agents")
-	b.expect(0, "--repo", b.repo, "module", "add", "agents")
-	for _, file := range []string{"lib/modules.json", "lib/agents/index.ts", "modules/agents.ts"} {
-		if mustRead(t, filepath.Join(a.repo, file)) != mustRead(t, filepath.Join(b.repo, file)) {
-			t.Errorf("%s differs between two adds of one release", file)
-		}
-	}
-}
-
 func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
 	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")

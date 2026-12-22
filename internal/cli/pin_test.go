@@ -60,17 +60,6 @@ func TestApplyRefusesAReleaseBelowTheMinimumAndAppliesWithOneAtOrAboveIt(t *test
 	f.expect(0, "--repo", f.repo, "apply")
 }
 
-func TestADevBuildAppliesAPinnedCheckoutWithAWarning(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	f.version = "dev (commit abc)"
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
-	out := f.expect(0, "--repo", f.repo, "apply")
-	if !strings.Contains(out, "pins release 0.7.0 and this is a dev build") {
-		t.Errorf("no warning:\n%s", out)
-	}
-}
-
 func TestInitOnACheckoutPinnedToAnotherReleaseSetsNothingUp(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

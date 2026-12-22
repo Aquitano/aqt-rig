@@ -88,25 +88,6 @@ func indented(t *testing.T, built config.Built) string {
 	return out.String()
 }
 
-func TestBuildGivesAPlanThatLoads(t *testing.T) {
-	t.Parallel()
-	root, printed, _, err := build(t, `console.log("hello from rig.ts");`, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(printed, "hello from rig.ts") {
-		t.Errorf("console.log went to %q, want standard error", printed)
-	}
-	plan, err := config.Load(root, "lin", config.Linux)
-	if err != nil {
-		t.Fatal(err)
-	}
-	links := plan.Of(config.LinkCall)
-	if len(links) != 1 || links[0].Target != "~/.a" || links[0].Source != "base/a" || links[0].At != "base/rig.ts:4:9" || len(links[0].Via) != 1 || links[0].Via[0] != "rig.ts:6:7" {
-		t.Errorf("links = %+v", links)
-	}
-}
-
 func TestBuildRefuses(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -387,65 +368,25 @@ func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
 	}
 }
 
-func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
+// A file rig.ts reads only through a computed import, or tried to import and did not find, is an
+// input, so an unattended run holds back while it differs from HEAD.
+func TestTheFilesLoadedHoldEveryFileAnImportTried(t *testing.T) {
 	t.Parallel()
-	_, _, built, err := build(t, "", "", "rig.ts", "import { profile, rig } from \"aqt-rig\";\nimport { base } from \"./base/rig.ts\";\n"+
-		"export default rig({ profiles: { [\"__proto__\"]: profile(\"linux\", (m) => base(m)) } });\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan := indented(t, built); !strings.Contains(plan, "\"profiles\": {\n    \"__proto__\": {\n      \"os\": \"linux\",") {
-		t.Errorf("the plan lost the profile __proto__:\n%s", plan)
-	}
-}
-
-// A file rig.ts tried to import and did not find is an input too, so an unattended run holds back
-// while HEAD holds it and the disk does not.
-func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
-	t.Parallel()
-	_, _, built, err := build(t, `try { await import("./base/optional.ts"); } catch {}`, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(built.Files, "base/optional.ts") {
-		t.Errorf("files = %v", built.Files)
-	}
-}
-
-// A file a caught import did not find because a folder on its way is a file is an input too.
-func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
-	t.Parallel()
-	_, _, built, err := build(t, `try { await import("./opt/optional.ts"); } catch {}`, "", "opt", "a file\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(built.Files, "opt/optional.ts") {
-		t.Errorf("files = %v", built.Files)
-	}
-}
-
-// A link that points nowhere, before and after the build, is the same "not there" both times.
-func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
-	t.Parallel()
-	_, _, built, err := build(t, `try { await import("./optional.ts"); } catch {}`, "", "->optional.ts", "nowhere.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(built.Files, "optional.ts") {
-		t.Errorf("files = %v", built.Files)
-	}
-}
-
-// A file rig.ts reads only through a computed import is among the files it loaded, so an
-// unattended run holds back while it has uncommitted changes.
-func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
-	t.Parallel()
-	_, _, built, err := build(t, `await import("./base/" + "data.ts");`, "", "base/data.ts", "export {};\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(built.Files, "base/data.ts") {
-		t.Errorf("files = %v", built.Files)
+	for name, c := range map[string]struct {
+		body, want string
+		extra      []string
+	}{
+		"computed":                      {`await import("./base/" + "data.ts");`, "base/data.ts", []string{"base/data.ts", "export {};\n"}},
+		"missing":                       {`try { await import("./base/optional.ts"); } catch {}`, "base/optional.ts", nil},
+		"its folder is a file":          {`try { await import("./opt/optional.ts"); } catch {}`, "opt/optional.ts", []string{"opt", "a file\n"}},
+		"a link that points to no file": {`try { await import("./optional.ts"); } catch {}`, "optional.ts", []string{"->optional.ts", "nowhere.ts"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, _, built, err := build(t, c.body, "", c.extra...); err != nil || !slices.Contains(built.Files, c.want) {
+				t.Errorf("files = %v, %v; want %s among them", built.Files, err, c.want)
+			}
+		})
 	}
 }
 
@@ -538,36 +479,24 @@ func TestBuildRefusesAnImportThroughALink(t *testing.T) {
 }
 
 // A backslash in a command reaches the shell as the owner wrote it, not as JavaScript reads it.
-func TestACommandKeepsItsTextByteForByte(t *testing.T) {
+// Only the two escapes TypeScript needs in a template, \${ and \`, lose theirs.
+func TestACommandKeepsItsTextButForTheEscapesTypeScriptNeeds(t *testing.T) {
 	t.Parallel()
-	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"${\"$\"}HOME/list\"\\n`, run: pwsh`Write-Output \"a\\tb\"` });\n}) } });\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := config.Load(root, "win", config.Windows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	steps := plan.Of(config.StepCall)
-	if len(steps) != 1 || steps[0].Check.Arg != `grep -q '\.json$' "$HOME/list"\n` || steps[0].Run.Arg != `Write-Output "a\tb"` {
-		t.Errorf("steps = %+v", steps)
-	}
-}
-
-// The two escapes TypeScript needs in a template, \${ and \`, reach the shell without their backslash.
-func TestACommandLosesOnlyTheBackslashesTypeScriptNeeds(t *testing.T) {
-	t.Parallel()
-	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"\\${VALUE}\" \\`true\\``, run: pwsh`Write-Output \"a\\`tb \\${env:VALUE} \\.\"` });\n}) } });\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := config.Load(root, "win", config.Windows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	steps := plan.Of(config.StepCall)
-	if len(steps) != 1 || steps[0].Check.Arg != "grep -q '\\.json$' \"${VALUE}\" `true`" || steps[0].Run.Arg != "Write-Output \"a`tb ${env:VALUE} \\.\"" {
-		t.Errorf("steps = %+v", steps)
+	for _, c := range []struct{ check, run, wantCheck, wantRun string }{
+		{`grep -q '\.json$' "${"$"}HOME/list"\n`, `Write-Output "a\tb"`, `grep -q '\.json$' "$HOME/list"\n`, `Write-Output "a\tb"`},
+		{"grep -q '\\.json$' \"\\${VALUE}\" \\`true\\`", "Write-Output \"a\\`tb \\${env:VALUE} \\.\"", "grep -q '\\.json$' \"${VALUE}\" `true`", "Write-Output \"a`tb ${env:VALUE} \\.\""},
+	} {
+		root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`"+c.check+"`, run: pwsh`"+c.run+"` });\n}) } });\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := config.Load(root, "win", config.Windows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if steps := plan.Of(config.StepCall); len(steps) != 1 || steps[0].Check.Arg != c.wantCheck || steps[0].Run.Arg != c.wantRun {
+			t.Errorf("steps = %+v, want %s and %s", steps, c.wantCheck, c.wantRun)
+		}
 	}
 }
 

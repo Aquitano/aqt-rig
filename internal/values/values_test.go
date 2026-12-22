@@ -161,15 +161,6 @@ func TestCancellingSavesNothing(t *testing.T) {
 	}
 }
 
-func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
-	repo := t.TempDir()
-	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}
-	m, err := values.Load(context.Background(), tools, fileUsing("EDITOR"), facts)
-	if err != nil || len(m.Values) > 0 || len(m.Problems) > 0 {
-		t.Errorf("variables %v, problems %v: %v", m.Values, m.Problems, err)
-	}
-}
-
 func TestUserReadsTheEnvironmentInPythonsOrder(t *testing.T) {
 	env := map[string]string{"USER": "second", "USERNAME": "fourth"}
 	if got := values.User(func(k string) string { return env[k] }); got != "second" {

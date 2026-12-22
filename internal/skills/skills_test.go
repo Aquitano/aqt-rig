@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,21 +111,6 @@ func status(plan skills.Plan, agent, skill string) skills.Status {
 	return -1
 }
 
-func TestLinksEachSkill(t *testing.T) {
-	f := setup(t)
-	f.apply(t)
-	for _, agent := range []string{"agents", "claude"} {
-		for _, skill := range []string{"alpha", "beta"} {
-			if !linksTo(f.link(agent, skill), filepath.Join(f.source, skill)) {
-				t.Errorf("%s/%s is not linked", agent, skill)
-			}
-		}
-	}
-	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
-		t.Errorf("second plan says %v, want InPlace", a)
-	}
-}
-
 func TestAHomeReachedThroughALinkWorksTheSame(t *testing.T) {
 	f := setup(t)
 	f.home = filepath.Join(t.TempDir(), "linked-home")
@@ -204,22 +190,6 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	}
 }
 
-func TestAnAgentGetsTheSkillsItsOnlyMatchesAndItsExcludeDoesNot(t *testing.T) {
-	f := setup(t)
-	f.skill(t, "gamma")
-	f.profiles.Agents[0].Only = []string{"alpha", "gam*"}
-	f.profiles.Agents[0].Exclude = []string{"gamma"}
-	plan := f.plan(t)
-	for skill, want := range map[string]skills.Status{"alpha": skills.Link, "beta": skills.Excluded, "gamma": skills.Excluded} {
-		if s := status(plan, "agents", skill); s != want {
-			t.Errorf("%s for agents: %v, want %v", skill, s, want)
-		}
-	}
-	if s := status(plan, "claude", "beta"); s != skills.Link {
-		t.Errorf("beta for claude, which has no only: %v, want Link", s)
-	}
-}
-
 // A skill in a group is linked under its own name, and moving a skill into a group points its link
 // at the new folder.
 func TestASkillInAGroupIsLinkedUnderItsName(t *testing.T) {
@@ -241,21 +211,32 @@ func TestASkillInAGroupIsLinkedUnderItsName(t *testing.T) {
 	}
 }
 
-func TestAPatternWithTheGroupNamesEverySkillOfIt(t *testing.T) {
-	f := setup(t)
-	f.skill(t, "pstack/gamma")
-	f.skill(t, "pstack/delta")
-	f.profiles.Agents[0].Exclude = []string{"pstack/*"}
-	f.profiles.Agents[1].Only = []string{"pstack/*", "alpha"}
-	plan := f.plan(t)
-	for skill, want := range map[string][2]skills.Status{
-		"alpha": {skills.Link, skills.Link},
-		"beta":  {skills.Link, skills.Excluded},
-		"gamma": {skills.Excluded, skills.Link},
-		"delta": {skills.Excluded, skills.Link},
+func TestAnAgentGetsTheSkillsItsOnlyMatchesAndItsExcludeDoesNot(t *testing.T) {
+	for _, c := range []struct{ only, exclude, want []string }{
+		{nil, nil, []string{"alpha", "beta", "delta", "gamma"}},
+		{[]string{"alpha", "bet*"}, []string{"beta"}, []string{"alpha"}},
+		// A pattern with the group names every skill of it.
+		{nil, []string{"pstack/*"}, []string{"alpha", "beta"}},
+		{[]string{"pstack/*", "alpha"}, nil, []string{"alpha", "delta", "gamma"}},
 	} {
-		if got := [2]skills.Status{status(plan, "agents", skill), status(plan, "claude", skill)}; got != want {
-			t.Errorf("%s for agents and claude: %v, want %v", skill, got, want)
+		f := setup(t)
+		f.skill(t, "pstack/gamma")
+		f.skill(t, "pstack/delta")
+		f.profiles.Agents[0].Only, f.profiles.Agents[0].Exclude = c.only, c.exclude
+		plan := f.plan(t)
+		var linked []string
+		for _, skill := range []string{"alpha", "beta", "delta", "gamma"} {
+			if s := status(plan, "agents", skill); s == skills.Link {
+				linked = append(linked, skill)
+			} else if s != skills.Excluded {
+				t.Errorf("only %v, exclude %v: %s is %v", c.only, c.exclude, skill, s)
+			}
+			if s := status(plan, "claude", skill); s != skills.Link {
+				t.Errorf("%s for claude, which has no only and no exclude: %v, want Link", skill, s)
+			}
+		}
+		if !slices.Equal(linked, c.want) {
+			t.Errorf("only %v, exclude %v: linked %v, want %v", c.only, c.exclude, linked, c.want)
 		}
 	}
 }

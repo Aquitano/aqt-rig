@@ -174,6 +174,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"timer"}, 2},
 		{[]string{"timer", "maybe"}, 2},
 		{[]string{"init", "a", "b"}, 2},
+		{[]string{"--repo", f.repo, "validate", "extra"}, 2},
 		{[]string{"--repo", f.repo, "timer", "on"}, 1},
 		{[]string{"--repo", f.repo, "upgrade"}, 1},
 		{[]string{"--repo", f.repo, "apply", "--overwrite", "nope"}, 2},
@@ -214,7 +215,7 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 func TestApplyRunsRigTSOnce(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.writeIn(f.repo, "rig.ts", "console.error(\"rig.ts ran\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
+	f.writeIn(f.repo, "rig.ts", "console.log(\"rig.ts ran\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
 	f.expect(0, "--repo", f.repo, "apply")
 	if n := strings.Count(f.err.String(), "rig.ts ran"); n != 1 {
 		t.Errorf("rig.ts printed %d times:\n%s", n, f.err.String())
