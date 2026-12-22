@@ -12,7 +12,18 @@ import (
 	"testing"
 )
 
-const editedSettings = `{"theme": "dark", "env": {"BASH_DEFAULT_TIMEOUT_MS": "120000", "MINE": "kept"}, "attribution": {"commit": "", "pr": ""}}`
+// noCalls is a config that asks for nothing on any system.
+const noCalls = `import { profile, rig } from "aqt-rig";
+
+export default rig({
+  profiles: {
+    lin: profile("linux", () => {}),
+    mac: profile("mac", () => {}),
+    win: profile("windows", () => {}),
+  },
+  default: { linux: "lin", mac: "mac", windows: "win" },
+});
+`
 
 type machine struct {
 	t    *testing.T
@@ -21,7 +32,7 @@ type machine struct {
 }
 
 // A change that breaks a repo adds the edits its release notes ask for before the first apply
-// after the upgrade, so the test also covers the notes.
+// after the upgrade, so the test also covers the notes. They go again once that release is out.
 func TestUpgradeFromTheLastRelease(t *testing.T) {
 	released := os.Getenv("AQT_RIG_TEST_RELEASE")
 	if released == "" {
@@ -60,30 +71,18 @@ func TestUpgradeFromTheLastRelease(t *testing.T) {
 	t.Run("gives back what the release wrote", func(t *testing.T) {
 		m := newMachine(t)
 		m.setUp(released)
-		rig := filepath.Join(m.repo, "rig.ts")
-		source, err := os.ReadFile(rig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		empty := strings.ReplaceAll(string(source), ", base, codingAgents)", ", () => {})")
-		if empty == string(source) {
-			t.Fatalf("the release's rig.ts names other modules:\n%s", source)
-		}
-		m.write(rig, empty)
+		m.write(filepath.Join(m.repo, "rig.ts"), noCalls)
 		m.commit()
 		m.run(current, "apply", "--repo", m.repo)
 		left := m.files()
-		for path, content := range left {
-			if strings.HasPrefix(content, "link to ") {
-				t.Errorf("~/%s is still a %s", path, content)
-			}
-		}
 		settings := left[".claude/settings.json"]
 		if !strings.Contains(settings, `"MINE": "kept"`) || !strings.Contains(settings, `"theme": "dark"`) {
 			t.Errorf("the owner's settings are gone: %q", settings)
 		}
-		if _, ok := left[".npmrc"]; ok {
-			t.Error("~/.npmrc, which only the release wrote, is still there")
+		delete(left, ".claude/settings.json")
+		delete(left, ".claude/settings.json.pre-aqt-rig")
+		for path, content := range left {
+			t.Errorf("~/%s is still there: %q", path, content)
 		}
 	})
 }
@@ -96,7 +95,12 @@ func (m *machine) setUp(released string) {
 	m.run(released, "new", m.repo, "--yes", "--skill", "none")
 	m.commit()
 	m.run(released, "apply", "--repo", m.repo)
-	m.write(settings, editedSettings)
+	written := m.files()[".claude/settings.json"]
+	edited := strings.Replace(written, `"env": {`, `"env": { "MINE": "kept",`, 1)
+	if edited == written {
+		m.t.Fatalf("the release wrote no env setting: %q", written)
+	}
+	m.write(settings, edited)
 	if !strings.HasPrefix(m.files()[".claude/skills/review"], "link to ") {
 		m.t.Fatal("the release linked no skill")
 	}
