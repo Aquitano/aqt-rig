@@ -779,40 +779,72 @@ const (
 // CommitFiles makes a commit on parent of its tree with files, by their slash paths, set to their
 // content. It touches no branch, no working tree and not the index. Unless sign is Unsigned, git
 // signs it with the key and format its config names, and a signature that fails fails the commit.
-func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign Sign) (commit string, err error) {
-	dir, err := os.MkdirTemp("", "aqt-rig-index-")
-	if err != nil {
-		return "", err
-	}
-	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
-	if _, err := r.runWith(ctx, timeout, index, nil, "read-tree", parent); err != nil {
-		return "", err
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(files[path]), "hash-object", "-w", "--stdin")
-		if err != nil {
-			return "", err
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign Sign) (string, error) {
+	tree, err := r.treeFrom(ctx, parent, func(run func(args ...string) error) error {
+		for _, path := range slices.Sorted(maps.Keys(files)) {
+			blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(files[path]), "hash-object", "-w", "--stdin")
+			if err != nil {
+				return err
+			}
+			if err := run("update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
+				return err
+			}
 		}
-		if _, err := r.runWith(ctx, timeout, index, nil, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
-			return "", err
-		}
-	}
-	tree, err := r.runWith(ctx, timeout, index, nil, "write-tree")
+		return nil
+	})
 	if err != nil {
 		return "", err
 	}
 	var extra []string
 	switch sign {
 	case Unsigned:
-		return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+		return r.CommitTree(ctx, tree, message, parent)
 	case SignQuietly:
 		ctx, extra = context.WithValue(ctx, signing{}, true), []string{"SSH_ASKPASS_REQUIRE=never", "SSH_AUTH_SOCK="}
 	case SignAtTerminal:
 	}
-	out, err := r.runWith(ctx, timeout, extra, nil, "commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))
+	out, err := r.runWith(ctx, timeout, extra, nil, "commit-tree", "-S", "-m", message, "-p", parent, tree)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotSigned, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// CommitPath makes the commit on parent that Commit would make of path, and moves no branch and
+// leaves the index alone.
+func (r Repo) CommitPath(ctx context.Context, parent, message, path string) (string, error) {
+	tree, err := r.treeFrom(ctx, parent, func(run func(args ...string) error) error {
+		return run(append([]string{"add", "-A", "--"}, literal(path)...)...)
+	})
+	if err != nil {
+		return "", err
+	}
+	return r.CommitTree(ctx, tree, message, parent)
+}
+
+// treeFrom writes the tree of parent as change leaves it. run runs git on an index of its own,
+// without the owner's hooks and without the shared index file core.splitIndex would leave in .git.
+func (r Repo) treeFrom(ctx context.Context, parent string, change func(run func(args ...string) error) error) (tree string, err error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-index-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	config := []string{"-c", "core.splitIndex=false", "-c", "core.hooksPath=" + filepath.Join(dir, "no-hooks")}
+	var out []byte
+	run := func(args ...string) (err error) {
+		out, err = r.runWith(ctx, timeout, index, nil, slices.Concat(config, args)...)
+		return err
+	}
+	if err := run("read-tree", parent); err != nil {
+		return "", err
+	}
+	if err := change(run); err != nil {
+		return "", err
+	}
+	if err := run("write-tree"); err != nil {
+		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
