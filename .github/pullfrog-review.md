@@ -56,5 +56,5 @@ Then set the label, and remove any other of these two:
 
 The owner says yes by removing `needs-owner`. A comment is not a yes, because agents write under the owner's account too.
 
-- An earlier review asked the question and the label is gone: the owner has agreed. Do not ask again, review for bugs as usual, and end with `can-merge` or no label. Ask anew only when a later commit changes what the owner agreed to.
-- The label is still there: keep it and do not approve, unless the change the question was about is gone. Then remove it yourself.
+- An earlier review asked the question and the label is gone: the owner has agreed. Do not ask that question again. Decide as usual on everything else, and on any later commit that changes what the owner agreed to or adds something new.
+- The label is still there: keep it and do not approve, unless the change the question was about is gone. Then remove it yourself and say so in the review. That removal is not a yes, so ask again if the change comes back.
