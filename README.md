@@ -194,6 +194,8 @@ If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, whi
 
 [0.10.0](docs/releases/v0.10.0.md) shares a setting you change in an app with every machine, lets `rig.ts` import TOML, YAML and JSON files, and moves the timer to the release you install. Coming from 0.9, follow its [upgrade steps](docs/releases/v0.10.0.md#upgrading-from-09).
 
+The [complete change list](docs/releases/v0.10.0.md#complete-change-list) names every commit since 0.9.0.
+
 Each release that breaks a repo has a page in the [release notes](docs/releases) with what breaks and the steps to upgrade. Read the pages between your release and the new one before you install it. The [releases on GitHub](https://github.com/Aquitano/aqt-rig/releases) also list every change.
 
 To let a coding agent change the config repository, install the new release on one machine and paste this prompt there:
