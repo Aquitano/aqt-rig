@@ -56,6 +56,9 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 
 ## Rules
 
+- Before building something that changes what people type, what the timer does unattended or what programs read, show the owner the usage before and after, the real config that needs it, and what it replaces. Put the same at the top of the pull request.
+- Remove what a change replaces in the same pull request, so there is one way to do each thing.
+- A change that reverses an earlier one names that pull request and says what was learned since.
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
 - Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
