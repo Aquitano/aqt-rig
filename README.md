@@ -192,9 +192,9 @@ If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, whi
 
 ## Upgrade
 
-[0.10.0](docs/releases/v0.10.0.md) shares a setting you change in an app with every machine, lets `rig.ts` import TOML, YAML and JSON files, moves the timer to the release you install, and cuts the Argus fleet poll from 1.63 MB to 95 KB. Coming from 0.9, follow its [upgrade steps](docs/releases/v0.10.0.md#upgrading-from-09).
+[0.10.0](docs/releases/v0.10.0.md) lets you share individual app settings across machines and import TOML, YAML and JSON into `rig.ts`. See the [Argus benchmarks](docs/releases/v0.10.0.md#argus-jobs-start-in-milliseconds) and the [complete change list](docs/releases/v0.10.0.md#complete-change-list).
 
-The [complete change list](docs/releases/v0.10.0.md#complete-change-list) names every commit since 0.9.0.
+**Upgrading from 0.9?** If `rig.yaml` pins `0.9.0`, [update the pin](docs/releases/v0.10.0.md#upgrading-from-09) before you run your first apply.
 
 Each release that breaks a repo has a page in the [release notes](docs/releases) with what breaks and the steps to upgrade. Read the pages between your release and the new one before you install it. The [releases on GitHub](https://github.com/Aquitano/aqt-rig/releases) also list every change.
 
