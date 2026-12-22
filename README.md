@@ -192,7 +192,7 @@ If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, whi
 
 ## Upgrade
 
-[0.10.0](docs/releases/v0.10.0.md) shares a setting you change in an app with every machine, lets `rig.ts` import TOML, YAML and JSON files, and moves the timer to the release you install. Coming from 0.9, follow its [upgrade steps](docs/releases/v0.10.0.md#upgrading-from-09).
+[0.10.0](docs/releases/v0.10.0.md) shares a setting you change in an app with every machine, lets `rig.ts` import TOML, YAML and JSON files, moves the timer to the release you install, and cuts the Argus fleet poll from 1.63 MB to 95 KB. Coming from 0.9, follow its [upgrade steps](docs/releases/v0.10.0.md#upgrading-from-09).
 
 The [complete change list](docs/releases/v0.10.0.md#complete-change-list) names every commit since 0.9.0.
 
