@@ -255,11 +255,8 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 	fails := func(rule, what string) (state.SyncResult, *broken) {
 		return result, &broken{rule: rule, what: what + "\n" + strings.Join(m.lines, "\n")}
 	}
-	if err != nil {
-		return fails("error", err.Error())
-	}
-	if result.State == state.SyncError || result.State == state.SyncPushFailed {
-		return fails("error", reason(result))
+	if what := failed(result, err); what != "" {
+		return fails("error", what)
 	}
 	if planned != nil && result.Apply != nil {
 		planned.Shared = result.Shared // only a full apply finds these, and a dry run runs none
@@ -284,14 +281,25 @@ func (z *random) syncs(m *machine, how ...string) (state.SyncResult, *broken) {
 		// A run git refuses leaves the commit of its merge behind as an object that nothing refers to.
 		skip := []string{"FETCH_HEAD", "objects", records}
 		before := contents(z.t, z.base, skip...)
-		if _, err := m.trySync(opts); err != nil {
-			return fails("error", "the second run: "+err.Error())
+		if what := failed(m.trySync(opts)); what != "" {
+			return fails("error", "the second run: "+what)
 		}
 		if diff := differing(before, contents(z.t, z.base, skip...)); len(diff) > 0 {
 			return fails("again", fmt.Sprintf("the second run changed %v", diff))
 		}
 	}
 	return result, nil
+}
+
+// failed says why a run ended as an error or with a failed push, or "" when it did not.
+func failed(r state.SyncResult, err error) string {
+	switch {
+	case err != nil:
+		return err.Error()
+	case r.State == state.SyncError || r.State == state.SyncPushFailed:
+		return reason(r)
+	}
+	return ""
 }
 
 // outcome is how a run ends, and what it commits, takes in, pushes, holds and shares.
@@ -383,6 +391,10 @@ func contents(t *testing.T, root string, skip ...string) map[string]string {
 func differing(a, b map[string]string) []string {
 	paths := maps.Clone(a)
 	maps.Copy(paths, b)
-	maps.DeleteFunc(paths, func(path, _ string) bool { return a[path] == b[path] })
+	maps.DeleteFunc(paths, func(path, _ string) bool {
+		inA, okA := a[path]
+		inB, okB := b[path]
+		return okA == okB && inA == inB
+	})
 	return slices.Sorted(maps.Keys(paths))
 }
