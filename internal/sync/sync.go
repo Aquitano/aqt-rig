@@ -725,7 +725,7 @@ func oneLine(text string) string {
 }
 
 // inTheWay lists the local changes, ignored files included, that meet a path the update from
-// head to target changes.
+// head to target changes. Git writes an incoming file over one that is only deleted.
 func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
 	if err != nil {
@@ -736,7 +736,7 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 		return nil, err
 	}
 	changes = slices.DeleteFunc(changes, func(c git.Change) bool {
-		return slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
+		return c.Gone && !c.Staged || slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
 	})
 	ignored, err := r.repo.Ignored(r.ctx)
 	if err != nil {

@@ -136,6 +136,8 @@ type Change struct {
 	Path string
 	// Staged says the index differs from HEAD for this path.
 	Staged bool
+	// Gone says the working tree lacks a file the index has.
+	Gone bool
 }
 
 // Status lists the paths with uncommitted changes, untracked ones included. It does not touch
@@ -150,7 +152,7 @@ func (r Repo) Status(ctx context.Context) ([]Change, error) {
 		if len(entry) < 4 {
 			continue
 		}
-		changes = append(changes, Change{Path: entry[3:], Staged: entry[0] != ' ' && entry[0] != '?'})
+		changes = append(changes, Change{Path: entry[3:], Staged: entry[0] != ' ' && entry[0] != '?', Gone: entry[1] == 'D'})
 	}
 	return changes, nil
 }
@@ -780,13 +782,13 @@ const (
 // content. It touches no branch, no working tree and not the index. Unless sign is Unsigned, git
 // signs it with the key and format its config names, and a signature that fails fails the commit.
 func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign Sign) (string, error) {
-	tree, err := r.treeFrom(ctx, parent, func(index []string) error {
+	tree, err := r.treeFrom(ctx, parent, func(run func(args ...string) error) error {
 		for _, path := range slices.Sorted(maps.Keys(files)) {
 			blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(files[path]), "hash-object", "-w", "--stdin")
 			if err != nil {
 				return err
 			}
-			if _, err := r.runWith(ctx, timeout, index, nil, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
+			if err := run("update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
 				return err
 			}
 		}
@@ -813,9 +815,8 @@ func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map
 // CommitPath makes the commit on parent that Commit would make of path, and moves no branch and
 // leaves the index alone.
 func (r Repo) CommitPath(ctx context.Context, parent, message, path string) (string, error) {
-	tree, err := r.treeFrom(ctx, parent, func(index []string) error {
-		_, err := r.runWith(ctx, timeout, index, nil, append([]string{"add", "-A", "--"}, literal(path)...)...)
-		return err
+	tree, err := r.treeFrom(ctx, parent, func(run func(args ...string) error) error {
+		return run(append([]string{"add", "-A", "--"}, literal(path)...)...)
 	})
 	if err != nil {
 		return "", err
@@ -823,23 +824,28 @@ func (r Repo) CommitPath(ctx context.Context, parent, message, path string) (str
 	return r.CommitTree(ctx, tree, message, parent)
 }
 
-// treeFrom writes the tree of parent as change leaves it. change gets the environment that points
-// git at an index of its own.
-func (r Repo) treeFrom(ctx context.Context, parent string, change func(index []string) error) (tree string, err error) {
+// treeFrom writes the tree of parent as change leaves it. run runs git on an index of its own,
+// without the owner's hooks and without the shared index file core.splitIndex would leave in .git.
+func (r Repo) treeFrom(ctx context.Context, parent string, change func(run func(args ...string) error) error) (tree string, err error) {
 	dir, err := os.MkdirTemp("", "aqt-rig-index-")
 	if err != nil {
 		return "", err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
-	if _, err := r.runWith(ctx, timeout, index, nil, "read-tree", parent); err != nil {
+	config := []string{"-c", "core.splitIndex=false", "-c", "core.hooksPath=" + filepath.Join(dir, "no-hooks")}
+	var out []byte
+	run := func(args ...string) (err error) {
+		out, err = r.runWith(ctx, timeout, index, nil, slices.Concat(config, args)...)
+		return err
+	}
+	if err := run("read-tree", parent); err != nil {
 		return "", err
 	}
-	if err := change(index); err != nil {
+	if err := change(run); err != nil {
 		return "", err
 	}
-	out, err := r.runWith(ctx, timeout, index, nil, "write-tree")
-	if err != nil {
+	if err := run("write-tree"); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil

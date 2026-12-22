@@ -96,6 +96,7 @@ func TestADryRunChangesNothing(t *testing.T) {
 	pc.git("commit", "-qam", "own-b by hand")
 	pc.write(ownA, "own-a ready to commit\n")
 	pc.git("fetch", "-q")
+	pc.git("config", "core.splitIndex", "true")
 	if err := os.RemoveAll(state.Open(pc.home).Dir()); err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +156,19 @@ func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	}
 	if result := m.pc.sync(); result.State != state.SyncBlocked {
 		t.Errorf("real run: %s", reason(result))
+	}
+}
+
+func TestADryRunPredictsAnUpdateOfADeletedFile(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.Update != state.FastForward {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
 	}
 }
 
