@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="210" viewBox="0 0 824 210" role="img" aria-labelledby="title description">
+  <title id="title">Argus benchmark times</title>
+  <desc id="description">Each full track represents the previous time. The red segment shows the new time. Idle worker queue time at the 95th percentile fell from 4,984 to 252 milliseconds. With 50 machines, Hub processing fell from 69 to 9 milliseconds and browser decoding from 43 to 5 milliseconds.</desc>
+  <defs>
+    <pattern id="previous" width="7" height="7" patternUnits="userSpaceOnUse">
+      <path d="M-1 1L1-1 M0 7L7 0 M6 8L8 6" stroke="#484849" stroke-width="1"/>
+    </pattern>
+    <pattern id="current" width="3" height="3" patternUnits="userSpaceOnUse">
+      <rect width="3" height="3" fill="#ff3455"/>
+      <path d="M0 3L3 0" stroke="#b91235" stroke-width=".8"/>
+    </pattern>
+  </defs>
+  <rect width="824" height="210" fill="#0d0d0e"/>
+  <g font-family="ui-monospace, 'SFMono-Regular', Consolas, 'DejaVu Sans Mono', monospace" font-size="17" fill="#f3f1ee">
+    <g font-size="15" fill="#aeabae">
+      <text x="26" y="35" letter-spacing="2" font-weight="bold" fill="#f3f1ee">ARGUS</text>
+      <text x="218" y="35" fill="#ff4965">Now</text>
+      <text x="454" y="35" text-anchor="end">Before (100%)</text>
+      <text x="566" y="35" text-anchor="end">Time saved</text>
+      <text x="676" y="35" text-anchor="end" fill="#ff4965">Now</text>
+      <text x="797" y="35" text-anchor="end">Before</text>
+    </g>
+    <g fill="url(#previous)">
+      <rect x="218" y="65" width="236" height="16"/>
+      <rect x="218" y="111" width="236" height="16"/>
+      <rect x="218" y="157" width="236" height="16"/>
+    </g>
+    <g fill="url(#current)">
+      <rect x="218" y="65" width="11.93" height="16"/>
+      <rect x="218" y="111" width="30.78" height="16"/>
+      <rect x="218" y="157" width="27.44" height="16"/>
+    </g>
+    <text x="26" y="79">Queue time (p95)</text>
+    <text x="26" y="125">Hub processing</text>
+    <text x="26" y="171">Browser decode</text>
+    <g text-anchor="end">
+      <g fill="#ff4965" font-weight="bold">
+        <text x="566" y="79">95%</text>
+        <text x="566" y="125">87%</text>
+        <text x="566" y="171">88%</text>
+      </g>
+      <text x="676" y="79">252 ms</text>
+      <text x="676" y="125">9 ms</text>
+      <text x="676" y="171">5 ms</text>
+      <g fill="#aeabae">
+        <text x="797" y="79">4,984 ms</text>
+        <text x="797" y="125">69 ms</text>
+        <text x="797" y="171">43 ms</text>
+      </g>
+    </g>
+  </g>
+</svg>

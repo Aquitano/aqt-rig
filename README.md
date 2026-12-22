@@ -71,7 +71,7 @@ For help migrating existing dotfiles, use the [setup prompt for a coding agent](
 - **Change a linked file on one machine and get it on the others.** `m.link("~/.config/starship.toml", "base/starship.toml", { sync: true })` makes sync commit an edit of the linked file once it has been quiet for 10 minutes, and push it. When two machines change the same lines, sync stops at the conflict and overwrites nothing.
 - **Delete a line to undo it.** aqt-rig remembers what each file and link held before it first wrote there. When you remove a line from `rig.ts`, its `m.when` stops holding, or the machine takes another profile, the next apply or sync gives that back: the old text returns, a file it created goes, and a real file a link replaced moves back. A file an app changed since aqt-rig wrote it stays, and a key of a JSON or TOML file keeps its value. At a terminal, `apply` and `init` ask once before they replace a key or file you already had, and copy that file to `<file>.pre-aqt-rig` first. See [Writing and giving back](docs/spec.md#writing-and-giving-back).
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
-- **Run one aqt-rig release on every machine.** `rig: "0.9.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.9.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
+- **Run one aqt-rig release on every machine.** `rig: "0.10.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.10.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
 - **Upgrade tools on a schedule instead of by memory.** With `upgrade: { managers: [mise, brew-formulae] }` in `rig.yaml`, the scheduled sync runs `mise upgrade --yes` and `brew upgrade --formula` once a week within their declared version bounds. Without it the timer upgrades nothing, and `aqt-rig new` asks which you want. Pin a full version in mise or run `brew pin` to hold a tool.
 
 ## Try a change across machines
@@ -190,9 +190,35 @@ porting my old setup file by file, and give me a reason for each shell step.
 
 If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
 
+## Upgrade
+
+[0.10.0](docs/releases/v0.10.0.md) lets you share individual app settings across machines and import TOML, YAML and JSON into `rig.ts`. See the [Argus benchmarks](docs/releases/v0.10.0.md#argus-jobs-start-in-milliseconds) and the [complete change list](docs/releases/v0.10.0.md#complete-change-list).
+
+**Upgrading from 0.9?** If `rig.yaml` pins `0.9.0`, [update the pin](docs/releases/v0.10.0.md#upgrading-from-09) before you run your first apply.
+
+Each release that breaks a repo has a page in the [release notes](docs/releases) with what breaks and the steps to upgrade. Read the pages between your release and the new one before you install it. The [releases on GitHub](https://github.com/Aquitano/aqt-rig/releases) also list every change.
+
+To let a coding agent change the config repository, install the new release on one machine and paste this prompt there:
+
+```text
+Prepare my config repo for the version shown by `aqt-rig --version`.
+Read `aqt-rig skill print`. Check rig.yaml and Git history for the last
+version I used. If a partial upgrade or a version range makes that unclear,
+ask me. Read the relevant notes in order, through the installed version, at
+https://github.com/Aquitano/aqt-rig/tree/main/docs/releases.
+
+Preserve my edits. Update the pin, modules, workflow and local skill where
+the notes call for it. Ask before overwriting a customized skill. Stage each
+skill update immediately so scheduled sync leaves it alone. Stage only your
+own changes. Run `aqt-rig tools --install-tools auto`, then
+`aqt-rig validate --require-types` and `aqt-rig apply --dry-run`.
+
+Show me the diff, the dry run and what remains on each machine.
+Do not commit, push, sync or apply changes.
+```
+
 ## Learn more
 
-- [Release notes](docs/releases) hold the upgrade steps of each release that breaks a repo, such as [0.9.0](docs/releases/v0.9.0.md#upgrading-from-08). Read them before you install the release.
 - [Spec](docs/spec.md) says what aqt-rig promises: what it never overwrites, what it gives back, when sync stops, and what other programs may rely on.
 - Each library module has a page: [agents](docs/modules/agents.md), [argus](hub/rig/README.md), [cliproxy](docs/modules/cliproxy.md), [git](docs/modules/git.md) and [t3code](docs/modules/t3code.md).
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
