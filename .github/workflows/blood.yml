@@ -1,28 +1,112 @@
-name: Blood on Windows
+name: Blood
 
-# Blood has no download for Windows yet, so this builds its compiler from source, once, and keeps it.
+# Builds and tests aqt-rig in Blood on each system, and compares it with the Go program.
 on:
+  pull_request:
+    paths: &paths
+      - blood/**
+      - package.blood
+      - package.lock
+      - internal/rigts/**
+      - internal/doc/testdata/**
+      - examples/**
+      - skills/**
+      - .github/workflows/blood.yml
   push:
-    branches: [feat/blood-windows]
+    branches: [main]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: blood-windows-${{ github.ref }}
+  group: blood-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   BLOOD_VERSION: 0.0.19
   BLOOD_COMMIT: 2d107f137191b2c89b36998034017627a48fbf34
   BLOOD_LINUX_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
-  # Change the end to build the compiler again.
+  # Change the end to build the compiler for Windows again.
   COMPILER: blood-windows-x64-0.0.19-1
   # Without it Blood compiles every C file again on each run.
   SOURCE_DATE_EPOCH: "1"
 
 jobs:
+  unix:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        part: [test, compare]
+        include:
+          - os: ubuntu-24.04
+            build: linux-x86_64
+            sha256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+            clang: clang-18
+          - os: ubuntu-24.04-arm
+            build: linux-arm64
+            sha256: 248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90
+            clang: clang-18
+          - os: macos-15
+            build: macos-arm64
+            sha256: 7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128
+            clang: clang
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: ${{ matrix.clang }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-${{ matrix.build }}.tar.gz"
+          echo "${{ matrix.sha256 }}  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - if: matrix.part == 'test'
+        run: blood check --all-errors
+      - if: matrix.part == 'test'
+        run: blood test --engine native
+
+      - if: matrix.part == 'compare'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - id: build
+        name: Build both programs, and the releases for self-upgrade
+        if: matrix.part == 'compare'
+        run: |
+          mkdir out
+          go build -buildvcs=false -o out/go ./cmd/aqt-rig
+          go build -buildvcs=false -ldflags '-X main.version=0.10.0' -o out/go-0.10.0 ./cmd/aqt-rig
+          blood build aqt_rig.main -o out/blood
+          blood/release.sh 0.9.0 out/blood-0.9.0
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.part == 'compare'
+        with:
+          name: programs-${{ matrix.build }}
+          path: out
+          retention-days: 7
+      - name: Compare the Go and the Blood program
+        if: matrix.part == 'compare'
+        run: python3 blood/compare/stories.py out/go out/blood
+      - name: Answer the questions at a terminal
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 blood/compare/terminal.py out/go out/blood
+      - name: Use the real scheduler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo loginctl enable-linger "$USER"; fi
+          blood/compare/real.sh out/blood-0.9.0 out/go-0.10.0
+
+  # Blood has no download for Windows yet, so the next two jobs build its compiler from source, once, and keep it.
   compiler-ir:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -101,7 +185,8 @@ jobs:
           key: ${{ env.COMPILER }}
           enableCrossOsArchive: true
 
-  test:
+  test-windows:
+    name: test (windows-2025)
     needs: [compiler-ir, compiler]
     if: ${{ !cancelled() && needs.compiler-ir.result == 'success' && needs.compiler.result != 'failure' }}
     runs-on: windows-2025
@@ -126,6 +211,7 @@ jobs:
           exit $LASTEXITCODE
 
   program:
+    name: build (windows-2025)
     needs: [compiler-ir, compiler]
     if: ${{ !cancelled() && needs.compiler-ir.result == 'success' && needs.compiler.result != 'failure' }}
     runs-on: windows-2025
@@ -158,6 +244,7 @@ jobs:
           ./compiler/blood.exe build aqt_rig.main -o out/blood-dll.exe
           if ($LASTEXITCODE) { throw 'blood build failed' }
           ./out/blood-dll.exe --version
+          $env:BLOOD_CPU = 'generic'
           ./compiler/blood.exe build aqt_rig.main --emit ir --target x86_64-pc-windows-msvc -o ir
           if ($LASTEXITCODE) { throw 'blood build --emit ir failed' }
           ./blood/windows/link.ps1 -From ir -To out/blood.exe -Include ., internal/rigts, blood/engine, blood/vendor/quickjs -Libs advapi32
@@ -167,11 +254,12 @@ jobs:
           dumpbin /nologo /dependents out/blood.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: programs
+          name: programs-windows-x86_64
           path: out
           retention-days: 7
 
-  stories:
+  compare-windows:
+    name: compare (windows-2025)
     needs: program
     if: ${{ !cancelled() && needs.program.result == 'success' }}
     runs-on: windows-2025
@@ -185,16 +273,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: programs
+          name: programs-windows-x86_64
           path: out
       - name: Compare the Go and the Blood program
-        run: python blood/windows/stories.py out/go.exe out/blood.exe
+        run: python blood/compare/stories.py out/go.exe out/blood.exe
       - name: Answer the questions at a console
         if: ${{ !cancelled() }}
         run: |
           python -m pip install --quiet --only-binary :all: pywinpty==2.0.15
-          python blood/windows/terminal.py out/go.exe out/blood.exe
+          python blood/compare/terminal.py out/go.exe out/blood.exe
       - name: Use a real task, and an account without rights
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: ./blood/windows/real.ps1 out/blood.exe
+        run: ./blood/compare/real.ps1 out/blood.exe

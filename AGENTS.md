@@ -51,6 +51,7 @@ internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
+blood              aqt-rig written in Blood, beside the Go program that ships; blood/README.md says how to build it and where things are
 hub                Argus, the optional standalone dashboard, server and submitter CLI
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
