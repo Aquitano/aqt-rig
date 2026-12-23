@@ -19,6 +19,31 @@ const mapKey = "forge.map";
 /** Opens Forge's worker map on its last hour, the view that took over from Activity. */
 export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (typeof maps)[number]);
 
+/** What Forge needs before it can take a job, when no connected machine offers one. */
+function NoOffers() {
+  const { open, devices } = useHub();
+  const waiting = devices.find((m) => m.host.awaiting?.length);
+  return (
+    <div className="tw:grid tw:justify-items-center tw:gap-3.5 tw:py-[52px] tw:text-center tw:text-muted">
+      <CircleDashed />
+      <h2>No jobs offered</h2>
+      {waiting ? (
+        <>
+          <p className="tw:max-w-[430px]">{waiting.name} offers jobs for a project you have not approved for it.</p>
+          <button type="button" className="action" onClick={() => open(waiting)}>
+            Review {waiting.name}
+          </button>
+        </>
+      ) : (
+        <p className="tw:max-w-[430px]">
+          The connected machines send telemetry and reports only. To take Forge jobs, a machine needs a project and a
+          named job in its worker config.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject } = useHub();
   const { workers, running, publishing, queued, slots, used, recipes } = workload;
@@ -54,9 +79,14 @@ export function Forge() {
   if (!devices.length && !jobs.length) {
     return <Onboarding />;
   }
+  if (!workers.length && !jobs.length && !linked) {
+    return <NoOffers />;
+  }
   const mapChoice = <Tabs label="Worker map" choices={maps} value={map} onChange={setMap} />;
   const workerMap = map === "Last hour" ? (
     <LastHour workers={workers} />
+  ) : !workers.length ? (
+    <NoOffers />
   ) : (
     <>
       <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />
@@ -66,22 +96,10 @@ export function Forge() {
       ) : (
         <div className="tw:grid tw:justify-items-center tw:gap-3.5 tw:py-[52px] tw:text-center tw:text-muted">
           <CircleDashed />
-          <h2>{workers.length ? `No ${filter.toLowerCase()} workers` : "No jobs advertised"}</h2>
-          {workers.length ? (
-            <button type="button" className="action" onClick={() => setFilter("All")}>
-              Show all workers
-            </button>
-          ) : (
-            <>
-              <p className="tw:max-w-[430px]">
-                Add a project checkout and a named job to a worker configuration. The worker advertises its Git commit
-                when it connects.
-              </p>
-              <button type="button" className="action" onClick={() => open("Connect")}>
-                Connect machine
-              </button>
-            </>
-          )}
+          <h2>No {filter.toLowerCase()} workers</h2>
+          <button type="button" className="action" onClick={() => setFilter("All")}>
+            Show all workers
+          </button>
         </div>
       )}
     </>
