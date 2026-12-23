@@ -436,11 +436,10 @@ func save(path string, names []string, answers map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := file.WriteString(text.String()); err != nil {
+	// Closed to others before it holds the answers, not after.
+	if err := file.Chmod(0o600); err != nil {
 		return errors.Join(err, file.Close())
 	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return stdos.Chmod(path, 0o600)
+	_, err = file.WriteString(text.String())
+	return errors.Join(err, file.Close())
 }
