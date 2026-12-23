@@ -24,7 +24,7 @@ func TestApplyAndDiffRefuseACheckoutPinnedToAnotherReleaseAndChangeNothing(t *te
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nunknown: true\n")
 	for _, args := range [][]string{{"apply"}, {"apply", "--dry-run"}, {"diff"}} {
 		out := f.expect(3, append([]string{"--repo", f.repo}, args...)...)
-		if !strings.Contains(out, "pins release 0.7.0 and this is release 1.2.3") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+		if !strings.Contains(out, "pins release 0.7.0 and this is release 1.2.3") || !strings.Contains(out, "aqt-rig self-upgrade 0.7.0") {
 			t.Errorf("aqt-rig %s does not name both releases and how to install 0.7.0:\n%s", strings.Join(args, " "), out)
 		}
 	}
@@ -45,7 +45,7 @@ func TestApplyRefusesAReleaseBelowTheMinimumAndAppliesWithOneAtOrAboveIt(t *test
 	f.write(f.repo, "rig.yaml", "rig: \">=1.3.0\"\n")
 	for _, args := range [][]string{{"apply", "--dry-run"}, {"diff"}} {
 		out := f.expect(3, append([]string{"--repo", f.repo}, args...)...)
-		if !strings.Contains(out, "needs release 1.3.0 or later and this is release 1.2.3") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@1.3.0") {
+		if !strings.Contains(out, "needs release 1.3.0 or later and this is release 1.2.3") || !strings.Contains(out, "aqt-rig self-upgrade 1.3.0") {
 			t.Errorf("aqt-rig %s does not name the minimum and how to install it:\n%s", strings.Join(args, " "), out)
 		}
 	}
@@ -66,7 +66,7 @@ func TestInitOnACheckoutPinnedToAnotherReleaseSetsNothingUp(t *testing.T) {
 	f.machine = newFakeMachine()
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
 	out := f.expect(3, "--repo", f.repo, "init", "--profile", "main")
-	if !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") || len(f.machine.loaded) > 0 {
+	if !strings.Contains(out, "aqt-rig self-upgrade 0.7.0") || len(f.machine.loaded) > 0 {
 		t.Errorf("init turned the timer on, or did not say how to install 0.7.0:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".npmrc")); err == nil {
@@ -82,7 +82,7 @@ func TestStatusShowsThePinAndHoldsAMachineThatDiffersFromIt(t *testing.T) {
 	f := setup(t)
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
 	out := f.expect(0, "--repo", f.repo, "status")
-	if !strings.Contains(out, "aqt-rig   1.2.3, and the repo pins 0.7.0") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+	if !strings.Contains(out, "aqt-rig   1.2.3, and the repo pins 0.7.0") || !strings.Contains(out, "aqt-rig self-upgrade 0.7.0") {
 		t.Errorf("status:\n%s", out)
 	}
 	var s status.Status
@@ -115,7 +115,7 @@ func TestStatusFollowsThePinASyncHeldForUntilThatReleaseRuns(t *testing.T) {
 		}
 		return s
 	}
-	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "0.6.0, and the repo pins 0.7.0") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "0.6.0, and the repo pins 0.7.0") || !strings.Contains(out, "aqt-rig self-upgrade 0.7.0") {
 		t.Errorf("status on 0.6.0:\n%s", out)
 	}
 	if s := statusJSON(); s.Machine.AqtRigPin != "0.7.0" || s.Machine.AqtRigPinVerdict != config.PinMismatch {
@@ -147,9 +147,14 @@ func TestValidateReportsABadPinOnItsLineAndPassesAMachineThatDiffersFromAGoodOne
 	}
 }
 
+// releases is a GitHub that has the versions, the last of which is the latest.
 func releases(t *testing.T, versions ...string) func(*cli.System) {
 	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "github.com" && r.URL.Path == "/Aquitano/aqt-rig/releases/latest" {
+			http.Redirect(w, r, "https://github.com/Aquitano/aqt-rig/releases/tag/v"+versions[len(versions)-1], http.StatusFound)
+			return
+		}
 		for _, version := range versions {
 			if r.Host == "github.com" && r.URL.Path == "/Aquitano/aqt-rig/releases/download/v"+version+"/checksums.txt" {
 				_, _ = w.Write([]byte("abc  aqt-rig_" + version + "_linux_amd64.tar.gz\n"))

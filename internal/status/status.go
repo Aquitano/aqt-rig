@@ -39,8 +39,11 @@ type Status struct {
 	Files         Files   `json:"files"`
 	Skills        Skills  `json:"skills"`
 	Upgrade       Upgrade `json:"upgrade"`
-	Timer         Timer   `json:"timer"`
-	Report        Report  `json:"report"`
+	// SelfUpgrade is the release the pin asks for that the timer's sync could not install. It is
+	// left out otherwise, so a hub that reads schema 8 takes reports with and without it.
+	SelfUpgrade *SelfUpgradeFailure `json:"self_upgrade,omitempty"`
+	Timer       Timer               `json:"timer"`
+	Report      Report              `json:"report"`
 	// Extensions is the installed commit's extensions, and those whose last run failed.
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
@@ -266,6 +269,13 @@ type Upgrade struct {
 	Scheduled bool `json:"-"`
 }
 
+// SelfUpgradeFailure is an aqt-rig release the timer's sync could not install, when and why.
+type SelfUpgradeFailure struct {
+	Release string    `json:"release"`
+	At      time.Time `json:"at"`
+	Error   string    `json:"error"`
+}
+
 type Timer struct {
 	State TimerState `json:"state"`
 	// Linger, on Linux only, says whether systemd starts the job at boot rather than at login.
@@ -327,19 +337,17 @@ type Env struct {
 }
 
 // PinCheck is how this aqt-rig, whose --version prints version, stands to the release it has to
-// run: the one the last sync held for while it holds, else the one rig.yaml pins.
-func PinCheck(sync *state.SyncRecord, rig config.Rig, version string) config.PinCheck {
-	pin := rig.Pin
-	if sync != nil {
-		pin = cmp.Or(config.Pin(sync.Last.WantedRelease), pin)
-	}
+// run for the checkout repo: the one the last sync of it held for while it holds, else the one its
+// rig.yaml pins.
+func PinCheck(sync *state.SyncRecord, repo string, rig config.Rig, version string) config.PinCheck {
+	pin := cmp.Or(config.Pin(sync.WantedFor(repo, config.SameFolder)), rig.Pin)
 	return config.CheckPin(pin, version)
 }
 
 // HeldBack says whether the pin holds this machine back: the release the last sync held for, or
 // the one the checkout pins, is not this aqt-rig.
-func HeldBack(sync *state.SyncRecord, rig config.Rig, version string) bool {
-	return PinCheck(sync, rig, version).Verdict.Holds() || config.CheckPin(rig.Pin, version).Verdict.Holds()
+func HeldBack(sync *state.SyncRecord, repo string, rig config.Rig, version string) bool {
+	return PinCheck(sync, repo, rig, version).Verdict.Holds() || config.CheckPin(rig.Pin, version).Verdict.Holds()
 }
 
 // SyncLog is where sync writes its log.
@@ -356,7 +364,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		return Status{}, err
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
-	pin := PinCheck(st.Sync, rig, env.Version)
+	pin := PinCheck(st.Sync, env.Repo, rig, env.Version)
 	scheduled := rigErr != nil || len(rig.Upgrade.Managers) > 0
 	if rigErr != nil {
 		rig = config.DefaultRig()
@@ -376,6 +384,9 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Logs:       Logs{Sync: SyncLog(store)},
 	}
 	s.Upgrade.Scheduled = scheduled
+	if failed := st.SelfUpgrade; failed != nil && pin.Newer() == failed.Release {
+		s.SelfUpgrade = &SelfUpgradeFailure{failed.Release, failed.At, failed.Error}
+	}
 	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}

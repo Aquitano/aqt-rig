@@ -71,7 +71,7 @@ For help migrating existing dotfiles, use the [setup prompt for a coding agent](
 - **Change a linked file on one machine and get it on the others.** `m.link("~/.config/starship.toml", "base/starship.toml", { sync: true })` makes sync commit an edit of the linked file once it has been quiet for 10 minutes, and push it. When two machines change the same lines, sync stops at the conflict and overwrites nothing.
 - **Delete a line to undo it.** aqt-rig remembers what each file and link held before it first wrote there. When you remove a line from `rig.ts`, its `m.when` stops holding, or the machine takes another profile, the next apply or sync gives that back: the old text returns, a file it created goes, and a real file a link replaced moves back. A file an app changed since aqt-rig wrote it stays, and a key of a JSON or TOML file keeps its value. At a terminal, `apply` and `init` ask once before they replace a key or file you already had, and copy that file to `<file>.pre-aqt-rig` first. See [Writing and giving back](docs/spec.md#writing-and-giving-back).
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
-- **Run one aqt-rig release on every machine.** `rig: "0.10.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.10.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
+- **Run one aqt-rig release on every machine.** `rig: "0.10.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.10.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig self-upgrade 0.10.0` installs that release, and without a version the latest one. A machine with `self_upgrade: on` in its `machine.yaml` installs a newer pinned release from the timer. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
 - **Upgrade tools on a schedule instead of by memory.** With `upgrade: { managers: [mise, brew-formulae] }` in `rig.yaml`, the scheduled sync runs `mise upgrade --yes` and `brew upgrade --formula` once a week within their declared version bounds. Without it the timer upgrades nothing, and `aqt-rig new` asks which you want. Pin a full version in mise or run `brew pin` to hold a tool.
 
 ## Try a change across machines
@@ -118,6 +118,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig status` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Git and npm file contents stay hidden by default. `--show-content` shows one named file unless aqt-rig marked it sensitive. |
 | `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when `rig.yaml` leaves the key out, within the versions their files allow. |
+| `aqt-rig self-upgrade [<version>] [--dry-run]` | Installs the latest aqt-rig release, or the one you name, through mise and moves the timer to it. It refuses a release the pin does not allow, and prints the steps when mise did not install this aqt-rig. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig validate` | Lists problems with their file and line, writes the editor types and checks the project with TypeScript. |
 | `aqt-rig env add <NAME> [--public]` | Declares one variable. It is sensitive unless you pass `--public`. Enter its value when `apply` asks at a terminal. |
@@ -197,6 +198,19 @@ If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, whi
 **Upgrading from 0.9?** If `rig.yaml` pins `0.9.0`, [update the pin](docs/releases/v0.10.0.md#upgrading-from-09) before you run your first apply.
 
 Each release that breaks a repo has a page in the [release notes](docs/releases) with what breaks and the steps to upgrade. Read the pages between your release and the new one before you install it. The [releases on GitHub](https://github.com/Aquitano/aqt-rig/releases) also list every change.
+
+Install the new release on a machine with `aqt-rig self-upgrade`, or `aqt-rig self-upgrade <version>` for one release. It installs through mise and moves the timer to the new binary. Preview it with `--dry-run`. If mise did not install your aqt-rig, it changes nothing and prints the steps.
+
+Every other machine holds its sync once you push a pin its release does not meet. Run `aqt-rig self-upgrade <version>` there too, or let the timer do it:
+
+```yaml
+# ~/.config/aqt-rig/machine.yaml, on each machine that should upgrade itself
+self_upgrade: on
+```
+
+Add that line once `aqt-rig self-upgrade` works on the machine and `aqt-rig status` says that the timer is `on`. A release without this command refuses a `machine.yaml` that holds the key, so its sync stops. Remove the line before you go back to such a release.
+
+The timer's sync then installs the release `rig:` names, or the minimum of `>=`, when it is newer than the running one, and goes on with it. It never follows the latest release, and keeps a newer one you chose in mise when the pin allows it. Everyone who can push to the repo can then choose which published release the machine runs, so set `signers` as well to accept a pin only from a [signed commit](docs/spec.md#signed-config).
 
 To let a coding agent change the config repository, install the new release on one machine and paste this prompt there:
 

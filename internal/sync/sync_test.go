@@ -492,7 +492,7 @@ func TestAnIncomingPinThisReleaseDoesNotMatchHoldsTheCheckoutThePushAndTheApply(
 		if m.tryGit("merge-base", "--is-ancestor", pinned, "HEAD") == nil || m.read("rig.yaml") == w.pc.read("rig.yaml") || m.state().Apply.At != applied {
 			t.Errorf("%s moved its checkout or applied", m.name)
 		}
-		if !m.printed("mise use -g github:Aquitano/aqt-rig@0.7.0") {
+		if !m.printed("aqt-rig self-upgrade 0.7.0") {
 			t.Errorf("%s does not say how to install 0.7.0:\n%s", m.name, strings.Join(m.lines, "\n"))
 		}
 	}
@@ -547,6 +547,33 @@ func TestAPinThisReleaseDoesNotMatchHoldsTheCheckoutAndTheApply(t *testing.T) {
 				t.Errorf("%s %s, head moved %v\n%s", result.State, reason(result), m.head() != before, strings.Join(m.lines, "\n"))
 			}
 		})
+	}
+}
+
+// A release that cannot read the checkout holds for its pin before it fetches. HEAD has to have that
+// pin, since a draft of it never reaches the machine on its own.
+func TestOnlyAPinHeadHasAsksForANewerRelease(t *testing.T) {
+	w := setup(t)
+	w.mac.version = "0.6.0"
+	newer := func() string {
+		t.Helper()
+		result, err := sync.Run(context.Background(), sync.Env{Apply: w.mac.applyEnv(), Machine: "mac", Version: w.mac.version}, sync.Options{Scheduled: true})
+		if err != nil || result.State != state.SyncBlocked {
+			t.Fatalf("%s, %v", result.State, err)
+		}
+		return result.NewerRelease
+	}
+	w.mac.write("rig.yaml", rigYAML+"rig: \"0.7.0\"\nunknown: true\n")
+	if release := newer(); release != "" {
+		t.Errorf("a draft asks for %q", release)
+	}
+	w.mac.commitAll("chore: pin aqt-rig 0.7.0")
+	if release := newer(); release != "0.7.0" {
+		t.Errorf("the pin of HEAD asks for %q", release)
+	}
+	w.mac.version = "0.8.0"
+	if release := newer(); release != "" {
+		t.Errorf("a pin of an older release asks for %q", release)
 	}
 }
 

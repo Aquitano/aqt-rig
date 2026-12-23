@@ -75,7 +75,7 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		return
 	}
 	rig, _ := config.LoadRig(repo)
-	if status.HeldBack(st.Sync, rig, sys.Version) {
+	if status.HeldBack(st.Sync, repo, rig, sys.Version) {
 		say(apply.Info, "extension", "none run until this machine runs the release the repo pins")
 		return
 	}

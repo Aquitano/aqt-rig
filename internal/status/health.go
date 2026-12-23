@@ -116,7 +116,11 @@ var checks = []struct {
 		if !s.Machine.AqtRigPinVerdict.Holds() {
 			return ""
 		}
-		return config.CheckPin(s.Machine.AqtRigPin, s.Machine.AqtRigVersion).Held()
+		held := config.CheckPin(s.Machine.AqtRigPin, s.Machine.AqtRigVersion).Held()
+		if failed := s.SelfUpgrade; failed != nil {
+			held += "; the timer's sync could not install " + failed.Release + ": " + failed.Error
+		}
+		return held
 	}},
 	{ApplyFailing, func(s Status, _ time.Time) string {
 		switch s.Apply.State {

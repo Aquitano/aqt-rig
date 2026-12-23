@@ -206,7 +206,8 @@ func storeNewJobID(path string) (string, error) {
 }
 
 // On writes the job's definition and registers it, replacing a loaded version, so the
-// scheduler runs what the files say however an earlier On ended.
+// scheduler runs what the files say however an earlier On ended. When a loaded job could not be
+// replaced, the files get their old text back, so State does not call the job this one.
 func (s *Scheduler) On(ctx context.Context, spec Spec) error {
 	if s.job == "" && s.idFile == "" {
 		return errors.New("systemd runs no timer for a home that is not your own")
@@ -221,15 +222,31 @@ func (s *Scheduler) On(ctx context.Context, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	var before []file
 	for _, f := range files {
+		if data, err := os.ReadFile(f.path); err == nil {
+			before = append(before, file{f.path, data})
+		}
 		if err := write(f); err != nil {
-			return err
+			return errors.Join(err, restore(before))
 		}
 	}
 	if err := s.backend.register(ctx, s.job, files, loaded); err != nil {
-		return fmt.Errorf("schedule %s: %w", s.job, err)
+		err = fmt.Errorf("schedule %s: %w", s.job, err)
+		if loaded {
+			err = errors.Join(err, restore(before))
+		}
+		return err
 	}
 	return nil
+}
+
+func restore(files []file) error {
+	var err error
+	for _, f := range files {
+		err = errors.Join(err, write(f))
+	}
+	return err
 }
 
 // Off removes the job and its files and says whether that changed anything. A job that does
@@ -296,6 +313,20 @@ func (s *Scheduler) OtherBinary(ctx context.Context, want Spec) (string, error) 
 		return "", nil
 	}
 	return found.Binary, nil
+}
+
+// Overridden says whether systemd runs the job with another command than its unit file names, as a
+// drop-in that replaces ExecStart makes it. Such a job keeps its command when On writes the file.
+func (s *Scheduler) Overridden(ctx context.Context, spec Spec) (bool, error) {
+	b, ok := s.backend.(systemd)
+	if !ok || s.job == "" {
+		return false, nil
+	}
+	spec.Binary = b.binary(s.job)
+	if !written(b.files(s.job, spec)) {
+		return false, nil
+	}
+	return b.overridden(ctx, s.job, spec)
 }
 
 // Linger says whether systemd starts the user's timers at boot, so the job runs without a

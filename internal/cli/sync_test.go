@@ -283,7 +283,7 @@ func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 	f.withRemote()
 	f.machine = newFakeMachine()
 	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
-	if slices.Contains(f.machine.ran, "mise upgrade --yes") || !strings.Contains(f.out.String(), "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+	if slices.Contains(f.machine.ran, "mise upgrade --yes") || !strings.Contains(f.out.String(), "aqt-rig self-upgrade 0.7.0") {
 		t.Errorf("a held sync upgraded, or said nothing about installing 0.7.0:\n%s", f.out.String())
 	}
 	var s status.Status

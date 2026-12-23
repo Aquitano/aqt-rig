@@ -15,8 +15,8 @@ import (
 )
 
 // Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
-// names it in machines.yaml and in reports, where it reports to, whether extensions run, and whose
-// signatures sync requires on incoming config.
+// names it in machines.yaml and in reports, where it reports to, whether extensions run, whose
+// signatures sync requires on incoming config, and whether the timer's sync upgrades aqt-rig.
 type Machine struct {
 	Repo    string
 	Profile string
@@ -29,6 +29,8 @@ type Machine struct {
 	// Signers is the absolute path of an SSH allowed signers file. When set, sync takes in a
 	// change outside own skills only when a key in it signed that config. Empty checks nothing.
 	Signers string
+	// SelfUpgrade lets the timer's sync install the newer aqt-rig release the repo pins.
+	SelfUpgrade bool
 }
 
 // MachineFile is where a home folder keeps its machine.yaml.
@@ -51,7 +53,7 @@ func LoadMachine(home string) (Machine, error) {
 	var list Errors
 	top, p := readOneDocument(path, &list)
 	p.writtenOnce(top)
-	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions", "signers"})
+	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"})
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
 	machine := Machine{Repo: ExpandHome(repo, home), Profile: profile}
@@ -78,18 +80,26 @@ func LoadMachine(home string) (Machine, error) {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
-	if node, written := m["extensions"]; written {
-		value, ok := p.in("extensions").text(node)
-		if (ok || absent(node)) && value != "on" && value != "off" {
-			p.in("extensions").add(node, "%q is neither on nor off", value)
-		}
-		machine.ExtensionsOff = value == "off"
-	}
+	machine.ExtensionsOff = p.onOrOff(m, "extensions") == "off"
+	machine.SelfUpgrade = p.onOrOff(m, "self_upgrade") == "on"
 	machine.Signers = signersPath(p.in("signers"), m, home)
 	if len(list) > 0 {
 		return Machine{}, list
 	}
 	return machine, nil
+}
+
+// onOrOff reads a setting that is on or off, "" when it is not written.
+func (p problems) onOrOff(m mapping, key string) string {
+	node, written := m[key]
+	if !written {
+		return ""
+	}
+	value, ok := p.in(key).text(node)
+	if (ok || absent(node)) && value != "on" && value != "off" {
+		p.in(key).add(node, "%q is neither on nor off", value)
+	}
+	return value
 }
 
 // signersPath reads the path of the allowed signers file, "" when it is not written. It has to be
@@ -122,6 +132,9 @@ func SaveMachine(home string, machine Machine) (bool, error) {
 	}
 	if machine.Signers != "" {
 		fields["signers"] = machine.Signers
+	}
+	if machine.SelfUpgrade {
+		fields["self_upgrade"] = "on"
 	}
 	data, err := yaml.Marshal(fields)
 	if err != nil {

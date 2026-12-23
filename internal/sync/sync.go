@@ -65,6 +65,10 @@ type Result struct {
 	// AfterShare is the report of the settings-only apply after the share commit, which sets the
 	// records to the shared values.
 	AfterShare *apply.Report
+	// NewerRelease is the aqt-rig release to install before a sync can go on: the one the commit
+	// this run held for pins, when it is newer than this one. The commit passed the signature check,
+	// or the checkout is on it. A pin only the working tree has gives none.
+	NewerRelease string
 }
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
@@ -74,8 +78,8 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
-		if st, err := r.store.Load(); err == nil && st.Sync != nil {
-			r.result.WantedRelease = st.Sync.Last.WantedRelease
+		if st, err := r.store.Load(); err == nil {
+			r.keepHold(st.Sync)
 		}
 		// The merge test writes objects; a dry run sends them to a folder it removes.
 		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
@@ -96,7 +100,7 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 			st.Sync = &state.SyncRecord{}
 		}
 		st.Sync.Start(r.result.At)
-		r.result.WantedRelease = st.Sync.Last.WantedRelease
+		r.keepHold(st.Sync)
 	}); err != nil {
 		return Result{}, fmt.Errorf("save the state: %w", err)
 	}
@@ -110,6 +114,13 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 		return result, fmt.Errorf("save the state: %w", err)
 	}
 	return result, nil
+}
+
+// keepHold carries the release the last sync of this checkout held for, until this run checks a pin.
+func (r *run) keepHold(last *state.SyncRecord) {
+	if wanted := last.WantedFor(r.repo.Dir, config.SameFolder); wanted != "" {
+		r.result.WantedRelease, r.result.WantedRepo = wanted, r.repo.Dir
+	}
 }
 
 type run struct {
@@ -186,7 +197,7 @@ func (r *run) steps() error {
 	var err error
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
 		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
-			return r.holdForPin(r.rig.Pin)
+			return r.holdForCheckout()
 		}
 		return err
 	}
@@ -272,7 +283,7 @@ func (r *run) commit() error {
 	scope, err := ScopeOf(r.ctx, r.repo, changes, head)
 	if err != nil {
 		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
-			return r.holdForPin(r.rig.Pin)
+			return r.holdForCheckout()
 		}
 		return err
 	}
@@ -471,23 +482,44 @@ func (r *run) update() error {
 	return nil
 }
 
+// holdForPinAt holds for the pin of commit, which verify let through when it is incoming.
 func (r *run) holdForPinAt(commit string) error {
-	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
+	pin, err := r.pinAt(commit)
 	if err != nil {
 		return err
 	}
+	r.result.NewerRelease = config.CheckPin(pin, r.env.Version).Newer()
+	return r.holdForPin(pin)
+}
+
+func (r *run) pinAt(commit string) (config.Pin, error) {
+	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
+	if err != nil {
+		return "", err
+	}
 	// Apply reports the other problems, since the pinned release may know keys this one does not.
 	rig, _ := config.ParseRig(data)
-	return r.holdForPin(rig.Pin)
+	return rig.Pin, nil
+}
+
+// holdForCheckout holds for the pin of a working tree this release cannot read further. The pin
+// asks for a newer release only when HEAD, on the branch sync works on, has it too.
+func (r *run) holdForCheckout() error {
+	if r.ready() == nil && r.checkout.Head != "" {
+		if pin, err := r.pinAt(r.checkout.Head); err == nil && pin == r.rig.Pin {
+			r.result.NewerRelease = config.CheckPin(pin, r.env.Version).Newer()
+		}
+	}
+	return r.holdForPin(r.rig.Pin)
 }
 
 func (r *run) holdForPin(pin config.Pin) error {
 	check := config.CheckPin(pin, r.env.Version)
 	if !apply.HeldByPin(r.print, check) {
-		r.result.WantedRelease = ""
+		r.result.WantedRelease, r.result.WantedRepo = "", ""
 		return nil
 	}
-	r.result.WantedRelease = string(check.Want)
+	r.result.WantedRelease, r.result.WantedRepo = string(check.Want), r.repo.Dir
 	return stop(state.SyncBlocked, state.ReasonRigVersion, check.Held())
 }
 

@@ -20,6 +20,9 @@ func Text(w io.Writer, s Status, home, user, timerAdvice string, now time.Time) 
 	t := text{w: w, home: home, user: user, timerAdvice: timerAdvice, repoPath: s.Repo.Path, now: now}
 	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
 	t.pin(s.Machine)
+	if failed := s.SelfUpgrade; failed != nil {
+		t.more(fmt.Sprintf("the timer's sync could not install %s, %s, and tries again a day after that: %s", failed.Release, t.ago(&failed.At), failed.Error))
+	}
 	t.line("repo", t.repo(s.Repo))
 	t.syncLines(s.Sync)
 	t.waiting(s.Waiting, s.Repo.Head == "")

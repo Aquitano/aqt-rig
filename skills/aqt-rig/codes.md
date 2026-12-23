@@ -9,7 +9,7 @@ Every value below is stable: act on it. Each set is closed unless its section sa
 | 0 | Done. Also a sync that ended `offline`, and `status` whenever it can read the state. | Nothing. |
 | 1 | A step or the command failed. | Read the `fail` lines and `error`, fix what they name, and run the command again. |
 | 2 | Wrong usage, such as a missing flag, or a command that would ask a question without a terminal. | Read `aqt-rig <command> --help` and pass the flags it needs. |
-| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `apply`, `sync`, `timer on`, `tools`, `upgrade` or `module add` on a repo found from the current folder that was not chosen, and `init` there while `machine.yaml` remembers another repo; `validate` that found no problem in such a repo, where Varlock, git and tsc did not run; `diff --exit-code` or `plan --from <profile> --exit-code` with differences; `apply --require-values` when a file or step waits for values or Varlock gave none; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. For a repo that was not chosen, pass `--repo <path>` when the owner means that repo. Otherwise read the command's lines. |
+| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `self-upgrade` to a release the pin does not allow, to an older one the pin does not name, or when mise did not install this aqt-rig; `apply`, `sync`, `timer on`, `tools`, `upgrade`, `self-upgrade` or `module add` on a repo found from the current folder that was not chosen, and `init` there while `machine.yaml` remembers another repo; `validate` that found no problem in such a repo, where Varlock, git and tsc did not run; `diff --exit-code` or `plan --from <profile> --exit-code` with differences; `apply --require-values` when a file or step waits for values or Varlock gave none; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. For a repo that was not chosen, pass `--repo <path>` when the owner means that repo. Otherwise read the command's lines. |
 
 ## `error_code`
 
@@ -21,7 +21,7 @@ Read `error_code` when present. A release pin can set it even when the command e
 | `lock-held` | Another aqt-rig run holds the lock. | Run the command again when that run ends. |
 | `profile-unknown` | The repo does not declare the profile this machine uses. | Tell the owner. Only `aqt-rig init --profile <name>` gives the machine another profile. |
 | `unknown-file` | `--overwrite` or `diff` named a path that is no generated file. | Name the file by its target, as `~/.gitconfig`, or by its absolute path. |
-| `rig-version` | The checkout requires a different Rig release. | Follow the pin in `rig.yaml`. |
+| `rig-version` | The checkout requires a different Rig release, or does not allow the one `self-upgrade` was asked for. | Follow the pin in `rig.yaml`. |
 | `config-invalid` | The configuration could not be loaded. | Run `aqt-rig validate`. |
 | `no-repo` | Rig could not find a repository or the selected folder has no `rig.yaml`. | Pass `--repo <path>`, or start one with `aqt-rig new`. |
 | `repo-not-chosen` | The command changes the machine only from a repo the user chose, and this one was found from the current folder. | Pass `--repo <path>` when the owner means that repo. |
@@ -42,7 +42,7 @@ Findings come worst first. Start with the first one.
 | Code | Severity | Means | What you do |
 |---|---|---|---|
 | `sync-stopped` | failing | `sync.state` is `conflict`, `blocked` or `error`, so this machine takes in nothing new. | Act on `sync.reason.code` below. |
-| `rig-version-held` | failing | This aqt-rig does not meet the release `rig:` in `rig.yaml` pins, so sync and apply hold back. | Follow the pinned release in `sync.md`. |
+| `rig-version-held` | failing | This aqt-rig does not meet the release `rig:` in `rig.yaml` pins, so sync and apply hold back. The message also says why the timer's sync could not install that release, when it tried. | Follow the pinned release in `sync.md`. |
 | `apply-failed` | failing | The last apply failed or stopped. `apply.failed` lists what failed. | Run `aqt-rig apply --dry-run`, fix what its `fail` lines name, then run `aqt-rig apply`. |
 | `repo-unreadable` | failing | `repo.error` or `waiting.error` is set: git could not read the checkout, `rig.yaml` does not load, or the repo was not chosen, so `status` ran no git. | Read the error. Run `aqt-rig validate` for a `rig.yaml` problem, and pass `--repo <path>` for a repo that was not chosen. |
 | `skills-unreadable` | failing | `skills.error` is set. | Read `skills.error`, and fix or report the folder it names. |
