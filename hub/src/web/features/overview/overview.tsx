@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import type { Finding } from "../../../contract";
-import { capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
+import { capacity, count, fleetReport, offline, reportState, total, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Metric } from "../../ui";
@@ -237,6 +237,7 @@ function Services() {
   const hosts = real?.hosts ?? [];
   const rig = fleetReport(hosts, now);
   const reportProblem = rig !== "accepted" && rig !== "none";
+  const current = hosts.filter((h) => reportState(h, now).kind === "accepted").length;
   const ready = workers.filter((w) => w.state !== "Offline").length;
   const { turnstash, router, traffic } = sources;
   const health = routerHealth(sources, now);
@@ -258,41 +259,52 @@ function Services() {
           } satisfies Service,
         ]
       : []),
-    {
-      name: "CLIProxyAPI",
-      icon: Network,
-      state: health.state,
-      tone: health.tone,
-      value: traffic?.count ?? router?.data?.models.length ?? "",
-      unit: traffic ? "calls · 1h" : router?.data ? "models" : "",
-      info: traffic ? `${traffic.failed} failed` : "",
-      time: recent(traffic?.seen ?? router?.at),
-      page: "Router",
-    },
-    {
-      name: "Turnstash",
-      icon: Bars,
-      state: turnstash?.error ? "Error" : turnstash ? "Ready" : "Not linked",
-      tone: turnstash?.error ? "amber" : turnstash ? "green" : "muted",
-      value: usage ? count(usage.inputTokens + usage.outputTokens) : "",
-      unit: usage ? "tokens · 24h" : "",
-      info: "",
-      time: recent(turnstash?.at),
-      page: "Tokens",
-    },
+    ...(router || traffic
+      ? [
+          {
+            name: "CLIProxyAPI",
+            icon: Network,
+            state: health.state,
+            tone: health.tone,
+            value: traffic?.count ?? router?.data?.models.length ?? "",
+            unit: traffic ? "calls · 1h" : router?.data ? "models" : "",
+            info: traffic ? `${traffic.failed} failed` : "",
+            time: recent(traffic?.seen ?? router?.at),
+            page: "Router",
+          } satisfies Service,
+        ]
+      : []),
+    ...(turnstash
+      ? [
+          {
+            name: "Turnstash",
+            icon: Bars,
+            state: turnstash.error ? "Error" : "Ready",
+            tone: turnstash.error ? "amber" : "green",
+            value: usage ? count(usage.inputTokens + usage.outputTokens) : "",
+            unit: usage ? "tokens · 24h" : "",
+            info: "",
+            time: recent(turnstash.at),
+            page: "Tokens",
+          } satisfies Service,
+        ]
+      : []),
   ];
   if (devices.length) {
     services.push({
       name: "Rig",
       icon: Bot,
-      state: reportStates[rig].label,
+      state: `Reports from ${current} of ${hosts.length} machines`,
       tone: rig === "accepted" ? "green" : reportStates[rig].tone,
       value: total(devices, (m) => m.agents.length),
       unit: "agent profiles",
-      info: "",
+      info: reportProblem ? reportStates[rig].label : "",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Rig" : "Agents",
     });
+  }
+  if (!services.length) {
+    return null;
   }
   return (
     <section className="services">
