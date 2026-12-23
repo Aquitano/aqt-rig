@@ -128,7 +128,7 @@ fn next_steps(at: Here, dir: str) -> Vec<str> needs { OnMachine, Engine } {
 fn other_profile(at: Here, dir: str) -> Option<(str, str)> needs { OnMachine, Engine } {
     let machine = read_machine(at.home) ?? Machine {}
     if machine.profile.is_empty() { return .None }
-    let config = load_config(canonical(dir))
+    let config = load_config(canonical(dir), at.home)
     for plan in config.plans { if plan.profile == machine.profile { return .None } }
     for (os, name) in config.default { if os == this_os() { return .Some((machine.profile.clone(), name.clone())) } }
     .None

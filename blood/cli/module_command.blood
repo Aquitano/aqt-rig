@@ -120,7 +120,7 @@ fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { 
     }
     let plan = ""
     if !behind.is_empty() {
-        plan = try { update_behind(repo, behind, mut updates, mut out)? } catch { stop => fail Stop { result: updates_json(updates, ""), ..stop } }
+        plan = try { update_behind(at.home, repo, behind, mut updates, mut out)? } catch { stop => fail Stop { result: updates_json(updates, ""), ..stop } }
     }
     answer.result = updates_json(updates, plan)
     answer
@@ -142,16 +142,16 @@ fn updates_json(updates: Vec<CopyUpdate>, plan: str) -> str {
 
 /// Updates the copies that are behind and gives the changes of the plans as JSON, or nothing when
 /// there are none.
-fn update_behind(repo: str, behind: Vec<str>, mut updates: Vec<CopyUpdate>, mut out: Printer) -> str needs { OnMachine, Engine, Shipped } fails { Stop } {
+fn update_behind(home: str, repo: str, behind: Vec<str>, mut updates: Vec<CopyUpdate>, mut out: Printer) -> str needs { OnMachine, Engine, Shipped } fails { Stop } {
     let real = canonical(repo)
-    let before = load_config(real)
+    let before = load_config(real, home)
     for update in mut updates {
         if !(update.status.state is .Behind) { continue }
         let files = try { update_copy(repo, update.status.copy)? } catch { e => fail failed("the update stopped partway; ${go_back(repo, behind)}: ${e.why}") }
         for file in files { out.say("ok", "update", file) }
         update.files = files
     }
-    let after = load_config(real)
+    let after = load_config(real, home)
     if !after.problems.is_empty() {
         let why = first_problem(after)
         if before.problems.is_empty() { fail failed("rig.ts does not build with the update, which stays on disk; ${go_back(repo, behind)}: ${why}") }

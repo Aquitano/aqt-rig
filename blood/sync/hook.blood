@@ -89,13 +89,13 @@ fn write_hook(path: str, is_new: bool) needs { std.sys.Fs, std.sys.FsSys } fails
 /// Checks the refs a push sends, as git gives them to the hook on standard input, and fails for the
 /// first whose commit changes what the build reads and holds a config with problems. It looks at the
 /// commits alone, never at the working tree.
-pub fn check_push(repo: str, remote: str, refs: str) needs { Programs, std.sys.Stdio, Engine, Owner } fails { Trouble } {
+pub fn check_push(home: str, repo: str, remote: str, refs: str) needs { Programs, std.sys.Stdio, Engine, Owner } fails { Trouble } {
     let git = Git { folder: repo.clone() }
     for line in refs.lines() {
         // <local ref> <local commit> <remote ref> <remote commit>
         let fields = line.split_whitespace()
         if fields.len() != 4 || is_no_commit(fields[1]) { continue }
-        let why = try { refusal(git, remote, fields[1], fields[3])? } catch {
+        let why = try { refusal(home, git, remote, fields[1], fields[3])? } catch {
             GitFailed { why, .. } => fail Trouble { why },
             _ => ?,
         }
@@ -107,7 +107,7 @@ pub fn check_push(repo: str, remote: str, refs: str) needs { Programs, std.sys.S
 fn is_no_commit(hash: str) -> bool { std.text.trim_matches(hash, "0").is_empty() }
 
 /// Why the push of `commit` is refused, or an empty text.
-fn refusal(git: Git, remote: str, commit: str, theirs: str) -> str needs { Programs, std.sys.Stdio, Engine, Owner } fails { GitFailed, Trouble } {
+fn refusal(home: str, git: Git, remote: str, commit: str, theirs: str) -> str needs { Programs, std.sys.Stdio, Engine, Owner } fails { GitFailed, Trouble } {
     let entries = git.tree(commit, [])?
     // Without a commit to compare with, every file counts as changed.
     let base: Option<str> = if !is_no_commit(theirs) && (try git.resolve(theirs)) is .Ok(_) { .Some(theirs.clone()) } else { git.merge_base(commit, "refs/remotes/${remote}/HEAD")? }
@@ -125,7 +125,7 @@ fn refusal(git: Git, remote: str, commit: str, theirs: str) -> str needs { Progr
     let problems: Vec<Problem> = []
     let _ = read_rig(folder, mut problems)
     if !problems.is_empty() { return "rig.yaml at ${short} does not parse: ${listed(problems, ", ")}" }
-    let config = load_config(folder)
+    let config = load_config(folder, home)
     if config.plans.is_empty() && !config.problems.is_empty() { return "rig.ts at ${short} does not build: ${std.text.join([why_unbuilt(p) for p in config.problems], "\n")}" }
     // A push that only deletes a skill leaves its name in the options of a call, for validate to find.
     let names = base.is_none() || changes.any({ c => c.path == RIG_FILE || config.inputs.contains(c.path) })

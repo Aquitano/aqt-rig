@@ -102,7 +102,7 @@ test "a skill travels and an owner's config waits for the owner" {
 
 /// Why the push of HEAD is refused, or an empty text.
 fn refused(git: Git) -> str needs { std.sys.Host, Engine, Owner } fails { GitFailed } {
-    let done: Result<(), Trouble> = try check_push(git.folder, "origin", "refs/heads/main ${git.head()} refs/heads/main ${git.text(["rev-parse", "origin/main"])?}\n")
+    let done: Result<(), Trouble> = try check_push("", git.folder, "origin", "refs/heads/main ${git.head()} refs/heads/main ${git.text(["rev-parse", "origin/main"])?}\n")
     match done { .Ok(_) => "", .Err(e) => e.why.clone() }
 }
 

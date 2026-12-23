@@ -65,7 +65,7 @@ fn collect_status(at: Here, repo: Repo) -> Status needs { OnMachine, Engine } fa
     let rig_broken = why_broken(problems)
     let held_for = if state.at(["sync", "last"]) is .Some(last) { last.word("wanted_release") } else { "" }
     let pin = if held_for.is_empty() { rig.pin.clone() } else { held_for }
-    let config = load_config(repo.path)
+    let config = load_config(repo.path, at.home)
     let git = Git { folder: repo.path.clone() }
     let s = Status {
         host: host_name(), id: machine.id.clone(), profile: machine.profile.clone(), profile_source: "", os: this_os(),

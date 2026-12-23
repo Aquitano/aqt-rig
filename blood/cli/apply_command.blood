@@ -32,7 +32,7 @@ fn hold_for_pin(repo: str, mut out: Printer) needs { Console } fails { Stop } {
 }
 
 fn build(at: Here, repo: Repo) -> Built needs { std.sys.Fs, std.sys.Stdio, Engine } fails { Problem, Stop } {
-    let config = load_config(repo.path)
+    let config = load_config(repo.path, at.home)
     let profile = config.choose(repo.path, machine_here(at)?, this_os())?
     let (plan, inputs) = config.plan_here(repo.path, profile, this_os())?
     Built { repo: repo.clone(), config, plan, inputs }

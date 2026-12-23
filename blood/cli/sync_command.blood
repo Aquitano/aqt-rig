@@ -136,7 +136,7 @@ fn sync_json(at: Here, repo: str, done: SyncDone, dry: bool) -> str needs { std.
 
 fn pre_push_command(at: Here, remote: str) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let refs = try { std.sys.Stdio.read_all_bytes(1 << 24)? } catch { e => fail Stop { code: FAILED, message: trouble(e).why } }
-    let checked: Result<(), Trouble> = try check_push(at.folder, remote, std.text.from_utf8_lossy(refs.view_of()))
+    let checked: Result<(), Trouble> = try check_push(at.home, at.folder, remote, std.text.from_utf8_lossy(refs.view_of()))
     if checked is .Err(e) {
         std.sys.Stdio.eprintln("aqt-rig: ${e.why}")
         return Answer { code: FAILED }

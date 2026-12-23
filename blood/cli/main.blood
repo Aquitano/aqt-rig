@@ -71,7 +71,7 @@ fn answer(a: CommandLine, mut out: Printer) -> Answer needs { std.os.Libc, OnMac
     }
     let repo = repo_to_read(at.place())?
     try {
-        let config = load_config(repo.path)
+        let config = load_config(repo.path, at.home)
         match a.command {
             .Plan { profile, from, exit_code } => plan(config, repo.path, profile, from, exit_code, mut out)?,
             .Profiles => if config.problems.is_empty() { profiles(config, mut out) } else { list_problems(config.check(repo.path)) },

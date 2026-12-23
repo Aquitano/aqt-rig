@@ -126,7 +126,7 @@ fn SyncRun.steps(mut r: SyncRun) needs { SyncHost } fails { SyncStop, Problem, G
         stop_on(problems)?
     }
     r.ready(rig.branch)?
-    r.config = load_config(r.in.repo)
+    r.config = load_config(r.in.repo, r.in.home)
     r.commit(rig.pin)?
     if r.done.result.local_only {
         r.stay_local(rig.pin)?

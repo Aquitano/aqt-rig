@@ -13,7 +13,7 @@ pub struct Config {
     pub inputs: Vec<str> = [],
 }
 
-pub fn load_config(repo: str) -> Config needs { std.sys.Fs, std.sys.Stdio, Engine } {
+pub fn load_config(repo: str, home: str) -> Config needs { std.sys.Fs, std.sys.Stdio, Engine } {
     let config = Config {}
     let rig = read_rig(repo, mut config.problems)
     config.rig = rig.clone()
@@ -23,6 +23,8 @@ pub fn load_config(repo: str) -> Config needs { std.sys.Fs, std.sys.Stdio, Engin
     }
     try {
         let built = evaluate(repo)?
+        let place = machine_path(built.plan, [repo.clone(), home.clone()])
+        if !place.is_empty() { fail Problem { path: ENTRY, message: "does not build: rig.ts put ${quoted(place)}, a path of this machine, into its result; write paths relative to the module, or under ~/" } }
         if !built.printed.is_empty() { std.sys.Stdio.eprintln(built.printed.trim()) }
         let found = Problems {}
         config = read_config(built.plan, mut found)?

@@ -90,7 +90,7 @@ fn set_up(at: Here, repo: str, flags: InitFlags, machine: Machine, policy: ToolP
     if !has_rig(repo) { fail failed("${repo} has no rig.yaml, so it is no config repository") }
     hold_for_pin(repo, mut out)?
     install_hook(repo, mut out)
-    let config = load_config(repo)
+    let config = load_config(repo, at.home)
     if !config.problems.any({ problem => problem.path == RIG_FILE }) {
         try { let _ = write_types(at.home, Repo { path: repo.clone(), chosen: true })? } catch {
             Trouble { why } => fail failed(why),
@@ -199,7 +199,7 @@ fn profile_needs_name(at: Here) -> Stop needs { std.sys.Fs, std.sys.Stdio, Engin
     match move found {
         .Err(stop) => stop,
         .Ok(repo) => {
-            let config = load_config(repo.path)
+            let config = load_config(repo.path, at.home)
             let file = join_path(repo.path, "rig.ts")
             if !config.problems.is_empty() { stop_for(config.problems[0]) }
             else if config.plans.is_empty() { wrong_use("--profile needs a name, and ${file} declares no profile yet") }

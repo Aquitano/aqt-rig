@@ -17,7 +17,7 @@ struct Validation {
 
 fn validate_command(at: Here, require_types: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let repo = repo_to_read(at.place())?
-    let v = Validation { repo: repo.clone(), home: at.home.clone(), config: load_config(repo.path) }
+    let v = Validation { repo: repo.clone(), home: at.home.clone(), config: load_config(repo.path, at.home) }
     try { v.check()? } catch {
         Trouble { why } => fail failed(why),
         Interrupted {} => fail failed(INTERRUPTED.why),
