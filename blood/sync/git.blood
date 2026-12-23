@@ -15,7 +15,7 @@ pub struct GitFailed { why: str, said: str, code: i32 = -1 }
 pub struct Git { folder: str, env: Vec<str> = [] }
 
 /// What every git command needs.
-pub bundle Programs = { std.sys.Env, std.sys.Fs, std.sys.Process, Owner }
+pub bundle Programs = { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, Owner }
 
 struct GitRan { out: Vec<u8> = [], said: str = "", code: i32 = -1, why: str = "" }
 
@@ -70,7 +70,8 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
     let command = std.sys.command(program)
     command.args = ["-C", folder.clone(), "--no-optional-locks"]
     for arg in args { command.args.push(arg.clone()) }
-    command.env = .Some(git_env(start.env))
+    let env = git_env(start.env)
+    command.env = .Some(env.clone())
     command.timeout_ns = start.limit_ns
     let options = std.sys.SpawnOptions.piped()
     options.stdin = if start.input.is_empty() { .Null } else { .Pipe }
@@ -78,6 +79,7 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
     // A detached program of Windows has no console, so each program it starts would open a window.
     options.detached = !start.at_terminal && !on_windows()
     try {
+        if is_batch(program) { run_in_cmd(mut command, env)? }
         let child = std.sys.spawn_io(command, options)?
         let out = std.bytes.Bytes.new()
         let said = std.bytes.Bytes.new()
@@ -85,7 +87,7 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
             // git may end before it read everything, and its exit code says why.
             try { child.write_all(start.input)? } catch { e => if !(e.kind is .BrokenPipe) { fail e } }
             child.close_stdin()
-            read_to_end(mut child, mut out, mut said)?
+            read_to_end(mut child, start.limit_ns, mut out, mut said)?
         }
         let ran = GitRan { out: out.into_vec(), said: std.text.from_utf8_lossy(said.view_of()).trim() }
         match ended {
@@ -110,7 +112,8 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
 
 /// Reads both outputs to their end and waits for the program. Once it ended, what another process
 /// still holds open is waited for a moment only.
-priv fn read_to_end(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, mut said: std.bytes.Bytes) -> std.sys.Exit needs { Owner } fails { std.sys.IoError } {
+priv fn read_to_end(mut child: std.sys.IoChild, limit_ns: u64, mut out: std.bytes.Bytes, mut said: std.bytes.Bytes) -> std.sys.Exit needs { std.sys.Clock, Owner } fails { std.sys.IoError } {
+    let end = std.sys.Clock.now() + limit_ns
     for errors in [false, true] {
         loop {
             let read: Result<u64, std.sys.IoError> = if errors { try child.read_stderr_within(mut said, OUTPUT_WAIT_NS) } else { try child.read_stdout_within(mut out, OUTPUT_WAIT_NS) }
@@ -118,13 +121,14 @@ priv fn read_to_end(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, mut sa
                 .Ok(n) => if n == 0 { break },
                 .Err(e) => {
                     if !(e.kind is .TimedOut) { fail e.clone() }
-                    // This fails once the time of the whole command is up.
                     if ended_within(mut child, 0)? is .Some(exit) { return exit }
+                    if std.sys.Clock.now() >= end { fail e.clone() }
                 },
             }
         }
     }
-    ended_within(mut child, NETWORK_LIMIT_NS)? ?? fail std.sys.io(.TimedOut, "git")
+    let now = std.sys.Clock.now()
+    ended_within(mut child, if now < end { end - now } else { 0 })? ?? fail std.sys.io(.TimedOut, "git")
 }
 
 fn failed_git(why: str) -> GitFailed { GitFailed { why: why.clone(), said: why.clone() } }

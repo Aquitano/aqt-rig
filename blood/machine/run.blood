@@ -46,7 +46,8 @@ pub struct Program {
     input: Vec<u8> = [],
     output: OutputTo = .Kept,
     /// How long it may run, in nanoseconds, or 0. With a limit it leads a process group of its own,
-    /// so its end reaches all it started. Without one it stays in the group of the terminal.
+    /// so its end reaches all it started. Without one it stays in the group of the terminal, which on
+    /// Windows only a program that writes to the terminal does, since no Ctrl-C there reaches the others.
     limit: u64 = 0,
     /// A Ctrl-C or a stop request to aqt-rig does not end it.
     steady: bool = false,
@@ -149,7 +150,7 @@ fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, m
     let command = std.sys.command(p.path)
     command.args = p.args.clone()
     command.env = .Some(p.env.clone())
-    if on_windows() && is_batch(p.path) { run_in_cmd(mut command, p)? }
+    if is_batch(p.path) { run_in_cmd(mut command, p.env)? }
     // The shell gives its place to the program, with standard output where standard error goes.
     if p.output is .Errors && !on_windows() {
         command.program = "/bin/sh"
@@ -159,7 +160,7 @@ fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, m
     command.cwd = p.folder.clone()
     let options = std.sys.SpawnOptions {
         stdin: if p.input.is_empty() { .Null } else { .Pipe }, stdout: stream.clone(), stderr: if heard { .Capture } else { stream },
-        own_group: p.limit > 0, reset_sigpipe: true,
+        own_group: p.limit > 0 || on_windows() && p.output is .Kept | .Dropped, reset_sigpipe: true,
     }
     let child = if p.output is .Errors { spawn_to_errors(command, options)? } else { std.sys.spawn_io(command, options)? }
     let stopped: Result<Option<ProgramEnd>, std.sys.IoError> = try stay_with(mut child, signals, p, heard, hear, mut out, mut err)
@@ -189,12 +190,11 @@ fn exit_of(move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process,
 }
 
 /// Whether the program is over within `ns`, and how it ended. On Windows Blood ends what a program left
-/// running as soon as it sees the end itself, so Windows is asked first.
+/// running as soon as it sees the end itself, so only Windows is asked there.
 fn ended_within(mut child: std.sys.IoChild, ns: u64) -> Option<std.sys.Exit> needs { Owner } fails { std.sys.IoError } {
     if std.os.target() is .Windows {
         let code = Owner.ended(child.pid(), (ns / 1_000_000).to_u32())
-        if code >= 0 { return .Some(std.sys.win_exit_code_to_exit(code.to_u32())) }
-        return child.wait_within(0)?
+        return if code >= 0 { .Some(std.sys.win_exit_code_to_exit(code.to_u32())) } else { .None }
     }
     child.wait_within(ns)?
 }
@@ -211,24 +211,28 @@ fn spawn_to_errors(command: std.sys.Command, options: std.sys.SpawnOptions) -> s
 const CMD_LINE: str = "AQT_RIG_CMD_LINE"
 
 fn is_batch(path: str) -> bool {
+    if !on_windows() { return false }
     let name = std.text.ascii_lower_str(path)
     name.ends_with(".cmd") || name.ends_with(".bat")
 }
 
 /// Only `cmd.exe` runs a batch file, such as the `.cmd` npm makes. It reads its own line by other
 /// rules than programs do, so the line comes from a variable, which it reads once and as it is.
-fn run_in_cmd(mut command: std.sys.Command, p: Program) fails { std.sys.IoError } {
-    let line = "\"${p.path}\""
-    for arg in p.args {
-        if arg.contains("\"") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: p.path.clone() } }
+fn run_in_cmd(mut command: std.sys.Command, env: Vec<str>) fails { std.sys.IoError } {
+    let line = "\"${command.program}\""
+    for arg in command.args {
+        if arg.contains("\"") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: command.program.clone() } }
         // A script may compare what it got as it is written, so only what needs quotes has them.
         if !arg.is_empty() && is_plain_word(arg) { line.push(" ${arg}"); continue }
-        line.push(" \"${arg}${if arg.ends_with("\\") { "\\" } else { "" }}\"")
+        // Each `\` before the closing quote is doubled, or the last one would take the quote as text.
+        let doubled = ""
+        while arg.ends_with("${doubled}\\") { doubled.push("\\") }
+        line.push(" \"${arg}${doubled}\"")
     }
-    let env = p.env.clone()
-    env.push("${CMD_LINE}=${line}")
-    command.env = .Some(env)
-    command.program = join_path(env_in(p.env, "SystemRoot") ?? "C:\\Windows", "System32/cmd.exe")
+    let with_line = env.clone()
+    with_line.push("${CMD_LINE}=${line}")
+    command.env = .Some(with_line)
+    command.program = join_path(env_in(env, "SystemRoot") ?? "C:\\Windows", "System32/cmd.exe")
     command.args = ["/d", "/v:off", "/s", "/c", "%${CMD_LINE}%"]
 }
 

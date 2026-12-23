@@ -155,3 +155,10 @@ test "only what sets it brings a token back" {
 test "a limit reads as people write it" {
     assert limit_text(2 * MINUTE) == "2m0s" && limit_text(10 * SECOND) == "10s" && limit_text(SECOND / 5) == "200ms"
 }
+
+test "a batch file gets its words as they were given" {
+    let command = std.sys.command("C:\\a b\\npm.cmd")
+    command.args = ["-C", "C:\\my repo\\\\", "plain", ""]
+    run_in_cmd(mut command, ["SystemRoot=C:\\Windows"])?
+    assert command.env == .Some(["SystemRoot=C:\\Windows", "${CMD_LINE}=\"C:\\a b\\npm.cmd\" -C \"C:\\my repo\\\\\\\\\" plain \"\""])
+}
