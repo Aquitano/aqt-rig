@@ -1,0 +1,294 @@
+//! What aqt-rig remembers of one home folder, in the files the Go program reads and writes too: a
+//! record file for each store, and `state.json`.
+
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::value::RawValue;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::atomic::write_private;
+use crate::lock::{Lock, LockError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StateError {
+    /// The file is there but cannot be trusted, so nothing it covers may be changed.
+    #[error("{path} is damaged: {reason}")]
+    Damaged { path: PathBuf, reason: String },
+    #[error("{doing} {path}: {source}")]
+    Io { doing: &'static str, path: PathBuf, source: io::Error },
+    #[error("{path} cannot hold this: {source}")]
+    Encode { path: PathBuf, source: serde_json::Error },
+    #[error(transparent)]
+    Lock(#[from] LockError),
+}
+
+/// What is remembered of one store: a record for each address aqt-rig manages in it. The values are
+/// real, secrets included, so they are never printed.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct StoreRecords {
+    pub target: String,
+    #[serde(default)]
+    pub format: String,
+    /// A run wrote a value from a secret into the store, or was about to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub secret: bool,
+    /// The store did not exist before aqt-rig first wrote it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub created: bool,
+    /// Where a folder in the way went, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub moved_to: String,
+    #[serde(default, deserialize_with = "list", serialize_with = "list_or_null")]
+    pub records: Vec<Record>,
+}
+
+/// What an address held before the first change, what was last written there and what a run was about
+/// to write, each as compact JSON and absent for nothing.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Record {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforced: bool,
+    #[serde(default, deserialize_with = "list", serialize_with = "list_or_null")]
+    pub address: Vec<String>,
+    #[serde(default, deserialize_with = "raw", skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "raw", skip_serializing_if = "Option::is_none")]
+    pub base: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "raw", skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Box<RawValue>>,
+    #[serde(default)]
+    pub profile: String,
+}
+
+/// A link aqt-rig made. Every path is absolute.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRecord {
+    pub path: PathBuf,
+    pub source: PathBuf,
+    /// Where the file or folder that was there went, which removing the link moves back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<PathBuf>,
+}
+
+/// `state.json`. What it holds beside the links stays as it was read, also what a later release put
+/// there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub links: Vec<LinkRecord>,
+    pub skill_links: Vec<LinkRecord>,
+    pub other: Map<String, Value>,
+}
+
+/// The records that were read, and why each of the others was not.
+#[derive(Default)]
+pub struct Listing {
+    pub read: Vec<StoreRecords>,
+    pub failed: Vec<StateError>,
+}
+
+/// The state folder of one home folder.
+#[derive(Clone, Debug)]
+pub struct StateFolder(PathBuf);
+
+impl StateFolder {
+    /// Names the folder under `home`. Nothing is created until something is saved.
+    pub fn of(home: &Path) -> Self {
+        Self(home.join(".local").join("state").join("aqt-rig"))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The records of the store at `target`, or `None` when it has no record file.
+    pub fn records(&self, target: &str) -> Result<Option<StoreRecords>, StateError> {
+        let path = self.records_path(target);
+        let Some(data) = read(&path)? else { return Ok(None) };
+        let records = parse_records(&path, &data)?;
+        if records.target != target {
+            let reason = format!("it holds the records of {}", records.target);
+            return Err(StateError::Damaged { path, reason });
+        }
+        Ok(Some(records))
+    }
+
+    /// Replaces the records of the store at their target. A store without records, without a mark and
+    /// without a folder to move back has no file.
+    pub fn save_records(&self, records: &StoreRecords) -> Result<(), StateError> {
+        let path = self.records_path(&records.target);
+        if records.records.is_empty() && !records.secret && records.moved_to.is_empty() {
+            return match fs::remove_file(&path) {
+                Err(source) if source.kind() != ErrorKind::NotFound => {
+                    Err(StateError::Io { doing: "remove", path, source })
+                }
+                Ok(()) | Err(_) => Ok(()),
+            };
+        }
+        save(path, serde_json::to_string(records))
+    }
+
+    /// The records of every store that has any.
+    pub fn all_records(&self) -> Result<Listing, StateError> {
+        let folder = self.0.join("records");
+        let failed = |source| StateError::Io { doing: "list", path: folder.clone(), source };
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Listing::default()),
+            Err(error) => return Err(failed(error)),
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(failed)?;
+            let is_file = entry.file_type().map_err(failed)?.is_file();
+            if is_file && !entry.file_name().as_encoded_bytes().starts_with(b".tmp-") {
+                paths.push(entry.path());
+            }
+        }
+        paths.sort();
+        let mut listing = Listing::default();
+        for path in paths {
+            match self.listed(&path) {
+                Ok(Some(records)) => listing.read.push(records),
+                Ok(None) => {}
+                Err(error) => listing.failed.push(error),
+            }
+        }
+        Ok(listing)
+    }
+
+    fn listed(&self, path: &Path) -> Result<Option<StoreRecords>, StateError> {
+        let Some(data) = read(path)? else { return Ok(None) };
+        let records = parse_records(path, &data)?;
+        if self.records_path(&records.target) != path {
+            let reason = format!("its name is not the one of {}", records.target);
+            return Err(StateError::Damaged { path: path.into(), reason });
+        }
+        Ok(Some(records))
+    }
+
+    /// Reads the state. A home folder where aqt-rig never ran has an empty one.
+    pub fn load(&self) -> Result<State, StateError> {
+        let path = self.state_path();
+        let Some(data) = read(&path)? else { return Ok(State::default()) };
+        let damaged = |error: serde_json::Error| StateError::Damaged {
+            path: path.clone(),
+            reason: error.to_string(),
+        };
+        let mut other: Map<String, Value> = serde_json::from_slice(&data).map_err(damaged)?;
+        let mut links = |name| match other.shift_remove(name) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(value) => serde_json::from_value(value).map_err(damaged),
+        };
+        Ok(State { links: links("links")?, skill_links: links("skill_links")?, other })
+    }
+
+    /// Changes the state while no other update, in this process or another, can do the same.
+    pub fn update(&self, change: impl FnOnce(&mut State)) -> Result<(), StateError> {
+        let _held = Lock::wait(&self.0.join("state.lock"))?;
+        let mut state = self.load()?;
+        change(&mut state);
+        self.save(&state)
+    }
+
+    /// Replaces the state. Only a caller that no other run can meet may use this over `update`.
+    pub fn save(&self, state: &State) -> Result<(), StateError> {
+        #[derive(Serialize)]
+        struct File<'a> {
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            links: &'a [LinkRecord],
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            skill_links: &'a [LinkRecord],
+            #[serde(flatten)]
+            other: &'a Map<String, Value>,
+        }
+        let file =
+            File { links: &state.links, skill_links: &state.skill_links, other: &state.other };
+        let text = serde_json::to_string_pretty(&file).map(|text| text + "\n");
+        save(self.state_path(), text)
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.0.join("state.json")
+    }
+
+    /// The name comes from the target alone, so another target never moves a store's records.
+    fn records_path(&self, target: &str) -> PathBuf {
+        let sum = Sha256::digest(target.as_bytes());
+        let name: String = sum.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+        self.0.join("records").join(name)
+    }
+}
+
+fn read(path: &Path) -> Result<Option<Vec<u8>>, StateError> {
+    match fs::read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(StateError::Io { doing: "read", path: path.into(), source }),
+    }
+}
+
+/// The message names no value, since a record can hold a secret.
+fn parse_records(path: &Path, data: &[u8]) -> Result<StoreRecords, StateError> {
+    let damaged = |reason: String| StateError::Damaged { path: path.into(), reason };
+    let records: StoreRecords = serde_json::from_slice(data).map_err(|error| {
+        damaged(format!(
+            "it does not read as records at line {} column {}",
+            error.line(),
+            error.column()
+        ))
+    })?;
+    if records.target.is_empty() {
+        return Err(damaged("it names no target".into()));
+    }
+    Ok(records)
+}
+
+fn save(path: PathBuf, text: serde_json::Result<String>) -> Result<(), StateError> {
+    let text = match text {
+        Ok(text) => escaped_as_go(&text),
+        Err(source) => return Err(StateError::Encode { path, source }),
+    };
+    write_private(&path, text.as_bytes()).map_err(|source| StateError::Io {
+        doing: "write",
+        path,
+        source,
+    })
+}
+
+/// Go escapes these in every string, and JSON has them nowhere else.
+fn escaped_as_go(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            _ => out.push(letter),
+        }
+    }
+    out
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Vec<T>, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
+}
+
+/// Go writes a list nothing was added to as null.
+fn list_or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok, S::Error> {
+    if list.is_empty() { to.serialize_none() } else { list.serialize(to) }
+}
+
+/// Keeps a recorded null apart from no value.
+fn raw<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(from).map(Some)
+}

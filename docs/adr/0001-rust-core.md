@@ -95,3 +95,11 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A run killed at each change to the disk recovers.
 - No command is slower than Blood's column, measured on one machine in one session, and memory stays under 16 MB.
 - The release builds for every system and processor the Go release has.
+
+`rig-native`:
+
+- Nesting is limited, because the stack is: 128 levels in JSON and 80 in TOML, where a dotted key counts one level for each part. Go allows 10,000. A deeper file is an error and stays as it is.
+- TOML, INI or git config text that is not UTF-8 is an error. Go replaces the bytes or writes them on.
+- A JSON object whose first key is `$serde_json::private::RawValue` is refused.
+- A link found already in place gets no record when its path or its source is not UTF-8, since the state file holds text.
+- A program that succeeded while something it started keeps its output open counts as a success when that something was to end with it. Go reports a failure after five seconds.

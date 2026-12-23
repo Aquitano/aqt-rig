@@ -1,0 +1,305 @@
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio, exit};
+use std::sync::{Arc, mpsc};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use rig_native::process::{
+    Containment, Failure, Limits, OUTPUT_WAIT, Stream, Streams, Terminal, environment, find, run,
+    start, tool_path,
+};
+use serde_json::{Value, json};
+
+const ROLE: &str = "RIG_NATIVE_TEST_ROLE";
+const LATE: Duration = Duration::from_secs(3);
+
+/// This test program in another role, so the tests need no shell.
+fn role(name: &str, folder: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "plays_a_role", "--nocapture"]).env(ROLE, name).current_dir(folder);
+    command
+}
+
+#[test]
+fn plays_a_role() {
+    let Ok(name) = std::env::var(ROLE) else { return };
+    let here = std::env::current_dir().unwrap();
+    let quiet = |name| {
+        let mut child = role(name, &here);
+        child.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    };
+    match name.as_str() {
+        "writes late" => {
+            fs::write("started", "").unwrap();
+            sleep(LATE);
+            fs::write("late", "").unwrap();
+        }
+        "holds the output" => sleep(OUTPUT_WAIT * 2),
+        "waits for its child" => drop(quiet("writes late").wait()),
+        "leaves its child" => {
+            drop(quiet("writes late"));
+            while !Path::new("started").exists() {
+                sleep(Duration::from_millis(10));
+            }
+        }
+        "leaves its output to its child" | "fails and leaves its output to its child" => {
+            drop(role("holds the output", &here).spawn().unwrap());
+            println!("done");
+            exit(if name.starts_with("fails") { 3 } else { 0 });
+        }
+        "says so and waits for its child" => {
+            println!("it runs");
+            drop(quiet("writes late").wait());
+        }
+        "repeats its input" => {
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).unwrap();
+            fs::write("input", input).unwrap();
+        }
+        #[cfg(unix)]
+        "says where it stands" => {
+            use rustix::process::{getpgid, getpid, getsid};
+            let stands = [getpid(), getpgid(None).unwrap(), getsid(None).unwrap()];
+            fs::write("stands", stands.map(|id| id.to_string()).join(" ")).unwrap();
+        }
+        "floods" => {
+            std::io::stdout().write_all(&vec![b'x'; 1_000_000]).unwrap();
+            eprintln!("why it failed");
+            exit(7);
+        }
+        other => panic!("no role {other}"),
+    }
+    exit(0);
+}
+
+fn limits(deadline: Option<u64>, terminal: Terminal) -> Limits {
+    Limits { deadline: deadline.map(Duration::from_secs), terminal, output: 100_000 }
+}
+
+const MAY_OUTLIVE: Terminal = Terminal::OwnGroup(Containment::MayOutlive);
+const ENDS: Terminal = Terminal::OwnGroup(Containment::EndsWithProgram);
+
+/// Whether the child's child lived on after its program ended.
+fn wrote_late(folder: &Path) -> bool {
+    sleep(LATE + Duration::from_secs(1));
+    folder.join("late").exists()
+}
+
+#[test]
+fn a_deadline_ends_what_the_program_started() {
+    for (terminal, late) in [
+        (MAY_OUTLIVE, false),
+        (Terminal::Detached(Containment::MayOutlive), false),
+        (Terminal::Shared, true),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let error =
+            run(role("waits for its child", folder.path()), limits(Some(2), terminal)).unwrap_err();
+        assert!(matches!(error.failure, Failure::Deadline(_)), "{error}");
+        assert_eq!(error.code(), None);
+        assert!(folder.path().join("started").exists(), "the child was never started");
+        assert_eq!(wrote_late(folder.path()), late, "{terminal:?}");
+    }
+}
+
+#[test]
+fn another_thread_cancels_a_program_once_its_output_says_it_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (said, heard) = mpsc::channel();
+    let watch = move |stream: Stream, piece: &[u8]| {
+        let _ = said.send((stream, String::from_utf8_lossy(piece).into_owned()));
+    };
+    let streams = Streams { watch: Some(Arc::new(watch)), ..Streams::default() };
+    let command = role("says so and waits for its child", folder.path());
+    let running = start(command, limits(None, MAY_OUTLIVE), streams).unwrap();
+    let cancel = running.canceller();
+    let other = std::thread::spawn(move || {
+        let mut text = String::new();
+        while !text.contains("it runs") {
+            let (stream, piece) = heard.recv().unwrap();
+            assert_eq!(stream, Stream::Stdout);
+            text += &piece;
+        }
+        cancel.cancel();
+        cancel
+    });
+    let error = running.wait().unwrap_err();
+    assert!(matches!(error.failure, Failure::Cancelled), "{error}");
+    assert!(String::from_utf8_lossy(&error.output.stdout.kept).contains("it runs"));
+    other.join().unwrap().cancel();
+    assert!(!wrote_late(folder.path()), "a child outlived the cancel");
+}
+
+#[test]
+fn input_reaches_the_program_and_one_that_ignores_it_ends_as_usual() {
+    let folder = tempfile::tempdir().unwrap();
+    let input = b"0123456789".repeat(100_000);
+    let streams = || Streams { input: input.clone(), watch: None };
+    let begin =
+        |name| start(role(name, folder.path()), limits(Some(60), MAY_OUTLIVE), streams()).unwrap();
+    begin("repeats its input").wait().unwrap();
+    assert!(fs::read(folder.path().join("input")).unwrap() == input);
+    assert_eq!(begin("floods").wait().unwrap_err().code(), Some(7));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_stands_to_the_terminal_as_asked() {
+    use rustix::process::{getpgid, getsid};
+
+    let ours = [getpgid(None).unwrap(), getsid(None).unwrap()].map(|id| id.to_string());
+    for (terminal, own_group, own_session) in [
+        (Terminal::Shared, false, false),
+        (MAY_OUTLIVE, true, false),
+        (Terminal::Detached(Containment::MayOutlive), true, true),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        run(role("says where it stands", folder.path()), limits(Some(60), terminal)).unwrap();
+        let stands = fs::read_to_string(folder.path().join("stands")).unwrap();
+        let [id, group, session] = stands.split(' ').collect::<Vec<_>>()[..] else { panic!() };
+        assert_eq!(group, if own_group { id } else { &ours[0] }, "{terminal:?}");
+        assert_eq!(session, if own_session { id } else { &ours[1] }, "{terminal:?}");
+    }
+}
+
+#[test]
+fn a_contained_program_takes_its_children_with_it_and_another_leaves_them() {
+    for (terminal, deadline, late) in
+        [(ENDS, Some(60), false), (ENDS, None, false), (MAY_OUTLIVE, Some(60), true)]
+    {
+        let folder = tempfile::tempdir().unwrap();
+        run(role("leaves its child", folder.path()), limits(deadline, terminal)).unwrap();
+        assert_eq!(wrote_late(folder.path()), late, "{terminal:?} {deadline:?}");
+    }
+}
+
+#[test]
+fn a_started_program_that_nobody_waits_for_ends_with_its_children() {
+    let folder = tempfile::tempdir().unwrap();
+    let running =
+        start(role("waits for its child", folder.path()), limits(None, ENDS), Streams::default())
+            .unwrap();
+    while !folder.path().join("started").exists() {
+        sleep(Duration::from_millis(10));
+    }
+    drop(running);
+    assert!(!wrote_late(folder.path()), "a child outlived the handle");
+}
+
+#[test]
+fn output_a_child_holds_is_waited_for_only_so_long() {
+    let folder = tempfile::tempdir().unwrap();
+    let leaves = || role("leaves its output to its child", folder.path());
+    let fails = role("fails and leaves its output to its child", folder.path());
+
+    let began = Instant::now();
+    let error = run(fails, limits(Some(60), ENDS)).unwrap_err();
+    assert_eq!(error.code(), Some(3), "{error}");
+    assert!(String::from_utf8_lossy(&error.output.stdout.kept).contains("done\n"));
+    assert!(began.elapsed() < OUTPUT_WAIT, "ending the child did not let go of the output");
+
+    let error = run(leaves(), limits(Some(2), MAY_OUTLIVE)).unwrap_err();
+    assert!(matches!(error.failure, Failure::Deadline(_)), "{error}");
+
+    let error = run(leaves(), limits(Some(60), MAY_OUTLIVE)).unwrap_err();
+    assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
+
+    run(leaves(), limits(None, Terminal::Shared)).unwrap();
+}
+
+#[test]
+fn a_failure_carries_its_code_and_the_output_up_to_the_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let error = run(role("floods", folder.path()), limits(None, Terminal::Shared)).unwrap_err();
+    assert_eq!(error.code(), Some(7));
+    assert_eq!(error.output.stdout.kept.len(), 100_000);
+    assert!(error.output.stdout.dropped >= 900_000);
+    assert!(error.to_string().ends_with(": why it failed"), "{error}");
+
+    let missing = Command::new(folder.path().join("no such program"));
+    let error = run(missing, limits(Some(1), ENDS)).unwrap_err();
+    assert!(matches!(error.failure, Failure::Start(_)), "{error}");
+}
+
+#[test]
+fn programs_are_found_and_get_their_variables_as_in_go() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name);
+    let add = |path: &str, runs: bool| {
+        fs::create_dir_all(at(path).parent().unwrap()).unwrap();
+        fs::write(at(path), "").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(
+            at(path),
+            std::os::unix::fs::PermissionsExt::from_mode(if runs { 0o755 } else { 0o644 }),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let _ = runs;
+    };
+    for (path, runs) in [
+        (".local/bin/tool", false),
+        (".local/bin/both.exe", true),
+        (".local/share/mise/shims/tool", true),
+        (".local/share/mise/shims/tool.exe", true),
+        ("bin/both", true),
+        ("bin/both.exe", true),
+        ("bin/script.cmd", true),
+        ("local/mise/shims/late.EXE", true),
+    ] {
+        add(path, runs);
+    }
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let path = [".", "relative/bin", "", at("gone").to_str().unwrap(), at("bin").to_str().unwrap()]
+        .join(separator);
+    let set = [("PATH", "/set"), ("OP_TOKEN", "given"), ("ADDED", "")];
+    let environ = [
+        ("PATH", "/old"),
+        ("Path", "/other case"),
+        ("OP_SERVICE_ACCOUNT_TOKEN", "secret"),
+        ("op_token", "secret"),
+        ("OP_TOKEN_NOT", "kept"),
+        ("KEPT", "a=b"),
+    ];
+    let programs = ["tool", "both", "both.exe", "script", "late", "none"];
+
+    for pathext in [None, Some(".EXE;.CMD")] {
+        let mut env = BTreeMap::from([
+            ("PATH", path.clone()),
+            ("LOCALAPPDATA", at("local").to_str().unwrap().to_owned()),
+        ]);
+        env.extend(pathext.map(|known| ("PATHEXT", known.to_owned())));
+        let question = json!({
+            "home": home.path(), "env": env, "programs": programs,
+            "environ": environ.map(|(name, value)| format!("{name}={value}")),
+            "set": BTreeMap::from(set),
+        });
+        let answer = rig_oracle::ask(
+            "./internal/command",
+            "TestOracleTools",
+            question.to_string().as_bytes(),
+        );
+
+        let env = |name: &str| env.get(name).map(OsString::from);
+        let path = tool_path(home.path(), env);
+        let found =
+            programs.map(|program| find(OsStr::new(program), &path, env).unwrap_or_default());
+        let from = environ.map(|(name, value)| (name.into(), value.into()));
+        let mut ours: Vec<_> =
+            environment(from, &set.map(|(name, value)| (name, OsStr::new(value))))
+                .into_iter()
+                .map(|(name, value)| {
+                    format!("{}={}", name.to_str().unwrap(), value.to_str().unwrap())
+                })
+                .collect();
+        ours.sort();
+        let ours = json!({"path": path.to_str().unwrap(), "found": found, "environ": ours});
+        assert_eq!(serde_json::from_slice::<Value>(&answer).unwrap(), ours);
+    }
+}

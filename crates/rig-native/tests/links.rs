@@ -1,0 +1,539 @@
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use rig_native::links::{
+    Action, Entry, Found, GivenBack, Input, LinkError, Outcome, Plan, Want, canonical, display,
+    in_home, in_repo, inspect, located, on_the_way, plan, records, resolve, target,
+};
+use rig_native::records::LinkRecord;
+use serde_json::{Value, json};
+
+fn symlink(text: &Path, at: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(text, at);
+    #[cfg(windows)]
+    if at.parent().unwrap().join(text).is_dir() {
+        std::os::windows::fs::symlink_dir(text, at)
+    } else {
+        std::os::windows::fs::symlink_file(text, at)
+    }
+}
+
+/// The same numbers on every run, so a case that fails fails again.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 =
+            self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).unwrap() % sides
+    }
+
+    fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        of[self.roll(of.len())]
+    }
+}
+
+const PLACES: [&str; 12] = [
+    "home/a",
+    "home/b",
+    "home/dir",
+    "home/dir/a",
+    "home/dir/x",
+    "home/dir/sub/x",
+    "home/agent/skills/x",
+    "home/agent/skills/y",
+    "home/agent/skills",
+    "home/dir/sub",
+    "home/a.pre-aqt-rig",
+    "home/copy",
+];
+const LEADS: [&str; 17] = [
+    "repo/a",
+    "repo/b",
+    "repo/gone",
+    "repo/folder",
+    "repo/folder/x",
+    "repo/skills/x",
+    "repo/skills/group/x",
+    "repo/skills/y",
+    "repo",
+    "outside/x",
+    "outside/folder",
+    "outside/gone",
+    "home/a",
+    "home/dir",
+    "home/b/c",
+    "alias/folder",
+    "home",
+];
+const SOURCES: [&str; 7] =
+    ["a", "b", "folder", "folder/x", "skills/x", "skills/group/x", "nothing"];
+const LOOKS: [&str; 14] = [
+    "home/dir/../a",
+    "home/dir/sub/../../b",
+    "home/agent/skills/x/deeper",
+    "home/../repo/new",
+    "repo",
+    "repo/folder/y",
+    "alias/new",
+    "outside/x",
+    "outside",
+    "home",
+    ".",
+    "home2/x",
+    "home/none/./of/it",
+    "home/a/..",
+];
+
+/// `path` below `root` in the system's spelling, which the text of a link on Windows needs.
+fn at(root: &Path, path: &str) -> PathBuf {
+    root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
+/// One tree with a home folder, a repo, a way around to it and what else a link may lead to, and what
+/// to ask of it. The same dice make the same case at another root.
+fn case(root: &Path, dice: &mut Dice) -> Value {
+    for folder in ["home/agent", "home2", "repo/folder", "repo/skills/group/x", "outside/folder"] {
+        fs::create_dir_all(at(root, folder)).unwrap();
+    }
+    for file in ["repo/a", "repo/b", "repo/folder/x", "outside/x", "outside/folder/x"] {
+        fs::write(at(root, file), file).unwrap();
+    }
+    if dice.roll(2) == 0 {
+        fs::create_dir(at(root, "repo/skills/x")).unwrap();
+    }
+    symlink(Path::new("repo"), &at(root, "alias")).unwrap();
+    for place in PLACES {
+        let path = at(root, place);
+        let _ = fs::create_dir_all(path.parent().unwrap());
+        // A place whose folder is something else already stays as it is.
+        let _ = match dice.roll(5) {
+            0 => fs::write(&path, place),
+            1 => fs::create_dir(&path),
+            2 | 3 => {
+                let lead = dice.one(&LEADS);
+                let up = "../".repeat(place.matches('/').count());
+                let relative = dice.roll(3) == 0;
+                let text = if relative { at(Path::new(""), &(up + lead)) } else { at(root, lead) };
+                symlink(&text, &path)
+            }
+            _ => Ok(()),
+        };
+    }
+    let skills = dice.roll(3) == 0;
+    let want: Vec<_> = (0..dice.roll(6))
+        .map(|_| {
+            let (place, source) = (dice.one(&PLACES), dice.one(&SOURCES));
+            if dice.roll(3) == 0 {
+                let _ = symlink(&at(root, &format!("repo/{source}")), &at(root, place));
+            }
+            let from = if skills { at(root, place).ancestors().nth(2).map(Path::to_path_buf) } else { None };
+            let shared = skills.then(|| canonical(&at(root, "repo/skills")).unwrap());
+            json!({
+                "Target": format!("~/{place}"), "Path": at(root, place), "Source": source,
+                "Backup": "", "From": from.unwrap_or_default(), "Skills": shared.unwrap_or_default(),
+            })
+        })
+        .collect();
+    let mut recorded = BTreeMap::new();
+    for _ in 0..dice.roll(6) {
+        let place = dice.one(&PLACES);
+        let base = dice.one(&["repo", "alias"]);
+        let source = at(root, &format!("{base}/{}", dice.one(&SOURCES)));
+        if dice.roll(2) == 0 {
+            let _ = symlink(&source, &at(root, place));
+        }
+        let mut record = json!({"path": at(root, place), "source": source});
+        match dice.roll(6) {
+            0 | 1 => record["moved_to"] = json!(at(root, "home/copy")),
+            2 => record["moved_to"] = json!(at(root, "home/a.pre-aqt-rig")),
+            3 => record["moved_to"] = json!(at(root, "outside/x")),
+            _ => {}
+        }
+        recorded.insert(place, record);
+    }
+    let folders = ["home", "home/dir", "home/agent/skills", "home/none"];
+    let clean: Vec<_> = (0..dice.roll(3)).map(|_| at(root, dice.one(&folders))).collect();
+    let swap = (dice.roll(3) == 0)
+        .then(|| json!({"From": at(root, dice.one(&PLACES)), "To": at(root, dice.one(&PLACES))}));
+    json!({
+        "Home": at(root, "home"), "Repo": at(root, dice.one(&["repo", "alias"])),
+        "Look": PLACES.iter().chain(&LOOKS).map(|look| at(root, look)).collect::<Vec<_>>(),
+        "Want": want, "Clean": clean, "Recorded": recorded.into_values().collect::<Vec<_>>(),
+        "Skills": skills, "Replace": dice.roll(2) == 0, "Swap": swap,
+    })
+}
+
+fn path_of(value: &Value) -> PathBuf {
+    value.as_str().unwrap().into()
+}
+
+fn paths_of(value: &Value) -> Vec<PathBuf> {
+    value.as_array().unwrap().iter().map(path_of).collect()
+}
+
+/// `None` for a path behind a link that leads in a circle. Go takes it for a path that holds nothing.
+fn look(path: &Path, home: &Path, repo: &Path) -> Option<Value> {
+    let missing =
+        |error: &io::Error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+    if fs::symlink_metadata(path).is_err_and(|error| !missing(&error)) {
+        assert!(inspect(path, repo, false).is_err() && in_repo(path, repo).is_err());
+        return None;
+    }
+    Some(json!({
+        "Canonical": canonical(path).unwrap(), "Located": located(path).unwrap(),
+        "Target": target(path).unwrap().unwrap_or_default(),
+        "Found": inspect(path, repo, false).unwrap().to_string(), "Display": display(path, home),
+        "InHome": in_home(path, home).unwrap(), "InRepo": in_repo(path, repo).unwrap(),
+        "OnTheWay": matches!(on_the_way(path, home, home), Err(LinkError::OnTheWay(_))),
+    }))
+}
+
+const UNREADABLE: u8 = 9;
+
+/// The number Go has for an action, and what is in the way.
+fn numbered(action: &Action) -> (u8, String) {
+    let number = match action {
+        Action::Create => 0,
+        Action::InPlace => 1,
+        Action::Relink => 2,
+        Action::InTheWay(found) => return (3, found.to_string()),
+        Action::SourceMissing => 4,
+        Action::RemoveDead => 5,
+        Action::RemoveStale => 6,
+        Action::Forget => 7,
+        Action::MoveBack => 8,
+        Action::Unreadable(_) => UNREADABLE,
+    };
+    (number, String::new())
+}
+
+fn planned(plan: &Plan, entry: &Entry) -> Value {
+    let (action, found) = numbered(&entry.action);
+    json!({
+        "Target": entry.target, "Action": action, "Found": found, "Refused": plan.refusal(entry).is_err(),
+        "Replaced": false, "Removed": false, "Restored": false, "Gone": false, "Fail": false, "Moved": "",
+    })
+}
+
+fn carried_out(outcome: &Outcome) -> Value {
+    let (action, found) = numbered(&outcome.entry.action);
+    let failed = outcome.error().is_some();
+    let relinked = matches!(outcome.entry.action, Action::Relink) && !failed;
+    assert!(outcome.leftover.is_none(), "{outcome:?}");
+    json!({
+        "Target": outcome.entry.target, "Action": action, "Found": found, "Refused": false,
+        "Replaced": outcome.replaced, "Removed": outcome.removed || relinked,
+        "Restored": outcome.copy == Some(GivenBack::Restored),
+        "Gone": outcome.copy == Some(GivenBack::Gone), "Fail": failed,
+        "Moved": outcome.moved.clone().unwrap_or_default(),
+    })
+}
+
+fn answer(case: &Value) -> Value {
+    let (home, repo) = (path_of(&case["Home"]), path_of(&case["Repo"]));
+    let looks: Vec<_> =
+        paths_of(&case["Look"]).iter().map(|path| look(path, &home, &repo)).collect();
+    let optional = |value: &Value| Some(path_of(value)).filter(|path| !path.as_os_str().is_empty());
+    let want: Vec<_> = case["Want"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|want| Want {
+            target: want["Target"].as_str().unwrap().into(),
+            path: path_of(&want["Path"]),
+            source: path_of(&want["Source"]),
+            backup: None,
+            from: optional(&want["From"]),
+            skills: optional(&want["Skills"]),
+        })
+        .collect();
+    let recorded: Vec<LinkRecord> = serde_json::from_value(case["Recorded"].clone()).unwrap();
+    let skills = case["Skills"].as_bool().unwrap();
+    let clean = paths_of(&case["Clean"]);
+    let input =
+        Input { home: &home, repo: &repo, want: &want, clean: &clean, recorded: &recorded, skills };
+    let plan = plan(&input).unwrap();
+    let entries: Vec<_> = plan.entries.iter().map(|entry| planned(&plan, entry)).collect();
+    if let Value::Object(swap) = &case["Swap"] {
+        let to = path_of(&swap["To"]);
+        // Go renames nothing over a folder.
+        if !fs::symlink_metadata(&to).is_ok_and(|info| info.is_dir()) {
+            let _ = fs::rename(path_of(&swap["From"]), to);
+        }
+    }
+    let outcomes = plan.execute(case["Replace"].as_bool().unwrap());
+    json!({
+        "Looks": looks, "Plan": entries, "Results": outcomes.iter().map(carried_out).collect::<Vec<_>>(),
+        "Records": records(skills, &outcomes, &recorded),
+    })
+}
+
+/// Everything below `root`, with where each link points as it is written.
+fn tree(root: &Path) -> BTreeMap<PathBuf, String> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let info = fs::symlink_metadata(&path).unwrap();
+            let what = if info.is_symlink() {
+                format!("link to {}", fs::read_link(&path).unwrap().display())
+            } else if info.is_dir() {
+                folders.push(path.clone());
+                "folder".into()
+            } else {
+                fs::read_to_string(&path).unwrap()
+            };
+            found.insert(path.strip_prefix(root).unwrap().into(), what);
+        }
+    }
+    found
+}
+
+/// `text` without where its case is. A relative link behind another link can lead above the case.
+fn rootless(text: &str, root: &Path) -> String {
+    let all = root.parent().unwrap();
+    text.replace(root.to_str().unwrap(), "$").replace(all.to_str().unwrap(), "$$")
+}
+
+fn without_root(value: &mut Value, root: &Path) {
+    match value {
+        Value::String(text) => *text = rootless(text, root),
+        Value::Array(list) => list.iter_mut().for_each(|value| without_root(value, root)),
+        Value::Object(members) => members.values_mut().for_each(|value| without_root(value, root)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[test]
+fn every_tree_is_planned_and_changed_as_in_go() {
+    const CASES: u64 = 500;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = resolve(folder.path()).unwrap();
+    let make_all = |who: &str| -> Vec<(PathBuf, Value)> {
+        let made = |number: u64| {
+            let root = folder.join(who).join(number.to_string());
+            let case = case(&root, &mut Dice(number * 7919));
+            (root, case)
+        };
+        (0..CASES).map(made).collect()
+    };
+    let (ours, theirs) = (make_all("rs"), make_all("go"));
+    let questions: Vec<_> = theirs.iter().map(|(_, case)| case).collect();
+    let answers = rig_oracle::ask(
+        "./internal/links",
+        "TestOracleLinks",
+        &serde_json::to_vec(&questions).unwrap(),
+    );
+    let answers: Vec<Value> = serde_json::from_slice(&answers).unwrap();
+    let mut seen = [0; 10];
+    for (((root, case), (go_root, _)), mut wanted) in ours.iter().zip(&theirs).zip(answers) {
+        let mut got = answer(case);
+        for result in got["Results"].as_array().unwrap() {
+            seen[usize::try_from(result["Action"].as_u64().unwrap()).unwrap()] += 1;
+        }
+        without_root(&mut got, root);
+        without_root(&mut wanted, go_root);
+        for (at, look) in case["Look"].as_array().unwrap().iter().enumerate() {
+            if got["Looks"][at] != Value::Null {
+                assert_eq!(got["Looks"][at], wanted["Looks"][at], "{look}");
+            }
+        }
+        if got["Results"].as_array().unwrap().iter().any(|result| result["Action"] == UNREADABLE) {
+            continue;
+        }
+        for part in ["Plan", "Results", "Records"] {
+            assert_eq!(got[part], wanted[part], "{part} of {case:#}");
+        }
+        let trees = [root, go_root].map(|root| {
+            let entries = tree(root).into_iter();
+            entries.map(|(path, what)| (path, rootless(&what, root))).collect::<BTreeMap<_, _>>()
+        });
+        assert_eq!(trees[0], trees[1], "the tree of {case:#}");
+    }
+    assert!(
+        seen[..usize::from(UNREADABLE)].iter().all(|times| *times > 15),
+        "an action hardly came up: {seen:?}"
+    );
+}
+
+struct Homes {
+    _folder: tempfile::TempDir,
+    home: PathBuf,
+    repo: PathBuf,
+}
+
+fn homes() -> Homes {
+    let folder = tempfile::tempdir().unwrap();
+    let root = resolve(folder.path()).unwrap();
+    let (home, repo) = (root.join("home"), root.join("repo"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(repo.join("folder")).unwrap();
+    fs::write(repo.join("a"), "a").unwrap();
+    fs::write(repo.join("b"), "b").unwrap();
+    Homes { _folder: folder, home, repo }
+}
+
+fn plan_one(homes: &Homes, path: &Path, recorded: &[LinkRecord]) -> Plan {
+    let want = Want { path: path.into(), source: "a".into(), ..Want::default() };
+    let input = Input {
+        home: &homes.home,
+        repo: &homes.repo,
+        want: &[want],
+        clean: &[],
+        recorded,
+        skills: false,
+    };
+    plan(&input).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_cannot_be_looked_at_fails_and_keeps_its_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let homes = homes();
+    let closed = homes.home.join("closed");
+    fs::create_dir(&closed).unwrap();
+    let path = closed.join("link");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        return; // root may look anywhere
+    }
+    let record = LinkRecord { path: path.clone(), source: homes.repo.join("b"), moved_to: None };
+    let recorded = [record];
+    let input = Input {
+        home: &homes.home,
+        repo: &homes.repo,
+        want: &[],
+        clean: std::slice::from_ref(&closed),
+        recorded: &recorded,
+        skills: false,
+    };
+    let outcomes =
+        [plan_one(&homes, &path, &recorded).execute(true), plan(&input).unwrap().execute(true)];
+    let looked =
+        [inspect(&path, &homes.repo, true).is_err(), rig_native::links::Seen::at(&path).is_err()];
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(looked, [true, true]);
+    for (outcomes, failures) in outcomes.iter().zip([1, 2]) {
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.error().is_some()).count(), failures);
+        assert_eq!(records(false, outcomes, &recorded), recorded);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_whose_target_cannot_be_followed_is_the_owners_and_stops_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let homes = homes();
+    let closed = homes.home.join("closed");
+    fs::create_dir_all(closed.join("in")).unwrap();
+    let (foreign, dead) = (homes.home.join("foreign"), homes.home.join("dead"));
+    symlink(&closed.join("in/x"), &foreign).unwrap();
+    symlink(&homes.repo.join("gone"), &dead).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::symlink_metadata(closed.join("in")).is_ok() {
+        return; // root may look anywhere
+    }
+    let input = Input {
+        home: &homes.home,
+        repo: &homes.repo,
+        want: &[],
+        clean: std::slice::from_ref(&homes.home),
+        recorded: &[],
+        skills: false,
+    };
+    let cleaned = plan(&input).unwrap().execute(false);
+    let found = inspect(&foreign, &homes.repo, false);
+    let wanted = plan_one(&homes, &foreign, &[]).execute(true);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(cleaned.iter().all(|outcome| outcome.error().is_none()), "{cleaned:?}");
+    assert!(fs::symlink_metadata(&dead).is_err(), "the dead link stayed");
+    assert_eq!(found.unwrap(), Found::OtherLink(closed.join("in/x")));
+    assert!(wanted[0].replaced, "{wanted:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_text_are_told_apart_and_never_recorded() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let homes = homes();
+    let [one, two] = [b"\xff", b"\xfe"].map(|name| homes.repo.join(OsStr::from_bytes(name)));
+    fs::write(&one, "one").unwrap();
+    fs::write(&two, "two").unwrap();
+    let link = homes.home.join("link");
+    rig_native::links::make(&link, &one).unwrap();
+    assert_eq!(target(&link).unwrap(), Some(one));
+    assert_ne!(target(&link).unwrap(), Some(two));
+
+    let path = homes.home.join(OsStr::from_bytes(b"\xff"));
+    let outcomes = plan_one(&homes, &path, &[]).execute(true);
+    assert!(matches!(outcomes[0].error(), Some(LinkError::NotText(_))), "{outcomes:?}");
+    assert!(fs::symlink_metadata(&path).is_err(), "a link was made that no record can hold");
+
+    rig_native::links::make(&path, &homes.repo.join("a")).unwrap();
+    let outcomes = plan_one(&homes, &path, &[]).execute(true);
+    assert!(matches!(outcomes[0].entry.action, Action::InPlace), "{outcomes:?}");
+    assert_eq!((outcomes[0].error().is_none(), records(false, &outcomes, &[])), (true, vec![]));
+}
+
+#[test]
+fn a_yes_covers_only_what_the_question_was_about() {
+    let homes = homes();
+    let path = homes.home.join("file");
+    fs::write(&path, "asked about").unwrap();
+    let asked = plan_one(&homes, &path, &[]);
+    fs::write(homes.home.join("new"), "came later").unwrap();
+    fs::rename(homes.home.join("new"), &path).unwrap();
+    let mut again = plan_one(&homes, &path, &[]);
+    again.entries[0].seen = asked.entries[0].seen.clone();
+    let outcomes = again.execute(true);
+    assert!(!outcomes[0].replaced && outcomes[0].error().is_none(), "{outcomes:?}");
+    assert!(matches!(outcomes[0].entry.action, Action::InTheWay(Found::RealFile)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "came later");
+
+    let outcomes = plan_one(&homes, &path, &[]).execute(true);
+    assert_eq!(fs::read_to_string(outcomes[0].moved.as_ref().unwrap()).unwrap(), "came later");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_link_is_a_junction_that_leads_and_goes_like_a_link() {
+    let homes = homes();
+    let (junction, source) = (homes.home.join("folder"), homes.repo.join("folder"));
+    fs::write(source.join("file"), "text").unwrap();
+    rig_native::links::make(&junction, &source).unwrap();
+    assert_eq!(fs::read_to_string(junction.join("file")).unwrap(), "text");
+    assert_eq!(target(&junction).unwrap(), Some(source.clone()));
+    assert_eq!(canonical(&junction.join("new")).unwrap(), source.join("new"));
+    assert!(in_repo(&junction.join("new"), &homes.repo).unwrap());
+
+    // A relative link below a junction is read from where the junction is.
+    symlink(Path::new(r"..\a"), &source.join("up")).unwrap();
+    assert_eq!(target(&junction.join("up")).unwrap(), Some(homes.home.join("a")));
+
+    let record = LinkRecord { path: junction.clone(), source, moved_to: None };
+    let input = Input {
+        home: &homes.home,
+        repo: &homes.repo,
+        want: &[],
+        clean: &[],
+        recorded: &[record],
+        skills: false,
+    };
+    let outcomes = plan(&input).unwrap().execute(false);
+    assert!(outcomes[0].removed, "{outcomes:?}");
+    assert!(fs::symlink_metadata(&junction).is_err());
+    assert!(homes.repo.join("folder").join("file").exists(), "the source went with the junction");
+}
