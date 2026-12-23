@@ -1182,6 +1182,16 @@ func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
 	return filepath.Clean(strings.TrimSpace(paths[0])), strings.TrimSpace(paths[1]), nil
 }
 
+// IndexFile is the absolute path of the index, which a worktree has in the git folder of its main
+// checkout.
+func (r Repo) IndexFile(ctx context.Context) (string, error) {
+	paths, _, err := r.gitPaths(ctx, false, []string{"--git-path", "index"})
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(strings.TrimSpace(paths[0])), nil
+}
+
 // MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
 // share none.
 func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
