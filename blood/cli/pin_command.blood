@@ -18,7 +18,7 @@ fn pin_command(at: Here, release: Option<str>, minimum: bool, dry: bool, mut out
     try {
         let text = read_whole(file)?
         let pinned = with_pin(text, pin)?
-        check_release(lowest ?? pin.clone(), at.home)?
+        check_release(lowest ?? pin.clone(), at.home, "nothing is pinned")?
         if dry {
             let change = if old.is_empty() { "add rig: \"${pin}\" to rig.yaml" } else { "change rig: in rig.yaml from ${old} to ${pin}" }
             out.say("info", "pin", "would ${change}; dry run, nothing changed")
@@ -26,7 +26,10 @@ fn pin_command(at: Here, release: Option<str>, minimum: bool, dry: bool, mut out
         }
         if read_whole(file)? != text { fail Trouble { why: "rig.yaml changed meanwhile, so nothing is pinned; run this again" } }
         replace_file(file, pinned, true)?
-    } catch { e => fail failed(e.why) }
+    } catch {
+        Trouble { why } => fail failed(why),
+        Interrupted {} => fail Stop { code: FAILED, message: INTERRUPTED.why, error_code: INTERRUPTED.error_code },
+    }
     let holds = match lowest { .Some(least) => "an older release holds sync and apply until it installs ${least} or a later one", .None => "another release holds sync and apply until it installs ${pin}" }
     out.say("ok", "pin", "rig.yaml pins ${pin}; once you commit and push it, a machine with ${holds}")
     Answer { result: pin_json(pin, true) }
@@ -92,18 +95,22 @@ fn rig_data(text: str) -> Data fails { Trouble } {
     try { read_json(json)? } catch { BadFile { why } => fail Trouble { why: "rig.yaml: ${why}" } }
 }
 
-/// Fails unless GitHub has the release. Blood's own TLS is not audited yet, so curl asks.
-fn check_release(release: str, home: str) needs { OnMachine } fails { Trouble } {
+/// Fails unless GitHub has the release. `nothing` says what is left undone then, such as `nothing is pinned`.
+/// Blood's own TLS is not audited yet, so curl asks.
+fn check_release(release: str, home: str, nothing: str) needs { OnMachine } fails { Trouble, Interrupted } {
     let url = "${RELEASES}/download/v${release}/checksums.txt"
     let answered = try {
         let curl = tool_program("curl", ["-q", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "10", "-o", NOWHERE.clone(), "-w", "%{http_code}", url.clone()], home)?
         curl.limit = MINUTE
         let ran = start_program(curl)?
         std.text.from_utf8_lossy(ran.stdout.view_of())
-    } catch { e => fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so nothing is pinned: ${if e.stderr.trim().is_empty() { "curl: ${e.ended.why()}" } else { e.stderr.trim() }}" } }
+    } catch { e => {
+        if e.ended is .Interrupted { fail Interrupted {} }
+        fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so ${nothing}: ${if e.stderr.trim().is_empty() { "curl: ${e.ended.why()}" } else { e.stderr.trim() }}" }
+    } }
     match answered {
         "200" => {},
-        "404" => fail Trouble { why: "aqt-rig ${release} has no release, so nothing is pinned: download ${url}: 404 Not Found" },
-        _ => fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so nothing is pinned: download ${url}: status ${answered}" },
+        "404" => fail Trouble { why: "aqt-rig ${release} has no release, so ${nothing}: download ${url}: 404 Not Found" },
+        _ => fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so ${nothing}: download ${url}: status ${answered}" },
     }
 }

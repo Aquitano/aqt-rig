@@ -29,6 +29,9 @@ struct Upgraded { manager: str, outcome: str, message: str = "", changed: Vec<To
 /// `from` is empty for a new tool, and `to` for one that is gone.
 struct ToolChange { tool: str, from: str, to: str }
 
+/// Held while tools or aqt-rig itself are upgraded.
+const UPGRADE_LOCK: str = "upgrade.lock"
+
 struct UpgradeRun { home: str, managers: Vec<str>, limit: u64, dry: bool }
 
 /// Another upgrade holds the lock, or the result could not be saved.
@@ -44,7 +47,7 @@ fn UpgradeRun.run(u: UpgradeRun, mut out: Printer) -> (Data, bool) needs { OnMac
     let interrupted = false
     try {
         make_folders(store.folder, 0o700)?
-        hold_lock(store.file("upgrade.lock"), .GiveUp) { =>
+        hold_lock(store.file(UPGRADE_LOCK), .GiveUp) { =>
             let all: Vec<Upgraded> = []
             for name in u.managers {
                 let m = manager_called(name)

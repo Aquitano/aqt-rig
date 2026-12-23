@@ -85,9 +85,11 @@ fn read_job_id(file: str) -> str needs { std.sys.Fs } fails { Trouble } {
     if good { id } else { fail Trouble { why: "${file} holds no job id; remove it and run aqt-rig timer on again" } }
 }
 
+fn JobSpec.args(s: JobSpec) -> Vec<str> { [s.program.clone(), "--home", s.home.clone(), "--repo", s.repo.clone(), "sync", "--scheduled"] }
+
 /// The files that define the job, by their paths.
 fn Job.files(j: Job, spec: JobSpec) -> Vec<(str, str)> {
-    let args: Vec<str> = [spec.program.clone(), "--home", spec.home.clone(), "--repo", spec.repo.clone(), "sync", "--scheduled"]
+    let args = spec.args()
     if j.by == .Tasks { return [(j.file("xml"), task_text(j.conhost, args, spec.every_s / 60))] }
     if j.by == .Systemd {
         let service = "[Unit]\nDescription=aqt-rig sync\n\n[Service]\nType=oneshot\nExecStart=${std.text.join([systemd_arg(arg) for arg in args], " ")}\n"
@@ -262,10 +264,12 @@ fn first_systemd_arg(line: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-fn Job.ask(j: Job, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
+fn Job.ask(j: Job, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } { let _ = j.answer(args)? }
+
+fn Job.answer(j: Job, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
     let program = tool_program(j.by.program(), args, j.home)?
     program.limit = SCHEDULER_LIMIT
-    let _ = start_program(program)?
+    std.text.from_utf8_lossy(start_program(program)?.stdout.view_of())
 }
 
 fn Job.is_loaded(j: Job) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
@@ -283,7 +287,8 @@ fn Job.is_loaded(j: Job) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Proces
 }
 
 /// Writes the job and loads it in place of a loaded one, so the scheduler runs what the files say
-/// however an earlier try ended.
+/// however an earlier try ended. When a loaded job could not be replaced, the files get their old text
+/// back, so status does not call the old job this one.
 pub fn Job.turn_on(mut j: Job, spec: JobSpec) needs { OnMachine } fails { RunError, Trouble } {
     if j.name.is_empty() {
         if j.id_file.is_empty() { fail Trouble { why: "systemd runs no timer for a home that is not your own" } }
@@ -291,6 +296,8 @@ pub fn Job.turn_on(mut j: Job, spec: JobSpec) needs { OnMachine } fails { RunErr
     }
     let loaded = j.is_loaded()?
     let files = j.files(spec)
+    let before = [(path.clone(), std.sys.Fs.read(path) ?? []) for (path, _) in files if exists_at(path)]
+    errdefer { if loaded { for (path, old) in before.clone() { let _ = try replace_file(path, old, false) } } }
     for (path, text) in files { replace_file(path, j.encoded(text), false)? }
     try {
         match j.by {
@@ -378,4 +385,15 @@ fn Job.other_program(j: Job, want: JobSpec) -> str needs { std.sys.Env, std.sys.
     if j.name.is_empty() || !(j.is_loaded() ?? false) { return "" }
     let found = JobSpec { program: j.program(), ..want.clone() }
     if found.program.is_empty() || found.program == want.program || !j.is_written(found) { "" } else { found.program }
+}
+
+/// Whether systemd runs the job with another command than its file names, as a drop-in that replaces
+/// `ExecStart` makes it. Such a job keeps its command when the file changes.
+fn Job.is_overridden(j: Job, want: JobSpec) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
+    if j.by != .Systemd || j.name.is_empty() { return false }
+    let written = JobSpec { program: j.program(), ..want.clone() }
+    if !j.is_written(written) { return false }
+    // systemctl joins the arguments with spaces and leaves `$$$$` as the file has it.
+    let runs = j.answer(["--user", "show", "${j.name}.service", "--property=ExecStart"])?
+    runs.contains("argv[]=") && !runs.contains("argv[]=${std.text.join(written.args(), " ").replace("$$", "$$$$")} ;")
 }

@@ -49,7 +49,7 @@ def drop(path):
 
 class World:
     def __init__(self, who, name):
-        self.program = GO if who == "go" else BLOOD
+        self.who = who; self.program = GO if who == "go" else BLOOD
         self.root = os.path.join(ROOT, name, who); self.git = False
         drop(self.root)
         self.home = os.path.join(self.root, "home"); self.repo = os.path.join(self.root, "repo")
@@ -251,12 +251,31 @@ def locked(w):
 
 def meets_go(w):
     """A step that starts the Go program on the same home while this one runs."""
-    go = os.path.join(w.root, "bin", "go-rig.exe"); shutil.copy(GO, go)
-    line = " ".join(json.dumps(p.replace("\\", "/")) for p in (go, "apply", "--repo", w.repo))
-    write(os.path.join(w.repo, "rig.ts"), rig('m.step("s", { check: exists("~/.said"), run: shell`%s > ~/.said 2>&1; echo $? >> ~/.said` })' % line))
+    shutil.copy(GO, os.path.join(w.root, "bin", "go-rig.exe"))
+    write(os.path.join(w.repo, "rig.ts"), rig('m.step("s", { check: exists("~/.said"), run: shell`go-rig apply --repo . > ~/.said 2>&1; echo $? >> ~/.said` })'))
 
 
-def git_shim(w): write(os.path.join(w.root, "bin", "git.cmd"), '@"%s" %%*\r\n' % shutil.which("git"))
+RIGS = r"""@echo off
+if "%1"=="ls" goto ls
+if "%1"=="install" (mkdir "ROOT\rigs\0.10.0" & copy "ROOT\bin\next.exe" "ROOT\rigs\0.10.0\aqt-rig.exe" >nul)
+exit /b 0
+:ls
+if exist "ROOT\rigs\0.10.0" (type "ROOT\both.json") else (type "ROOT\one.json")
+"""
+
+
+def from_mise(w):
+    """Runs the program of this side from where a stand-in for mise says it installed it. The next release is the Go one."""
+    at = os.path.join(w.root, "rigs", "dev", "aqt-rig.exe"); os.makedirs(os.path.dirname(at)); shutil.copy(w.program, at); w.program = at
+    shutil.copy(os.path.join(os.path.dirname(GO), "go-0.10.0.exe"), os.path.join(w.root, "bin", "next.exe"))
+    listed = lambda active, *all: json.dumps([{"version": v, "install_path": os.path.join(w.root, "rigs", v), "installed": True, "active": v == active} for v in all])
+    write(os.path.join(w.root, "one.json"), listed("dev", "dev")); write(os.path.join(w.root, "both.json"), listed("0.10.0", "dev", "0.10.0"))
+    write(os.path.join(w.root, "bin", "mise.cmd"), RIGS.replace("ROOT", w.root).replace("\n", "\r\n"))
+
+
+def git_shim(w):
+    """Leaves only a git.cmd on the PATH for the Blood program. The Go one reads no result of git through it."""
+    if w.who == "blood": write(os.path.join(w.root, "bin", "git.cmd"), '@"%s" %%*\r\n' % shutil.which("git"))
 
 
 dry = ("run", "apply", "--dry-run"); dj = ("run", "apply", "--dry-run", "--json"); aj = ("run", "apply", "--json")
@@ -335,6 +354,7 @@ STORIES = {
     "pwsh": [cfg('m.step("p", { check: exists("~/.p"), run: { pwsh: "Set-Content -Path $env:HOME/.p -Value hi" } })'), dry, "apply", "apply"],
     "editor": [src("s/one/SKILL.md", "x"), src("tsconfig.json", '{"contentMappers": [{"package": "./.rig/mapper"}]}'), cfg(SK), ("run", "apply"), ("editor",)],
     "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
+    "self-upgrade": [("run", "self-upgrade", "0.10.0"), from_mise, ("run", "timer", "on"), ("run", "self-upgrade", "0.10.0", "--dry-run"), ("run", "self-upgrade", "0.10.0"), ("run", "self-upgrade", "0.10.0", "--json")],
     "share": [src("a/b", "hi"), src("f", "hi"), cfg('m.link("~/.d", "a"); m.link("~/.f", "f"); m.text("~/.a", "x")'), ("shared", "apply", "--dry-run"), ("shared", "apply"), ("shared", "status")],
     "new": [("bare", "new", "ROOT\\fresh"), ("bare", "validate", "--repo", "ROOT\\fresh"), ("bare", "module", "list", "--repo", "ROOT\\fresh"), ("bare", "module", "add", "git", "--repo", "ROOT\\fresh"), ("bare", "module", "outdated", "--repo", "ROOT\\fresh"), ("bare", "module", "update", "--repo", "ROOT\\fresh"), ("bare", "new", "ROOT\\fresh"), ("bare", "new", "ROOT\\two", "--values", "--upgrade", "mise", "--skill", "local", "--json")],
     "skill": [("bare", "skill", "install", "--global"), ("bare", "skill", "install", "--global"), put(".claude/skills/aqt-rig/sync.md", "old"), ("bare", "skill", "install", "--global")],

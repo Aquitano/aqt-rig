@@ -32,7 +32,8 @@ fn Status.findings(s: Status, now: std.time.Timestamp) -> Vec<Finding> {
     let good = if sync.time("last_ok_at") == "null" { "first_attempt_at" } else { "last_ok_at" }
 
     note(mut all, stopped, "sync-stopped", "sync stopped, ${sync_state}, so this machine takes in nothing new")
-    note(mut all, pin_holds(s.verdict), "rig-version-held", held_by_pin(s.pin, VERSION))
+    let not_installed = if s.failed_release() is .Some(failed) { "; the timer's sync could not install ${failed.word("release")}: ${failed.word("error")}" } else { "" }
+    note(mut all, pin_holds(s.verdict), "rig-version-held", "${held_by_pin(s.pin, VERSION)}${not_installed}")
     note(mut all, apply_state == "failed", "apply-failed", "the last apply failed for ${counted(failed, "thing", "things")}, which apply.failed lists")
     note(mut all, apply_state == "error", "apply-failed", "the last apply stopped before it finished")
     note(mut all, !s.repo.err.is_empty() || !s.waiting.err.is_empty(), "repo-unreadable", "the repo could not be read")

@@ -43,6 +43,9 @@ pub struct SyncDone {
     settings: Option<ApplyReport> = .None,
     /// The settings-only apply after a share commit, which records the shared values.
     after_share: Option<ApplyReport> = .None,
+    /// The release of aqt-rig to install before a sync can go on, when it is newer than this one. A commit
+    /// pins it that passed the signature check or that the checkout is on, never only the working tree.
+    newer_release: str = "",
 }
 
 /// Why a run did not begin, or could not save how it ended.
@@ -81,7 +84,7 @@ pub fn run_sync(in: SyncInput) -> SyncDone needs { SyncHost } fails { NoSync } {
     let store = open_store(in.home)
     try {
         if in.dry_run {
-            r.done.result.wanted_release = wanted_release(store.load() ?? nothing())
+            r.keep_hold(store.load() ?? nothing())
             r.scratch = make_temp_folder("aqt-rig-dry-run-")?
             r.finish()
             remove_folder(r.scratch)
@@ -89,7 +92,7 @@ pub fn run_sync(in: SyncInput) -> SyncDone needs { SyncHost } fails { NoSync } {
         }
         make_folders(store.folder, 0o700)?
         hold_lock(store.file("sync.lock"), .GiveUp) { =>
-            r.done.result.wanted_release = wanted_release(store.load()?)
+            r.keep_hold(store.load()?)
             store.update({ mut state => start_sync(mut state, at, local_time(now, false)) })?
             r.finish()
             store.update({ mut state => record_sync(mut state, r.done.result) })?
@@ -99,6 +102,12 @@ pub fn run_sync(in: SyncInput) -> SyncDone needs { SyncHost } fails { NoSync } {
         Trouble { why } => fail NoSync.BadState { why: "save the state: ${why}" },
     }
     r.done
+}
+
+/// Carries on the release the last run of this checkout held for, until this run checks a pin.
+fn SyncRun.keep_hold(mut r: SyncRun, state: Data) needs { std.sys.Fs } {
+    r.done.result.wanted_release = wanted_release(state, r.in.repo)
+    if !r.done.result.wanted_release.is_empty() { r.done.result.wanted_repo = r.in.repo.clone() }
 }
 
 /// Runs the steps and turns what stopped them into the result.
@@ -122,7 +131,11 @@ fn SyncRun.steps(mut r: SyncRun) needs { SyncHost } fails { SyncStop, Problem, G
     let rig = read_rig(r.in.repo, mut problems)
     if !problems.is_empty() {
         // The release the repo pins may know keys this one does not.
-        if pin_holds(judge_pin(rig.pin, r.in.version)) { r.hold_for_pin(rig.pin)? }
+        if pin_holds(judge_pin(rig.pin, r.in.version)) {
+            let ready: Option<()> = try r.ready(rig.branch)
+            if ready.is_none() { r.head = "" }
+            r.hold_for_checkout(rig.pin)?
+        }
         stop_on(problems)?
     }
     r.ready(rig.branch)?
@@ -166,7 +179,7 @@ fn SyncRun.commit(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop,
     let scope = try { scope_of_changes(r.git, r.config, changes)? } catch {
         Problem { path, line, message, code, more } => {
             // rig.ts may need the release the working tree pins to build.
-            if pin_holds(judge_pin(pin, r.in.version)) { r.hold_for_pin(pin)? }
+            if pin_holds(judge_pin(pin, r.in.version)) { r.hold_for_checkout(pin)? }
             fail Problem { path, line, message, code, more }
         },
         _ => ?,
@@ -284,12 +297,24 @@ fn SyncRun.stop_if_refused(r: SyncRun, before: str, e: GitFailed) needs { SyncHo
     fail blocked("update-refused", message, [])
 }
 
-/// Stops the run when `rig.yaml`, as a commit or tree has it, pins another release. Apply reports
-/// what else is wrong in the file.
+/// Stops the run when `rig.yaml`, as a commit or tree has it that passed the signature check, pins
+/// another release.
 fn SyncRun.hold_for_pin_at(mut r: SyncRun, commit: str) needs { SyncHost } fails { SyncStop, GitFailed } {
+    let pin = r.pin_at(commit)?
+    r.done.newer_release = newer_release(pin, r.in.version)
+    r.hold_for_pin(pin)?
+}
+
+/// Apply reports what else is wrong in the file.
+fn SyncRun.pin_at(r: SyncRun, commit: str) -> str needs { SyncHost } fails { GitFailed } {
     let ignored: Vec<Problem> = []
-    let file = r.git.show(commit, RIG_FILE)?
-    let pin = if file is .Some(data) { parse_rig(std.text.from_utf8_lossy(data), mut ignored).pin.clone() } else { "" }
+    if r.git.show(commit, RIG_FILE)? is .Some(data) { parse_rig(std.text.from_utf8_lossy(data), mut ignored).pin.clone() } else { "" }
+}
+
+/// Stops the run for the pin of a working tree this release cannot read further. It asks for a newer
+/// release only when HEAD has it too.
+fn SyncRun.hold_for_checkout(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop } {
+    if !r.head.is_empty() && (try r.pin_at(r.head)) is .Ok(committed) && committed == pin { r.done.newer_release = newer_release(pin, r.in.version) }
     r.hold_for_pin(pin)?
 }
 
@@ -302,10 +327,12 @@ fn SyncRun.hold_for_pin(mut r: SyncRun, pin: str) needs { SyncHost } fails { Syn
             Teller.say("fail", "pin", why)
             if !how_to_install(pin).is_empty() { Teller.say("info", "", how_to_install(pin)) }
             r.done.result.wanted_release = pin.clone()
+            r.done.result.wanted_repo = r.in.repo.clone()
             fail blocked("rig-version", why, [])
         },
     }
     r.done.result.wanted_release = ""
+    r.done.result.wanted_repo = ""
 }
 
 /// Moves the checkout from `head` to `target`, which descends from it. A dry run says what git would

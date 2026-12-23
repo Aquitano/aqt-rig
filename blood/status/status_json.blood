@@ -20,6 +20,13 @@ fn Status.json(s: Status, now: std.time.Timestamp) -> str needs { std.sys.Fs } {
     skills.optional("error", s.skills_err)
     o.raw("skills", skills.done())
     o.raw("upgrade", upgrade_part(s.saved("upgrade")))
+    if s.failed_release() is .Some(failed) {
+        let release = Object {}
+        release.text("release", failed.word("release"))
+        release.raw("at", failed.time("at"))
+        release.text("error", failed.word("error"))
+        o.raw("self_upgrade", release.done())
+    }
     o.raw("timer", s.timer.json())
     let report = Object {}
     let sent = s.saved("report") ?? nothing()

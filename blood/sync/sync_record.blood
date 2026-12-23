@@ -71,6 +71,8 @@ pub struct SyncResult {
     local_only: bool = false,
     /// The release a run held for. It stays through runs that stop before they check a pin.
     wanted_release: str = "",
+    /// The checkout that release is for. A record of an older aqt-rig has none.
+    wanted_repo: str = "",
     /// What apply saved, without the changes it made, when it ran.
     applied: Option<Data> = .None,
     shared: Vec<SharedSetting> = [],
@@ -90,6 +92,7 @@ pub fn SyncResult.data(r: SyncResult) -> Data {
     push_items(mut keys, "held_by", [text_data(file) for file in r.held_by])
     if r.local_only { keys.push(Key { name: "local_only", data: .Scalar { kind: .Bool, text: "true" } }) }
     if !r.wanted_release.is_empty() { keys.push(text_key("wanted_release", r.wanted_release)) }
+    if !r.wanted_repo.is_empty() { keys.push(text_key("wanted_repo", r.wanted_repo)) }
     if r.applied is .Some(applied) { keys.push(Key { name: "apply", data: applied.clone() }) }
     push_items(mut keys, "shared_settings", [s.data() for s in r.shared])
     .Object { keys }
@@ -117,17 +120,20 @@ fn push_count(mut keys: Vec<Key>, name: str, n: u64) { if n > 0 { keys.push(Key 
 /// behind. `said_at` is the time for people.
 fn start_sync(mut state: Data, at: str, said_at: str) {
     if !(state.at(["sync"]) is .Some(.Object { .. })) { state.put(["sync"], .Object { keys: [] }) }
+    let last = state.at(["sync", "last"]) ?? nothing()
     let run = SyncResult {
-        state: .Error, at: at.clone(), wanted_release: wanted_release(state),
+        state: .Error, at: at.clone(), wanted_release: last.word("wanted_release"), wanted_repo: last.word("wanted_repo"),
         reason: .Some(Reason { code: "unfinished", message: "a sync started at ${said_at} and has not finished; if none is running, it was cut off" }),
     }
     state.put(["sync", "last"], run.data())
     set_first(mut state, "first_attempt_at", at)
 }
 
-/// The release the last run held for, or an empty text.
-fn wanted_release(state: Data) -> str {
-    if state.at(["sync", "last"]) is .Some(last) { last.word("wanted_release") } else { "" }
+/// The release the last run of this checkout held for, or an empty text.
+fn wanted_release(state: Data, repo: str) -> str needs { std.sys.Fs } {
+    let .Some(last) = state.at(["sync", "last"]) else { return "" }
+    let held = last.word("wanted_repo")
+    if held.is_empty() || held == repo || same_folder(held, repo) { last.word("wanted_release") } else { "" }
 }
 
 /// Saves how a run ended, and since when pushes fail or commits are held.

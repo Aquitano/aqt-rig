@@ -63,7 +63,7 @@ fn collect_status(at: Here, repo: Repo) -> Status needs { OnMachine, Engine } fa
     let problems: Vec<Problem> = []
     let rig = read_rig(repo.path, mut problems)
     let rig_broken = why_broken(problems)
-    let held_for = if state.at(["sync", "last"]) is .Some(last) { last.word("wanted_release") } else { "" }
+    let held_for = wanted_release(state, repo.path)
     let pin = if held_for.is_empty() { rig.pin.clone() } else { held_for }
     let config = load_config(repo.path, at.home)
     let git = Git { folder: repo.path.clone() }
@@ -183,6 +183,12 @@ fn Status.look_at_skills(mut s: Status, at: Here, repo: str, plan: Plan) needs {
 fn Status.saved(s: Status, part: str) -> Option<Data> { if s.state.at([part.clone()]) is .Some(data) { .Some(data.to_owned()) } else { .None } }
 
 fn Status.last_sync(s: Status) -> Data { if s.state.at(["sync", "last"]) is .Some(last) { last.to_owned() } else { nothing() } }
+
+/// The release the pin asks for that the timer's sync could not install.
+fn Status.failed_release(s: Status) -> Option<Data> {
+    let failed = s.saved(SELF_UPGRADE) ?? return .None
+    if newer_release(s.pin, VERSION) == failed.word("release") { .Some(failed) } else { .None }
+}
 
 /// Whether the last sync took in nothing because of the pin.
 fn Status.held_for_pin(s: Status) -> bool { s.last_sync().at(["reason", "code"]) is .Some(code) && code.plain() == "rig-version" }

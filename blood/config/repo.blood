@@ -29,6 +29,8 @@ pub struct Machine {
     pub extensions_off: bool = false,
     /// The allowed signers file whose keys must have signed what sync takes in.
     pub signers: str = "",
+    /// The timer's sync installs the newer release of aqt-rig that the repo pins.
+    pub self_upgrade: bool = false,
 }
 
 pub struct Repo {
@@ -55,7 +57,7 @@ pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem }
     }
     let s = Settings { path: file.clone() }
     let top = read_settings(mut s, file)
-    for e in s.entries(top, "", ["repo", "profile", "id", "report", "extensions", "signers"], []) {
+    for e in s.entries(top, "", ["repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"], []) {
         if e.key == "report" { m.report_url = read_report(mut s, e.value); continue }
         let at = "${e.key}: "
         let written = s.text(e.value, at)
@@ -68,9 +70,9 @@ pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem }
                 else if written.is_some() && !is_machine_id(text) { s.add(e.line, at, "${text} is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores") }
                 m.id = text
             },
-            "extensions" => {
+            "extensions" | "self_upgrade" => {
                 if text != "on" && text != "off" { s.add(e.line, at, "${quoted(text)} is neither on nor off") }
-                m.extensions_off = text == "off"
+                if e.key == "extensions" { m.extensions_off = text == "off" } else { m.self_upgrade = text == "on" }
             },
             _ => {
                 m.signers = expand_home(text, home)
@@ -94,6 +96,7 @@ fn save_machine(home: str, machine: Machine) -> bool needs { std.sys.Fs, std.sys
     if !machine.id.is_empty() { text.push("id: ${yaml_text(machine.id)}\n") }
     text.push("profile: ${yaml_text(machine.profile)}\nrepo: ${yaml_text(machine.repo)}\n")
     if !machine.report_url.is_empty() { text.push("report:\n    url: ${yaml_text(machine.report_url)}\n") }
+    if machine.self_upgrade { text.push("self_upgrade: \"on\"\n") }
     if !machine.signers.is_empty() { text.push("signers: ${yaml_text(machine.signers)}\n") }
     replace_file(canonical(file), text, false)?
     true

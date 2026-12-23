@@ -49,6 +49,7 @@ fn Status.tell_pin(s: Status, mut t: StatusText) {
             if !how_to_install(s.pin).is_empty() { t.line("", how_to_install(s.pin)) }
         },
     }
+    if s.failed_release() is .Some(failed) { t.line("", "the timer's sync could not install ${failed.word("release")}, ${t.ago(failed, "at")}, and tries again a day after that: ${failed.word("error")}") }
 }
 
 fn RepoStatus.says(r: RepoStatus, home: str) -> str {

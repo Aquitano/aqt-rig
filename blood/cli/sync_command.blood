@@ -42,13 +42,14 @@ fn apply_unattended(at: Here, repo: Repo, how: ApplyHow, mut out: Printer) -> Ap
 fn sync_command(at: Here, dry: bool, no_push: bool, scheduled: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let events: Vec<str> = ["sync"]
     let interrupted = false
-    let ended: Result<Option<Answer>, Stop> = try sync_now(at, dry, no_push, scheduled, mut events, mut interrupted, mut out)
-    if !dry && !(ended is .Ok(.None)) { after_run(at, events, scheduled, interrupted, mut out) }
-    match move ended { .Ok(answer) => answer ?? Answer {}, .Err(stop) => fail stop }
+    let ended: Result<Answer, Stop> = try sync_now(at, dry, no_push, scheduled, mut events, mut interrupted, mut out)
+    if !dry && !events.is_empty() { after_run(at, events, scheduled, interrupted, mut out) }
+    match move ended { .Ok(answer) => answer, .Err(stop) => fail stop }
 }
 
-/// `None` when another run is in progress. An upgrade that ran too joins the `events`.
-fn sync_now(at: Here, dry: bool, no_push: bool, scheduled: bool, mut events: Vec<str>, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine } fails { Stop } {
+/// An upgrade that ran too joins the `events`. None are left when another aqt-rig does the work and the
+/// reporting.
+fn sync_now(at: Here, dry: bool, no_push: bool, scheduled: bool, mut events: Vec<str>, mut interrupted: bool, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let repo = chosen_repo(at, "sync")?
     let machine = machine_here(at)?
     if !dry { try { out.log = open_log(at.home)? } catch { e => fail Stop { code: FAILED, message: e.why } } }
@@ -65,12 +66,23 @@ fn sync_now(at: Here, dry: bool, no_push: bool, scheduled: bool, mut events: Vec
             // A sync held for a pin ran nothing here, so the timer stays with the release that did.
             let held = done.result.reason is .Some(reason) && reason.code == "rig-version"
             interrupted = done.result.reason is .Some(reason) && reason.code == INTERRUPTED.error_code
+            if machine.self_upgrade && !done.newer_release.is_empty() {
+                if dry { out.say("info", "release", "the timer's sync would install ${done.newer_release} through mise and go on with it") }
+                else if scheduled {
+                    let program = install_pinned(at, repo.path, done.newer_release, done.result.wanted_release, mut interrupted, mut out)
+                    if !program.is_empty() {
+                        let answer = try { hand_over(at, program)? } catch { stop => fail Stop { result: if at.json { sync_json(at, repo.path, done, dry) } else { "" }, ..stop } }
+                        events.clear()
+                        return answer
+                    }
+                }
+            }
             if !scheduled && !held { follow_upgrade(at, repo.path, dry, mut out) }
             let answer = sync_ended(at, repo, done, dry, mut out)
             if (scheduled || dry) && !interrupted && upgrade_when_due(at, repo.path, done.result, dry, mut interrupted, mut out) { events.push("upgrade") }
-            .Some(answer)
+            answer
         },
-        .Err(.Busy) => { out.say("info", "sync", "another aqt-rig run is in progress; this sync stops"); .None },
+        .Err(.Busy) => { out.say("info", "sync", "another aqt-rig run is in progress; this sync stops"); events.clear(); Answer {} },
         .Err(.BadState { why }) => fail Stop { code: FAILED, message: why },
     }
 }

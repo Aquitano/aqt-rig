@@ -71,6 +71,13 @@ pub enum Command {
         @cli.Command(help: "List what is outdated and change nothing")
         dry_run: bool = false,
     },
+    @cli.Command(help: "Install the latest aqt-rig release, or the one named, through mise, and move the timer to it")
+    SelfUpgrade {
+        @cli.Command(positional: true, help: "The release, such as 0.10.0 (default: the latest one)")
+        version: Option<str>,
+        @cli.Command(help: "Say what would be installed and moved, and change nothing")
+        dry_run: bool = false,
+    },
     @cli.Command(help: "Schedule sync, or remove it from the scheduler")
     Timer { command: TimerCommand },
     @cli.Command(help: "Set this machine up from the config repository and turn the timer on")

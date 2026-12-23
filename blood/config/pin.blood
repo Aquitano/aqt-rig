@@ -58,13 +58,21 @@ fn held_by_pin(pin: str, printed: str) -> str {
     "the repo pins release ${pin} and this is release ${version}; install ${pin}; ${then}"
 }
 
+/// The one release a pin names, or the lowest it allows. Empty for a pin this release cannot read.
+fn pinned_release(pin: str) -> str { if lowest_release(pin) is .Some(lowest) { lowest.clone() } else if is_release(pin) { pin.clone() } else { "" } }
+
+/// The release to install when the pin holds this one back for being older, or an empty text.
+fn newer_release(pin: str, printed: str) -> str {
+    let release = pinned_release(pin)
+    if !pin_holds(judge_pin(pin, printed)) || release.is_empty() || compare_releases(release, release_in(printed)) <= 0 { "" } else { release }
+}
+
 /// How to install a release the pin allows, or nothing for a pin this release cannot read.
 fn how_to_install(pin: str) -> str {
-    let lowest = lowest_release(pin)
-    let release = if lowest is .Some(release) { release.clone() } else { pin.clone() }
-    if !is_release(release) { return "" }
-    let which = if lowest.is_some() { "the lowest release it allows, or the latest one," } else { "it" }
-    "install ${which} with mise use -g github:Aquitano/aqt-rig@${release} or from ${RELEASES}/tag/v${release}, then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated"
+    let release = pinned_release(pin)
+    if release.is_empty() { return "" }
+    let latest = if lowest_release(pin).is_some() { ", or without a version for the latest one" } else { "" }
+    "run aqt-rig self-upgrade ${release}${latest}, which installs it through mise and moves the timer to it; without mise, install it from ${RELEASES}/tag/v${release}; then run aqt-rig sync, and aqt-rig timer on if status still says the timer is outdated"
 }
 
 fn dev_warning(pin: str) -> str {

@@ -66,6 +66,7 @@ fn answer(a: CommandLine, mut out: Printer) -> Answer needs { std.os.Libc, OnMac
         .Hook { command: .PrePush { remote, .. } } => return pre_push_command(at, remote)?,
         .Status => return status_command(at, mut out)?,
         .Upgrade { dry_run } => return upgrade_command(at, dry_run, mut out)?,
+        .SelfUpgrade { version, dry_run } => return self_upgrade_command(at, version, dry_run, mut out)?,
         .Timer { command } => return if command is .On { timer_on(at, mut out)? } else { timer_off(at, mut out)? },
         _ => {},
     }

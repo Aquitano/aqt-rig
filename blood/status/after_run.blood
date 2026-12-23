@@ -35,7 +35,7 @@ fn follow_with_extensions(at: Here, repo: str, events: Vec<str>, mut out: Printe
     let store = open_store(at.home)
     try {
         let ignored: Vec<Problem> = []
-        for pin in [wanted_release(store.load()?), read_rig(repo, mut ignored).pin] {
+        for pin in [wanted_release(store.load()?, repo), read_rig(repo, mut ignored).pin] {
             if pin_holds(judge_pin(pin, VERSION)) { out.say("info", "extension", "none run until this machine runs the release the repo pins"); return }
         }
         if has_rig(repo) { try { install_extensions(store, repo)? } catch { e => out.say("fail", "extension", e.why) } }
