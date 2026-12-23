@@ -1,0 +1,188 @@
+name: Blood on Windows
+
+# Blood has no download for Windows yet, so this builds its compiler from source, once, and keeps it.
+on:
+  push:
+    branches: [feat/blood-windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.19
+  BLOOD_COMMIT: 2d107f137191b2c89b36998034017627a48fbf34
+  BLOOD_LINUX_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+  # Change the end to build the compiler again.
+  COMPILER: blood-windows-x64-0.0.19-1
+  # Without it Blood compiles every C file again on each run.
+  SOURCE_DATE_EPOCH: "1"
+
+jobs:
+  compiler-ir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      kept: ${{ steps.kept.outputs.cache-hit }}
+    steps:
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compiler
+          key: ${{ env.COMPILER }}
+          enableCrossOsArchive: true
+          lookup-only: true
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          persist-credentials: false
+      - name: Write the compiler as LLVM IR for Windows
+        if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          BLOOD_STD_STORE: "0"
+          BLOOD_OBJ_CACHE: "0"
+          BLOOD_CC: clang-18
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_LINUX_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          blood=$(find "$RUNNER_TEMP/blood" -name blood -type f -perm -u+x | head -1)
+          "$blood" --version
+          sh tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/workspace"
+          cd "$RUNNER_TEMP/workspace"
+          "$blood" --db "$RUNNER_TEMP/store" build --emit ir --target x86_64-pc-windows-msvc blood.drive.main -o "$RUNNER_TEMP/compiler-ir"
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compiler-ir
+          path: ${{ runner.temp }}/compiler-ir
+          retention-days: 1
+
+  compiler:
+    needs: compiler-ir
+    if: needs.compiler-ir.outputs.kept != 'true'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: aqt-rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          path: blood
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: compiler-ir
+          path: ir
+      - name: Link the compiler and build its standard library
+        shell: pwsh
+        run: |
+          ./aqt-rig/blood/windows/env.ps1
+          New-Item -ItemType Directory compiler | Out-Null
+          ./aqt-rig/blood/windows/link.ps1 -From ir -To compiler/blood.exe
+          ./compiler/blood.exe --version
+          Set-Location blood
+          ../compiler/blood.exe build --std-store ../compiler/std-store
+          if ($LASTEXITCODE) { throw 'no standard library' }
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compiler
+          key: ${{ env.COMPILER }}
+          enableCrossOsArchive: true
+
+  test:
+    needs: [compiler-ir, compiler]
+    if: ${{ !cancelled() && needs.compiler-ir.result == 'success' && needs.compiler.result != 'failure' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compiler
+          key: ${{ env.COMPILER }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Run the tests of the Blood program
+        shell: pwsh
+        run: |
+          ./blood/windows/env.ps1
+          ./compiler/blood.exe test --engine native
+          exit $LASTEXITCODE
+
+  program:
+    needs: [compiler-ir, compiler]
+    if: ${{ !cancelled() && needs.compiler-ir.result == 'success' && needs.compiler.result != 'failure' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compiler
+          key: ${{ env.COMPILER }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build both programs
+        shell: pwsh
+        run: |
+          ./blood/windows/env.ps1
+          New-Item -ItemType Directory out | Out-Null
+          go build -o out/go.exe ./cmd/aqt-rig
+          if ($LASTEXITCODE) { throw 'go build failed' }
+          ./compiler/blood.exe build aqt_rig.main -o out/blood-dll.exe
+          if ($LASTEXITCODE) { throw 'blood build failed' }
+          ./out/blood-dll.exe --version
+          ./compiler/blood.exe build aqt_rig.main --emit ir --target x86_64-pc-windows-msvc -o ir
+          if ($LASTEXITCODE) { throw 'blood build --emit ir failed' }
+          ./blood/windows/link.ps1 -From ir -To out/blood.exe -Include ., internal/rigts, blood/engine, blood/vendor/quickjs -Libs advapi32
+          ./out/blood.exe --version
+          if ($LASTEXITCODE) { throw 'the program does not start' }
+          Get-ChildItem out | Format-Table Name, Length
+          dumpbin /nologo /dependents out/blood.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: programs
+          path: out
+          retention-days: 7
+
+  stories:
+    needs: program
+    if: ${{ !cancelled() && needs.program.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: programs
+          path: out
+      - name: Compare the Go and the Blood program
+        run: python blood/windows/stories.py out/go.exe out/blood.exe
+      - name: Use a real task, and an account without rights
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./blood/windows/real.ps1 out/blood.exe

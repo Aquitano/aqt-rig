@@ -1,0 +1,294 @@
+"""Runs stories with the Go and the Blood program on twin homes on Windows and compares what is left.
+
+A story is a list of moves. A move changes the repo or the home, or runs a command. After every
+command the output, the exit code, the home, the repo, the records and the history must be the same.
+
+python stories.py <go.exe> <blood.exe> [names...]"""
+import _winapi, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+GO, BLOOD = (os.path.abspath(p) for p in sys.argv[1:3])
+# The short name of a temporary folder, such as RUNNER~1, is another spelling of each path in it.
+ROOT = os.path.join(os.path.realpath(tempfile.gettempdir()), "aqt-rig-stories")
+SYSTEM = os.environ["SystemRoot"]
+GIT = os.path.dirname(shutil.which("git"))
+
+# Stands in for the real schtasks, which only the story of the real scheduler may reach.
+SCHTASKS = """@echo off
+echo %*>>"%USERPROFILE%\\.schtasks.log"
+if exist "%USERPROFILE%\\.schtasks.broken" (echo no service 1>&2 & exit /b 5)
+if "%1"=="/Create" (echo on>"%USERPROFILE%\\.schtasks.on" & exit /b 0)
+if "%1"=="/Delete" (del "%USERPROFILE%\\.schtasks.on" & exit /b 0)
+if exist "%USERPROFILE%\\.schtasks.on" (exit /b 0)
+exit /b 1
+"""
+
+
+def write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.islink(path): os.unlink(path)
+    with open(path, "wb") as f: f.write(text if isinstance(text, bytes) else text.encode())
+
+
+def rig(body, name="main"):
+    return ('import { profile, rig, local, enforce, sync, env, fmt, shell, exists, script, unchanged } from "aqt-rig"\n'
+            'export default rig({ profiles: { %s: profile("windows", (m) => {\n%s\n}) }, default: { windows: "%s" } })\n' % (name, body, name))
+
+
+def is_link(path): return os.path.islink(path) or os.path.isjunction(path)
+
+
+def drop(path):
+    """Removes a tree without following a link in it. git keeps its objects read-only."""
+    def again(remove, p, _): os.chmod(p, stat.S_IWRITE); remove(p)
+    if os.path.isjunction(path): os.rmdir(path)
+    elif os.path.islink(path): os.unlink(path)
+    elif os.path.isdir(path): shutil.rmtree(path, onexc=again)
+    elif os.path.exists(path): os.unlink(path)
+
+
+class World:
+    def __init__(self, who, name):
+        self.program = GO if who == "go" else BLOOD
+        self.root = os.path.join(ROOT, name, who); self.git = False
+        drop(self.root)
+        self.home = os.path.join(self.root, "home"); self.repo = os.path.join(self.root, "repo")
+        os.makedirs(self.home); os.makedirs(self.repo)
+        write(os.path.join(self.root, "bin", "schtasks.cmd"), SCHTASKS)
+        write(os.path.join(self.repo, "rig.yaml"), ""); write(os.path.join(self.repo, "rig.ts"), rig(""))
+
+    def env(self):
+        path = ";".join([os.path.join(self.root, "bin"), GIT, os.path.join(SYSTEM, "System32"), SYSTEM])
+        kept = {k: os.environ[k] for k in ("SystemRoot", "SystemDrive", "ComSpec", "TEMP", "TMP", "PATHEXT", "NUMBER_OF_PROCESSORS", "ProgramFiles", "ProgramData") if k in os.environ}
+        return {**kept, "PATH": path, "USERPROFILE": self.home, "HOME": self.home, "LOCALAPPDATA": os.path.join(self.home, "AppData", "Local"),
+                "USERNAME": "dev", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run(self, args):
+        r = subprocess.run([self.program, *args, "--repo", self.repo], env=self.env(), cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+        return r.returncode, self.clean(r.stdout.decode("utf-8", "replace")), self.clean(r.stderr.decode("utf-8", "replace"))
+
+    def push(self):
+        """Pushes with git, so that the hook runs the program of this side."""
+        shutil.copy(self.program, os.path.join(self.root, "bin", "aqt-rig.exe"))
+        r = subprocess.run(["git", "push", "-q", "origin", "main"], cwd=self.repo, env=self.env(), capture_output=True, timeout=120)
+        return r.returncode, self.clean(r.stdout.decode()), self.clean(r.stderr.decode())
+
+    def clean(self, text):
+        for path, name in ((self.root, "ROOT"), (self.program, "PROGRAM"), (os.path.join(self.root, "bin", "aqt-rig.exe"), "PROGRAM")):
+            for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/")): text = text.replace(spelled, name)
+        text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)", "TIME", text)
+        text = re.sub(r'"duration_ms": \d+', '"duration_ms": 0', text)
+        text = re.sub(r"\b([0-9a-f]{40}|[0-9a-f]{7,12})\b(?!/)", "HASH", text)
+        for said, same in WORDS: text = re.sub(said, same, text)
+        return text
+
+    def tree(self):
+        found = {}
+        for top in ("home", "repo"):
+            for folder, folders, files in os.walk(os.path.join(self.root, top)):
+                for name in list(folders) + files:
+                    path = os.path.join(folder, name); rel = os.path.relpath(path, self.root).replace("\\", "/")
+                    if is_link(path):
+                        found[rel] = ("junction" if os.path.isjunction(path) else "link", self.clean(os.readlink(path).removeprefix("\\\\?\\")))
+                        if name in folders: folders.remove(name)
+                    elif rel.endswith(".lock") or "/.rig" in rel or "/.git" in rel: continue
+                    elif os.path.isdir(path): found[rel] = ("folder",)
+                    else: found[rel] = ("file", self.content(path, rel))
+        return found
+
+    def content(self, path, rel):
+        data = open(path, "rb").read()
+        if "/timer/" in rel and rel.endswith(".xml"): return self.clean(data.decode("utf-16"))
+        if "/records/" in rel or rel.endswith("state.json"): return plain(json.loads(self.clean(data.decode())))
+        return self.clean(data.decode("utf-8", "surrogateescape"))
+
+
+def plain(value, key=""):
+    """A record without what the two programs may write in another way."""
+    if isinstance(value, dict):
+        value = {k: plain(v, k) for k, v in value.items() if not (k == "tree" and "folder" in value or k == "declared" and "address" in value or k == "duration_ms")}
+        if value.get("address", 0) is None: value["address"] = []
+        return value
+    if isinstance(value, list):
+        value = [plain(v) for v in value]
+        return sorted(value, key=lambda v: json.dumps(v, sort_keys=True)) if key == "records" else value
+    return value
+
+
+# What the Blood program says in its own words, also on Linux.
+WORDS = [(r"(answered \d+)[ \w]*", r"\1"), (r"git rev-parse [^:]*: ", "git rev-parse: "), (r"\(or any of the parent directories\)[^'\"\n]*", "(..)"),
+         (r"(parse json: |invalid character )[^\n\"]*", "BAD JSON"), (r"; did you mean [^?\n]*\?", ""), (r": executable file not found in [$%]PATH%?", ""),
+         (r"(rig\.ts:\d+):\d+", r"\1"), (r"TypeError: [^\n\"]*? at rig", "TypeError at rig")]
+
+
+def compare(name, step, worlds, ran):
+    problems = []
+    def say(what, go, blood):
+        if go != blood: problems.append(f"--- {name} step {step}: {what}\n  go:    {go!r}\n  blood: {blood!r}")
+    say("exit", ran[0][0], ran[1][0])
+    for i, stream in ((1, "stdout"), (2, "stderr")):
+        a, b = (r[i].splitlines() for r in ran)
+        for k in range(max(len(a), len(b))): say(f"{stream} line {k + 1}", a[k] if k < len(a) else None, b[k] if k < len(b) else None)
+    a, b = (w.tree() for w in worlds)
+    for path in sorted(set(a) | set(b)): say(path, a.get(path), b.get(path))
+    if worlds[0].git:
+        for where in ("repo", "remote.git"):
+            for ask in (["log", "--format=%s|%an|%b"], ["ls-tree", "-r", "HEAD"]): say(f"git {ask[0]} in {where}", *(g(os.path.join(w.root, where), *ask) for w in worlds))
+    return problems
+
+
+def story(name):
+    worlds = [World(who, name) for who in ("go", "blood")]
+    for step, move in enumerate(STORIES[name], 1):
+        if move == "apply": move = ("run", "apply")
+        if not isinstance(move, tuple):
+            for w in worlds: move(w)
+            continue
+        ran = [w.push() if move[0] == "push" else w.run(list(move[1:])) for w in worlds]
+        problems = compare(name, step, worlds, ran)
+        if problems: return problems
+    return []
+
+
+# The moves.
+def cfg(body): return lambda w: write(os.path.join(w.repo, "rig.ts"), rig(body))
+def put(path, text, mode=None): return lambda w: write(os.path.join(w.home, path), text)
+def src(path, text, mode=None): return lambda w: write(os.path.join(w.repo, path), text)
+def rm(path): return lambda w: drop(os.path.join(w.home, path))
+def over(target): return ("run", "apply", "--overwrite", target)
+
+
+def ln(path, to):
+    """A junction for a folder, as every other tool on Windows makes one, and a symbolic link otherwise."""
+    def move(w):
+        at = os.path.join(w.home, path); target = os.path.normpath(to.replace("REPO", w.repo).replace("HOME", w.home))
+        os.makedirs(os.path.dirname(at), exist_ok=True); drop(at)
+        _winapi.CreateJunction(target, at) if os.path.isdir(target) else os.symlink(target, at)
+    return move
+
+
+def g(folder, *args):
+    who = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "me"), ("EMAIL", "me@example.test"))}
+    env = {**os.environ, **who, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", *args], cwd=folder, env=env, check=True, capture_output=True, text=True).stdout
+
+
+def old(w):
+    then = time.time() - 7200
+    for folder, folders, files in os.walk(w.repo, topdown=False):
+        if ".git" in folder.split(os.sep): continue
+        for name in files: os.utime(os.path.join(folder, name), (then, then))
+        os.utime(folder, (then, then))
+
+
+def clone(w):
+    """Makes the repo a clone with a remote, and `other`, the clone of another machine."""
+    g(w.root, "init", "-q", "--bare", "-b", "main", "remote.git"); g(w.repo, "init", "-q", "-b", "main")
+    for key, value in (("user.name", "me"), ("user.email", "me@example.test")): g(w.repo, "config", key, value)
+    g(w.repo, "add", "-A"); g(w.repo, "commit", "-qm", "first"); g(w.repo, "remote", "add", "origin", os.path.join(w.root, "remote.git"))
+    g(w.repo, "push", "-qu", "origin", "main"); g(w.root, "clone", "-q", "remote.git", "other"); w.git = True
+
+
+def commit(message="mine"): return lambda w: (g(w.repo, "add", "-A"), g(w.repo, "commit", "-qm", message))
+def push(w): g(w.repo, "push", "-q", "origin", "main")
+
+
+def other(path, text, message="theirs"):
+    def move(w):
+        o = os.path.join(w.root, "other"); g(o, "pull", "-q", "--rebase"); write(os.path.join(o, path), text)
+        g(o, "add", "-A"); g(o, "commit", "-qm", message); g(o, "push", "-q")
+    return move
+
+
+def held_open(path):
+    """Keeps a file open the way most programs of Windows do, so nobody may replace it."""
+    return lambda w: setattr(w, "held", open(os.path.join(w.home, path), "rb"))
+
+
+def let_go(w): w.held.close()
+
+
+dry = ("run", "apply", "--dry-run"); dj = ("run", "apply", "--dry-run", "--json"); aj = ("run", "apply", "--json")
+sy = ("run", "sync"); sj = ("run", "sync", "--json"); sd = ("run", "sync", "--dry-run")
+st = ("run", "status"); sjs = ("run", "status", "--json")
+SK = 'm.skills("~/.claude/skills", "s")'
+
+STORIES = {
+    "text": [cfg('m.text("~/.a", "x\\n")'),dry,"apply","apply",put(".a","edit"),"apply",cfg('m.text("~/.a", "y\\n")'),"apply",over("~/.a"),"apply",cfg(""),dry,"apply","apply"],
+    "text-mine": [put(".a","mine\n",0o640),cfg('m.text("~/.a", "x\\n")'),dry,"apply",over("~/.a"),"apply",cfg(""),"apply"],
+    "text-same": [put(".a","x\r\n"),cfg('m.text("~/.a", "x\\n")'),"apply",cfg('m.text("~/.a", "y\\n")'),"apply",cfg(""),"apply"],
+    "json": [put(".c/s.json",'{\n  "mine": 1,\n  "a": 2\n}\n'),cfg('m.json("~/.c/s.json", { a: 1, b: { c: [1, 2], d: "é<&>" } })'),dry,dj,"apply",over("~/.c/s.json"),aj,put(".c/s.json",'{"mine":1,"a":5,"b":{"c":[1],"d":"é<&>"},"new":1.50}'),dry,"apply",cfg('m.json("~/.c/s.json", { b: { c: [1, 2, 3] } })'),"apply",cfg(""),dry,"apply"],
+    "json-local": [cfg('m.json("~/.x.json", { a: local(1), l: [1] })'),"apply",put(".x.json",'{"a": 2, "l": []}'),"apply",cfg('m.json("~/.x.json", { a: local(3), l: [1] })'),dj,"apply",over("~/.x.json")],
+    "json-shape": [put(".x.json",'{"a": {"b": 1}, "c": 3}'),cfg('m.json("~/.x.json", { a: 1, c: { d: 1 } })'),dry,"apply",over("~/.x.json")],
+    "json-broken": [put(".x.json",'{"a": '),cfg('m.json("~/.x.json", { a: 1 })'),dry],
+    "toml": [put(".t.toml",'# top\na = 1 # one\n[t]\nb = "x"\n\n[u]\nc = 1\n'),cfg('m.toml("~/.t.toml", { a: 2, t: { b: "y", n: 1.5 }, v: { w: true } })'),dry,"apply",over("~/.t.toml"),"apply",cfg('m.toml("~/.t.toml", { a: 2 })'),"apply",cfg(""),"apply"],
+    "toml-new": [cfg('m.toml("~/.t.toml", { a: 2, t: { b: "y" } })'),"apply",cfg('m.toml("~/.t.toml", { t: { b: "y" } })'),"apply",cfg(""),"apply"],
+    "ini": [cfg('m.ini("~/.npmrc", { a: 1, "x": " sp", s: { k: "a;b", t: true } })'),"apply",cfg('m.ini("~/.npmrc", { a: 2 })'),"apply",cfg(""),"apply"],
+    "git": [cfg('m.gitconfig("~/.gitconfig", { user: { name: "A \\"B\\"", email: "a@b" }, "url": { "git@x:": { insteadOf: ["a", "b"] } }, core: { editor: "vi # x" } })'),"apply",put(".gitconfig","[user]\n\tname = me\n"),"apply",cfg(""),"apply"],
+    "when": [cfg('m.when(m.arch.is("nope"), () => m.text("~/.a", "x")); m.when(m.arch.is("x64"), () => m.text("~/.b", "x"))'),dry,"apply",cfg('m.when(m.arch.is("nope"), () => m.text("~/.b", "x"))'),dj,"apply"],
+    "fact": [cfg('m.text("~/.a", fmt`h=${m.home} u=${m.user} a=${m.arch}\\n`); m.json("~/.b.json", { h: m.home, w: m.wsl })'),"apply"],
+    "link": [src("a/b","hi"),cfg('m.link("~/.b", "a/b"); m.link("~/.d", "a"); m.link("~/.no", "gone")'),dry,dj,"apply","apply",cfg('m.link("~/.b", "a/b")'),dry,"apply",cfg(""),"apply"],
+    "link-gone": [src("a/b","hi"),src("a/c","hi"),cfg('m.link("~/.b", "a/b")'),"apply",cfg('m.link("~/.b", "a/c")'),"apply",ln(".b","HOME/elsewhere"),dry,"apply",cfg(""),"apply"],
+    "link-clean": [src("a/b","hi"),ln(".k/x","REPO/a/zz"),ln(".k/y","HOME/nowhere"),cfg('m.clean("~/.k")'),dry,"apply"],
+    "link-to-file": [src("a/b","hi"),cfg('m.link("~/.b", "a/b")'),"apply",cfg('m.text("~/.b", "new")'),dry,"apply",cfg('m.link("~/.b", "a/b")'),dry,"apply"],
+    "format": [cfg('m.text("~/.b", "{}")'),"apply",cfg('m.json("~/.b", { a: 1 })'),dry,"apply",cfg('m.text("~/.b", "z")'),"apply"],
+    "behind": [src("d/x","1"),ln(".d","REPO/d"),cfg('m.text("~/.d/y", "z"); m.link("~/.d/q", "d/x")'),dry,"apply"],
+    "link-file": [src("d/x",'{"a": 1}'),ln(".x","REPO/d/x"),cfg('m.json("~/.x", { b: 1 })'),dry,"apply",cfg(""),"apply"],
+    "other-link": [put("real",'{"a": 1}'),ln(".x","HOME/real"),cfg('m.json("~/.x", { b: 1 })'),dry,dj,"apply"],
+    "folder-way": [put(".x/f","1"),cfg('m.json("~/.x", { b: 1 })'),dry,"apply"],
+    "skills": [src("s/one/SKILL.md","x"),src("s/g/two/SKILL.md","x"),src("s/three/SKILL.md","x"),cfg('m.skills("~/.claude/skills", "s", { exclude: ["three"] }); m.skills("~/.agents/skills", "s", { only: ["g/*"], requires: { two: "no-such-command" } })'),dry,"apply","apply",put(".claude/skills/three","mine"),cfg('m.skills("~/.claude/skills", "s")'),dry,dj,"apply",cfg(""),dry,"apply"],
+    "skills-link": [src("s/one/SKILL.md","x"),put("else/x","1"),ln(".claude/skills","HOME/else"),cfg('m.skills("~/.claude/skills", "s")'),dry,"apply"],
+    "mixed-kind": [src("a/b","hi"),put(".b","mine"),cfg('m.link("~/.b", "a/b"); m.text("~/.n/e/w", "1")'),"apply",cfg('m.text("~/.b", "x")'),"apply",over("~/.b"),cfg(""),"apply"],
+    "overwrite-unknown": [cfg('m.text("~/.a", "x")'),over("~/.zz"),over("~/../.a")],
+    "pin": [src("rig.yaml",'rig: "0.6.1"\n'),cfg('m.text("~/.a", "x")'),dry,"apply"],
+    "bom": [put(".x.json",'\ufeff{"a": 1}\r\n'),cfg('m.json("~/.x.json", { b: 1 })'),"apply"],
+    "big-numbers": [put(".x.json",'{"n": 12345678901234567890123, "f": 1.0, "e": 1E5}'),cfg('m.json("~/.x.json", { n: 1, z: 1 })'),over("~/.x.json"),cfg(""),"apply"],
+    "deleted": [cfg('m.json("~/.x.json", { a: 1 }); m.text("~/.a", "x")'),"apply",rm(".x.json"),rm(".a"),dry,"apply"],
+    "step": [cfg('m.step("one", { check: exists("~/.one"), run: shell`echo hi; echo err >&2; touch ~/.one`, undo: shell`rm ~/.one` })'),dry,"apply","apply",cfg(""),dry,"apply","apply"],
+    "step-fail": [cfg('m.step("bad", { check: exists("~/.no"), run: shell`echo some output; exit 7` }); m.step("two", { check: shell`test -e ~/.two`, run: shell`touch ~/.two` }); m.step("half", { check: exists("~/.half"), run: shell`true` })'),dry,dj,"apply",aj],
+    "step-env": [cfg('m.step("e", { env: { HOMEDIR: m.home, WHO: fmt`x-${m.arch}` }, check: exists("~/.e"), run: shell`echo "$HOMEDIR $WHO $PWD" > ~/.e` })'),dry,"apply"],
+    "step-undo-fails": [cfg('m.step("u", { check: exists("~/.u"), run: shell`touch ~/.u`, undo: shell`exit 3` })'),"apply",cfg(""),"apply",rm(".u"),"apply","apply"],
+    "step-script": [src("bin/go.sh","#!/bin/sh\necho $0 >> ~/.log\n",0o755),src("data/x","1"),cfg('m.step("s", { check: unchanged("data"), run: script("bin/go.sh") })'),dry,"apply","apply",src("data/x","2"),dry,"apply",src("data/y","2",0o755),"apply",cfg(""),"apply"],
+    "values": [src(".env.schema","# @type=string\nNAME=\n"),cfg('m.text("~/.a", fmt`n=${env.NAME}\\n`); m.text("~/.b", "x"); m.step("e", { env: { N: env.NAME }, check: exists("~/.e"), run: shell`touch ~/.e` })'),dry,dj,"apply",("run","apply","--require-values"),("run","diff"),("run","why","~/.a")],
+    "sync": [src("s/one/SKILL.md","x"),cfg(SK+'; m.text("~/.a", "1")'),clone,old,sd,sy,sy,src("s/one/SKILL.md","y"),sy,old,sd,sj,src("s/two/SKILL.md","2"),old,sy,other("s/three/SKILL.md","3"),sd,sy,sj],
+    "own-skills": [src("s/one/SKILL.md","x"),cfg(SK+'; m.text("~/.a", "1")'),clone,"apply",src("s/one/SKILL.md","y"),src("s/two/SKILL.md","y"),dry,"apply",cfg(SK+'; m.text("~/.a", "2")'),commit("all"),src("s/one/SKILL.md","z"),sy,cfg(SK+'; m.text("~/.a", "3")'),lambda w: g(w.repo,"commit","-qm","c","rig.ts"),sy],
+    "sync-config": [src("s/one/SKILL.md","x"),cfg(SK),clone,cfg(SK+'; m.text("~/.a", "1")'),old,sy,commit("config"),old,sy,sy,push,sy,other("rig.ts",rig('m.text("~/.a", "2")')),sy,sj],
+    "sync-conflict": [src("s/one/SKILL.md","x"),cfg(SK),clone,other("s/one/SKILL.md","theirs"),src("s/one/SKILL.md","mine"),old,sd,sy,sj,sy],
+    "sync-merge": [src("s/one/SKILL.md","x"),cfg(SK),clone,other("s/two/SKILL.md","theirs"),src("s/three/SKILL.md","mine"),old,sd,sy,sy],
+    "sync-held": [cfg('m.text("~/.a", "1")'),clone,sy,cfg('m.text("~/.a", "2")'),sy,src("rig.ts","nope()\n"),sy,sj,commit("broken"),sy],
+    "sync-no-push": [src("s/one/SKILL.md","x"),cfg(SK),clone,src("s/one/SKILL.md","y"),old,("run","sync","--no-push"),("run","sync","--no-push","--json"),sy],
+    "sync-local": [src("s/one/SKILL.md","x"),cfg(SK),lambda w: (g(w.repo,"init","-q","-b","main"),g(w.repo,"config","user.name","me"),g(w.repo,"config","user.email","me@x"),g(w.repo,"add","-A"),g(w.repo,"commit","-qm","first")),src("s/one/SKILL.md","y"),old,sd],
+    "sync-none": [sy,sj],
+    "sync-shared": [cfg('m.json("~/.s.json", { theme: sync("dark", ["dark", "light"]) })'),clone,sy,put(".s.json",'{"theme": "light"}'),sy,sj,sy,put(".s.json",'{"theme": "pink"}'),sy,sj],
+    "hook": [cfg('m.text("~/.a", "1")'),clone,"apply",cfg('m.text("~/.a", "2")'),commit("ok"),("push",),cfg('m.nope()'),commit("bad"),("push",)],
+    "status": [src("s/one/SKILL.md","x"),src("a/b","hi"),cfg(SK+'; m.text("~/.a", "1"); m.link("~/.b", "a/b"); m.text("~/.v", fmt`${env.X}`)'),st,sjs,put(".a","mine"),"apply",st,sjs,("run","timer","on"),st,sjs,rm(".claude/skills/one"),put(".claude/skills/one/x","mine"),st,sjs,cfg("m.nope()"),st,sjs,src("rig.yaml","sync: 3\n"),st,sjs],
+    "status-git": [src("s/one/SKILL.md","x"),cfg(SK+'; m.text("~/.a", "1")'),clone,st,sjs,sy,st,sjs,src("s/one/SKILL.md","y"),src("s/two/SKILL.md","y"),src("else","1"),st,sjs,old,st,sjs,commit("both"),st,sjs,other("s/three/SKILL.md","3"),lambda w: g(w.repo,"fetch","-q"),st,sjs,src("s/one/SKILL.md","z"),lambda w: g(w.repo,"add","-A"),st,sjs],
+    "status-stopped": [src("s/one/SKILL.md","x"),cfg(SK),clone,other("s/one/SKILL.md","theirs"),src("s/one/SKILL.md","mine"),old,sy,st,sjs],
+    "timer": [("run","timer","off"),("run","timer","on"),("run","timer","on","--json"),("run","timer","off"),("run","timer","off","--json"),src("rig.yaml","sync:\n  every: 90m\nupgrade:\n  every: daily\n  managers: [mise]\n"),("run","timer","on"),put(".schtasks.broken",""),("run","timer","on"),("run","timer","off"),("run","timer","off","--json")],
+    "diff-why": [src("a/b","hi"),src("s/one/SKILL.md","x"),put(".t.txt","one\ntwo\nthree\n"),put(".s.json",'{"mine": 1, "a": 2}'),cfg('m.text("~/.t.txt", "one\\n2\\nthree\\n"); m.json("~/.s.json", { a: 1, b: { c: 2 } }); m.link("~/.b", "a/b"); m.skills("~/.claude/skills", "s"); m.text("~/.new", "n\\n")'),
+  ("run","diff"),("run","diff","~/.t.txt"),("run","diff","--json"),("run","diff","~/.nope"),("run","why","~/.t.txt"),("run","why","~/.b"),("run","why","~/.nope"),("run","why","~/.s.json","--json"),"apply",
+  ("run","diff"),("run","why","~/.t.txt"),("run","why","~/.s.json"),("run","why","~/.b"),("run","why","~/.claude/skills/one"),over("~/.t.txt"),put(".new","edited\n"),("run","diff"),("run","diff","~/.new"),("run","why","~/.new"),cfg(""),("run","diff"),("run","why","~/.new")],
+    "diff-edges": [put(".a","no newline"),put(".b",""),put(".c","x\r\ny\r\n"),cfg('m.text("~/.a", "no newline\\n"); m.text("~/.b", "z\\n"); m.text("~/.c", "x\\ny\\n")'),("run","diff"),("run","diff","--json"),"apply",("run","diff")],
+    # What only Windows has.
+    "case": [cfg('m.text("~/.Conf/A", "x\\n")'), "apply", cfg('m.text("~/.conf/a", "y\\n")'), dry, "apply", cfg(""), "apply"],
+    "crlf": [put(".x.json", '{\r\n  "a": 1\r\n}\r\n'), cfg('m.json("~/.x.json", { b: 1 })'), "apply", cfg(""), "apply"],
+    "relink-folder": [src("a/x", "1"), src("b/x", "2"), cfg('m.link("~/.d", "a")'), "apply", cfg('m.link("~/.d", "b")'), dry, "apply", "apply", cfg(""), "apply"],
+    "open-file": [cfg('m.text("~/.a", "x")'), "apply", held_open(".a"), cfg('m.text("~/.a", "y")'), "apply", let_go, "apply"],
+    "init": [("run", "init", "--no-timer"), st, ("run", "init", "--no-timer", "--json")],
+    "init-timer": [("run", "init"), st, ("run", "timer", "off"), st],
+    "pwsh": [cfg('m.step("p", { check: exists("~/.p"), run: { pwsh: "Set-Content -Path $env:HOME/.p -Value hi" } })'), dry, "apply", "apply"],
+    "plan": [cfg('m.text("~/.a", "x"); m.link("~/.b", "rig.yaml")'), ("run", "plan"), ("run", "plan", "--json"), ("run", "profiles"), ("run", "validate"), ("run", "validate", "--json")],
+    "errors": [cfg("m.nope()"), dry, ("run", "validate"), cfg('m.text("C:/x", "1")'), ("run", "validate"), cfg('m.text("~/a\\\\b", "1")'), ("run", "validate")],
+}
+
+if __name__ == "__main__":
+    wanted = sys.argv[3:] or list(STORIES); bad = 0
+    def attempt(name):
+        try: return name, story(name)
+        except Exception as e: return name, [f"--- {name}: {type(e).__name__} {e}"]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for name, problems in pool.map(attempt, wanted):
+            print("DIFF " if problems else "ok   ", name, flush=True)
+            if problems: bad += 1; print("\n".join(problems[:12]), flush=True)
+    print(f"{bad} of {len(wanted)} stories differ")
+    sys.exit(bad > 0)
