@@ -19,11 +19,39 @@ Blood has no usable Windows support for links, which are the core of aqt-rig, so
 
 ## Decision
 
-- Rust takes over the native code of aqt-rig and of the worker. Go stays the shipped program and the reference until the Rust program passes the gates below. Then one release switches and the Go code goes. There is no permanent second implementation.
+- Rust takes over the native code of aqt-rig and of the worker. Go stays the shipped program and the reference until the Rust program passes the gates below. Then one release switches and the Go code goes, as [the end state](#the-end-state) says. There is no permanent second implementation.
 - `rig.ts` and its modules stay TypeScript and keep their API. No other configuration language, and no dependency for `rig.ts`.
 - Both programs read and write the same state folder in the same format, so a machine can go back.
 - Git stays the way machines exchange changes. Sync talks to it through a trait, so another transport can take its place.
 - Forge isolation waits.
+- Argus stays on TypeScript, Effect and SQLite. Elixir and the BEAM have no part in aqt-rig or the worker.
+
+## The end state
+
+This is a replacement. During the migration Go is only what the Rust code is compared with. When it is over, no Go code builds, ships or tests aqt-rig or the worker, and the Rust program:
+
+- does everything the Go program does, with the same files, output, JSON and exit codes, except for the differences listed below;
+- is measured to be faster, on every command;
+- can fail in fewer ways. A read that failed is an error and never an empty answer, and a run that was killed at any point can be finished by the next one;
+- makes the wrong order of steps a compile error where that is practical. A write needs its saved claim, a checkout moves only to a revision the trust check let through, and a job starts only from an admitted offer. Tests check that code which skips such a step does not compile.
+
+| Part | Go that goes | Rust that replaces it | State |
+|---|---|---|---|
+| Write and give-back rule | `engine` | `rig-domain` | #204 |
+| Files, links, records, lock, processes | `doc`, `links`, `lock`, `command` | `rig-native` | #206 |
+| Worker policy, activation, protocol | the config and protocol in `worker` | `rig-worker` | #207 |
+| Worker program: its service, the loop that claims and runs jobs, Git, telemetry | the rest of `worker`, `cmd/argus-worker` | None yet | The next pull request on the stack |
+| `rig.ts` and data files | `rigts`, `rigdata` | `rig-script`, `rig-yaml` | #208 |
+| Sync | `sync`, `git` | `rig-sync` | Built, in review before its pull request |
+| Config, values, generated files, state, steps | `config`, `values`, `generated`, `state`, `skills`, `secrets`, `steps` | `rig-config`, `rig-files`, `rig-state`, `rig-tools` | Built, on top of sync |
+| Apply | `apply` | `rig-apply` | Built, on top of sync |
+| Status, validation, timer, hook, extensions, report, upgrades | `status`, `validate`, `timer`, `hook`, `extensions`, `report`, `upgrade` | `rig-status`, `rig-system` | Built, on top of sync |
+| Commands | `cli`, `cmd/aqt-rig` | `aqt-rig` | Built, on top of sync |
+| History and rollback | None | None yet | [Decision 0002](0002-history-and-rollback.md), after the parts above |
+
+`rig-worker` is a library. It decides and it speaks the protocol, and no Rust program uses it yet, so the worker is not replaced. That takes a program that installs, starts, stops and upgrades as a service, runs the loop against Argus, passes its tests on Linux, macOS and Windows, and is measured against the Go worker.
+
+Most scenarios are still Go tests that run the Rust program beside the Go one. They move to Rust before the Go code goes, or its removal would take the proof with it. `rig-oracle` goes in the same release.
 
 ## Crates
 
@@ -68,11 +96,13 @@ Every step is a pull request on the one before it.
 1. This record and the proposal.
 2. `rig-domain`.
 3. `rig-native`.
-4. `rig-script`.
-5. `rig-worker`: the policy and its activation, then the protocol.
-6. `rig-sync`.
-7. The `aqt-rig` program, which is built but not released.
+4. `rig-worker`: the policy, its activation and the protocol.
+5. `rig-script` and `rig-yaml`.
+6. The worker program.
+7. `rig-sync`, then the crates on top of it and the `aqt-rig` program, which is built but not released.
 8. Speed, measured against Go and the table above.
+9. The scenarios as Rust tests, the release that switches, and the removal of the Go code.
+10. History and rollback.
 
 ## Going back
 
@@ -88,9 +118,11 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 
 ## Gates for the switch
 
+- Every row of [the end state](#the-end-state) that replaces Go code is merged, the worker program among them.
+- The scenarios of `internal/sync`, `internal/apply` and `internal/cli` exist as Rust tests that need no Go.
 - Every numbered sync and apply scenario passes against the Rust program on Linux, macOS and Windows.
 - The cases of the Go tests in `internal/rigts`, those for text comparison, dates and the time zone among them, build the same plan or give the same error in the Rust program. The intended differences are listed by name. `verify.mjs --rust` does not show this: it runs an early prototype, which matched six of nine such cases.
 - Go and Rust take turns on one home folder, also ending with Go, and [going back](#going-back) holds.
 - A run killed at each change to the disk recovers.
-- No command is slower than Blood's column, measured on one machine in one session, and memory stays under 16 MB.
+- Every command is faster than Go and none is slower than Blood's column, measured with release builds on one machine in one session, and memory stays under 16 MB.
 - The release builds for every system and processor the Go release has.
