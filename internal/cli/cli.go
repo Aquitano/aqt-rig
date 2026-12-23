@@ -68,6 +68,9 @@ type System struct {
 	Runner func(home string) command.Runner
 	// Executable is the absolute path of this binary, which the scheduled job runs.
 	Executable string
+	// HandOver runs another release of aqt-rig, by its path, in place of this process with the same
+	// arguments, and returns its exit code. Without it, the timer's sync upgrades no aqt-rig.
+	HandOver func(ctx context.Context, binary string, args []string) (int, error)
 	// UID is the user launchd runs the agents for.
 	UID int
 	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
@@ -127,7 +130,7 @@ func Run(ctx context.Context, args []string, sys System) int {
 		return code
 	}
 	sys.ownHome = sys.Home
-	g := &globals{stdout: sys.Stdout}
+	g := &globals{stdout: sys.Stdout, args: args}
 	root := newRoot(&sys, g)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
@@ -197,6 +200,8 @@ func exitCode(err error) (int, string) {
 }
 
 type globals struct {
+	// args are the arguments of this process.
+	args    []string
 	repo    string
 	home    string
 	noColor bool
@@ -244,7 +249,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), planCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), moduleCommand(sys, g), envCommand(sys, g), skillCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), selfUpgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), moduleCommand(sys, g), envCommand(sys, g), skillCommand(sys, g), hookCommand(sys),
 	)
 	wrapArgs(root)
 	return root

@@ -39,8 +39,11 @@ type Status struct {
 	Files         Files   `json:"files"`
 	Skills        Skills  `json:"skills"`
 	Upgrade       Upgrade `json:"upgrade"`
-	Timer         Timer   `json:"timer"`
-	Report        Report  `json:"report"`
+	// SelfUpgrade is the release the pin asks for that the timer's sync could not install. It is
+	// left out otherwise, so a hub that reads schema 8 takes reports with and without it.
+	SelfUpgrade *SelfUpgradeFailure `json:"self_upgrade,omitempty"`
+	Timer       Timer               `json:"timer"`
+	Report      Report              `json:"report"`
 	// Extensions is the installed commit's extensions, and those whose last run failed.
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
@@ -266,6 +269,13 @@ type Upgrade struct {
 	Scheduled bool `json:"-"`
 }
 
+// SelfUpgradeFailure is an aqt-rig release the timer's sync could not install, when and why.
+type SelfUpgradeFailure struct {
+	Release string    `json:"release"`
+	At      time.Time `json:"at"`
+	Error   string    `json:"error"`
+}
+
 type Timer struct {
 	State TimerState `json:"state"`
 	// Linger, on Linux only, says whether systemd starts the job at boot rather than at login.
@@ -376,6 +386,9 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Logs:       Logs{Sync: SyncLog(store)},
 	}
 	s.Upgrade.Scheduled = scheduled
+	if failed := st.SelfUpgrade; failed != nil && pin.Newer() == failed.Release {
+		s.SelfUpgrade = &SelfUpgradeFailure{failed.Release, failed.At, failed.Error}
+	}
 	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}

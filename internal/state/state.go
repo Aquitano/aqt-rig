@@ -25,6 +25,8 @@ type State struct {
 	Sync  *SyncRecord  `json:"sync,omitempty"`
 	// Upgrade is the last upgrade run that was not a dry run.
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
+	// SelfUpgrade is the last install of an aqt-rig release the timer's sync tried, while it failed.
+	SelfUpgrade *SelfUpgradeFailure `json:"self_upgrade,omitempty"`
 	// Skills is where a release before 0.8 linked skills from and into. apply adopts the skill links
 	// it shows once, and then drops it.
 	Skills *SkillLayout `json:"skills,omitempty"`
@@ -471,6 +473,13 @@ const (
 	UpgradeSkipped UpgradeOutcome = "skipped"
 	UpgradeFailed  UpgradeOutcome = "failed"
 )
+
+// SelfUpgradeFailure is an aqt-rig release the timer's sync could not install, and why.
+type SelfUpgradeFailure struct {
+	Release string    `json:"release"`
+	At      time.Time `json:"at"`
+	Error   string    `json:"error"`
+}
 
 // UpgradeResult is one upgrade run.
 type UpgradeResult struct {

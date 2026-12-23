@@ -52,7 +52,7 @@ aqt-rig sync --repo "<repo.path>"
 
 On `mismatch` or `too-old`, `health` has `rig-version-held`, and sync stops as `blocked` with `sync.reason.code` `rig-version`. `init`, `apply`, `apply --dry-run` and `diff` exit 3 and apply nothing, and no extension runs. Sync's own commits stay local and unpushed until then.
 
-1. Tell the owner to install a release the pin allows, for example `mise use -g github:Aquitano/aqt-rig@<version>`.
+1. Tell the owner to run `aqt-rig self-upgrade <version>` with a release the pin allows. It installs that release through mise and moves the timer to it. Exit code 3 means that the pin refuses the release, or that mise did not install this aqt-rig, and then its lines are the steps for the owner. With `self_upgrade: on` in `machine.yaml`, the timer's sync does this itself on its next run, so wait for that run first. When `self_upgrade` in `status --json` is set, that install failed: report its `error` to the owner. The timer's sync tries again a day after `self_upgrade.at`.
 2. Once `machine.aqt_rig_pin_verdict` is `matches` or `satisfied`, run `aqt-rig sync` to take in what the hold kept back. When it runs a newer release than the timer's job, or the job's binary is gone, it moves the job to it and prints a `timer` line. If `timer.state` in `status --json` is still `outdated` after that, tell the owner to run `aqt-rig timer on`.
 3. Run `aqt-rig skill install --local` (or `--global`) to update an installed copy of this skill to the new release.
 

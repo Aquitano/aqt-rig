@@ -31,13 +31,13 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig sync --dry-run",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p := g.printer(sys)
-			say := p.line
-			busy := false
+			say := g.printer(sys).line
+			// left is a run another aqt-rig process does the work of, and the reporting.
+			left := false
 			events := []report.Event{report.Sync}
 			var log io.WriteCloser
 			defer func() {
-				if !opts.DryRun && !busy {
+				if !opts.DryRun && !left {
 					g.afterRun(cmd.Context(), sys, events, reportSource(scheduled), say)
 				}
 				if log != nil {
@@ -49,12 +49,8 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			if !opts.DryRun {
-				if log, err = openLog(status.SyncLog(state.Open(sys.Home))); err != nil {
+				if say, log, err = logged(sys, say); err != nil {
 					return fail(ExitFailed, err)
-				}
-				say = func(level apply.Level, label, text string) {
-					p.line(level, label, text)
-					fmt.Fprintf(log, "%s %-8s %s\n", sys.Now().UTC().Format(time.RFC3339), label, text)
 				}
 			}
 			// Sync's apply step chooses the profile, since machines.yaml and the profiles may change
@@ -66,18 +62,24 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
-				busy = true
+				left = true
 				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
 			case err != nil:
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
+			if binary := pinnedBinary(cmd.Context(), sys, say, m, remembered, result, opts); binary != "" {
+				// Windows renames no open file, and the other process may rotate the log.
+				_ = log.Close()
+				left, err = g.handOver(cmd.Context(), sys, binary)
+				return err
+			}
 			if !scheduled && !heldForPin(result.SyncResult) {
 				followUpgrade(cmd.Context(), sys, say, m, opts.DryRun)
 			}
 			end := syncEnd(say, result, opts)
-			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
+			if scheduled || opts.DryRun {
 				if upgradeWhenDue(cmd.Context(), sys, m, result.SyncResult, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
 				}
@@ -173,6 +175,9 @@ func syncEnd(say apply.Printer, run sync.Result, opts sync.Options) error {
 // What goes wrong is said in lines and never changes sync's exit code; another upgrade holding
 // the lock is no failure.
 func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.SyncResult, say apply.Printer, dryRun bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	failed := func(err error) { say(apply.Fail, "upgrade", "failed: "+err.Error()) }
 	rig, err := config.LoadRig(m.repo)
 	if err == nil && len(rig.Upgrade.Managers) == 0 {
@@ -210,6 +215,18 @@ func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.Sync
 		failed(err)
 	}
 	return true
+}
+
+// logged is say that also writes each line to the sync log.
+func logged(sys *System, say apply.Printer) (apply.Printer, io.WriteCloser, error) {
+	log, err := openLog(status.SyncLog(state.Open(sys.Home)))
+	if err != nil {
+		return say, nil, err
+	}
+	return func(level apply.Level, label, text string) {
+		say(level, label, text)
+		fmt.Fprintf(log, "%s %-8s %s\n", sys.Now().UTC().Format(time.RFC3339), label, text)
+	}, log, nil
 }
 
 // openLog opens the sync log for appending. A log over a megabyte becomes sync.log.1 first.

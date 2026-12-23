@@ -298,6 +298,20 @@ func (s *Scheduler) OtherBinary(ctx context.Context, want Spec) (string, error) 
 	return found.Binary, nil
 }
 
+// Overridden says whether systemd runs the job with another command than its unit file names, as a
+// drop-in that replaces ExecStart makes it. Such a job keeps its command when On writes the file.
+func (s *Scheduler) Overridden(ctx context.Context, spec Spec) (bool, error) {
+	b, ok := s.backend.(systemd)
+	if !ok || s.job == "" {
+		return false, nil
+	}
+	spec.Binary = b.binary(s.job)
+	if !written(b.files(s.job, spec)) {
+		return false, nil
+	}
+	return b.overridden(ctx, s.job, spec)
+}
+
 // Linger says whether systemd starts the user's timers at boot, so the job runs without a
 // login. It is nil off Linux and when that cannot be told.
 func (s *Scheduler) Linger() *bool {

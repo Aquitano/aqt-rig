@@ -160,6 +160,17 @@ func ReleaseVersion(versionLine string) string {
 	return version
 }
 
+// Newer is the release to install when the pin holds this one back for being older: the one it
+// names, or its minimum. It is "" when the pin allows this release, asks for an older one, or cannot
+// be read.
+func (c PinCheck) Newer() string {
+	release := c.Want.Release()
+	if !c.Verdict.Holds() || release == "" || CompareReleases(release, c.Have) <= 0 {
+		return ""
+	}
+	return release
+}
+
 // Held says why the pin holds a run back. It names no command, since status --json carries it.
 func (c PinCheck) Held() string {
 	if minimum, ok := c.Want.Minimum(); ok {
@@ -178,11 +189,11 @@ func (p Pin) Install() string {
 	if release == "" {
 		return ""
 	}
-	which := "it"
+	latest := ""
 	if _, minimum := p.Minimum(); minimum {
-		which = "the lowest release it allows, or the latest one,"
+		latest = ", or without a version for the latest one"
 	}
-	return fmt.Sprintf("install %s with mise use -g github:Aquitano/aqt-rig@%s or from %s/tag/v%[2]s, then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated", which, release, Releases)
+	return fmt.Sprintf("run aqt-rig self-upgrade %s%s, which installs it through mise and moves the timer to it; without mise, install it from %s/tag/v%[1]s; then run aqt-rig sync, and aqt-rig timer on if status still says the timer is outdated", release, latest, Releases)
 }
 
 func (c PinCheck) DevWarning() string {

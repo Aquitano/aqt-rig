@@ -145,6 +145,11 @@ export interface Status {
     }[] | null;
     readonly error?: string;
   };
+  readonly self_upgrade?: {
+    readonly release: string;
+    readonly at: string;
+    readonly error: string;
+  };
   readonly timer: {
     readonly state: "on" | "outdated" | "off" | "unknown";
     readonly linger?: boolean;

@@ -449,9 +449,8 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 // versionWait bounds the wait for the --version of the binary the job runs.
 const versionWait = 10 * time.Second
 
-// followUpgrade moves the job to this binary when it runs an older release of aqt-rig or a binary
-// that is gone, this release may apply the repo, and nothing else in the job differs from what
-// timer on would schedule now. A dev build moves nothing. A dry run only says what it would move.
+// followUpgrade moves the job to this binary by the rules of moveJob, when this release may apply
+// the repo. A dev build moves nothing.
 func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machine, dryRun bool) {
 	running := config.ReleaseVersion(sys.Version)
 	if running == "" || sys.Runner == nil {
@@ -461,35 +460,40 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() {
 		return
 	}
-	s, err := scheduler(sys, m)
-	if err != nil {
-		return
+	if s, err := scheduler(sys, m); err == nil {
+		moveJob(ctx, sys.Runner(sys.Home), s, spec, running, say, dryRun)
 	}
+}
+
+// moveJob moves the job to the binary of spec, which is release running, when it runs an older
+// release of aqt-rig or a binary that is gone, and nothing else in it differs from what timer on
+// would schedule now. A dry run only says what it would move. It says false when the job stays.
+func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec timer.Spec, running string, say apply.Printer, dryRun bool) bool {
 	old, err := s.OtherBinary(ctx, spec)
 	if err != nil || old == "" {
-		return
+		return false
 	}
 	from := old + ", which is gone, to release"
 	if _, err := os.Stat(old); !errors.Is(err, fs.ErrNotExist) {
 		asked, cancel := context.WithTimeout(ctx, versionWait)
 		defer cancel()
-		out, err := sys.Runner(sys.Home)(asked, old, "--version")
-		release := config.ReleaseVersion(strings.TrimPrefix(strings.TrimSpace(string(out)), "aqt-rig version "))
+		release, err := upgrade.ReleaseOf(asked, run, old)
 		if err != nil || release == "" || config.CompareReleases(running, release) <= 0 {
-			return
+			return false
 		}
 		from = "release " + release + " to"
 	}
 	moved := fmt.Sprintf("%s from %s %s", s.Job(), from, running)
 	if dryRun {
 		say(apply.Info, "timer", "would move "+moved)
-		return
+		return true
 	}
 	if err := s.On(ctx, spec); err != nil {
 		say(apply.Warn, "timer", "could not move "+moved+": "+err.Error())
-		return
+		return true
 	}
 	say(apply.OK, "timer", "moved "+moved)
+	return true
 }
 
 func interval(d time.Duration) string {
