@@ -1,10 +1,40 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shirou/gopsutil/v4/sensors"
 )
+
+func TestAPendingRebootIsSentOnlyWhileItsMarkerExists(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "reboot-required")
+	noSensors := func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }
+	c := collector{run: noSensors, rebootMarker: marker}
+	sent := func() bool {
+		readings, err := c.collect(t.Context(), dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(readings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(data), `"rebootRequired":true`)
+	}
+	if sent() {
+		t.Fatal("a reboot is pending without the marker")
+	}
+	writeFile(t, marker, "")
+	if !sent() {
+		t.Fatal("the marker did not reach the heartbeat")
+	}
+}
 
 func TestTheCPUTemperatureIsThePackageOrTheHottestCPUSensor(t *testing.T) {
 	type reading = sensors.TemperatureStat

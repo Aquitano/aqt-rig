@@ -32,6 +32,7 @@ export const sample = record({
   volume: label,
   free: nonnegative,
   total: Schema.Finite.check(Schema.isGreaterThan(0)),
+  rebootRequired: Schema.optional(Schema.Boolean),
 }).check(Schema.makeFilter((value) => value.free <= value.total || "Free space exceeds capacity"));
 export type Sample = typeof sample.Type;
 

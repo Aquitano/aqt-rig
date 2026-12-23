@@ -69,7 +69,7 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 	version, _ = label(version)
 	w := &worker{
 		file: file, home: home, info: heartbeat{Version: version, Active: []string{}},
-		metrics: collector{run: run}, active: make(map[string]activeJob), done: make(chan string, 64),
+		metrics: collector{run: run, rebootMarker: rebootMarker}, active: make(map[string]activeJob), done: make(chan string, 64),
 		binary: binary, identity: identity,
 	}
 	next := time.NewTimer(0)

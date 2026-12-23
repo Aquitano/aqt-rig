@@ -286,6 +286,7 @@ function severity(code: HubCode): Finding["severity"] {
     case "inventory-failed":
     case "disk-below-reserve":
     case "disk-nearly-full":
+    case "reboot-required":
       return "attention";
   }
 }
@@ -337,6 +338,9 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
       add("disk-nearly-full", {
         message: `${capacity(free)} of ${capacity(total)} free on ${volume}, less than 10%.`,
       });
+    }
+    if (info.sample.rebootRequired) {
+      add("reboot-required", { message: "An installed update takes effect after the next reboot." });
     }
   }
   for (const { severity, code, message } of facts.reported) {
