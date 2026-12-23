@@ -173,12 +173,12 @@ func (t Tools) version(ctx context.Context, tool string) string {
 	return version
 }
 
-// answerVersion runs tool --version in the repo's folder, with quiet set.
+// answerVersion runs tool --version in the repo's folder, with quiet set and the tool path a load has.
 func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	env := command.WithEnv(t.Environ, quiet)
-	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
+	out, err := command.RealIn(t.Repo, t.toolPath(), t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
 		return "", err
 	}
