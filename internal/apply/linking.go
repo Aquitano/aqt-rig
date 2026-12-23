@@ -291,6 +291,9 @@ func describeLink(result links.Result, dryRun bool) (Level, string) {
 	case links.Relink:
 		return OK, would(dryRun, "would be pointed at the repo again", "pointed at the repo again")
 	case links.InTheWay:
+		if result.Replaced && result.Err != nil {
+			return Fail, result.Found.String() + " is in the way, kept, since the link cannot be made"
+		}
 		if result.Replaced {
 			return OK, result.Found.String() + " was in the way, replaced with a link"
 		}
