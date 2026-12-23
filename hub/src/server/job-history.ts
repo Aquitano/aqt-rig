@@ -11,6 +11,7 @@ const sections = {
   Queued: "state='queued'",
   Publishing: "state='publishing'",
   Finished: "finished IS NOT NULL",
+  Failed: "state IN ('failed','timed-out','lost')",
 } satisfies Record<JobQuery["section"], string>;
 
 const decode = Schema.decodeUnknownSync(job);

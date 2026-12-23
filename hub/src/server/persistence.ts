@@ -38,6 +38,12 @@ export function openDatabase(file: string) {
       PRIMARY KEY (minute, id)
     ) WITHOUT ROWID;
     DROP TABLE IF EXISTS readings;
+    -- Its own table, because an older hub that a downgrade brings back fills minute_readings by position.
+    CREATE TABLE IF NOT EXISTS minute_usage (
+      minute INTEGER NOT NULL, id TEXT NOT NULL,
+      cpu REAL NOT NULL, cpuN INTEGER NOT NULL, ram REAL NOT NULL, ramN INTEGER NOT NULL,
+      PRIMARY KEY (minute, id)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY, project TEXT, task TEXT, [commit] TEXT, pin TEXT,
       worker TEXT, state TEXT DEFAULT 'queued', created INTEGER, started INTEGER, finished INTEGER,

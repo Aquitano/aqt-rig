@@ -62,7 +62,7 @@ export type JobDetail = typeof jobDetail.Type;
 export const jobPage = record({ jobs: list(job), nextCursor: Schema.NullOr(Schema.String) });
 export type JobPage = typeof jobPage.Type;
 
-export const jobSections = ["All", "Running", "Queued", "Publishing", "Finished"] as const;
+export const jobSections = ["All", "Running", "Queued", "Publishing", "Finished", "Failed"] as const;
 export const jobQuery = record({
   section: Schema.Literals(jobSections).pipe(Schema.withDecodingDefault(Effect.succeed("All" as const))),
   project: Schema.optional(name),

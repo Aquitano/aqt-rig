@@ -225,13 +225,14 @@ export function openStore(file: string, clock: Clock = Date.now) {
     );
     const cancel = queue.renew(id, info.active);
     // Sums and counts, so the average of a minute stays exact when some samples are null.
-    const { read, write } = info.sample;
+    const { read, write, cpu, ram } = info.sample;
+    const at = now - (now % minute);
     sql(
       `INSERT INTO minute_readings VALUES(?,?,1,?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+1,
       read=coalesce(read,0)+coalesce(excluded.read,0), readN=readN+excluded.readN,
       write=coalesce(write,0)+coalesce(excluded.write,0), writeN=writeN+excluded.writeN, busy=busy+excluded.busy`,
     ).run(
-      now - (now % minute),
+      at,
       id,
       read,
       Number(read !== null),
@@ -239,7 +240,12 @@ export function openStore(file: string, clock: Clock = Date.now) {
       Number(write !== null),
       Math.min(1, info.active.length / info.slots),
     );
+    sql(
+      `INSERT INTO minute_usage VALUES(?,?,?,?,?,1) ON CONFLICT DO UPDATE SET
+      cpu=cpu+excluded.cpu, cpuN=cpuN+excluded.cpuN, ram=ram+excluded.ram, ramN=ramN+1`,
+    ).run(at, id, cpu ?? 0, Number(cpu !== null), ram);
     sql("DELETE FROM minute_readings WHERE minute<?").run(now - 61 * minute);
+    sql("DELETE FROM minute_usage WHERE minute<?").run(now - 61 * minute);
     return {
       reserved: !!old?.reserved,
       cancel,
@@ -252,22 +258,27 @@ export function openStore(file: string, clock: Clock = Date.now) {
   // part of the poll. A minute with no row between a machine's first and last is null in each column.
   function minuteReadings(since: number) {
     const statement = sql(
-      "SELECT id, minute, read, readN, write, writeN, busy, n FROM minute_readings WHERE minute>=? ORDER BY minute",
+      `SELECT id, minute, read, readN, write, writeN, busy, n, cpu, cpuN, ram, ramN
+      FROM minute_readings LEFT JOIN minute_usage USING (minute, id) WHERE minute>=? ORDER BY minute`,
     );
     statement.setReturnArrays(true);
     const byId = new Map<string, Host["readings"]>();
     for (const row of statement.all(since)) {
-      const [id, at, read, readN, write, writeN, busy, n] = Object.values(row);
+      const [id, at, read, readN, write, writeN, busy, n, cpu, cpuN, ram, ramN] = Object.values(row);
       const key = String(id);
-      const columns = byId.get(key) ?? { from: Number(at), read: [], write: [], busy: [] };
+      const columns = byId.get(key) ?? { from: Number(at), read: [], write: [], busy: [], cpu: [], ram: [] };
       while (columns.busy.length < (Number(at) - columns.from) / minute) {
         columns.read.push(null);
         columns.write.push(null);
         columns.busy.push(null);
+        columns.cpu.push(null);
+        columns.ram.push(null);
       }
       columns.read.push(average(read, readN));
       columns.write.push(average(write, writeN));
       columns.busy.push(rounded(Number(busy) / Number(n), 2));
+      columns.cpu.push(average(cpu, cpuN));
+      columns.ram.push(average(ram, ramN));
       byId.set(key, columns);
     }
     return byId;
@@ -346,7 +357,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
           observed: nullable(row.observed),
           agents: agentLabels(names(row.found), names(row.folders)),
           findings: issues({ ...facts, reported }, at, reportSchema),
-          readings: readings.get(id) ?? { from: since, read: [], write: [], busy: [] },
+          readings: readings.get(id) ?? { from: since, read: [], write: [], busy: [], cpu: [], ram: [] },
           ...(badge && { badge }),
           ...(approved.size > 0 && { approved: [...approved] }),
           ...(awaiting.length > 0 && { awaiting }),
