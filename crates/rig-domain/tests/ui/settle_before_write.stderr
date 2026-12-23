@@ -1,0 +1,5 @@
+error[E0599]: no method named `settle` found for struct `Claimed<S, J>` in the current scope
+ --> tests/ui/settle_before_write.rs:4:21
+  |
+4 |     let _ = claimed.settle();
+  |                     ^^^^^^ method not found in `Claimed<S, J>`

@@ -1,17 +1,19 @@
 # aqt-rig
 
-A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour.
+A command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour. Go is what ships. The Rust code in `crates/` replaces it step by step, as [decision 0001](docs/adr/0001-rust-core.md) says.
 
 ## Commands
 
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
+mise run check   # lint, every Go test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, the Rust tests, and go vet for Windows and macOS: what CI runs
 mise run test
 mise run sim     # run the numbered sync and apply scenarios without the test cache
 mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
+mise run test-rust   # the Rust tests, which run the Go code as their reference
 mise run lint
+mise run lint-rust
 mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
@@ -49,6 +51,8 @@ internal/lock      one run at a time
 internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
+crates/rig-domain  Rust: the rule for every write and give-back, and the steps of a run, without input or output
+crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI
@@ -63,8 +67,9 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
 - Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
-- Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
-- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.
+- Errors are values. Wrap them with `%w` and the operation that failed, in Rust with a variant that names it. No panics outside tests.
+- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it in Go, and Clippy refuses a `_` arm over an enum in Rust.
+- A Rust test that says it matches Go asks the Go code through `rig-oracle`, never a saved table. An intended difference is in decision 0001.
 - Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.
 - No command asks a question when standard input is not a terminal.
 - Tests assert what a user or another program can observe: files, links, git history, output, exit codes.
