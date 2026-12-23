@@ -17,6 +17,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -71,7 +72,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			printValueWarnings(cmd.Context(), p, m, machine.Problems)
 			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known,
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: links.OwnPaths(before.Links), Known: machine.Known,
 			}
 			if len(args) == 0 {
 				released, err := generated.Released(env, files)

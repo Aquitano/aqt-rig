@@ -360,7 +360,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	if !m.printed("~/.config/app/settings.json: updated; replaced the link to ") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
-	if st, _ := store.Load(); st.LinkPaths()[settingsPath] || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+	if st, _ := store.Load(); links.OwnPaths(st.Links)[settingsPath] || !links.OwnPaths(st.Links)[filepath.Join(m.home, ".tool.conf")] {
 		t.Errorf("records after the cutover: %v", st.Links)
 	}
 	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
@@ -591,7 +591,7 @@ func TestDraftTemplate(t *testing.T) {
 	if st.Apply == nil || len(st.Apply.HeldBack) == 0 {
 		t.Errorf("the hold-back is not recorded: %+v", st.Apply)
 	}
-	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+	if m.read(".tool.conf") != "tool\n" || !links.OwnPaths(st.Links)[filepath.Join(m.home, ".tool.conf")] {
 		t.Errorf("a held run lost a link or its record: tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
 	}
 	m.apply(apply.Options{})

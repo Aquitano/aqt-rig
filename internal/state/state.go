@@ -110,15 +110,6 @@ type Link struct {
 	MovedTo string `json:"moved_to,omitempty"`
 }
 
-// LinkPaths are the home folder paths of the links apply made, also of one that now points elsewhere.
-func (s State) LinkPaths() map[string]bool {
-	paths := make(map[string]bool, len(s.Links))
-	for _, link := range s.Links {
-		paths[link.Path] = true
-	}
-	return paths
-}
-
 // ApplyResult is how the last apply ended.
 type ApplyResult struct {
 	StartedAt  time.Time `json:"started_at,omitzero"`
