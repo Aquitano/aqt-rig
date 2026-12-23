@@ -156,7 +156,7 @@ jobs:
         run: |
           ./blood/windows/env.ps1
           New-Item -ItemType Directory out | Out-Null
-          go -C go-version build -o ../out/go.exe ./cmd/aqt-rig
+          go -C go-version build -buildvcs=false -o ../out/go.exe ./cmd/aqt-rig
           if ($LASTEXITCODE) { throw 'go build failed' }
           ./blood/windows/packages.ps1
           ./compiler/blood.exe build aqt_rig.main -o out/blood-dll.exe
@@ -180,6 +180,8 @@ jobs:
     if: ${{ !cancelled() && needs.program.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,6 +193,11 @@ jobs:
           path: out
       - name: Compare the Go and the Blood program
         run: python blood/windows/stories.py out/go.exe out/blood.exe
+      - name: Answer the questions at a console
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install --quiet --only-binary :all: pywinpty==2.0.15
+          python blood/windows/terminal.py out/go.exe out/blood.exe
       - name: Use a real task, and an account without rights
         if: ${{ !cancelled() }}
         shell: pwsh

@@ -4,7 +4,7 @@ A story is a list of moves. A move changes the repo or the home, or runs a comma
 command the output, the exit code, the home, the repo, the records and the history must be the same.
 
 python stories.py <go.exe> <blood.exe> [names...]"""
-import _winapi, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+import _winapi, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 GO, BLOOD = (os.path.abspath(p) for p in sys.argv[1:3])
@@ -63,8 +63,14 @@ class World:
         return {**kept, "PATH": path, "USERPROFILE": self.home, "HOME": self.home, "LOCALAPPDATA": os.path.join(self.home, "AppData", "Local"),
                 "USERNAME": "dev", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
-    def run(self, args):
-        r = subprocess.run([self.program, *args, "--repo", self.repo], env=self.env(), cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+    def run(self, args): return self.bare([*args, "--repo", self.repo])
+
+    def shared(self, args):
+        """Works on the repo as a share of the network."""
+        return self.bare([*args, "--repo", "\\\\localhost\\" + self.repo.replace(":", "$", 1)])
+
+    def bare(self, args):
+        r = subprocess.run([self.program, *(a.replace("ROOT", self.root) for a in args)], env=self.env(), cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
         return r.returncode, self.clean(r.stdout.decode("utf-8", "replace")), self.clean(r.stderr.decode("utf-8", "replace"))
 
     def editor(self):
@@ -90,6 +96,7 @@ class World:
             for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/"), "/" + path[0].lower() + path[2:].replace("\\", "/")): text = text.replace(spelled, name)
         text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)", "TIME", text)
         text = re.sub(r'"duration_ms": \d+', '"duration_ms": 0', text)
+        text = re.sub(r'"configIdentity":"[0-9a-f]{64}"', '"configIdentity":"HASH"', text)
         text = re.sub(r"\b([0-9a-f]{40}|[0-9a-f]{7,12})\b(?!/)", "HASH", text)
         for said, same in WORDS: text = re.sub(said, same, text)
         return text
@@ -110,6 +117,7 @@ class World:
 
     def content(self, path, rel):
         data = open(path, "rb").read()
+        if "/aqt-rig/tools/" in rel: return hashlib.sha256(data).hexdigest()
         if "/timer/" in rel and rel.endswith(".xml"): return self.clean(data.decode("utf-16"))
         if "/records/" in rel or rel.endswith("state.json"): return plain(json.loads(self.clean(data.decode())))
         return self.clean(data.decode("utf-8", "surrogateescape"))
@@ -213,6 +221,19 @@ def other(path, text, message="theirs"):
     return move
 
 
+MISE = """@echo off
+if "%1"=="ls" goto ls
+if "%1"=="outdated" (echo {"node": {"current": "1", "latest": "2"}} & exit /b 0)
+if "%1"=="upgrade" (echo progress 1>&2 & echo on>"%USERPROFILE%\\.up")
+exit /b 0
+:ls
+if exist "%USERPROFILE%\\.up" (echo {"node": [{"version":"2","installed":true,"active":true}]}) else (echo {"node": [{"version":"1","installed":true,"active":true}]})
+"""
+
+
+def mise(w): write(os.path.join(w.root, "bin", "mise.cmd"), MISE.replace("\n", "\r\n"))
+
+
 def held_open(path):
     """Keeps a file open the way most programs of Windows do, so nobody may replace it."""
     return lambda w: setattr(w, "held", open(os.path.join(w.home, path), "rb"))
@@ -291,6 +312,18 @@ STORIES = {
     "init-timer": [("run", "init"), st, ("run", "timer", "off"), st],
     "pwsh": [cfg('m.step("p", { check: exists("~/.p"), run: { pwsh: "Set-Content -Path $env:HOME/.p -Value hi" } })'), dry, "apply", "apply"],
     "editor": [src("s/one/SKILL.md", "x"), src("tsconfig.json", '{"contentMappers": [{"package": "./.rig/mapper"}]}'), cfg(SK), ("run", "apply"), ("editor",)],
+    "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
+    "share": [src("a/b", "hi"), src("f", "hi"), cfg('m.link("~/.d", "a"); m.link("~/.f", "f"); m.text("~/.a", "x")'), ("shared", "apply", "--dry-run"), ("shared", "apply"), ("shared", "status")],
+    "new": [("bare", "new", "ROOT\\fresh"), ("bare", "validate", "--repo", "ROOT\\fresh"), ("bare", "module", "list", "--repo", "ROOT\\fresh"), ("bare", "module", "add", "git", "--repo", "ROOT\\fresh"), ("bare", "module", "outdated", "--repo", "ROOT\\fresh"), ("bare", "module", "update", "--repo", "ROOT\\fresh"), ("bare", "new", "ROOT\\fresh"), ("bare", "new", "ROOT\\two", "--values", "--upgrade", "mise", "--skill", "local", "--json")],
+    "skill": [("bare", "skill", "install", "--global"), ("bare", "skill", "install", "--global"), put(".claude/skills/aqt-rig/sync.md", "old"), ("bare", "skill", "install", "--global")],
+    "pin": [("run", "pin", "0.6.1", "--dry-run"), ("run", "pin", "0.6.1"), ("run", "pin", "99.0.0"), st],
+    "env": [("run", "env", "add", "NPM_TOKEN"), ("run", "env", "add", "MAIL", "--public"), ("run", "env", "add", "NPM_TOKEN", "--json")],
+    # Downloads Varlock, TypeScript and Node, and has them do their work.
+    "tools": [src("tsconfig.json", '{"compilerOptions": {"module": "nodenext", "noEmit": true, "strict": true, "skipLibCheck": true}, "include": ["rig.ts", ".rig/*.ts"], "contentMappers": [{"package": "./.rig/mapper"}]}'),
+              src(".env.schema", "# @required @sensitive=false\nMAIL=\n# @required @sensitive\nTOKEN=\n"), src(".gitignore", ".env.local\n.rig/\n"), src("extensions/a/index.ts", "console.log('EXTENSION', process.platform)\n"),
+              cfg('m.text("~/.a", env.MAIL); m.text("~/.t", env.TOKEN); m.step("s", { env: { T: env.TOKEN }, check: exists("~/.s"), run: shell`printf %s "$T" > ~/.s` })'), clone,
+              ("run", "tools"), ("run", "tools", "--install-tools", "auto"), ("run", "tools"), "apply", src(".env.local", "MAIL=me@x\nTOKEN=s3cret word\n"), dry, "apply", ("run", "validate"), ("run", "validate", "--json"), st,
+              cfg('m.text("~/.a", env.MIAL)'), ("run", "validate"), src(".env.schema", "# @type=nonsense\nMAIL=\n"), ("run", "validate"), "apply"],
     "plan": [cfg('m.text("~/.a", "x"); m.link("~/.b", "rig.yaml")'), ("run", "plan", "main"), ("run", "plan", "main", "--json"), ("run", "profiles"), ("run", "validate"), ("run", "validate", "--json")],
     "errors": [cfg("m.nope()"), dry, ("run", "validate"), cfg('m.text("C:/x", "1")'), ("run", "validate"), cfg('m.text("~/a\\\\b", "1")'), ("run", "validate")],
 }
