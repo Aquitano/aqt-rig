@@ -156,7 +156,11 @@ func (f *fixture) run(args ...string) int {
 	if f.configure != nil {
 		f.configure(&sys)
 	}
-	return cli.Run(cmp.Or(f.ctx, f.t.Context()), args, sys)
+	ctx := cmp.Or(f.ctx, f.t.Context())
+	if rustCLI != "" {
+		return f.runBoth(ctx, args, sys)
+	}
+	return cli.Run(ctx, args, sys)
 }
 
 func TestExitCodes(t *testing.T) {
