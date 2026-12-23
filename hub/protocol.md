@@ -10,7 +10,7 @@ Rig posts its [status JSON](src/contract/report.schema.json) to the configured r
 
 ## Heartbeats
 
-Every five seconds the worker posts a [heartbeat](src/contract/worker.ts) to `/api/worker/heartbeat`. It lists `active` job UUIDs, local `offers`, `slots`, the disk `reserve` in GiB, the `onBattery` policy and a machine `sample`. The optional `workerVersion` names the build. OS values are `linux`, `mac` and `windows`. Memory and volume sizes use GiB, transfer rates use KiB/s and percentages range from 0 to 100. Unavailable sensor values are null.
+Every five seconds the worker posts a [heartbeat](src/contract/worker.ts) to `/api/worker/heartbeat`. It lists `active` job UUIDs, local `offers`, `slots`, the disk `reserve` in GiB, the `onBattery` policy and a machine `sample`. The optional `workerVersion` names the build. OS values are `linux`, `mac` and `windows`. Memory and volume sizes use GiB, transfer rates use KiB/s and percentages range from 0 to 100. Unavailable sensor values are null. The optional `rebootRequired` in the sample is true while the machine needs a reboot. The native worker sends it when `/var/run/reboot-required` exists, as on Debian and Ubuntu, and leaves it out otherwise.
 
 If a native worker last reported `battery: true` and the next power reading fails, it keeps `battery: true` and sends `power: null` until it gets a fresh reading. This keeps the battery reservation in effect without displaying a stale percentage. A machine that has never reported a power source sends null for both fields.
 

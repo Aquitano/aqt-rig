@@ -9,6 +9,7 @@ const hub = {
   "inventory-failed": { label: "Agent inventory failed", icon: Bot },
   "disk-below-reserve": { label: "Below disk reserve", icon: Database },
   "disk-nearly-full": { label: "Disk nearly full", icon: Database },
+  "reboot-required": { label: "Reboot needed", icon: Wrench },
 } satisfies Record<HubCode, { label: string; icon: Icon }>;
 
 /** How a finding is named and drawn. Rig adds codes, so one the hub does not know is named after its code. */

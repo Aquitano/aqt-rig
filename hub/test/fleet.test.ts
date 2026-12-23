@@ -608,6 +608,21 @@ await test("the hub raises status-failed, inventory-failed and disk-below-reserv
   ]);
 });
 
+await test("a pending reboot needs attention, and a hub takes heartbeats with and without a field it knows", async (t) => {
+  const { get, post, enroll } = hub(t);
+  const samples = { current: { ...sample, rebootRequired: true }, older: sample, newer: { ...sample, addedLater: true } };
+  for (const [id, reading] of Object.entries(samples)) {
+    const worker = { authorization: `Bearer ${enroll(id)}` };
+    assert.equal((await post("/api/worker/heartbeat", { ...beat(commit), sample: reading }, worker)).status, 200);
+  }
+  const raised = (await polled(get)).map((host) => [host.id, host.findings.map((f) => [f.code, f.severity])]);
+  assert.deepEqual(raised, [
+    ["current", [["reboot-required", "attention"]]],
+    ["newer", []],
+    ["older", []],
+  ]);
+});
+
 const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
 
 await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
