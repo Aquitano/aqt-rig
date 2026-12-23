@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/hook"
@@ -75,7 +77,7 @@ func TestAHooksPathThatLinksOutOfTheGitFolderGetsNoHook(t *testing.T) {
 }
 
 // A hook an earlier release wrote, which named hooks.pre-push in rig.yaml, is aqt-rig's, so the new
-// one replaces it.
+// one replaces it. So it does with one git would skip, since it is not executable.
 func TestAHookOfAnEarlierReleaseIsReplaced(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
@@ -89,8 +91,50 @@ func TestAHookOfAnEarlierReleaseIsReplaced(t *testing.T) {
 	if err := os.WriteFile(path, []byte(earlier), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	result, err := hook.Ensure(context.Background(), repo)
-	if data, _ := os.ReadFile(path); err != nil || result.Outcome != hook.Installed || string(data) != hook.Script {
-		t.Errorf("Ensure = %+v, %v; the hook holds:\n%s", result, err, data)
+	installs := func(when string) {
+		t.Helper()
+		result, err := hook.Ensure(context.Background(), repo)
+		if data, _ := os.ReadFile(path); err != nil || result.Outcome != hook.Installed || string(data) != hook.Script {
+			t.Errorf("%s: Ensure = %+v, %v; the hook holds:\n%s", when, result, err, data)
+		}
+		if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
+			t.Errorf("%s: git skips the hook, which is not executable (%v)", when, err)
+		}
+	}
+	installs("an earlier hook")
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	installs("a hook that is not executable")
+}
+
+// In a partial clone, or one that lost an object, git may have no content for rig.yaml. That is no
+// commit without one, so the push does not go ahead unchecked.
+func TestAPushWhoseRigYAMLGitCannotReadIsRefused(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), []byte("sync: {branch: main}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "--no-gpg-sign", "-m", "a")
+	head, blob := git("rev-parse", "HEAD"), git("rev-parse", "HEAD:rig.yaml")
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	refs := "refs/heads/main " + head + " refs/heads/main " + strings.Repeat("0", 40) + "\n"
+	if err := hook.PrePush(t.Context(), repo, "origin", strings.NewReader(refs), nil); err == nil || !strings.Contains(err.Error(), "git has no content for rig.yaml") {
+		t.Errorf("PrePush = %v", err)
 	}
 }
