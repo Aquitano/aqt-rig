@@ -31,6 +31,7 @@ Blood has no usable Windows support for links, which are the core of aqt-rig, so
 |---|---|---|
 | `rig-domain` | The rule for every write and give-back, and the steps of a run | Nothing |
 | `rig-native` | Documents, records, files, links, locks, process trees | The operating system |
+| `rig-yaml` | YAML text as events, or an error with a line | Nothing |
 | `rig-script` | `rig.ts`: types removed, imports checked, run in QuickJS | The repo's files, read only |
 | `rig-worker` | The worker policy, its activation and the checks before a job starts | `rig-native` |
 | `rig-sync` | What may be committed, taken in and pushed, over a `SyncSource` | `rig-native` for Git |
@@ -115,3 +116,13 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A job is refused when the policy or the token changed between the offer and the start.
 - A policy change first marks the active policy as withdrawn on disk. When the power goes right after the new policy is published, the worker can stay suspended until the next apply.
 - The worker remembers the last 1,024 jobs it started and refuses to start one of them again. Go also refuses an older one that still runs.
+
+`rig-yaml` and `rig-script`:
+
+- A value of the machine that decides something by being there, as in `if (env.NAME)` or `env.NAME === "x"`, is refused with its line and what to write. It is an object, so it was always true. A comparison with `undefined` or `null` is fine. A constant imported from another file is not followed.
+- `export let` in a TypeScript namespace, and a namespace that reads what another part of it exports by its bare name, are refused. The engine would give another value than Go.
+- Source nested over 2,000 levels is refused.
+- `via` in a plan holds at most the 64 innermost calls.
+- YAML with a character from U+007F to U+009F other than U+0085 is refused, also in a comment. U+0085, U+2028 and U+2029 are text and end no line. A few odd forms are read by only one of the two, such as a tab after a dash or a lone `|`.
+- An error in YAML or TOML can name another line: an open quote or bracket is reported where it opens.
+- Calls inside each other are limited by the size of their stack, not by their number.
