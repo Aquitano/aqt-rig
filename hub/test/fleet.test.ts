@@ -126,6 +126,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     { project: "demo", count: 24 },
     { project: "site", count: 12 },
   ]);
+  assert.equal(fleet.jobStats?.failed, 1);
   assert.equal(fleet.jobStats?.running.length, 60);
   assert.deepEqual(fleet.jobStats?.running.slice(-4), [0, 1, 1, 1]);
   assert.deepEqual(fleet.jobStats?.queued.slice(-4), [0, 0, 0, 1]);

@@ -248,6 +248,9 @@ function distance({ unpushed, behind }: { unpushed: number; behind: number }) {
   return parts.length ? { label: parts.join(", "), tone: "amber" } : { label: "Up to date", tone: "" };
 }
 
+/** A code from a report, such as `not-linked`, as words. */
+const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " ");
+
 function Rig({ m }: { m: Device }) {
   const { now } = useHub();
   // The whole report is fetched when the machine opens, and again only after a new one arrived.
@@ -269,8 +272,8 @@ function Rig({ m }: { m: Device }) {
   const worked = s?.sync.state !== "ok" && s?.sync.last_ok_at ? Date.parse(s.sync.last_ok_at) : null;
   const notes: Array<readonly [string, string, string]> = s
     ? [
-        ...(s.files.differ?.map((f) => [f.path, f.difference, "amber"] as const) ?? []),
-        ...(s.waiting.files?.map((f) => [f.path, f.why, ""] as const) ?? []),
+        ...(s.files.differ?.map((f) => [spoken(f.difference), f.path, "amber"] as const) ?? []),
+        ...(s.waiting.files?.map((f) => [spoken(f.why), f.path, ""] as const) ?? []),
         ...(s.extensions.failed?.map((f) => [f.name, f.error, "red"] as const) ?? []),
         ...(s.upgrade.managers?.map((g) => {
           const outcome = named(managerOutcomes, g.outcome);
@@ -333,8 +336,8 @@ function Rig({ m }: { m: Device }) {
         </Detail>
       )}
       {notes.map(([name, note, tone], i) => (
-        <Detail key={i} name={note.charAt(0).toUpperCase() + note.slice(1).replaceAll("-", " ")}>
-          {tone && <i className={`dot ${tone}`} />} {name}
+        <Detail key={i} name={name}>
+          {tone && <i className={`dot ${tone}`} />} {note}
         </Detail>
       ))}
       {detail.isError && <p role="alert">{message(detail.error)}</p>}

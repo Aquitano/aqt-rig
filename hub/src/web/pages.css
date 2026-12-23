@@ -32,7 +32,6 @@ dialog .traffic h2 { font-size: 16px; letter-spacing: -.015em }
 dialog .traffic .legend { flex-wrap: wrap; gap: 12px }
 dialog .traffic .legend b { font-size: 14px }
 dialog .traffic .cursor b { font-size: 13px }
-.service > span:nth-child(2) { white-space: nowrap }
 .metric .meter { flex-shrink: 1; min-width: 0 }
 .meter i { flex-shrink: 1 }
 .machines .section-title { margin: 0 0 12px }
@@ -122,7 +121,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .linked-service .links a { display: inline-flex; align-items: center; gap: 2px; color: var(--blue) }
 .linked-service .links a:hover { color: var(--text) }
 .linked-service > :is(p, .code) { grid-column: 1 / -1; max-width: 650px; margin: 4px 0 0; color: var(--muted) }
-.metrics.provider-title { margin: 15px 0 }
+.provider-title { margin: 15px 0 }
 .provider-title h2 { font-size: 20px }
 .searchable { margin-bottom: 14px }
 .search { position: relative; color: var(--muted) }
@@ -143,7 +142,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .chart.daily > span { flex: 1; padding-inline: .5% }
 .traffic .empty { margin-top: 23px; min-height: 150px }
 @media (max-width: 960px) {
-    .heat { gap: 8px; grid-template-columns: 100px 1fr 48px }
+  .heat { gap: 8px; grid-template-columns: 100px 1fr 48px }
   .heat, .heat > span:last-child { font-size: 12px }
   .ticks { gap: 1px }
   .last-hour .key { font-size: 12px }
@@ -166,7 +165,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .heat { grid-template-columns: minmax(75px, 21%) minmax(0, 1fr) 44px }
   .heat .sigil { width: 15px }
   .ticks i { height: 16px }
-      .metrics      .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
+  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
   .search, .search input[type=search] { width: 100% }

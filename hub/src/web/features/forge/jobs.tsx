@@ -491,7 +491,7 @@ function RunAgain({ job }: { job: Job }) {
           shown
           className="action"
           label="Copy command"
-          text={`node rig-hub.cjs run ${job.project} ${job.task} --repo <checkout> --wait`}
+          text={`node rig-hub.cjs run ${job.project} ${job.task} --repo <checkout>${job.pin ? ` --pin ${job.pin}` : ""} --wait`}
         />
       </>
     );

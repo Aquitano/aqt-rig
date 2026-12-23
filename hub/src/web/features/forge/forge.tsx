@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { ChevronRight, CircleDashed } from "lucide-react";
 import { Anvil, Clock, Plus, Pulse, Warning } from "../../ui/icons";
 import { setPreference, useHub, usePreference } from "../../hub";
-import { failedLately } from "../../../domain/work";
 import { Metric, Tabs } from "../../ui";
 import { accepting, useChoice } from "../shared";
 import { arrange, Filters, filters, Legend, orders } from "./filters";
@@ -62,8 +61,8 @@ function NoOffers() {
 }
 
 export function Forge() {
-  const { open, devices, workload, jobs, now, project, setProject } = useHub();
-  const { workers, running, publishing, queued, slots, used, recipes } = workload;
+  const { open, devices, workload, jobs, project, setProject } = useHub();
+  const { workers, running, publishing, queued, failed, slots, used, recipes } = workload;
   const [filter, setFilter] = useChoice("forge.filter", filters);
   const [order, setOrder] = useChoice("forge.order", orders);
   const [section, setSection] = useChoice("forge.section", sections);
@@ -76,7 +75,6 @@ export function Forge() {
   const latest = useMemo(() => jobs.slice(0, recent), [jobs]);
   const low = devices.filter((m) => m.slots && m.free < m.reserve);
   const takers = workers.filter(accepting).length;
-  const failed = failedLately(jobs, now).length;
   // The address names the project, so a link from another view and the Back button both land here.
   const linked = project ?? undefined;
 

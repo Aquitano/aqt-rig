@@ -7,7 +7,6 @@ import type { Finding } from "../../../contract";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
-import { failedLately } from "../../../domain/work";
 import { Badge, Meter, Metric } from "../../ui";
 import { Traffic } from "../../ui/chart";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
@@ -285,10 +284,9 @@ const listed = 6;
 
 /** Forge's last hour: what runs, waits and failed, how busy each worker was, and what each project has in the queue. */
 function Activity() {
-  const { open, workload, jobs, now } = useHub();
-  const { workers, projects, running, publishing, queued, used, slots } = workload;
+  const { open, workload } = useHub();
+  const { workers, projects, running, publishing, queued, failed, used, slots } = workload;
   const history = useJobHistory();
-  const failed = failedLately(jobs, now).length;
   const show = (section: Section) => {
     showJobs(section);
     open("Forge");

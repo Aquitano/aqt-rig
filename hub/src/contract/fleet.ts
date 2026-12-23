@@ -187,6 +187,8 @@ export const hubData = record({
     record({
       finishedByProject: list(record({ project: Schema.String, count })),
       queuedByProject: list(record({ project: Schema.String, count, pinned: count, pins: list(Schema.String) })),
+      // Jobs that failed, timed out or were lost in the last hour.
+      failed: count,
       running: buckets,
       queued: buckets,
     }),

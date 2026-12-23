@@ -1,4 +1,4 @@
-import { minute, type HubData, type Job } from "../contract/index.ts";
+import type { HubData, Job } from "../contract/index.ts";
 import { offline, total, type Device } from "./fleet.ts";
 
 export type Recipe = { project: string; label: string; commit: string };
@@ -129,6 +129,7 @@ export function work(
     running,
     publishing,
     queued: total(queues, (queue) => queue.count),
+    failed: jobStats?.failed ?? 0,
     used: total(online, (w) => w.assigned.length),
     slots: total(online, (w) => w.machine.slots),
   };
@@ -180,10 +181,3 @@ export function overdue(job: Job, jobs: ReadonlyArray<Job>, now: number) {
   const usual = job.started !== null && job.finished === null ? usualRun(job, jobs) : null;
   return usual !== null && now - job.started! > 1.5 * usual.longest;
 }
-
-/** The snapshot's jobs that failed, timed out or were lost in the last hour. */
-export const failedLately = (jobs: ReadonlyArray<Job>, now: number) =>
-  jobs.filter(
-    ({ state, finished }) =>
-      (state === "failed" || state === "timed-out" || state === "lost") && finished !== null && finished > now - 60 * minute,
-  );
