@@ -27,6 +27,9 @@ type target struct {
 	seen    links.Entry
 	live    string
 	hasLive bool
+	// now is the content the second compare read, which every write is made from.
+	now    []byte
+	hasNow bool
 	// secret says the run writes a value that comes from a secret into the file.
 	secret bool
 	// aside is where a folder in the way goes, chosen before the records are saved so they name
@@ -79,6 +82,8 @@ func (t *target) put(content []byte) error {
 			if err := t.clear(found); err != nil {
 				return err
 			}
+			// Nothing is left there, so a file an app puts there meanwhile is its own.
+			found = links.Found{Kind: links.Nothing}
 		}
 	}
 	if t.copies {
@@ -91,7 +96,7 @@ func (t *target) put(content []byte) error {
 		}
 		t.copy = copied
 	}
-	if err := writeFile(t.path, content); err != nil {
+	if err := writeFile(t.path, content, func() error { return t.unchanged(found) }); err != nil {
 		if t.copy != "" {
 			err = errors.Join(err, os.Remove(t.copy))
 			t.copy = ""
@@ -99,6 +104,26 @@ func (t *target) put(content []byte) error {
 		return err
 	}
 	t.written = true
+	return nil
+}
+
+// beforeReplace runs right before the last look at the target; tests change the file there.
+var beforeReplace = func() {}
+
+// unchanged is the last look before the new content takes the target's place. Copying the file and
+// flushing the new content take long enough for an app to save its own, which is engine.ErrChanged.
+func (t *target) unchanged(found links.Found) error {
+	beforeReplace()
+	if links.Inspect(t.path, t.env.Repo, t.env.Recorded) != found {
+		return engine.ErrChanged
+	}
+	now, hasNow, err := t.read()
+	if err != nil {
+		return err
+	}
+	if hasNow != t.hasNow || !bytes.Equal(now, t.now) {
+		return engine.ErrChanged
+	}
 	return nil
 }
 
@@ -223,6 +248,7 @@ func (t *target) reread() ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	t.now, t.hasNow = data, hasNow
 	link := t.found.Kind == links.Replaceable || t.found.Kind == links.OtherLink
 	if link && (!t.seen.Unchanged() || t.hasLive && (!hasNow || string(data) != t.live)) {
 		return nil, false, engine.ErrChanged

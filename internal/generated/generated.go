@@ -629,7 +629,11 @@ func (d *decided) replaceLink(src source, t *target) {
 	case err != nil:
 		d.Err = err
 	default:
-		d.Err = t.put([]byte(src.live))
+		if err := t.put([]byte(src.live)); errors.Is(err, engine.ErrChanged) {
+			d.raced = true
+		} else {
+			d.Err = err
+		}
 		d.Written, d.Moved = t.written, t.moved
 	}
 }
@@ -924,7 +928,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 		if movedTo != "" && !links.InHome(movedTo, env.Home) {
 			movedTo = ""
 		}
-		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Secret: t.marks(stored.Secret), Created: created, MovedTo: cmp.Or(movedTo, t.movedTo())}
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Secret: t.marks(stored.Secret), Created: created && (stored.Created || !t.tried || t.written), MovedTo: cmp.Or(movedTo, t.movedTo())}
 		for _, a := range addresses {
 			record, ok := records[a.Key]
 			if !ok {

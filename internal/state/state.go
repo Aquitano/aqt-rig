@@ -685,14 +685,15 @@ func recordsName(target string) string {
 // into place, so the file is never cut short. Missing folders are created with mode 0700, and
 // the file has mode 0600.
 func WriteFile(path string, data []byte) error {
-	return write(path, data, false)
+	return write(path, data, false, nil)
 }
 
 // ReplaceFile is WriteFile for a file that is the owner's: one that is replaced keeps its mode,
 // so a script stays executable, and a new one gets 0600, or 0700 when it replaces a link to a
-// script.
-func ReplaceFile(path string, data []byte) error {
-	return write(path, data, true)
+// script. ready runs once the new content is on the disk, right before it takes the file's place,
+// and an error of it leaves path as it is.
+func ReplaceFile(path string, data []byte, ready func() error) error {
+	return write(path, data, true, ready)
 }
 
 // replacedMode is the mode a new file at path takes from the file it replaces, and false when
@@ -715,7 +716,7 @@ func replacedMode(path string) (os.FileMode, bool) {
 	return 0, false
 }
 
-func write(path string, data []byte, keepMode bool) error {
+func write(path string, data []byte, keepMode bool, ready func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -731,7 +732,11 @@ func write(path string, data []byte, keepMode bool) error {
 		writeErr = temp.Sync()
 	}
 	closeErr := temp.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
+	err = errors.Join(writeErr, closeErr)
+	if err == nil && ready != nil {
+		err = ready()
+	}
+	if err != nil {
 		_ = os.Remove(temp.Name())
 		return err
 	}

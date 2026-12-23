@@ -197,7 +197,7 @@ func TestAFileThatReplacesALinkGetsMode600OrForAScript700(t *testing.T) {
 		if err := os.Symlink(dest, path); err != nil {
 			t.Fatal(err)
 		}
-		if err := state.ReplaceFile(path, []byte("token\n")); err != nil {
+		if err := state.ReplaceFile(path, []byte("token\n"), nil); err != nil {
 			t.Fatal(err)
 		}
 		info, err := os.Lstat(path)
