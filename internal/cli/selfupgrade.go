@@ -124,12 +124,12 @@ func selfInstall(sys *System) upgrade.Self {
 // pinToMeet is the pin this machine has to meet: the one the last sync held for while it holds, else
 // the one of the checkout.
 func pinToMeet(sys *System, repo string) (config.Pin, error) {
-	rig, err := config.LoadRig(repo)
-	if err != nil && rig.Pin == "" {
+	pin, err := config.PinOf(repo)
+	if err != nil {
 		return "", err
 	}
 	st, err := state.Open(sys.Home).Load()
-	return status.PinCheck(st.Sync, rig, sys.Version).Want, err
+	return status.PinCheck(st.Sync, config.Rig{Pin: pin}, sys.Version).Want, err
 }
 
 // refuseRelease refuses a release the pin does not allow, and one older than this one unless the pin

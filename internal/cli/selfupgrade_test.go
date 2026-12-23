@@ -145,6 +145,25 @@ func TestSelfUpgradeRefusesWhatThePinDoesNotAllowAndADowngrade(t *testing.T) {
 	}
 }
 
+// A newer release may know a key this one does not, so only a pin that cannot be told stops the
+// upgrade.
+func TestSelfUpgradeNeedsOnlyThePinOfARigYAMLThisReleaseCannotRead(t *testing.T) {
+	t.Parallel()
+	for rig, exit := range map[string]int{
+		"future: true\n":                       0,
+		"rig: \"0.10.0\"\nfuture: true\n":      3,
+		"rig:\nfuture: true\n":                 1,
+		"rig: \"0.10.0\"\nfuture: [unclosed\n": 1,
+	} {
+		f := withRig(t)
+		f.write(f.repo, "rig.yaml", rig)
+		out := f.expect(exit, "--repo", f.repo, "self-upgrade", "0.11.0")
+		if (len(f.machine.ranOfRig()) > 0) != (exit == 0) {
+			t.Errorf("rig.yaml %q ran %v:\n%s", rig, f.machine.ranOfRig(), out)
+		}
+	}
+}
+
 func TestSelfUpgradeLeavesAJobThatIsOffOrChangedAndSaysSo(t *testing.T) {
 	t.Parallel()
 	f := withRig(t)

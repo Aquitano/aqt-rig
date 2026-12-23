@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -84,6 +86,24 @@ func (v PinVerdict) Met() bool {
 	case Unpinned, PinMismatch, PinTooOld, PinDev:
 	}
 	return false
+}
+
+// PinOf is the pin of the repo's rig.yaml, also when this release cannot read the rest of the file.
+// It fails when it cannot tell whether the file pins a release.
+func PinOf(repo string) (Pin, error) {
+	rig, err := LoadRig(repo)
+	if err == nil || rig.Pin != "" {
+		return rig.Pin, nil
+	}
+	data, readErr := os.ReadFile(filepath.Join(repo, rigFile))
+	var written map[string]any
+	if readErr != nil || yaml.Unmarshal(data, &written) != nil {
+		return "", err
+	}
+	if _, pinned := written["rig"]; pinned {
+		return "", err
+	}
+	return "", nil
 }
 
 var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
