@@ -1,0 +1,83 @@
+# 0001: Rebuild aqt-rig and the Argus worker in Rust, now
+
+Accepted 2026-12-23. This replaces the language recommendation of the [next-generation proposal](../proposals/next-generation.md), which kept Go and treated Rust as an experiment. The rest of that proposal stands: ownership rules, trust, worker permissions and recovery.
+
+## What changed since the proposal
+
+The proposal asked for a demonstrated gain before a rewrite. A prototype of aqt-rig in Blood then gave one. It has every command of v0.10.0 and shares a home folder with the Go release. On Linux it matched Go in 206 of 208 command comparisons, and the other two differ in wording.
+
+| Median, one busy Linux machine | Go | Blood |
+|---|---:|---:|
+| `plan` | 240 ms | 18 ms |
+| `apply`, nothing to do | 711 ms | 347 ms |
+| `status` | 578 ms | 388 ms |
+| `sync`, nothing to do | 1,055 ms | 710 ms |
+| Peak memory | 28 MB | 8 MB |
+| Program size | 39 MB | 6.4 MB |
+
+Blood has no usable Windows support for links, which are the core of aqt-rig, so it is not the target. Its lessons are.
+
+## Decision
+
+- Rust takes over the native code of aqt-rig and of the worker. Go stays the shipped program and the reference until the Rust program passes the gates below. Then one release switches and the Go code goes. There is no permanent second implementation.
+- `rig.ts` and its modules stay TypeScript and keep their API. No other configuration language, and no dependency for `rig.ts`.
+- Both programs read and write the same state folder in the same format, so a machine can go back.
+- Git stays the way machines exchange changes. Sync talks to it through a trait, so another transport can take its place.
+- Forge isolation waits.
+
+## Crates
+
+| Crate | Holds | May use |
+|---|---|---|
+| `rig-domain` | The rule for every write and give-back, and the steps of a run | Nothing |
+| `rig-native` | Documents, records, files, links, locks, process trees | The operating system |
+| `rig-script` | `rig.ts`: types removed, imports checked, run in QuickJS | The repo's files, read only |
+| `rig-worker` | The worker policy, its activation and the checks before a job starts | `rig-native` |
+| `rig-sync` | What may be committed, taken in and pushed, over a `SyncSource` | `rig-native` for Git |
+| `aqt-rig` | Commands and output | All of them |
+| `rig-oracle` | Asks the Go code what it does. Tests only | Go |
+
+## Blood's lessons, as requirements
+
+Each needs a test in the crate that could break it.
+
+| What went wrong in Go or in the prototype | What the Rust code must do |
+|---|---|
+| An app's change was lost when it landed at the moment of the first write | Compare what the rename displaced, and put it back when it is not what the run read |
+| A record that could not be read counted as no record, and apply reported success | A damaged record is an error that names its file. Its store is not touched |
+| Names of keys inside a secret object showed in output | An output type for a secret store that has no key names |
+| A skill holding a git repository of its own was committed without its files when a folder name was not UTF-8 | Paths stay bytes from Git to the check |
+| A clone cut off partway blocked every later `init` | Clone beside the target and rename |
+| Skills in a folder that could not be listed counted as deleted | A failed listing is an error, never an empty list |
+| Extensions were installed again on every commit | Install when the folder's tree changed |
+| `rig.ts` could read the clock through a stack trace | The engine gets no clock |
+| `if (env.NAME)` was always true | Refuse it and say what to write |
+
+## Intended differences from Go
+
+Tests compare every other case with the Go code while they run, not with a saved table.
+
+- A key that the shape of a file keeps out is left alone, and so is its record. Go settled the record and forgot that the key was enforced.
+- A value found already as declared is saved once with its mode. Go saves it twice.
+- When the records cannot be put back after a failed write, the failure says that the claim is still there. Go reports it as an ordinary failure.
+
+## Order of the work
+
+Every step is a pull request on the one before it.
+
+1. This record and the proposal.
+2. `rig-domain`.
+3. `rig-native`.
+4. `rig-script`.
+5. `rig-worker`: the policy and its activation, then the protocol.
+6. `rig-sync`.
+7. The `aqt-rig` program, which is built but not released.
+8. Speed, measured against Go and the table above.
+
+## Gates for the switch
+
+- Every numbered sync and apply scenario passes against the Rust program on Linux, macOS and Windows.
+- Go and Rust take turns on one home folder with the results of Go alone.
+- A run killed at each change to the disk recovers.
+- No command is slower than Blood's column, measured on one machine in one session, and memory stays under 16 MB.
+- The release builds for every system and processor the Go release has.
