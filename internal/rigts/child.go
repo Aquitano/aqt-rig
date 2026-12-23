@@ -80,6 +80,13 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	over := watchMemory(ctx)
+	// The parent holds the other end until it exits. A parent that was killed stops nobody, and a
+	// rig.ts that never ends would run on without it.
+	alone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, stdin)
+		close(alone)
+	}()
 	type outcome struct {
 		result []byte
 		err    error
@@ -96,6 +103,8 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, 
 		done <- outcome{data, err}
 	}()
 	select {
+	case <-alone:
+		return 1, true
 	case reason := <-over:
 		// The engine may be inside one builtin, such as Array.prototype.fill, that allocates without
 		// returning to it, so it is left running and ends with the process.
@@ -197,6 +206,15 @@ func watchMemory(ctx context.Context) <-chan string {
 	return over
 }
 
+// execWithParent runs cmd with a standard input that closes when this process ends, however it ends,
+// which is what tells Child to end too.
+func execWithParent(ctx context.Context, cmd *exec.Cmd) error {
+	if _, err := cmd.StdinPipe(); err != nil {
+		return err
+	}
+	return command.Exec(ctx, cmd)
+}
+
 // run starts this program again as the child that evaluates rig.ts, so that a rig.ts that runs
 // away ends that process and not this one. The child gets no environment but the SYSTEMROOT
 // os/exec adds on Windows, and stops at Timeout or the caller's deadline, whichever comes first.
@@ -217,7 +235,7 @@ func (rt Runtime) run(ctx context.Context, repo string) (evaluated, error) {
 	sent := &limitedWriter{w: &stdout, left: ResultLimit}
 	diagnostics := &limitedWriter{w: &stderr, left: 2 * PrintLimit}
 	cmd.Stdout, cmd.Stderr = sent, diagnostics
-	err = command.Exec(ctx, cmd)
+	err = execWithParent(ctx, cmd)
 	printed := strings.TrimSpace(relative(repo, rt.Home, stderr.String()))
 	if diagnostics.dropped > 0 {
 		printed += fmt.Sprintf("\naqt-rig: rig.ts printed %d bytes more than the %d KiB shown", diagnostics.dropped, 2*PrintLimit>>10)
