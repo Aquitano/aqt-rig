@@ -122,8 +122,7 @@ fn sync_ended(at: Here, repo: Repo, done: SyncDone, dry: bool, mut out: Printer)
 
 /// The saved record holds the history, and only this run's report what its apply decided.
 fn sync_json(at: Here, repo: str, done: SyncDone, dry: bool) -> str needs { std.sys.Fs } {
-    let record = nothing()
-    record.put(["last"], done.result.data())
+    let record: Data = .Object { keys: [Key { name: "last", data: done.result.data() }] }
     if !dry && (open_store(at.home).load() ?? nothing()).at(["sync"]) is .Some(saved) { record = saved.to_owned() }
     let ignored: Vec<Problem> = []
     let o = Object {}
