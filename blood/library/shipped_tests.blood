@@ -1,0 +1,23 @@
+namespace aqt_rig
+
+test "the binary holds every file of the folders it ships" {
+    provide { std.sys.Host, Shipped } {
+        for folder in ["skills/aqt-rig", "internal/rigts/lib", "examples/config-repo"] {
+            let on_disk: Vec<TextFile> = []
+            push_files(mut on_disk, folder, "")
+            on_disk.sort_by { (a: TextFile, b: TextFile) -> std.Ordering => a.path.cmp(b.path) }
+            let shipped = shipped_files(folder)
+            assert [file.path.clone() for file in shipped] == [file.path.clone() for file in on_disk]
+            assert hash_files(shipped) == hash_files(on_disk)
+        }
+    }
+}
+
+test "what an owner chooses for a new repo finds its place in the example" {
+    provide { Shipped } {
+        let plain = NewRepo { agents: ["claude", "codex"], values: true }.example()
+        let chosen = NewRepo { agents: ["opencode"], managers: ["mise"] }.example()
+        assert text_in(chosen, "modules/agents.ts") != text_in(plain, "modules/agents.ts") && text_in(chosen, "rig.yaml") != text_in(plain, "rig.yaml")
+        assert !text_in(chosen, "modules/base.ts").contains("env.") && !text_in(chosen, "modules/base.ts").contains("{ env,") && !has_file(chosen, SCHEMA)
+    }
+}

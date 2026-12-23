@@ -1,0 +1,119 @@
+/// The helper and the mapper of a repo as an editor and tsc read them, below `.rig/`. `rig.ts` itself
+/// runs with the helper built into aqt-rig.
+namespace aqt_rig
+
+/// The word TypeScript starts this binary with.
+const MAPPER: str = "__map-rig-data"
+
+/// The mapper as `tsconfig.json` names it.
+const MAPPER_PACKAGE: str = "./.rig/mapper"
+const MAPPER_MANIFEST: str = ".rig/mapper/package.json"
+
+/// The module TypeScript asks the mapper for the types of the repo with. A change to it makes
+/// TypeScript ask again.
+const MAPPER_INDEX: str = ".rig/mapper/repo.aqt"
+
+const HELPER_HEADER: str = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
+
+const TYPED_VALUES: str = "\nimport type { CoercedEnvSchema, PublicCoercedEnvSchema as Public } from \"./varlock-types.ts\";\ntype Env = EnvOf<CoercedEnvSchema, Public>;\n"
+const TEXT_VALUES: str = "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\ntype Env = { readonly [name: string]: OptionalVar<string> };\n"
+const NO_VALUES: str = "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
+
+/// Writes what an editor and tsc read of a repo the user chose, and says why the types of its values
+/// fell back to text, or nothing.
+fn write_types(home: str, repo: Repo) -> str needs { OnMachine, Shipped } fails { Trouble, Interrupted } {
+    let varlock = Varlock { home: home.clone(), repo: repo.path.clone(), chosen: repo.chosen }
+    write_helper(repo.path, mut varlock)?
+}
+
+/// Writes the files of a repo the user chose, and says why the types of its values fell back to text,
+/// or nothing. A repo that uses the mapper gets its types from there, and any other a snapshot.
+fn write_helper(repo: str, mut varlock: Varlock) -> str needs { OnMachine, Shipped } fails { Trouble, Interrupted } {
+    if uses_mapper(repo, []) { write_live_helper(repo)?; return "" }
+    let why = ""
+    let values = NO_VALUES
+    if has_schema(repo) {
+        // Gone first, so a run that fails leaves no types of an older schema.
+        let old = std.path.join(repo, ".rig/varlock-types.ts")
+        try {
+            if in_repo(repo, ".rig") && exists_at(old) { remove_entry(old)? }
+            let _ = value_types(mut varlock, ".rig/varlock", "../varlock-types.ts")?
+            values = TYPED_VALUES
+        } catch {
+            Trouble { why: said } => { why = said; values = TEXT_VALUES },
+            Interrupted {} => fail Interrupted {},
+        }
+    }
+    write_editor_file(repo, HELPER_FILE, "${helper_text()}${values}${repository_types(repo, repo_files(repo)?)}")?
+    why
+}
+
+/// Writes the helper of a repo that uses the mapper, and the mapper, which names this binary.
+fn write_live_helper(repo: str) needs { std.sys.Fs, std.sys.Process, Shipped } fails { Trouble } {
+    let linked = link_in_path(repo, folder_of(MAPPER_INDEX))
+    if !linked.is_empty() && in_repo(repo, linked) { fail Trouble { why: "cannot write the TypeScript mapper through the link ${linked}" } }
+    write_editor_file(repo, HELPER_FILE, "${helper_text()}${shipped_text("internal/rigts/editor.ts")}")?
+    write_editor_file(repo, MAPPER_MANIFEST, mapper_manifest()?)?
+    write_editor_file(repo, MAPPER_INDEX, "// TypeScript asks aqt-rig for the current repo types here.\n")?
+}
+
+fn helper_text() -> str needs { Shipped } {
+    let text = HELPER_HEADER.clone()
+    for part in ["helper", "status", "plan"] { text.push(shipped_text("internal/rigts/${part}.ts")) }
+    text
+}
+
+/// Writes a file below `.rig` unless it holds the text already, and never where a link leads out of
+/// the repo. A link in its place gives way to the file.
+fn write_editor_file(repo: str, name: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+    let folder = folder_of(name)
+    if !in_repo(repo, folder) { fail Trouble { why: "${folder} leads outside the repo, to ${canonical(std.path.join(repo, folder))}; aqt-rig writes ${HELPER_FILE} only inside the repo" } }
+    if !is_within(canonical(std.path.join(repo, folder)), canonical(std.path.join(repo, ".rig"))) { fail Trouble { why: "${folder} leads out of .rig through a link; aqt-rig writes ${last_name(name)} only there" } }
+    let path = std.path.join(repo, name)
+    if !is_link(path) && (std.sys.Fs.read_text(path) ?? "") == text { return }
+    // An editor would wait for a flush.
+    try { make_folders(folder_of(path), 0o750)?; write_soon(path, text)? } catch { e => fail trouble(e) }
+}
+
+fn has_schema(repo: str) -> bool needs { std.sys.Fs } { kind_at(std.path.join(repo, SCHEMA)).is_some() }
+
+/// The TypeScript types Varlock gives the values: their type, whether they are public and whether a
+/// machine may leave them unset. `folder`, a folder of `.rig`, gets a schema that imports the one of
+/// the repo and asks for the types in the file `types`, a path from there.
+fn value_types(mut varlock: Varlock, folder: str, types: str) -> str needs { OnMachine } fails { Trouble, Interrupted } {
+    // `auto=false` keeps a plain `varlock load` from writing them.
+    write_editor_file(varlock.repo, "${folder}/${SCHEMA}", "# Written by aqt-rig for Varlock. Do not edit or commit it.\n# @import(../../.env.schema)\n# @generateTsTypes(path=${types}, auto=false, exposeEnv=local, processEnv=strict, importMetaEnv=strict)\n# ---\n")?
+    varlock.codegen("${folder}/")?
+    try { read_whole(std.path.join(std.path.join(varlock.repo, folder), types))? } catch { e => fail Trouble { why: "varlock codegen wrote no ${types}: ${e.why}" } }
+}
+
+/// The manifest TypeScript reads the mapper's program and file names from.
+fn mapper_manifest() -> str needs { std.sys.Process } fails { Trouble } {
+    let own = try { std.sys.Process.self_path()? } catch { e => fail Trouble { why: "find aqt-rig for the TypeScript content mapper: ${trouble(e).why}" } }
+    "{\"name\":\"aqt-rig-data\",\"typescript\":{\"contentMapper\":{\"compilerOptions\":[],\"dynamicConfig\":true,\"exec\":[${json_text(own)},${json_text(MAPPER)}],\"extensions\":[\".toml\",\".yaml\",\".yml\",\".aqt\"]}},\"version\":\"1.0.0\"}"
+}
+
+/// Whether the mapper of aqt-rig, for the types of the repo and files of the names `needed`, is the
+/// only program `tsconfig.json` lets TypeScript start. A project that extends or references another
+/// one, or that is no plain JSON, could name more.
+fn uses_mapper(repo: str, needed: Vec<str>) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(repo, "tsconfig.json")) ?? return false
+    let project = read_json(text) ?? return false
+    if !is_unset(project, "extends") || !is_unset(project, "references") && !(project.at(["references"]) is .Some(.List { items }) && items.is_empty()) { return false }
+    let .Some(.List { items: mappers }) = project.at(["contentMappers"]) else { return false }
+    if mappers.len() != 1 || mappers[0].word("package") != MAPPER_PACKAGE { return false }
+    if is_unset(mappers[0], "extensions") { return true }
+    let mapped = texts_at(mappers[0], ["extensions"])
+    for name in needed { if !mapped.contains(name) { return false } }
+    mapped.contains(".aqt")
+}
+
+fn is_unset(d: Data, key: str) -> bool { match d.at([key.clone()]) { .None | .Some(.Scalar { kind: .Null, .. }) => true, _ => false } }
+
+/// Whether tsc may run with `--runExternalCode` in the repo: it would start this binary and nothing
+/// else.
+fn mapper_ready(repo: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !uses_mapper(repo, []) || !link_in_path(repo, MAPPER_MANIFEST).is_empty() { return false }
+    let wanted = mapper_manifest() ?? return false
+    (std.sys.Fs.read_text(std.path.join(repo, MAPPER_MANIFEST)) ?? "") == wanted
+}

@@ -1,0 +1,233 @@
+/// `diff`: how the files on this machine differ from what the profile wants. What may be sensitive
+/// is never shown, in the text and in the JSON alike.
+namespace aqt_rig
+
+/// How one file differs.
+struct FileDiff {
+    target: str,
+    /// The word `--json` and `status` use, or nothing for a file that does not differ.
+    how: str = "",
+    leaves: Vec<LeafDiff> = [],
+    /// The diff of a file written whole, unless it may hold something sensitive.
+    text: str = "",
+    hidden: bool = false,
+    done: FileDone,
+}
+
+struct LeafDiff {
+    path: Vec<str>,
+    want: Option<Data>,
+    holds: Option<Data>,
+    hidden: bool,
+    /// What apply does about it.
+    then: str,
+    code: str,
+    reset: bool,
+    gives_back: bool,
+    kept: bool,
+}
+
+/// Compares every file without writing any. `secrets` are the sensitive values of this machine.
+fn compare_files(env: FileEnv, files: Vec<RigFile>, secrets: Vec<str>) -> Vec<FileDiff> needs { std.sys.Fs, std.sys.FsSys } {
+    [compare_file(env, file, secrets) for file in files]
+}
+
+fn compare_file(env: FileEnv, file: RigFile, secrets: Vec<str>) -> FileDiff needs { std.sys.Fs, std.sys.FsSys } {
+    let done = do_file(env, file, false)
+    let out = FileDiff { target: file.target.clone(), done: done.clone() }
+    out.how = match done.state {
+        .InTheWay => "in-the-way",
+        .NeedsValues => "waits-for-values",
+        .BrokenLive | .Unreadable => "unreadable",
+        .BrokenRendering => "cannot-render",
+        _ => "",
+    }
+    if !out.how.is_empty() { return out }
+    let r = render(env.known, file)
+    let writes = false
+    for d in done.decided { if d.write.is_some() { writes = true } }
+    if done.before.is_none() && !r.none && writes { out.how = "not-generated"; return out }
+    let marked = if (env.store.records(file.target) ?? .None) is .Some(records) { records.secret } else { false }
+    let tree = if is_keyed(file.format) { read_keys(file.format, done.before) ?? nothing() } else { nothing() }
+    let only_back = true
+    for d in done.decided {
+        if !(d.outcome is .Wrote | .GaveBack | .InTheWay | .ChangedOutside | .Conflict) { continue }
+        if !(d.outcome is .GaveBack) { only_back = false }
+        let why: Why = .None
+        for a in done.addresses { if a.path == d.address.path { why = a.why } }
+        out.leaves.push(leaf_diff(file, r, d, why, tree, marked, secrets))
+    }
+    if out.leaves.is_empty() { return out }
+    out.how = "differs"
+    if is_keyed(file.format) || only_back { return out }
+    out.leaves = []
+    let live = one_line_ending(if done.before is .Some(data) { data.plain() } else { "" })
+    if done.hides || holds_any_of(live, secrets) || holds_any_of(r.text, secrets) { out.hidden = true } else { out.text = unified_diff(live, r.text) }
+    out
+}
+
+fn leaf_diff(file: RigFile, r: Rendering, d: Decided, why: Why, tree: Data, marked: bool, secrets: Vec<str>) -> LeafDiff {
+    let path = d.address.path.clone()
+    let holds: Option<Data> = if tree.at(path) is .Some(data) && !path.is_empty() { .Some(data.to_owned()) } else { .None }
+    let l = LeafDiff {
+        path: d.address.shown(), want: d.address.want.clone(), holds, hidden: marked, then: "apply writes it", code: outcome_name(d.outcome, d.blocked),
+        reset: d.reset, gives_back: d.outcome is .GaveBack, kept: d.outcome.keeps() && !d.blocked,
+    }
+    if d.address.want.is_some() && (r.is_secret(file.format, path) || shows_any_of(l.want, secrets) || shows_any_of(l.holds, secrets)) { l.hidden = true }
+    if l.gives_back { l.then = "apply gives back what was there before aqt-rig, since ${why.says()}" }
+    else if d.reset { l.then = "apply puts back the declared value" }
+    else if d.blocked { l.then = "kept, the file's own keys are in the way; clear them by hand" }
+    else if d.outcome is .ChangedOutside { l.then = "kept, an app changed what aqt-rig wrote" }
+    else if d.outcome is .Conflict { l.then = "kept, changed outside aqt-rig and in the config" }
+    else if d.outcome is .InTheWay { l.then = "kept, the file holds its own value; apply in a terminal asks to replace it, and removing the line later leaves the value in place" }
+    l
+}
+
+fn holds_any_of(text: str, secrets: Vec<str>) -> bool {
+    for secret in secrets { if text.contains(secret) { return true } }
+    false
+}
+
+/// Whether a value shows a secret: in a key, in a text at any depth, or in its JSON as a whole.
+fn shows_any_of(value: Option<Data>, secrets: Vec<str>) -> bool {
+    let .Some(data) = value else { return false }
+    if holds_any_of(data.plain(), secrets) || holds_any_of(data.json(false), secrets) { return true }
+    match data {
+        .Object { keys } => { for k in keys { if holds_any_of(k.name, secrets) || shows_any_of(.Some(k.data.clone()), secrets) { return true } } },
+        .List { items } => { for item in items { if shows_any_of(.Some(item.clone()), secrets) { return true } } },
+        _ => {},
+    }
+    false
+}
+
+/// The changes from `old` to `new` as `diff -u` writes them.
+fn unified_diff(old: str, new: str) -> str {
+    let edits = diff.diff_lines(old, new)
+    let out = "--- current\n+++ new\n"
+    let a = split_lines(old)
+    let b = split_lines(new)
+    for hunk in diff.group_hunks(edits, 3) {
+        out.push("@@ -${hunk_range(hunk.a_start, hunk.a_count)} +${hunk_range(hunk.b_start, hunk.b_count)} @@\n")
+        for edit in hunk.edits {
+            match edit.op {
+                .Equal => push_lines(mut out, " ", a, edit.a_start, edit.a_len),
+                .Delete => push_lines(mut out, "-", a, edit.a_start, edit.a_len),
+                .Insert => push_lines(mut out, "+", b, edit.b_start, edit.b_len),
+            }
+        }
+    }
+    out
+}
+
+fn hunk_range(start: u64, count: u64) -> str {
+    if count == 1 { "${start}" } else { "${start},${count}" }
+}
+
+/// The lines of a text, each with its line end.
+fn split_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let rest = text.clone()
+    while !rest.is_empty() {
+        let end = (rest.find("\n") ?? (rest.len() - 1)) + 1
+        lines.push(rest[..end].clone())
+        rest = rest[end..].clone()
+    }
+    lines
+}
+
+fn push_lines(mut out: str, mark: str, lines: Vec<str>, from: u64, count: u64) {
+    for i in from..from + count {
+        out.push("${mark}${lines[i]}")
+        if !lines[i].ends_with("\n") { out.push("\n\\ No newline at end of file\n") }
+    }
+}
+
+fn may_hold_credentials(file: RigFile) -> bool {
+    let target = std.text.lower(file.target)
+    file.format == "gitconfig" || target.ends_with(".gitconfig") || name_of(target) == ".npmrc" || target.ends_with("/git/config") || target.ends_with("/.git/config")
+}
+
+/// A value as a line shows it.
+fn value_text(value: Option<Data>, hidden: bool) -> str {
+    let .Some(data) = value else { return "nothing" }
+    if hidden { "a value not shown" } else if data.fits_json() { data.json(false) } else { "a value that cannot be shown" }
+}
+
+/// Whether JSON has a form for every number in it, which it has not for a TOML `inf`.
+fn Data.fits_json(d: Data) -> bool {
+    match d {
+        .Object { keys } => for k in keys { if !k.data.fits_json() { return false } },
+        .List { items } => for item in items { if !item.fits_json() { return false } },
+        .Scalar { kind, text } => return !(kind is .Float) || !holds_any(text, "n"),
+        .Raw { .. } => {},
+    }
+    true
+}
+
+/// Says how each file differs and gives the result of `--json`.
+fn say_differences(all: Vec<FileDiff>, show_content: bool, mut out: Printer) -> Vec<str> needs { Console } {
+    let found: Vec<str> = []
+    for d in all {
+        if d.how.is_empty() { continue }
+        let o = Object {}
+        o.text("target", d.target)
+        o.text("difference", d.how)
+        match d.how {
+            "not-generated" => out.say("warn", "file", "${d.target}: not generated yet"),
+            "waits-for-values" => out.say("warn", "file", "${d.target}: waits for ${std.text.join(d.done.missing, ", ")}"),
+            "cannot-render" => out.say("fail", "file", "${d.target}: its parts cannot render: ${d.done.err}"),
+            "unreadable" => out.say("fail", "file", "${d.target}: cannot be read: ${d.done.err}"),
+            "in-the-way" => out.say("warn", "file", "${d.target}: ${d.done.found.says()} is in the way; apply in a terminal asks to replace it"),
+            _ => d.say_leaves(show_content, mut o, mut out),
+        }
+        found.push(o.done())
+    }
+    if found.is_empty() { out.say("ok", "files", "all generated files hold what the profile wants") }
+    found
+}
+
+fn FileDiff.say_leaves(d: FileDiff, show_content: bool, mut o: Object, mut out: Printer) needs { Console } {
+    let message = "${d.target} differs from what the profile wants"
+    if !d.leaves.is_empty() {
+        out.say("warn", "file", "${message}:")
+        let items: Vec<str> = []
+        let kept = false
+        for l in d.leaves {
+            items.push(l.json())
+            let name = if l.path.is_empty() { "its content" } else { std.text.join(l.path, ".") }
+            out.show(if l.gives_back { "  ${name}: ${l.then}\n" } else { "  ${name}: the profile wants ${value_text(l.want, l.hidden)}, the file holds ${value_text(l.holds, l.hidden)}; ${l.then}\n" })
+            if l.kept { kept = true }
+        }
+        if kept { out.show("  apply --overwrite ${shell_arg(d.target)} takes the profile's value for the kept leaves\n") }
+        o.raw("leaves", json_list(items))
+        return
+    }
+    if d.hidden { out.say("warn", "file", "${message}. It holds sensitive values, so the diff is hidden") }
+    else if !show_content && may_hold_credentials(d.done.file) {
+        out.say("warn", "file", "${message}. Git or npm may have added credentials. To inspect it privately, run aqt-rig diff --show-content ${shell_arg(d.target)}")
+    } else {
+        out.say("warn", "file", "${message}:")
+        out.show(d.text)
+        o.text("diff", d.text)
+        return
+    }
+    o.raw("hidden", "true")
+}
+
+fn LeafDiff.json(l: LeafDiff) -> str {
+    let open = !l.hidden && !l.gives_back
+    let o = Object {}
+    o.text("path", std.text.join(l.path, "."))
+    o.raw("segments", if l.path.is_empty() { "null" } else { json_list([json_text(name) for name in l.path]) })
+    o.raw("want", json_or_null(l.want, open))
+    o.raw("holds", json_or_null(l.holds, open))
+    o.raw("hidden", if l.hidden { "true" } else { "false" })
+    o.text("then", l.then)
+    o.text("then_code", l.code)
+    if l.reset { o.text("reason", "reset") }
+    o.done()
+}
+
+fn json_or_null(value: Option<Data>, open: bool) -> str {
+    if value is .Some(data) && open && data.fits_json() { data.json(false) } else { "null" }
+}

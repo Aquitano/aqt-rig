@@ -1,0 +1,70 @@
+/// The `skill` command: prints the agent skill this aqt-rig ships, or installs it.
+namespace aqt_rig
+
+fn skill_print(at: Here, file: str) -> Answer needs { Shipped } fails { Stop } {
+    let files = shipped_files("skills/aqt-rig")
+    let name = if file.is_empty() { SKILL_PAGE.clone() } else { file.clone() }
+    if !has_file(files, name) { fail Stop { code: USAGE, error_code: "usage", message: "the skill has no file ${name}; it has ${std.text.join([each.path.clone() for each in files], ", ")}" } }
+    let text = text_in(files, name)
+    if at.json { Answer { result: "{\"text\":${json_text(text)}}" } } else { Answer { text } }
+}
+
+fn skill_install(at: Here, global: bool, local: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+    if global && local { fail wrong_use("pass either --global or --local, not both") }
+    let everywhere = global
+    if !global && !local {
+        if !can_ask(at) { fail wrong_use("pass --global or --local to choose where to install the skill") }
+        everywhere = ask_choice("Where to install the aqt-rig agent skill?", [
+            Choice { word: "local", means: "the config repository's folder of shared skills" },
+            Choice { word: "global", means: std.text.join([folder.clone() for folder in AGENT_FOLDERS], " and ") },
+        ], "local")? == "global"
+    }
+    let done: Vec<SkillInstalled> = []
+    let repo = ""
+    if everywhere { install_globally(at.home, mut done, mut out)? } else {
+        let built = read_built(at)?
+        repo = built.repo.path.clone()
+        let from = shared_skills(built.plan)
+        if from.is_empty() { fail failed("profile ${built.plan.profile} links no shared skills, so it names no folder for them; pass skills: { from } to agents(), or call m.skills(dir, from, options)") }
+        done.push(try { install_in_repo(repo, from)? } catch { e => fail failed(e.why) })
+        say_installed(done, mut out)
+    }
+    let targets: Vec<str> = []
+    for each in done {
+        let o = Object {}
+        o.text("path", each.shown)
+        o.text("outcome", each.outcome.word())
+        targets.push(o.done())
+    }
+    let result = Object {}
+    result.text("scope", if everywhere { "global" } else { "local" })
+    result.text("version", written_by())
+    result.optional("repo", repo)
+    result.raw("targets", json_list(targets))
+    Answer { result: result.done() }
+}
+
+/// The folder of the repo that the first `m.skills` call of a profile links from.
+fn shared_skills(plan: Plan) -> str {
+    for call in plan.calls { if call.asks is .Skills { from, .. } { return from.clone() } }
+    ""
+}
+
+/// Installs the skill for every project, and says what happened also when a later folder fails.
+fn install_globally(home: str, mut done: Vec<SkillInstalled>, mut out: Printer) needs { OnMachine, Shipped } fails { Stop } {
+    let ended: Result<(), Trouble> = try install_for_agents(home, mut done)
+    say_installed(done, mut out)
+    if ended is .Err(e) { fail failed(e.why) }
+}
+
+fn say_installed(done: Vec<SkillInstalled>, mut out: Printer) needs { OnMachine } {
+    let now = written_by()
+    for each in done {
+        match each.outcome {
+            .Installed => out.say("ok", "skill", "${each.shown}: installed (${now})"),
+            .Updated { from } => out.say("ok", "skill", "${each.shown}: ${if from == now { "updated (${now})" } else { "updated from ${from} to ${now}" }}"),
+            .Unchanged => out.say("info", "skill", "${each.shown}: already up to date (${now})"),
+            .Foreign => out.say("warn", "skill", "${each.shown}: not written by aqt-rig, so it stays"),
+        }
+    }
+}

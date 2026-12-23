@@ -1,0 +1,69 @@
+namespace aqt_rig
+
+test "a file is replaced also where its folder cannot be flushed" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            let home = "${std.sys.Fs.resolve(folder)?}/home"
+            std.sys.Fs.create_dir_mode(home, 0o300)?
+            replace_file("${home}/a", "one", false)?
+            replace_file("${home}/a", "two", true)?
+            assert std.sys.Fs.read_text("${home}/a")? == "two"
+        }?
+    }
+}
+
+test "a folder that cannot be read is no empty one" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            let top = std.sys.Fs.resolve(folder)?
+            for name in ["skills/one", "skills/group/two"] {
+                make_folders("${top}/${name}", 0o755)?
+                std.sys.Fs.write("${top}/${name}/SKILL.md", std.bytes.of_str("x"))?
+            }
+            let found = skill_folders("${top}/skills")?
+            found.sort()
+            assert found == ["group/two", "one"] && skill_folders("${top}/none")?.is_empty()
+            for closed in ["skills/group", "skills/one", "skills"] {
+                rename_entry("${top}/${closed}", "${top}/away")?
+                std.sys.Fs.create_dir_mode("${top}/${closed}", 0o000)?
+                assert (try skill_folders("${top}/skills")) is .Err(_)
+                std.sys.Fs.remove_tree("${top}/${closed}")?
+                rename_entry("${top}/away", "${top}/${closed}")?
+            }
+        }?
+    }
+}
+
+test "a state that lost its text or its shape stops the run" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            let store = Store { folder: std.sys.Fs.resolve(folder)? }
+            assert store.load()?.json(false) == "{}"
+            for wrong in ["", " \n", "[]", "{\"links\": 5}", "{\"links\": [{\"path\": 3}]}", "{\"installed\": [{}]}", "{\"unchanged\": {\"a\": 1}}", "{} x"] {
+                std.sys.Fs.write(store.file("state.json"), std.bytes.of_str(wrong))?
+                assert (try store.load()) is .Err(_)
+            }
+            std.sys.Fs.write(store.file("state.json"), std.bytes.of_str("{\"links\": null, \"later\": 1, \"skill_links\": [{\"path\": \"/a\", \"source\": \"/b\"}]}"))?
+            assert links_in(store.load()?, "skill_links").len() == 1
+        }?
+    }
+}
+
+test "a JSON file with half a character is not read, so it is never written back changed" {
+    for half in ["\\ud83d", "\\uD83D x", "\\ude00", "\\ud83d\\ud83d\\ude00", "\\ud83d\\u0041"] {
+        assert (try read_json("{\"a\": \"${half}\"}")) is .Err(_) && (try read_json("{\"${half}\": 1}")) is .Err(_)
+    }
+    assert read_json("{\"a\": \"\\ud83d\\ude00 \\\\ud83d \\u00e9\"}")?.word("a") == "\u{1F600} \\ud83d \u{E9}"
+}
+
+test "text that is not ASCII is quoted, not cut" {
+    assert git_value("\u{C9}mile \u{E9}") == " = \u{C9}mile \u{E9}" && git_value("\u{E9} ") == " = \"\u{E9} \""
+    assert shell_arg("/r\u{EB}po") == "'/r\u{EB}po'" && yaml_text("/r\u{EB}po") == "\"/r\u{EB}po\""
+    assert first_systemd_arg("\"/r\u{EB}po/a \\\"b\" --home") == "/r\u{EB}po/a \"b"
+    assert declares("\u{E9}=1\nNAME=\n", "NAME")
+}
+
+test "an address of a clone is shown without its login" {
+    assert without_login("https://me:secret@host/x.git") == "https://***@host/x.git" && without_login("https://secret@host/x@y") == "https://***@host/x@y"
+    for plain in ["https://host/x@y", "git@host:x.git", "ssh://git@host/x", "/a/b"] { assert without_login(plain) == plain }
+}

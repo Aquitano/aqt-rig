@@ -1,0 +1,343 @@
+/// Links from the home folder into the repo. A plan says what happens at each path and changes
+/// nothing; carrying it out looks at each path again first.
+namespace aqt_rig
+
+/// A link to have at `path`, which people read as `target`, to the absolute `source`.
+pub struct WantedLink {
+    target: str,
+    path: str,
+    source: str,
+    /// Where a real file or folder in the way moves; empty for `path` with `.pre-aqt-rig`.
+    backup: str = "",
+    /// A link between this folder and the path refuses it; empty for the home folder.
+    from: str = "",
+    /// For a link to a skill, the folder of shared skills. A link there to a skill of its own name
+    /// pointed at this skill before it moved, so it is replaced without a question.
+    skills: str = "",
+}
+
+pub struct LinkInput {
+    home: str,
+    repo: str,
+    want: Vec<WantedLink>,
+    /// Folders whose dead links into the repo go.
+    clean: Vec<str> = [],
+    /// The links apply made before.
+    recorded: Vec<Link>,
+    /// Links to skills are aqt-rig's only while their record says so and they still point there.
+    skills: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum LinkStep {
+    Create, InPlace, Relink, InTheWay, SourceMissing,
+    /// A dead link into the repo, in a folder `clean` names.
+    RemoveDead,
+    /// A link aqt-rig made that no line asks for; what it replaced moves back.
+    RemoveStale,
+    /// Such a link that is no longer the one aqt-rig made: only its record goes.
+    Forget,
+    /// Such a link that is gone while the copy of what it replaced waits.
+    MoveBack,
+}
+
+@derive(Eq)
+pub enum Found { Nothing, Replaceable { to: str }, OtherLink { to: str }, RealFile, RealFolder }
+
+pub struct LinkEntry {
+    step: LinkStep,
+    target: str,
+    path: str,
+    source: str = "",
+    found: Found = .Nothing,
+    backup: str = "",
+    restore: str = "",
+    look: Look = Look {},
+    /// The path holds something else than the plan found, which no yes covers.
+    changed: bool = false,
+    skill: bool = false,
+    repo: str,
+    home: str,
+    from: str,
+}
+
+pub struct LinkDone {
+    entry: LinkEntry,
+    replaced: bool = false,
+    /// Where a real file or folder in the way went.
+    moved: str = "",
+    removed: bool = false,
+    /// What the link had replaced is back, or was no longer there to move back.
+    restored: bool = false,
+    copy_gone: bool = false,
+    err: str = "",
+}
+
+pub fn Found.says(f: Found) -> str {
+    match f {
+        .Nothing => "nothing",
+        .Replaceable { .. } => "a link aqt-rig replaces",
+        .OtherLink { to } => "a link to ${to}",
+        .RealFile => "a real file",
+        .RealFolder => "a real folder",
+    }
+}
+
+/// Whether a generated file cannot be written here without a yes. A real file is what it expects.
+fn Found.stops_a_file(f: Found) -> bool {
+    match f {
+        .OtherLink { .. } | .RealFolder => true,
+        .Nothing | .Replaceable { .. } | .RealFile => false,
+    }
+}
+
+fn Found.is_link(f: Found) -> bool { f is .Replaceable { .. } | .OtherLink { .. } }
+
+fn Found.leads_to(f: Found) -> str { match f { .Replaceable { to } => to.clone(), .OtherLink { to } => to.clone(), _ => "" } }
+
+/// What is at `path`. A link is replaceable when a record names it, when it is dead, and when it
+/// leads into the repo.
+pub fn inspect(path: str, repo: str, recorded: bool) -> Found needs { std.sys.Fs } {
+    let .Some(kind) = entry_at(path) else { return .Nothing }
+    if kind is .Dir { return .RealFolder }
+    if !(kind is .Symlink) { return .RealFile }
+    let to = link_target(path) ?? ""
+    if recorded || is_dead(path) || is_within(to, canonical(repo)) { .Replaceable { to } } else { .OtherLink { to } }
+}
+
+fn is_dead(path: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) { .Ok(_) => false, .Err(e) => is_missing(e) }
+}
+
+/// Whether the link still points where aqt-rig made it point.
+fn Link.still_made(link: Link) -> bool needs { std.sys.Fs } {
+    if link_target(link.path) is .Some(to) { to == located(link.source) } else { false }
+}
+
+fn find_link(links: Vec<Link>, path: str) -> Option<Link> {
+    for link in links { if std.path.normalize(link.path) == path { return .Some(link.clone()) } }
+    .None
+}
+
+pub fn plan_links(input: LinkInput) -> Vec<LinkEntry> needs { std.sys.Fs } {
+    let repo = canonical(input.repo)
+    let wanted: Set<str> = Set.new()
+    for want in input.want { wanted.insert(std.path.normalize(want.path)) }
+    let planned: Set<str> = Set.new()
+    let entries: Vec<LinkEntry> = []
+    for folder in input.clean {
+        let names = names_in(folder)
+        names.sort()
+        for name in names {
+            let path = std.path.join(folder, name)
+            if wanted.contains(path) || planned.contains(path) || !is_link(path) || !is_dead(path) || !is_within(link_target(path) ?? "/", repo) { continue }
+            planned.insert(path.clone())
+            entries.push(input.entry(.RemoveDead, path, repo))
+        }
+    }
+    for link in input.recorded {
+        let path = std.path.normalize(link.path)
+        if wanted.contains(path) || planned.contains(path) { continue }
+        planned.insert(path.clone())
+        let step: LinkStep = if link.still_made() { .RemoveStale } else if !link.moved_to.is_empty() && !exists_at(path) { .MoveBack } else { .Forget }
+        let e = LinkEntry { restore: link.moved_to.clone(), ..input.entry(step, path, repo) }
+        if input.skills { e.from = folder_of(folder_of(path)) }
+        entries.push(e)
+    }
+    for want in input.want {
+        let path = std.path.normalize(want.path)
+        if planned.contains(path) { continue }
+        planned.insert(path.clone())
+        let record = find_link(input.recorded, path)
+        let ours = if record is .Some(link) { !input.skills || link.still_made() } else { false }
+        let (step, found) = decide_link(want, path, repo, ours)
+        if input.skills && step is .Relink && !ours && found is .Replaceable { to } && !want.moved_from(to) {
+            step = .InTheWay
+            found = .OtherLink { to: to.clone() }
+        }
+        let e = LinkEntry { target: want.target.clone(), source: want.source.clone(), found, ..input.entry(step, path, repo) }
+        e.backup = if want.backup.is_empty() { "${path}.pre-aqt-rig" } else { want.backup.clone() }
+        if !want.from.is_empty() { e.from = want.from.clone() }
+        entries.push(e)
+    }
+    entries
+}
+
+fn LinkInput.entry(input: LinkInput, step: LinkStep, path: str, repo: str) -> LinkEntry needs { std.sys.Fs } {
+    LinkEntry {
+        step, target: display(path, input.home), path: path.clone(), look: look_at(path), skill: input.skills,
+        repo: repo.clone(), home: input.home.clone(), from: input.home.clone(),
+    }
+}
+
+fn decide_link(want: WantedLink, path: str, repo: str, ours: bool) -> (LinkStep, Found) needs { std.sys.Fs } {
+    if !exists_at(want.source) { return (.SourceMissing, .Nothing) }
+    // The path can be the source itself, through a folder above it that links into the repo.
+    if link_target(path) == .Some(want.source.clone()) || same_entry(path, want.source) { return (.InPlace, .Nothing) }
+    let found = inspect(path, repo, ours)
+    match found { .Nothing => (.Create, found), .Replaceable { .. } => (.Relink, found), _ => (.InTheWay, found) }
+}
+
+/// Whether `to` is where the skill of this name was among the shared skills, in a group or not.
+fn WantedLink.moved_from(want: WantedLink, to: str) -> bool {
+    if want.skills.is_empty() || !is_within(to, want.skills) { return false }
+    std.path.relative(want.skills, to).split("/").len() <= 2 && name_of(to) == name_of(want.path)
+}
+
+/// Why no link may be made, or no dead one removed, at the path, or an empty text. No yes changes
+/// that, so nobody is asked.
+fn LinkEntry.refused(e: LinkEntry) -> str needs { std.sys.Fs } {
+    if !(e.step is .Create | .Relink | .InTheWay | .RemoveDead) { return "" }
+    let why = out_of_reach(e.path, e.from, e.home, e.repo)
+    if why.is_empty() { "" } else { "${e.target}: ${why}" }
+}
+
+/// Carries out a plan. What is in the way is replaced only with `replace`, which someone at a
+/// terminal decides.
+pub fn carry_out_links(entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs } {
+    let all: Vec<LinkDone> = []
+    for planned in entries {
+        let .Some(e) = planned.now() else { continue }
+        let done = LinkDone { entry: e.clone(), err: e.refused() }
+        if done.err.is_empty() {
+            try { done.carry_out(replace)? } catch { Trouble { why } => done.err = why }
+        }
+        all.push(done)
+    }
+    all
+}
+
+/// The entry for what its path holds now. The plan is older than the answer to its question, and an
+/// earlier link may have replaced a folder above the path.
+fn LinkEntry.now(planned: LinkEntry) -> Option<LinkEntry> needs { std.sys.Fs } {
+    let e = planned.clone()
+    if e.step is .Create | .Relink && !exists_at(e.source) { e.step = .SourceMissing }
+    if e.step is .InPlace | .SourceMissing | .Forget | .MoveBack || look_at(e.path) == e.look { return .Some(e) }
+    if e.step is .RemoveDead { return .None }
+    if e.step is .RemoveStale { e.step = .Forget; return .Some(e) }
+    if same_entry(e.path, e.source) { e.step = .InPlace; return .Some(e) }
+    e.found = match entry_at(e.path) {
+        .None => .Nothing,
+        .Some(.Symlink) => .OtherLink { to: link_target(e.path) ?? "" },
+        .Some(.Dir) => .RealFolder,
+        .Some(_) => .RealFile,
+    }
+    e.changed = !(e.found is .Nothing)
+    e.step = if e.changed { .InTheWay } else { .Create }
+    .Some(e)
+}
+
+fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs } fails { Trouble } {
+    let e = done.entry.clone()
+    match e.step {
+        .InPlace => {},
+        .SourceMissing => fail Trouble { why: "${e.source}: source missing" },
+        .Create => make_link(e.path, e.source)?,
+        .Relink => { swap_in(e)?; done.removed = true },
+        .InTheWay => if replace && !e.changed {
+            if !exists_at(e.source) { fail Trouble { why: "${e.source}: source missing" } }
+            done.replaced = true
+            done.moved = swap_in(e)?
+        },
+        .RemoveDead => { remove_entry(e.path)?; done.removed = true },
+        .RemoveStale => {
+            let why = out_of_reach(e.path, e.from, e.home, e.repo)
+            if !why.is_empty() { fail Trouble { why } }
+            if !e.restore.is_empty() && !can_move_back(e.restore, e.path, e.from, e.home, e.repo) { fail way_changed(e.restore) }
+            remove_entry(e.path)?
+            done.removed = true
+            done.give_back()?
+        },
+        .MoveBack | .Forget => done.give_back()?,
+    }
+}
+
+/// Puts the link where something else stands and says where a real file or folder went. The link is
+/// made beside it first, so one that cannot be made leaves all as it was, and a link is replaced in
+/// one step.
+fn swap_in(e: LinkEntry) -> str needs { std.sys.Fs } fails { Trouble } {
+    let staged = std.path.join(folder_of(e.path), ".${name_of(e.path)}.aqt-rig-new")
+    // A killed run may have left its link.
+    if is_link(staged) { remove_entry(staged)? }
+    staged = free_backup(staged)
+    make_link(staged, e.source)?
+    let moved = ""
+    try {
+        if e.found is .RealFile | .RealFolder {
+            let backup = free_backup(e.backup)
+            try { make_folders(folder_of(backup), 0o750)? } catch { io => fail trouble(io) }
+            rename_entry(e.path, backup)?
+            moved = backup
+        }
+        rename_entry(staged, e.path)?
+    } catch {
+        Trouble { why } => {
+            if !moved.is_empty() { let _ = try rename_entry(moved, e.path) }
+            let _ = try remove_entry(staged)
+            fail Trouble { why }
+        },
+    }
+    moved
+}
+
+fn LinkDone.give_back(mut done: LinkDone) needs { std.sys.Fs } fails { Trouble } {
+    let e = done.entry.clone()
+    if e.restore.is_empty() {
+        // A path that cannot be looked at keeps its record.
+        try { let _ = std.sys.Fs.lstat(e.path)? } catch { io => if !is_missing(io) { fail trouble(io) } }
+        return
+    }
+    let (restored, gone) = give_back_copy(e.restore, e.path, e.from, e.home, e.repo)?
+    done.restored = restored
+    done.copy_gone = gone
+}
+
+fn way_changed(copied: str) -> Trouble {
+    Trouble { why: "${copied}: a link now lies on the way to it, or it goes back into the repo, so it stays; move it back by hand" }
+}
+
+/// Whether the way to `path` and to the copy is still the one the copy was moved along.
+fn can_move_back(copied: str, path: str, from: str, home: str, repo: str) -> bool needs { std.sys.Fs } {
+    !is_link(copied) && link_on_the_way(copied, from).is_none() && out_of_reach(path, from, home, repo).is_empty()
+}
+
+/// Moves back what aqt-rig moved aside from `path`: says whether it did, and whether the copy is
+/// gone. While anything stands at `path`, the owner's, the copy stays, and so does one outside the
+/// home folder.
+pub fn give_back_copy(copied: str, path: str, from: str, home: str, repo: str) -> (bool, bool) needs { std.sys.Fs } fails { Trouble } {
+    if !in_home(copied, home) { return (false, false) }
+    if link_on_the_way(copied, from).is_some() || !out_of_reach(path, from, home, repo).is_empty() { fail way_changed(copied) }
+    try { let _ = std.sys.Fs.lstat(path)?; return (false, false) } catch {
+        e => if e.kind is .NotDir { return (false, false) } else if !(e.kind is .NotFound) { fail trouble(e) },
+    }
+    try { let _ = std.sys.Fs.lstat(copied)? } catch { e => if is_missing(e) { return (false, true) } else { fail trouble(e) } }
+    if !can_move_back(copied, path, from, home, repo) { fail way_changed(copied) }
+    rename_entry(copied, path)?
+    (true, false)
+}
+
+fn LinkDone.failed(done: LinkDone) -> bool { done.entry.step is .SourceMissing || !done.err.is_empty() }
+
+/// The links that are aqt-rig's afterwards. A path that failed, or where something is still in the
+/// way, keeps its record as it was.
+pub fn made_links(all: Vec<LinkDone>, recorded: Vec<Link>) -> Vec<Link> needs { std.sys.Fs } {
+    let made: Vec<Link> = []
+    for done in all {
+        let e = done.entry
+        let before = find_link(recorded, e.path)
+        let kept = done.failed() || e.step is .InTheWay && !done.replaced
+        if kept {
+            if before is .Some(link) { made.push(link.clone()) }
+            continue
+        }
+        let ours = match e.step {
+            .Create | .Relink | .InTheWay => true,
+            .InPlace => if e.skill { if before is .Some(link) { link.still_made() } else { false } } else { is_link(e.path) },
+            _ => false,
+        }
+        if !ours { continue }
+        let earlier = if before is .Some(link) { link.moved_to.clone() } else { "" }
+        made.push(Link { path: e.path.clone(), source: e.source.clone(), moved_to: if earlier.is_empty() && e.step is .InTheWay { done.moved.clone() } else { earlier } })
+    }
+    made
+}

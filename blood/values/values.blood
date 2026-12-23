@@ -1,0 +1,385 @@
+/// The values of this machine that a plan names: what Varlock gives, the facts of the machine, and
+/// the answers at a terminal, which go into `.env.local`.
+namespace aqt_rig
+
+pub struct MachineValues {
+    known: Known = Known {},
+    /// One line each on why a value the plan uses cannot be used.
+    problems: Vec<str> = [],
+    unread: Option<ValuesUnread> = .None,
+    /// The names of `.env.schema`, and those `.env.local` adds.
+    items: Map<str, ValueItem> = Map.new(),
+    no_schema: bool = false,
+    /// The names `.env.local` has a line for, which are never asked for again.
+    local: Vec<str> = [],
+    /// The names the plan uses where only a public value may go.
+    public_only: Vec<str> = [],
+}
+
+/// Why nothing was asked, or nothing was saved.
+pub enum AskStop {
+    /// A commit could take the answers to the remote.
+    NotIgnored,
+    Cancelled { why: str },
+    Failed { why: str },
+    Interrupted,
+}
+
+pub struct Unanswered { why: str, interrupted: bool = false }
+
+/// Whoever answers questions: a person at a terminal, or a test.
+pub service Prompter default Prompter.Terminal {
+    fn say(text: str);
+    fn line(prompt: str) -> str fails { Unanswered };
+    /// Does not show what is typed.
+    fn secret(prompt: str) -> str fails { Unanswered };
+}
+
+pub layer Prompter.Terminal: Prompter needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals } {
+    fn say(text: str) { let _ = try std.sys.Stdio.write_out("${text}\n") }
+    fn line(prompt: str) -> str fails { Unanswered } { typed_line(prompt)? }
+    fn secret(prompt: str) -> str fails { Unanswered } { typed_secret(prompt)? }
+}
+
+const LONGEST_ANSWER: u64 = 1 << 16
+
+fn typed_line(prompt: str) -> str needs { std.sys.Stdio, std.sys.Poll, std.sys.Signals } fails { Unanswered } {
+    let typed = std.bytes.Bytes.new()
+    try {
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { let _ = try std.sys.Signals.close(move signals) }
+        std.sys.Stdio.write_out(prompt)?
+        let keys = std.sys.Poll.open()?
+        defer { let _ = try std.sys.Poll.close(mut keys) }
+        std.sys.Poll.register(mut keys, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        let events: Vec<std.sys.PollEvent> = []
+        while std.bytes.find_byte_opt(typed.view_of(), '\n').is_none() {
+            if std.sys.Signals.try_recv(signals)?.is_some() { fail Unanswered { why: "stopped by an interrupt", interrupted: true } }
+            if std.sys.Poll.wait(mut keys, mut events, .Some(LOOK_AGAIN))? > 0 && std.sys.Stdio.read_in(mut typed)? == 0 { fail Unanswered { why: "no answer" } }
+        }
+    } catch {
+        Unanswered { why, interrupted } => fail Unanswered { why, interrupted },
+        std.sys.IoError { kind, .. } => fail Unanswered { why: kind.message() },
+    }
+    let text = std.text.from_utf8_lossy(typed.view_of())
+    text.split("\n")[0].trim_matches("\r").clone()
+}
+
+/// The terminal shows nothing until the answer is there, also when a stop request comes meanwhile,
+/// so aqt-rig never ends with the terminal left silent.
+fn typed_secret(prompt: str) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.Signals } fails { Unanswered } {
+    try {
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { let _ = try std.sys.Signals.close(move signals) }
+        let typed = std.sys.Tty.prompt_no_echo(prompt, LONGEST_ANSWER)?
+        if std.sys.Signals.try_recv(signals)?.is_some() { fail Unanswered { why: "stopped by an interrupt", interrupted: true } }
+        std.text.from_utf8_lossy(typed.view_of())
+    } catch {
+        Unanswered { why, interrupted } => fail Unanswered { why, interrupted },
+        std.sys.IoError { kind, .. } => if kind.is_interrupted() { fail Unanswered { why: "stopped by an interrupt", interrupted: true } } else { fail Unanswered { why: if kind is .UnexpectedEof { "no answer" } else { kind.message() } } },
+    }
+}
+
+/// Reads the values for the names a plan uses. Varlock runs once.
+pub fn read_values_of(plan: Plan, mut varlock: Varlock, facts: Map<str, str>) -> MachineValues
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    let used = names_of(plan, true)
+    let old = profile_header(varlock.repo)?
+    let loaded: VarlockAnswer = if old > 0 { .Unread { why: .OldHeader { line: old } } } else { varlock.load(used)? }
+    let m = MachineValues { known: Known { facts: facts.clone() }, local: local_names(varlock.repo)?, public_only: names_of(plan, false) }
+    match loaded {
+        .NoSchema => m.no_schema = true,
+        .Unread { why } => {
+            m.problems.push(why.text())
+            m.unread = .Some(why.clone())
+            m.known.unavailable = used
+        },
+        .Items { items } => {
+            let names = items.keys()
+            names.sort()
+            for name in names { if items.lookup(name) is .Some(item) { m.take(name, item, used.contains(name)) } }
+            m.items = items.clone()
+        },
+    }
+    m
+}
+
+/// Adds one value: as known when it is valid, and with a line on why not when the plan uses it.
+fn MachineValues.take(mut m: MachineValues, name: str, item: ValueItem, used: bool) {
+    if item.sensitive { m.known.sensitive.push(name.clone()) }
+    if !item.problem.is_empty() {
+        m.known.unavailable.push(name.clone())
+        if used { m.problems.push(item_problem(name, item)) }
+        return
+    }
+    match item.json {
+        .Some(json) => m.known.values.insert(name.clone(), json.clone()),
+        .None => m.known.unset.push(name.clone()),
+    }
+}
+
+/// Varlock's own message only for a public value, since it can quote the value.
+fn item_problem(name: str, item: ValueItem) -> str {
+    if item.is_missing() { "${name} is required and has no value" }
+    else if !item.sensitive { "${name}: ${item.problem}" }
+    else if item.is_unresolved() { "${name} got no value from the source .env.schema names, such as a password manager that is locked${SEE_WHY}" }
+    else { "${name} breaks its rule in .env.schema; the value is sensitive, so Varlock's message is not shown" }
+}
+
+/// The names of `env` a plan uses, each once, in the order of its calls: all of them, or only those
+/// outside the content of a file, where only a public value may go.
+fn names_of(plan: Plan, content: bool) -> Vec<str> {
+    let names: Vec<str> = []
+    for c in plan.calls {
+        let read: Vec<str> = []
+        for value in c.reads(content) { value.push_env(mut read) }
+        add_new(mut names, read)
+    }
+    names
+}
+
+/// The values a call reads: the content of a file, unless left out, its conditions, and the
+/// environment of a step.
+fn Call.reads(c: Call, content: bool) -> Vec<Value> {
+    let values: Vec<Value> = []
+    if content && c.asks is .File { doc, .. } { values.push(doc.clone()) }
+    for condition in c.when { values.push(condition.value.clone()) }
+    if c.asks is .Step { env, .. } { for m in env { values.push(m.value.clone()) } }
+    values
+}
+
+/// The names to ask for: each required one without a value, and each one a call waits for that the
+/// schema declares. One with a line in `.env.local`, or with a wrong value, is never asked for.
+pub fn MachineValues.missing(m: MachineValues, plan: Plan) -> Vec<str> {
+    if m.unread.is_some() || m.no_schema { return [] }
+    let wanted: Vec<str> = []
+    let declared = m.items.keys()
+    declared.sort()
+    for name in declared { if m.items.lookup(name) is .Some(item) && item.is_missing() { wanted.push(name.clone()) } }
+    for c in plan.calls {
+        if m.known.decide(c.when) is .DoesNotHold { .. } { continue }
+        for value in c.reads(true) { add_new(mut wanted, m.known.resolve(value).missing) }
+    }
+    [name.clone() for name in wanted if m.may_ask(name)]
+}
+
+fn MachineValues.may_ask(m: MachineValues, name: str) -> bool {
+    let .Some(item) = m.items.lookup(name) else { return false }
+    item.json.is_none() && !item.is_invalid() && !m.local.contains(name)
+}
+
+/// How to get the values a call waits for.
+pub fn MachineValues.hint(m: MachineValues, missing: Vec<str>) -> str {
+    if m.unread.is_some() { return "see the values warning" }
+    let undeclared: Vec<str> = []
+    let wrong = false
+    let unresolved = false
+    let in_local = false
+    for name in missing {
+        if m.local.contains(name) { in_local = true }
+        match m.items.lookup(name) {
+            .Some(item) => if item.is_unresolved() { unresolved = true } else if item.is_invalid() { wrong = true },
+            .None => undeclared.push(declare_hint(name, m.public_only.contains(name))),
+        }
+    }
+    if !undeclared.is_empty() { "${std.text.join(undeclared, ". ")}${if m.no_schema { ". Then run aqt-rig apply in a terminal" } else { "" }}" }
+    else if wrong { "see the values warning, then fix them where aqt-rig validate names the file and line that set them" }
+    else if unresolved { "see the values warning" }
+    else if in_local { "see the values warning, then fix them in .env.local" }
+    else { "run aqt-rig apply in a terminal or add them to .env.local" }
+}
+
+/// How to declare a name the schema lacks.
+pub fn declare_hint(name: str, public_only: bool) -> str {
+    if !is_value_name(name) { return "check the name in rig.ts and declare it in .env.schema" }
+    if public_only { "aqt-rig env add --public ${name} if it may be shown, or use it only in a file's content" } else { "aqt-rig env add ${name}" }
+}
+
+pub fn is_value_name(name: str) -> bool { !name.is_empty() && !std.text.is_ascii_digit(name.byte(0)) && word_end(name, 0) == name.len() }
+
+/// The sensitive values, which output must never show.
+pub fn MachineValues.hidden(m: MachineValues) -> Vec<str> {
+    let hidden: Vec<str> = []
+    for name in m.known.sensitive {
+        let .Some(json) = m.known.values.lookup(name) else { continue }
+        let value: Value = .Literal { json }
+        if !value.plain().is_empty() { hidden.push(value.plain()) }
+    }
+    hidden
+}
+
+/// Asks for each name, with its description from the schema, and adds the answers to `.env.local`.
+/// Nothing is asked unless git ignores that file, and nothing is saved unless all are answered.
+pub fn MachineValues.ask(m: MachineValues, mut varlock: Varlock, names: Vec<str>)
+    needs { Prompter, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { AskStop } {
+    try {
+        if !local_is_ignored(varlock) { fail AskStop.NotIgnored }
+        let lines = ""
+        for name in names {
+            // A name the schema lacks counts as sensitive, as Varlock counts it.
+            let item = m.items.lookup(name)
+            if item.is_some() {
+                let description = varlock.describe(name)?
+                if !description.is_empty() { Prompter.say(description) }
+            }
+            let hidden = if item is .Some(item) { item.sensitive } else { true }
+            let answer = if hidden { Prompter.secret("${name}: ")? } else { Prompter.line("${name}: ")? }
+            let why = unfit(answer)
+            if !why.is_empty() { fail AskStop.Cancelled { why: "${name}: ${why}" } }
+            lines.push("${name}='${answer.replace("'", "\\'")}'\n")
+        }
+        append_local(varlock.repo, lines)?
+    } catch {
+        Unanswered { why, interrupted } => if interrupted { fail AskStop.Interrupted } else { fail AskStop.Cancelled { why } },
+        Interrupted {} => fail AskStop.Interrupted,
+        Trouble { why } => fail AskStop.Failed { why },
+        _ => ?,
+    }
+}
+
+pub fn AskStop.text(s: AskStop) -> str {
+    match s {
+        .NotIgnored => "git does not ignore .env.local, where apply keeps the answers",
+        .Cancelled { why } => "cancelled, so nothing was saved: ${why}",
+        .Failed { why } => why.clone(),
+        .Interrupted => "cancelled, so nothing was saved: stopped by an interrupt",
+    }
+}
+
+/// Why single quotes in `.env.local` cannot hold an answer. Varlock reads everything in them as
+/// written, except `\'`. A key such as Ctrl-U gives a control character where nothing is shown.
+fn unfit(answer: str) -> str {
+    if answer.ends_with("\\") || answer.contains("\\'") { return ".env.local cannot hold a value that ends in \\ or holds \\'" }
+    for i in 0..answer.len() { if answer.byte(i) < ' ' && answer.byte(i) != '\t' || answer.byte(i) == 127 { return "the answer holds a control character, such as that of an arrow key" } }
+    ""
+}
+
+/// Adds lines to the end of the file and changes none that is there. Only the owner may read it.
+fn append_local(repo: str, lines: str) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    let path = std.path.join(repo, LOCAL)
+    let before = read_or_empty(path)?
+    let text = if before.is_empty() || before.ends_with("\n") { lines.clone() } else { "\n${lines}" }
+    try {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o600)?
+        defer std.sys.Fs.close_quiet(move file)
+        let _ = std.sys.FsSys.fchmod(file.borrow().raw_fd(), 0o600)?
+        std.sys.Fs.write_all(file, text)?
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
+        std.os.Errno { .. } => fail Trouble { why: "${path}: its mode cannot be set, so nothing was saved" },
+    }
+}
+
+fn read_or_empty(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => if e.kind is .NotFound { return "" } else { fail trouble(e) } }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// The names `.env.local` has a line for, as Varlock reads one.
+fn local_names(repo: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    [name_set_on(line) for line in read_or_empty(std.path.join(repo, LOCAL))?.lines() if !name_set_on(line).is_empty()]
+}
+
+/// The name a line sets, also after `export`, or an empty text.
+fn name_set_on(line: str) -> str {
+    let text = line.trim()
+    if text.starts_with("export ") || text.starts_with("export\t") { text = text[6..].trim() }
+    assigned(text)
+}
+
+fn assigned(text: str) -> str {
+    let end = word_end(text, 0)
+    if is_value_name(text[..end]) && text[end..].trim().starts_with("=") { text[..end].clone() } else { "" }
+}
+
+/// The line in the header of `.env.schema`, the comments before its `# ---` or first item, whose
+/// decorators say `@currentEnv=$RIG_PROFILE`, or 0. Before 0.8.0 it had Varlock read
+/// `.env.<profile>`, which it would do again on this machine alone.
+pub fn profile_header(repo: str) -> u64 needs { std.sys.Fs } fails { Trouble } {
+    let number: u64 = 0
+    for line in read_or_empty(std.path.join(repo, SCHEMA))?.split("\n") {
+        number += 1
+        let text = line.trim()
+        if text.is_empty() { continue }
+        if !text.starts_with("#") { return 0 }
+        let comment = text[1..].trim()
+        if names_profile(comment) { return number }
+        if comment.len() >= 3 && comment.replace("-", "").is_empty() { return 0 }
+    }
+    0
+}
+
+fn names_profile(comment: str) -> bool {
+    if !comment.starts_with("@") { return false }
+    for part in " ${comment.replace("\t", " ")}".split(" @currentEnv")[1..] {
+        let set = part.trim()
+        if !set.starts_with("=") { continue }
+        let value = set[1..].trim()
+        if value.starts_with("$$RIG_PROFILE") && word_end(value, 1) == "$$RIG_PROFILE".len() { return true }
+    }
+    false
+}
+
+/// The facts of this machine that `rig.ts` reads as `m.home`, `m.user` and so on, as JSON.
+pub fn machine_facts(home: str, os: str) -> Map<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let facts: Map<str, str> = Map.new()
+    facts.insert("home", json_text(home))
+    facts.insert("user", json_text(login_name()))
+    match std.os.uname_arch() {
+        .Some(.X86_64) => facts.insert("arch", "\"amd64\""),
+        .Some(.Aarch64) => facts.insert("arch", "\"arm64\""),
+        .None => {},
+    }
+    if (try std.sys.Env.hostname()).ok() is .Some(name) { facts.insert("hostname", json_text(name)) }
+    if os == "linux" {
+        let version = read_or_empty("/proc/version") ?? ""
+        facts.insert("wsl", if std.text.ascii_lower_str(version).contains("microsoft") { "true" } else { "false" })
+    }
+    facts
+}
+
+/// The login name, from the environment first and then from `/etc/passwd`.
+pub fn login_name() -> str needs { std.sys.Env, std.sys.Fs } {
+    for name in ["LOGNAME", "USER", "LNAME", "USERNAME"] { if std.sys.Env.var_non_empty(name) is .Some(user) { return user } }
+    let .Some(id) = std.os.current_euid() else { return "" }
+    for line in (read_or_empty("/etc/passwd") ?? "").lines() {
+        let fields = line.split(":")
+        if fields.len() > 2 && fields[2] == "${id}" { return fields[0].clone() }
+    }
+    ""
+}
+
+/// This machine's `.env.local` when a commit could take it to the remote, or already did.
+pub struct Unguarded { file: str, tracked: bool }
+
+pub fn Unguarded.text(u: Unguarded) -> str {
+    if u.tracked { "${u.file} holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached ${u.file}, which keeps the file here, and add .env.local to .gitignore" }
+    else { "${u.file} holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.local to .gitignore" }
+}
+
+/// Finds `.env.local` when it is on the disk and git does not ignore it. A tracked one has the name
+/// the index gives it, which can differ in case. None in a repo the user did not choose, where no git
+/// runs.
+pub fn find_unguarded(at: Varlock) -> Vec<Unguarded> needs { Programs } fails { Trouble } {
+    let found: Vec<Unguarded> = []
+    let git = Git { folder: at.repo.clone() }
+    if !at.chosen || !git.is_checkout()? { return found }
+    let listed = try { git.list(["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--", ":(literal,icase)${LOCAL}"])? } catch { e => fail Trouble { why: "ask git which values files it ignores: ${e.why}" } }
+    for entry in listed {
+        if entry.len() < 3 { continue }
+        let file = entry[2..].clone()
+        let known = false
+        for other in found { if other.file == file { known = true } }
+        // A folder of that name is listed by its files.
+        if !known && std.text.ascii_lower_str(file) == LOCAL && exists_at(std.path.join(at.repo, file)) { found.push(Unguarded { file, tracked: !entry.starts_with("?") }) }
+    }
+    found
+}
+
+/// Whether no commit can take `.env.local`, which need not exist yet: git ignores it, or the repo is
+/// no checkout. A git that does not answer counts as no, and so does a repo the user did not choose,
+/// where no git runs.
+pub fn local_is_ignored(at: Varlock) -> bool needs { Programs } {
+    let git = Git { folder: at.repo.clone() }
+    at.chosen && (!(git.is_checkout() ?? true) || (git.ignores(LOCAL) ?? false))
+}

@@ -1,0 +1,97 @@
+/// Which profile this machine takes, and the plan of it as this machine applies it.
+namespace aqt_rig
+
+/// The OS of this machine as `rig.ts` names it.
+fn this_os() -> str { match std.os.target() { .MacOs => "mac", .Windows => "windows", _ => "linux" } }
+
+/// The profile `machines.yaml` assigns to the machine's id, else the one `machine.yaml` remembers,
+/// else the default of the OS. An assigned or remembered profile that the repo does not declare
+/// stops the run: falling back would take the files of the machine away.
+pub fn Config.choose(c: Config, repo: str, machine: Machine, os: str) -> str needs { std.sys.Fs } fails { Problem } { c.choose_from(repo, machine, os)?.0 }
+
+/// The same, with where the profile came from.
+fn Config.choose_from(c: Config, repo: str, machine: Machine, os: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
+    let names = [plan.profile.clone() for plan in c.plans]
+    if !machine.id.is_empty() {
+        let assigned = assigned_profile(repo, machine.id, names)?
+        if !assigned.is_empty() {
+            stop_on(c.problems)?
+            return (assigned, "assigned")
+        }
+    }
+    if !machine.profile.is_empty() {
+        if names.contains(machine.profile) || !c.problems.is_empty() { return (machine.profile.clone(), "remembered") }
+        if names.is_empty() { fail c.no_default(os) }
+        fail Problem {
+            code: "profile-unknown",
+            message: "no profile is called ${machine.profile}, the profile machine.yaml remembers for this machine; run aqt-rig init --repo ${shell_arg(repo)} --profile <name> to give this machine one of these:\n${c.list_profiles()}",
+        }
+    }
+    stop_on(c.problems)?
+    for chosen in c.default { if chosen.0 == os { return (chosen.1.clone(), "default") } }
+    fail c.no_default(os)
+}
+
+/// What `machines.yaml` assigns to `id`. Only that entry can stop this machine.
+fn assigned_profile(repo: str, id: str, names: Vec<str>) -> str needs { std.sys.Fs } fails { Problem } {
+    let file = std.path.join(repo, "machines.yaml")
+    if !is_file(file) { return "" }
+    let s = Settings { path: "machines.yaml" }
+    let top = read_settings(mut s, file)
+    if !(top.shape is .Nothing | .Map { .. }) { s.add(top.line, "", "expected a mapping") }
+    stop_on(s.problems)?
+    let .Map { entries } = top.shape else { return "" }
+    for e in entries {
+        if e.key != id { continue }
+        let name = s.text(e.value, "${id}: ") ?? ""
+        if name.is_empty() { s.add(e.line, "${id}: ", "names no profile") }
+        stop_on(s.problems)?
+        if !names.is_empty() && !names.contains(name) {
+            fail Problem { path: "machines.yaml", line: e.line, message: "${id}: no profile is called ${name}${suggest(name, names)}", code: "profile-unknown" }
+        }
+        return name
+    }
+    ""
+}
+
+fn Config.no_default(c: Config, os: str) -> Problem {
+    if c.plans.is_empty() { return Problem { message: "declares no profile; add one under profiles in rig.ts" } }
+    let ours = false
+    for plan in c.plans { if plan.os == os { ours = true } }
+    if !ours { return Problem { message: "no profile is for ${os}; the profiles are:\n${c.list_profiles()}\nadd a profile for ${os} under profiles in rig.ts" } }
+    Problem { message: "no profile is the default for ${os}; the profiles are:\n${c.list_profiles()}\nrun aqt-rig init --profile <name>, or add ${os}: <name> under default in rig.ts" }
+}
+
+/// The profiles, one on each line with its OS.
+fn Config.list_profiles(c: Config) -> str {
+    let width: u64 = 0
+    for plan in c.plans { width = std.num.max(width, plan.profile.len()) }
+    std.text.join(["  ${plan.profile}${" ".repeat(width - plan.profile.len())}  ${plan.os}" for plan in c.plans], "\n")
+}
+
+/// The plan of a profile for this machine: its calls checked, and each key `sync()` wraps set to the
+/// value the repo shares. The files it read come with it, which a run nobody watches compares with
+/// HEAD.
+pub fn Config.plan_here(c: Config, repo: str, name: str, os: str) -> (Plan, Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    let (plan, shared) = c.plan_with_shared(repo, name)?
+    if plan.os != os { fail Problem { message: "profile ${name} is for ${plan.os}, not ${os}" } }
+    let inputs: Vec<str> = [RIG_FILE]
+    add_new(mut inputs, c.inputs)
+    add_new(mut inputs, shared)
+    add_new(mut inputs, plan.step_files())
+    add_new(mut inputs, [SCHEMA, "machines.yaml"])
+    (plan, inputs)
+}
+
+/// The scripts and folders of the repo that the steps read.
+fn Plan.step_files(p: Plan) -> Vec<str> {
+    let files: Vec<str> = []
+    for call in p.calls {
+        let .Step { check, run, .. } = call.asks else { continue }
+        if check.reads_repo() { add_new(mut files, [check.arg.clone()]) }
+        if run.reads_repo() { add_new(mut files, [run.arg.clone()]) }
+    }
+    files
+}
+
+fn Action.reads_repo(a: Action) -> bool { a.kind == "script" || a.kind == "unchanged" }

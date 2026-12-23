@@ -1,0 +1,274 @@
+/// Varlock, which reads the values of this machine from `.env.schema`, `.env.local` and wherever the
+/// schema says. What it writes to standard error is never shown, since that can quote a value.
+namespace aqt_rig
+
+const SCHEMA: str = ".env.schema"
+
+/// The file with this machine's own values, which git ignores and Varlock reads by itself.
+const LOCAL: str = ".env.local"
+
+/// Varlock sends no telemetry and writes no id into the home folder, and a mise shim installs nothing.
+const QUIET: [(str, str); 4] = [("VARLOCK_TELEMETRY_DISABLED", "true"), ("DO_NOT_TRACK", "1"), ("MISE_AUTO_INSTALL", "false"), ("MISE_NOT_FOUND_AUTO_INSTALL", "false")]
+
+/// The whole line a mise shim prints when it has no version of Varlock for the folder.
+const MISE_SHIM: str = "mise ERROR No version is set for shim: varlock"
+
+/// For the owner alone: an agent that runs `varlock load` puts parts of secrets in its transcript.
+const SEE_WHY: str = "; the owner can see why with varlock load in the repo, which prints parts of secret values"
+
+pub struct Varlock {
+    home: str,
+    repo: str,
+    /// In a repo the user did not choose Varlock never runs, since `.env.schema` can start programs.
+    chosen: bool = true,
+    /// The program found, kept so that a run asks it for its version once.
+    found: str = "",
+}
+
+/// What Varlock made of one name on this machine.
+pub struct ValueItem {
+    /// As Varlock's JSON holds it, so a number stays a number. `None` is a value that is not set.
+    json: Option<str> = .None,
+    sensitive: bool = false,
+    /// Varlock's message when the value breaks its type or is required and unset. It can quote the
+    /// value, so only that of a public value may be shown.
+    problem: str = "",
+}
+
+/// Why Varlock gave no values at all.
+pub enum ValuesUnread {
+    NotChosen,
+    /// No Varlock is on the tool path.
+    NotFound { hint: str },
+    /// The Varlock on the tool path is a shim of mise without a version for this folder.
+    NoMiseVersion { hint: str },
+    /// A file Varlock could not read. Only its name is known.
+    BadFile { file: str },
+    /// The line of `.env.schema` that names a profile, which aqt-rig no longer supports.
+    OldHeader { line: u64 },
+    Failed { why: str },
+}
+
+pub enum VarlockAnswer {
+    Items { items: Map<str, ValueItem> },
+    /// The repo has no `.env.schema`, so Varlock did not run.
+    NoSchema,
+    Unread { why: ValuesUnread },
+}
+
+pub fn ValuesUnread.text(u: ValuesUnread) -> str {
+    match u {
+        .NotChosen => "varlock did not run, since aqt-rig only found this repo in the current folder, and its .env.schema can start programs",
+        .NotFound { hint } => "varlock is not on the tool path; ${hint}",
+        .NoMiseVersion { hint } => "varlock could not load .env.schema: ${no_mise_version(hint)}",
+        .BadFile { file } => "varlock could not read ${file}${SEE_WHY}",
+        .OldHeader { line } => ".env.schema:${line} still says @currentEnv=$$RIG_PROFILE, which aqt-rig no longer supports, so no value is read until that line goes; aqt-rig validate says where the values of .env.<profile> files go",
+        .Failed { why } => "varlock could not load .env.schema${why}",
+    }
+}
+
+fn no_mise_version(hint: str) -> str { "mise has no version of varlock for this folder; ${if hint.is_empty() { "pin" } else { "${hint}, or pin" }} a version in a mise file the profile links" }
+
+pub fn ValueItem.is_missing(i: ValueItem) -> bool { i.problem == "Value is required but is currently empty" }
+
+/// Whether Varlock has an error for the value other than that it is missing.
+pub fn ValueItem.is_invalid(i: ValueItem) -> bool { !i.problem.is_empty() && !i.is_missing() }
+
+/// Whether the source of the value gave none here, as a locked password manager does, so there is no
+/// line to correct.
+pub fn ValueItem.is_unresolved(i: ValueItem) -> bool {
+    (i.problem.starts_with("error resolving value: ") || !called_function(i.problem).0.is_empty()) && !is_misused(i.problem)
+}
+
+/// The function a problem names, as in `exec(): it failed`, and what it says of it.
+fn called_function(problem: str) -> (str, str) {
+    let end = word_end(problem, 0)
+    if end > 0 && problem[end..].starts_with("(): ") { (problem[..end].clone(), problem[end + 4..].clone()) } else { ("", "") }
+}
+
+fn word_end(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && (std.text.is_ascii_alnum(text.byte(at)) || text.byte(at) == '_') { at += 1 }
+    at
+}
+
+/// Whether the schema calls a function in a way that fails on every machine: a reference to a name it
+/// does not have, or a wrong argument. An unknown function is not one, since that of a plugin is
+/// unknown only where the plugin did not load.
+fn is_misused(problem: str) -> bool {
+    if problem.starts_with("After switching to key-value function args") { return true }
+    let (name, said) = called_function(problem)
+    match name {
+        "" => false,
+        "forEnv" | "ref" | "regex" | "randomNum" | "randomHex" | "randomString" => true,
+        "generateOtp" if starts_with_one(said, ["digits ", "period ", "algorithm ", "encoding "]) => true,
+        "cache" if said.starts_with("cannot cache ") => true,
+        _ => counts_arguments(said) || starts_with_one(said, ["Resolver does not support key-value args", "Resolver expects only key-value args"]) || asks_for_static(said),
+    }
+}
+
+fn starts_with_one(text: str, starts: Vec<str>) -> bool {
+    for start in starts { if text.starts_with(start) { return true } }
+    false
+}
+
+/// `expects exactly 2 arguments`
+fn counts_arguments(said: str) -> bool {
+    for start in ["expects exactly ", "expects at least ", "expects at most "] {
+        if !said.starts_with(start) { continue }
+        let at: u64 = start.len()
+        while at < said.len() && std.text.is_ascii_digit(said.byte(at)) { at += 1 }
+        if at > start.len() && said[at..].starts_with(" ") { return true }
+    }
+    false
+}
+
+/// `the first argument must be a static value`, also after the name of a function inside.
+fn asks_for_static(said: str) -> bool {
+    let at = word_end(said, 0)
+    if at > 0 && said[at..].starts_with("() ") { at += 3 } else { at = 0 }
+    while at < said.len() {
+        if starts_with_one(said[at..], ["must be a static ", "must be a single static ", "expects a static ", "expects a single static "]) { return true }
+        if said.byte(at) != ' ' && word_end(said, at) == at { return false }
+        at += 1
+    }
+    false
+}
+
+/// Runs Varlock once, which lays `.env.local` over the schema by itself. `hidden` are names of the
+/// schema left out of its environment, so a shell and the timer read the same values.
+pub fn Varlock.load(mut v: Varlock, hidden: Vec<str>) -> VarlockAnswer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    try { let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(v.repo, SCHEMA)))? } catch { e => if e.kind is .NotFound { return .NoSchema } else { fail trouble(e) } }
+    if !v.chosen { return .Unread { why: .NotChosen } }
+    let program = v.find()?
+    if program.is_empty() { return .Unread { why: .NotFound { hint: missing_hint(.Varlock) } } }
+    // Never `--agent`, which hides the values, and never the output for people, which shows the first
+    // characters of sensitive ones. Varlock exits with 1 while a value is invalid and still prints
+    // the JSON, so only the JSON says whether it loaded.
+    let (out, failed) = v.call(program, ["load", "--format", "json-full", "--skip-cache"], hidden)?
+    let read: Result<VarlockAnswer, std.json.Bad> = try read_loaded(std.text.from_utf8_lossy(out.view_of()))
+    match read { .Ok(loaded) => loaded.clone(), .Err(_) => .Unread { why: no_json(failed) } }
+}
+
+/// The description `.env.schema` gives a name, or an empty text. Only that line of `varlock explain`
+/// is read, since the rest shows the first characters of a sensitive value.
+pub fn Varlock.describe(mut v: Varlock, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    let program = v.find()?
+    if !v.chosen || program.is_empty() { return "" }
+    let (out, _) = v.call(program, ["explain", name.clone()], [])?
+    for line in std.text.from_utf8_lossy(out.view_of()).lines() {
+        if line.trim().starts_with("Description:") { return line.trim()["Description:".len()..].trim().clone() }
+    }
+    ""
+}
+
+/// Has Varlock write the TypeScript types that the schema in `folder` asks for with `@generateTsTypes`.
+/// What it prints can quote the schema, so the reason only says that it failed.
+pub fn Varlock.codegen(mut v: Varlock, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    if !v.chosen { fail Trouble { why: ValuesUnread.NotChosen.text() } }
+    let program = v.find()?
+    if program.is_empty() { fail Trouble { why: ValuesUnread.NotFound { hint: missing_hint(.Varlock) }.text() } }
+    let (_, failed) = v.call(program, ["codegen", "--path", folder.clone()], [])?
+    let .Some(e) = failed else { return }
+    fail Trouble { why: match no_json(failed) {
+        .NoMiseVersion { hint } => "varlock codegen did not run: ${no_mise_version(hint)}",
+        _ => "varlock codegen failed for ${SCHEMA} (${e.ended.why()}); run varlock codegen in the repo to see why",
+    } }
+}
+
+/// What Varlock wrote to standard output, and how it failed when it did.
+fn Varlock.call(v: Varlock, program: str, args: Vec<str>, hidden: Vec<str>) -> (Vec<u8>, Option<RunError>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    let own = own_env()
+    let vars = [pair.clone() for pair in own if !stays_out(pair.0, hidden)]
+    // It colours its text when it sees CI, which breaks reading lines such as `Description:`.
+    let set: Vec<(str, str)> = [("PATH", v.search()), ("NO_COLOR", "1"), ("FORCE_COLOR", "0")]
+    // The one program a token reaches: the 1Password plugin signs in with it.
+    for pair in vars { if is_token(pair.0) { set.push(pair.clone()) } }
+    for pair in QUIET { set.push(pair.clone()) }
+    try { (start_program(Program { name: "varlock", path: program.clone(), args: args.clone(), folder: v.repo.clone(), env: child_env(vars, set), limit: 2 * MINUTE })?.stdout, .None) } catch { e =>
+        if e.ended is .Interrupted { fail Interrupted {} } else { (e.stdout.clone(), .Some(e.clone())) }
+    }
+}
+
+/// What a shell must not change: the names the plan uses, the state of a `varlock run` around
+/// aqt-rig, which would make Varlock give the values of that run, and the profile that schemas from
+/// before 0.8.0 read.
+fn stays_out(name: str, hidden: Vec<str>) -> bool {
+    let upper = std.text.ascii_upper_str(name)
+    for other in hidden { if std.text.ascii_upper_str(other) == upper { return true } }
+    upper.starts_with("_VARLOCK_") || upper.starts_with("__VARLOCK_") || upper == "RIG_PROFILE"
+}
+
+/// `PATH` first, so the version a terminal runs wins over the shims of mise, which fail in a folder
+/// that pins none. The short `PATH` of the timer still finds the shims.
+fn Varlock.search(v: Varlock) -> str needs { std.sys.Env, std.sys.Fs } {
+    let own = own_tool(v.home, .Varlock)
+    "${terminal_path(v.home)}${if own.is_empty() { "" } else { ":${folder_of(own)}" }}"
+}
+
+/// The first Varlock on the tool path that answers `--version` in the repo, or the first that did
+/// not, since what it prints says why. A search that found none is made again, since a step may
+/// install one during the run.
+fn Varlock.find(mut v: Varlock) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    if !v.chosen { return "" }
+    if !v.found.is_empty() && is_file(v.found) { return v.found.clone() }
+    v.found = ""
+    let search = v.search()
+    let failed = ""
+    for folder in search.split(":") {
+        let .Some(path) = find_program("varlock", folder) else { continue }
+        if !version_of(path, v.repo, search)?.is_empty() { v.found = path; return v.found.clone() }
+        if failed.is_empty() { failed = path }
+    }
+    failed
+}
+
+/// Whether Varlock can run here.
+pub fn Varlock.is_there(mut v: Varlock) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    let _ = v.find()?
+    !v.found.is_empty()
+}
+
+fn read_loaded(text: str) -> VarlockAnswer fails { std.json.Bad } {
+    let top = std.json.Cursor.new(text)
+    let config = top.field("config")?
+    let items: Map<str, ValueItem> = Map.new()
+    let errors = top.opt_field("errors")?
+    if errors is .Some(errors) && errors.opt_field("root")?.is_some() {
+        let root = strings(errors, "root")?
+        if !root.is_empty() { return .Unread { why: root_problem(root) } }
+    }
+    let problems: Option<std.json.Cursor> = match errors { .Some(errors) => errors.opt_field("configItems")?, .None => .None }
+    while config.next_field()? is .Some(field) {
+        let name = field.key_str()?
+        if field.value.bool_or("isInternal", false)? || is_token(name) { continue }
+        items.insert(name.clone(), ValueItem {
+            json: match field.value.get_field("value")? { .Some(value) => .Some(std.text.from_utf8_lossy(value.raw()?)), .None => .None },
+            sensitive: field.value.bool_or("isSensitive", false)?,
+            problem: match problems { .Some(problems) => problems.str_or(name, "")?, .None => "" },
+        })
+    }
+    .Items { items }
+}
+
+/// The first message that starts with a file Varlock reads names that file. No message is shown,
+/// since it can quote what the schema's loader printed.
+fn root_problem(messages: Vec<str>) -> ValuesUnread {
+    for message in messages {
+        for file in [SCHEMA, LOCAL] { if message.starts_with("${file}:") { return .BadFile { file: file.clone() } } }
+    }
+    .Failed { why: SEE_WHY }
+}
+
+/// Why a Varlock that printed no JSON gave none, in words of aqt-rig alone.
+fn no_json(failed: Option<RunError>) -> ValuesUnread needs { std.sys.Env, std.sys.Fs } {
+    let .Some(e) = failed else { return .Failed { why: " (it printed no JSON)${SEE_WHY}" } }
+    if e.ended is .NotStarted { .. } | .TimedOut { .. } { return .Failed { why: ": ${e.ended.why()}" } }
+    for line in e.stderr.lines() {
+        if line.trim().is_empty() { continue }
+        if line.trim() == MISE_SHIM { return .NoMiseVersion { hint: download_hint(.Varlock) } }
+        break
+    }
+    .Failed { why: " (${e.ended.why()})${SEE_WHY}" }
+}

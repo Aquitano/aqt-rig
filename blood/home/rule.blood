@@ -1,0 +1,271 @@
+/// The one rule behind every write to a file of the owner and every give-back, and the order in
+/// which a run saves its records around the write.
+namespace aqt_rig
+
+/// A file as the rule reads and changes it: key by key, or whole. `None` is a file, or a key of
+/// it, that is not there.
+pub enum Content { Keys { tree: Data }, Whole { held: Option<Data> } }
+
+/// What aqt-rig remembers of an address. `before` is what stood there before its first change, and
+/// `base` what it last wrote there or found there as wanted. `pending` is what a run was about to
+/// write: it is saved before the write and goes with the next save, so what a cut-off run wrote is
+/// known as its own. `enforced` says the address held the wanted value once while its mode was
+/// `enforce`.
+pub struct Record { before: Option<Data>, base: Option<Data>, pending: Option<Data> = .None, enforced: bool = false }
+
+/// One address of a file: the keys that lead to a value, or none for the whole file.
+pub struct Address {
+    path: Vec<str>,
+    /// How much of the path `rig.ts` names, when the rest are keys of a sensitive value.
+    declared: Option<u64> = .None,
+    /// `None` when the plan no longer declares it.
+    want: Option<Data>,
+    record: Option<Record> = .None,
+    /// Once adopted, the wanted value comes back after an app changed it.
+    enforce: bool = false,
+    /// A release leaves the value and only drops the record, unless a declared address needs the
+    /// place of what aqt-rig made there.
+    keep_on_release: bool = false,
+    make_room: bool = false,
+    /// What the owner agreed to replace. It counts only while the address holds exactly that.
+    yes: Option<Option<Data>> = .None,
+}
+
+/// The path as people may see it.
+fn Address.shown(a: Address) -> Vec<str> { if a.declared is .Some(count) { a.path.slice(0, count).clone() } else { a.path.clone() } }
+
+@derive(Copy, Eq)
+pub enum Outcome {
+    Wrote, FoundAsDeclared, Settled, GaveBack, Released,
+    InTheWay, ChangedOutside, Conflict, ChangedSince,
+    Failed, Raced,
+}
+
+/// What the rule decided for one address. `write` is what to put there, `claim` the record to save
+/// before that, and `base` what the record says after it.
+pub struct Decided {
+    address: Address,
+    live: Option<Data>,
+    outcome: Outcome,
+    write: Option<Option<Data>> = .None,
+    claim: Option<Record> = .None,
+    base: Option<Option<Data>> = .None,
+    /// The record goes.
+    drop: bool = false,
+    /// The write puts the wanted value back over an app's change.
+    reset: bool = false,
+    /// The shape of the file keeps the value out.
+    blocked: bool = false,
+}
+
+/// `overwrite` replaces what nothing keeps, for a file `--overwrite` names. `gone` is a file that
+/// is not there, which is written the same way but keeps its records.
+@derive(Copy)
+pub struct Consent { overwrite: bool = false, gone: bool = false }
+
+/// Why a write did not happen. `Changed` is a file that no longer holds what the run decided on.
+pub enum Stopped { Changed, Broken { why: str } }
+
+/// What `carry_out` asks for: the record of each address saved, in the order of what was decided, or
+/// the file written.
+pub enum Step { Save { records: Vec<Option<Record>> }, Write }
+
+pub fn Outcome.says(o: Outcome) -> str {
+    match o {
+        .Wrote => "wrote",
+        .FoundAsDeclared => "found, already as declared",
+        .Settled => "settled",
+        .GaveBack => "gave back what was there before",
+        .Released => "released, left as it is",
+        .InTheWay => "kept, something else is in the way",
+        .ChangedOutside => "kept, changed outside aqt-rig",
+        .Conflict => "kept, changed outside aqt-rig and in the config",
+        .ChangedSince => "kept, changed since aqt-rig wrote it",
+        .Failed => "not applied, the store could not be written",
+        .Raced => "not applied, the store changed during the run",
+    }
+}
+
+/// Whether the address keeps a value the plan wants otherwise.
+fn Outcome.keeps(o: Outcome) -> bool { o is .InTheWay | .ChangedOutside | .Conflict }
+
+/// A file written whole compares without regard to its line endings.
+fn Content.same(c: Content, a: Option<Data>, b: Option<Data>) -> bool {
+    let .Some(x) = a else { return b.is_none() }
+    let .Some(y) = b else { return false }
+    if c is .Whole { .. } && x is .Scalar { text, .. } && y is .Scalar { text: other, .. } { return one_line_ending(text) == one_line_ending(other) }
+    x.same(y)
+}
+
+fn one_line_ending(text: str) -> str { if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() } }
+
+fn Content.look(c: Content, path: Vec<str>) -> Spot {
+    match c {
+        .Keys { tree } => tree.look(path),
+        .Whole { held } => match held { .Some(data) => .Holds { data: data.clone() }, .None => .Free },
+    }
+}
+
+fn Content.put(mut c: Content, path: Vec<str>, to: Option<Data>) {
+    let .Keys { tree } = std.mem.replace(mut c, .Whole { held: to.clone() }) else { return }
+    tree.edit(Edit { path: path.clone(), to: to.clone() })
+    c = .Keys { tree: move tree }
+}
+
+/// Decides every address against `content`, which ends as the file will. The addresses that are no
+/// longer declared come first, so what is given back makes room for what takes its place.
+pub fn decide(mut content: Content, addresses: Vec<Address>, consent: Consent) -> Vec<Decided> {
+    let decided: Vec<Decided> = []
+    for declared in [false, true] {
+        for a in addresses {
+            if a.want.is_some() != declared { continue }
+            let spot = content.look(a.path)
+            let d = if declared && spot is .Blocked { Decided { address: a.clone(), live: .None, outcome: .InTheWay, blocked: true } }
+                else { decide_one(content, a, if spot is .Holds { data } { .Some(data.clone()) } else { .None }, consent) }
+            if d.write is .Some(to) { content.put(a.path, to) }
+            decided.push(d)
+        }
+    }
+    decided
+}
+
+/// The rule for one address that holds `live`.
+pub fn decide_one(c: Content, a: Address, live: Option<Data>, consent: Consent) -> Decided {
+    let record: Option<Record> = match a.record { .Some(record) => .Some(c.settle(record, live)), .None => .None }
+    let yes = if a.yes is .Some(seen) { c.same(seen, live) } else { false }
+    let d = Decided { address: a.clone(), live: live.clone(), outcome: .Settled }
+    match a.want {
+        .Some(want) => d.declare(c, record, want, yes, consent),
+        .None => d.release(c, record),
+    }
+    d
+}
+
+/// A record whose address holds what a cut-off run was about to write reads as if that run had
+/// come to its end. Any other pending value was never written.
+fn Content.settle(c: Content, record: Record, live: Option<Data>) -> Record {
+    let settled = Record { before: record.before.clone(), base: record.base.clone(), enforced: record.enforced }
+    if record.pending.is_some() && c.same(live, record.pending) { settled.base = record.pending.clone() }
+    settled
+}
+
+fn Decided.declare(mut d: Decided, c: Content, found: Option<Record>, want: Data, yes: bool, consent: Consent) {
+    let wanted: Option<Data> = .Some(want.clone())
+    let live = d.live.clone()
+    let as_wanted = c.same(live, wanted)
+    let .Some(record) = found else {
+        // Nothing is known of this address: only an empty place, or a yes, lets aqt-rig write.
+        if !as_wanted && live.is_some() && !yes && !consent.overwrite && !consent.gone { d.outcome = .InTheWay; return }
+        d.claim = .Some(Record { before: live.clone(), base: live.clone() })
+        if as_wanted { d.outcome = .FoundAsDeclared } else { d.set(wanted) }
+        return
+    }
+    let adopted = d.address.enforce && record.enforced
+    let changed = !c.same(live, record.base)
+    if as_wanted { d.base = .Some(wanted); return }
+    if !changed { d.set(wanted); return }
+    // A record under which aqt-rig wrote nothing takes what it finds as its `before`.
+    let untouched = !consent.gone && c.same(record.before, record.base)
+    let replaces = consent.overwrite || consent.gone || adopted
+    if !replaces {
+        if d.address.enforce { if !yes { d.outcome = .InTheWay; return } }
+        else if c.same(wanted, record.base) { d.outcome = .ChangedOutside; return }
+        else if !untouched { d.outcome = .Conflict; return }
+        else if !yes { d.outcome = .InTheWay; return }
+    }
+    if untouched || !replaces { d.claim = .Some(Record { before: live.clone(), base: live.clone(), enforced: adopted }) }
+    d.reset = adopted && !consent.gone
+    d.set(wanted)
+}
+
+/// Writes `to`, which the record names as its base after the write.
+fn Decided.set(mut d: Decided, to: Option<Data>) {
+    d.outcome = .Wrote
+    d.write = .Some(to.clone())
+    d.base = .Some(to.clone())
+}
+
+fn Decided.release(mut d: Decided, c: Content, found: Option<Record>) {
+    let .Some(record) = found else {
+        if d.address.keep_on_release { d.outcome = .Released; d.drop = true }
+        return
+    }
+    d.drop = true
+    let ours = c.same(d.live, record.base)
+    let wrote = !c.same(record.before, record.base)
+    let makes_room = d.address.make_room && ours && record.before.is_none()
+    if d.address.keep_on_release && !makes_room { d.outcome = .Released; return }
+    if ours && wrote {
+        d.outcome = .GaveBack
+        d.write = .Some(record.before.clone())
+    } else {
+        // A give-back that was cut off after its write leaves what stood there before.
+        d.outcome = if !wrote || c.same(d.live, record.before) { .Released } else { .ChangedSince }
+    }
+}
+
+/// Makes what was decided true in three steps: the records with `before` and `pending`, then the
+/// file, then the records with `base`. A run cut off between any two of them ends the same at the
+/// next one. When a step stops, every address the run would have changed says so.
+pub fn carry_out(c: Content, mut decided: Vec<Decided>, take: Step -> Option<Stopped>) -> Option<Stopped> {
+    let held: Vec<Option<Record>> = []
+    let writes = false
+    let news = false
+    for d in decided {
+        held.push(match d.address.record { .Some(record) => .Some(c.settle(record, d.live)), .None => .None })
+        if d.address.record is .Some(record) && record.pending.is_some() { news = true }
+        if d.write.is_some() { writes = true }
+        if d.claim.is_some() { news = true }
+    }
+    let records = held.clone()
+    for i in 0..decided.len() {
+        if decided[i].claim is .Some(claim) { records[i] = .Some(claim.clone()) }
+        if decided[i].write is .Some(to) && decided[i].address.want.is_some() && records[i] is .Some(record) {
+            records[i] = .Some(Record { pending: to.clone(), enforced: decided[i].address.enforce, ..record.clone() })
+        }
+    }
+    // Saved also when only the file changes: without its records no file may change.
+    if writes || news {
+        if take(.Save { records: records.clone() }) is .Some(stopped) { return fail_all(mut decided, .Failed, saving(stopped)) }
+    }
+    if writes {
+        if take(.Write) is .Some(stopped) {
+            if take(.Save { records: held.clone() }) is .Some(worse) { return fail_all(mut decided, .Failed, .Broken { why: "put the records back after ${stopped.why()}: ${worse.why()}" }) }
+            return fail_all(mut decided, if stopped is .Changed { .Raced } else { .Failed }, stopped)
+        }
+    }
+    let changed = false
+    for i in 0..decided.len() {
+        let after = c.after(decided[i], records[i])
+        if !after.1 { continue }
+        records[i] = after.0.clone()
+        changed = true
+    }
+    if !changed { return .None }
+    if take(.Save { records: records.clone() }) is .Some(stopped) { .Some(saving(stopped)) } else { .None }
+}
+
+/// The record of an address once the file is written, and whether it differs from `held`.
+fn Content.after(c: Content, d: Decided, held: Option<Record>) -> (Option<Record>, bool) {
+    if d.drop { return (.None, true) }
+    let .Some(record) = held else { return (.None, false) }
+    let next = Record { before: record.before.clone(), base: record.base.clone(), enforced: record.enforced }
+    let changed = record.pending.is_some()
+    let a = d.address
+    let settled = d.write.is_some() || d.outcome is .FoundAsDeclared | .Settled || !a.enforce
+    if a.want.is_some() && settled && record.enforced != a.enforce { next.enforced = a.enforce; changed = true }
+    if d.base is .Some(base) && !c.same(record.base, base) { next.base = base.clone(); changed = true }
+    (.Some(next), changed)
+}
+
+fn fail_all(mut decided: Vec<Decided>, outcome: Outcome, why: Stopped) -> Option<Stopped> {
+    for d in mut decided {
+        if d.write.is_none() && d.claim.is_none() && !d.drop && d.base.is_none() { continue }
+        d = Decided { address: d.address.clone(), live: d.live.clone(), outcome }
+    }
+    .Some(why.clone())
+}
+
+pub fn Stopped.why(s: Stopped) -> str { match s { .Changed => "changed during the run", .Broken { why } => why.clone() } }
+
+fn saving(s: Stopped) -> Stopped { .Broken { why: "save the records: ${s.why()}" } }

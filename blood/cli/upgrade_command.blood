@@ -1,0 +1,49 @@
+/// `upgrade`, and the upgrade the timer's sync runs when one is due.
+namespace aqt_rig
+
+fn upgrade_run(at: Here, managers: Vec<str>, dry: bool) -> UpgradeRun needs { std.sys.Stdio } {
+    UpgradeRun { home: at.home.clone(), managers: managers.clone(), limit: if std.sys.Stdio.is_tty(0) { 0 } else { UPGRADE_LIMIT }, dry }
+}
+
+fn upgrade_command(at: Here, dry: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+    let interrupted = false
+    let ended: Result<Option<Answer>, Stop> = try upgrade_now(at, dry, mut interrupted, mut out)
+    if !dry && !(ended is .Ok(.None)) { after_run(at, ["upgrade"], false, interrupted, mut out) }
+    match move ended { .Ok(answer) => answer ?? Answer {}, .Err(stop) => fail stop }
+}
+
+/// `None` when there was nothing to upgrade, or another upgrade runs.
+fn upgrade_now(at: Here, dry: bool, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine, Owner } fails { Stop } {
+    let repo = chosen_repo(at, "upgrade")?
+    // By hand every manager is upgraded, unless rig.yaml names which.
+    let managers = rig_settings(repo.path)?.managers ?? ["mise", "brew-formulae"]
+    if managers.is_empty() { out.say("info", "upgrade", "upgrade.managers is empty; nothing to upgrade"); return .None }
+    let (run, cut_off) = try { upgrade_run(at, managers, dry).run(mut out)? } catch {
+        NoUpgrade.Busy => { out.say("info", "upgrade", "another upgrade is running; this one stops"); return .None },
+        NoUpgrade.Broken { why } => fail Stop { code: FAILED, message: why },
+    }
+    interrupted = cut_off
+    let failed = failed_managers(run)
+    if !failed.is_empty() { out.say("fail", "failed", std.text.join(failed, ", ")) }
+    else { out.say("ok", "done", if dry { "dry run, nothing changed" } else { "upgraded" }) }
+    .Some(Answer { code: if failed.is_empty() { DONE } else { FAILED }, result: upgrade_part(.Some(run)) })
+}
+
+/// Runs the upgrade the timer owes and says whether one ran. What goes wrong is said and never changes
+/// how sync ends.
+fn upgrade_when_due(at: Here, repo: str, last: SyncResult, dry: bool, mut interrupted: bool, mut out: Printer) -> bool needs { OnMachine } {
+    let problems: Vec<Problem> = []
+    let rig = read_rig(repo, mut problems)
+    let managers = rig.managers ?? []
+    if problems.is_empty() && managers.is_empty() { return false }
+    if pin_holds(judge_pin(last.wanted_release, VERSION)) || pin_holds(judge_pin(rig.pin, VERSION)) { out.say("info", "upgrade", "waits until this machine runs the release the repo pins"); return false }
+    if !problems.is_empty() { out.say("fail", "upgrade", "failed: ${why_broken(problems)}"); return false }
+    let state = try { open_store(at.home).load()? } catch { e => { out.say("fail", "upgrade", "failed: ${e.why}"); return false } }
+    let due = upgrade_is_due(state, rig, std.sys.Clock.wall().ns)
+    if dry { out.say("info", "upgrade", if due { "due, the timer's next sync runs it" } else { "not due" }); return false }
+    if !due { return false }
+    let ran: Result<(Data, bool), NoUpgrade> = try upgrade_run(at, managers, false).run(mut out)
+    if ran is .Ok((_, cut_off)) { interrupted = cut_off }
+    if ran is .Err(.Broken { why }) { out.say("fail", "upgrade", "failed: ${why}") }
+    !(ran is .Err(.Busy))
+}

@@ -1,0 +1,76 @@
+namespace aqt_rig
+
+/// The problems of a profile for `os` that makes `calls`, as `rig.ts` records them.
+fn problems(os: str, calls: str) -> str needs { std.sys.Fs } fails { std.json.Bad } {
+    let found = Problems {}
+    check_plan("/repo", read_profile("p", std.json.Cursor.new("{\"os\":\"${os}\",\"calls\":[${calls}]}"))?, mut found)
+    std.text.join([problem.text() for problem in found.list], "\n")
+}
+
+fn link(line: u64, target: str, source: str) -> str {
+    "{\"id\":\"\",\"kind\":\"link\",\"at\":\"rig.ts:${line}:1\",\"target\":\"${target}\",\"source\":\"${source}\"}"
+}
+
+fn file(line: u64, format: str, target: str, doc: str) -> str {
+    "{\"id\":\"\",\"kind\":\"file\",\"at\":\"rig.ts:${line}:1\",\"target\":\"${target}\",\"format\":\"${format}\",\"doc\":${doc}}"
+}
+
+test "a target is linked or written once" {
+    provide { std.sys.Host } {
+        assert problems("linux", "${link(1, "~/a", "b")},${link(2, "~//a/", "c")}")? == "rig.ts:2: link ~/a: is also linked at rig.ts:1; link a target once"
+        assert problems("linux", "${link(1, "~/A", "b")},${link(2, "~/a", "c")}")? == ""
+        assert problems("mac", "${link(1, "~/A", "b")},${link(2, "~/a", "c")}")?.contains("is also linked")
+        assert problems("linux", "${link(1, "~/a", "b")},${file(2, "text", "~/a", "\"x\"")}")?.contains("make it a link or a file")
+    }
+}
+
+test "a target never touches the repo, the home folder or aqt-rig's own files" {
+    provide { std.sys.Host } {
+        assert problems("linux", link(1, "~/a", "../b"))? == "rig.ts:1: link ~/a: ../b is outside the repo"
+        assert problems("linux", link(1, "~/..", "b"))?.contains("would move the home folder aside")
+        assert problems("linux", link(1, "~/a/../b", "b"))?.contains("names .. after a name")
+        assert problems("linux", link(1, "~/.config", "b"))?.contains("holds ~/.config/aqt-rig")
+        assert problems("linux", "${link(1, "~/a", "b")},${file(2, "text", "~/a/x", "\"x\"")}")?.contains("this file would be written into the repo")
+        assert problems("linux", "${link(1, "~/a", "b")},${link(2, "~/a/x", "b/x")}")? == ""
+    }
+}
+
+test "two parts of a file may not disagree" {
+    provide { std.sys.Host } {
+        let one = file(1, "json", "~/a", "{\"x\":{\"y\":1}}")
+        assert problems("linux", "${one},${file(2, "json", "~/a", "{\"x\":{\"y\":2}}")}")? == "rig.ts:2: file ~/a: sets x.y to 2, which rig.ts:1 sets to 1; set it once, or inside m.when"
+        assert problems("linux", "${one},${file(2, "json", "~/a", "{\"x\":3}")}")?.contains("sets x to 3, which rig.ts:1 sets x.y to 1")
+        assert problems("linux", "${one},${file(2, "json", "~/a", "{\"x\":{\"y\":1,\"z\":2}}")}")? == ""
+        assert problems("linux", "${file(1, "ini", "~/a", "{\"x\":false}")},${file(2, "ini", "~/a", "{\"x\":\"false\"}")}")? == ""
+    }
+}
+
+test "a file holds only what its format can" {
+    provide { std.sys.Host } {
+        assert problems("linux", file(1, "toml", "~/a", "{\"x\":[1,null]}"))? == "rig.ts:1: file ~/a: x: TOML has no null"
+        assert problems("linux", file(1, "ini", "~/a", "{\"x\":{\"y\":{\"z\":1}}}"))?.contains("nothing deeper")
+        assert problems("linux", file(1, "gitconfig", "~/a", "{\"x\":{\"1z\":1}}"))?.contains("cannot be written in a gitconfig")
+    }
+}
+
+test "settings name the line of each problem" {
+    provide { std.sys.Host } {
+        let folder = "blood/testdata/settings"
+        let found: Vec<Problem> = []
+        let rig = read_rig(folder, mut found)
+        assert rig.branch == "trunk" && rig.sync_every_s == 5400.0 && rig.pin == ">=0.6.1"
+        assert std.text.join([problem.text() for problem in found], "\n") == "rig.yaml:8: unknown key upgrad; did you mean upgrade?\nrig.yaml:7: upgrade: every: weekli is neither daily nor weekly; did you mean weekly?"
+    }
+}
+
+test "the code around a problem is shown with its line marked" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("aqt-rig-") { path: str =>
+            std.sys.Fs.write(std.path.join(path, "a.ts"), std.bytes.of_str("one\n  two\nthree"))?
+            assert code_frame(path, "a.ts:2: wrong: here") == "    1 | one\n  > 2 |   two\n    3 | three\n"
+            assert code_frame(path, "a.ts:1: wrong") == "  > 1 | one\n    2 |   two\n"
+            assert code_frame(path, "a.ts:3: wrong") == "    2 |   two\n  > 3 | three\n"
+            for message in ["a.ts:9: wrong", "a.ts: wrong", "b.ts:1: wrong", "../a.ts:1: wrong", "read the state: a:1: b"] { assert code_frame(path, message).is_empty() }
+        }?
+    }
+}

@@ -1,0 +1,262 @@
+/// What is wrong with a profile that only its calls taken together show.
+namespace aqt_rig
+
+/// The problems of one profile. A problem of a module that several profiles call is listed once.
+pub struct Problems { pub list: Vec<Problem> = [] }
+
+fn Problems.add(mut f: Problems, at: str, message: str) {
+    let problem = Problem { path: file_of(at), line: line_number(at), message: message.clone() }
+    for known in f.list { if known.text() == problem.text() { return } }
+    f.list.push(problem)
+}
+
+/// The calls of a profile so far, as their place in it: links and files by target, steps by name
+/// and by undo. The later one of two stands there, but every file does.
+struct Seen {
+    links: Map<str, u64> = Map.new(),
+    files: Map<str, Vec<u64>> = Map.new(),
+    steps: Map<str, u64> = Map.new(),
+    undos: Map<str, u64> = Map.new(),
+}
+
+pub fn check_plan(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs } {
+    let seen = Seen {}
+    for i in 0..plan.calls.len() {
+        let call = plan.calls[i]
+        let why = if call.asks is .Link { .. } || call.asks is .File { .. } { unsafe_target(call.on, plan.os) } else { "" }
+        let problems: Vec<str> = [why.clone()]
+        if why.is_empty() { problems = clashes_with(mut seen, repo, plan, i) }
+        for problem in problems { found.add(call.at, "${call.what()}: ${problem}") }
+    }
+    check_leaves(plan, seen, mut found)
+    check_nesting(plan, mut found)
+}
+
+/// What the call at `i` clashes with among those before it, which it joins.
+fn clashes_with(mut seen: Seen, repo: str, plan: Plan, i: u64) -> Vec<str> needs { std.sys.Fs } {
+    let call = plan.calls[i]
+    let key = target_key(call.on, plan.os)
+    let problems: Vec<str> = []
+    match call.asks {
+        .Link { source, .. } => {
+            if !in_repo(repo, source) { return ["${source} is outside the repo"] }
+            if seen.links.lookup(key) is .Some(other) { problems.push("is also linked at ${short(plan.calls[other].at)}; link a target once") }
+            if seen.files.lookup(key) is .Some(parts) { problems.push("is also a file at ${short(plan.calls[parts[0]].at)}; make it a link or a file") }
+            seen.links.insert(key, i)
+        },
+        .File { format, doc } => {
+            if seen.links.lookup(key) is .Some(other) { problems.push("is also a link at ${short(plan.calls[other].at)}; make it a link or a file") }
+            if seen.files.lookup(key) is .Some(parts) {
+                let first = plan.calls[parts[0]]
+                let there = short(first.at)
+                if first.on != call.on { problems.push("is ${first.on} at ${there}, which ${plan.os} reads as the same file; write it one way") }
+                else if first.asks is .File { format: used, .. } {
+                    if used != format { problems.push("is ${format} here and ${used} at ${there}; one file has one format") }
+                }
+            }
+            let why = if format == "text" { "" } else { doc_problem(format, doc) }
+            if !why.is_empty() { problems.push(why) }
+            seen.files.push_entry(key, i)
+        },
+        .Step { check, run, undo, env, .. } => {
+            if seen.steps.lookup(call.on) is .Some(other) { problems.push("is also declared at ${short(plan.calls[other].at)}; give each step a name of its own") }
+            seen.steps.insert(call.on.clone(), i)
+            if undo is .Some(command) {
+                let undone = "${command.show()} ${std.text.join(["${quoted(m.key)}=${m.value.show()}" for m in env], ";")}"
+                if seen.undos.lookup(undone) is .Some(other) {
+                    problems.push("has the same undo as step ${plan.calls[other].on} at ${short(plan.calls[other].at)}, so removing one would undo what the other installed; give each its own undo")
+                }
+                seen.undos.insert(undone, i)
+            }
+            push_action_problem(mut problems, repo, plan.os, check)
+            push_action_problem(mut problems, repo, plan.os, run)
+            push_env_problems(mut problems, env)
+        },
+        .Clean { .. } | .Skills { .. } => {},
+    }
+    problems
+}
+
+fn doc_problem(format: str, doc: Value) -> str {
+    for leaf in doc.leaves() {
+        if leaf.path.is_empty() { return "the values are not an object of keys" }
+        let why = misfit(format, leaf.path, leaf.value)
+        if !why.is_empty() { return "${std.text.join(leaf.path, ".")}: ${why}" }
+    }
+    ""
+}
+
+fn push_action_problem(mut problems: Vec<str>, repo: str, os: str, action: Action) needs { std.sys.Fs } {
+    if action.download is .Some(file) {
+        let why = download_problem(file, os)
+        if !why.is_empty() { problems.push(why) }
+    }
+    if (action.kind == "script" || action.kind == "unchanged") && !in_repo(repo, action.arg) {
+        problems.push("${action.kind}(): ${action.arg} is outside the repo")
+    }
+}
+
+fn download_problem(file: Download, os: str) -> str {
+    let host = if file.url.starts_with("https://") { file.url.split("/")[2].clone() } else { "" }
+    if host.is_empty() || holds_any(host, "@ ") || file.url.contains("#") { return "download() needs an HTTPS URL without credentials or a fragment" }
+    if file.sha256.len() != 64 || (try std.text.from_hex(file.sha256)) is .Err(_) { return "download() needs a SHA-256 of 64 hex digits" }
+    let clean = file.target.starts_with("~/") && file.target != "~/" && std.path.normalize(file.target) == file.target
+    if !clean || holds_any(file.target, ":\\\0") || file.target.contains("..") { return "download() needs a file under ~/ without . or .. in its path" }
+    unsafe_target(file.target, os)
+}
+
+/// A name the shell reads as a variable, and none that aqt-rig sets for every step.
+fn push_env_problems(mut problems: Vec<str>, env: Vec<Member>) {
+    let seen: Vec<str> = []
+    for m in env {
+        let upper = std.text.ascii_upper_str(m.key)
+        let is_word = !m.key.is_empty() && !std.text.is_ascii_digit(m.key.byte(0))
+        for i in 0..m.key.len() { if !std.text.is_ascii_alnum(m.key.byte(i)) && m.key.byte(i) != '_' { is_word = false } }
+        if !is_word {
+            problems.push("env: ${quoted(m.key)} is no variable name: letters, digits and _, not starting with a digit")
+        } else if upper == "HOME" || upper == "PATH" || upper == "DOTFILES" || upper.starts_with("AQT_RIG_") {
+            problems.push("env: ${m.key} is a variable aqt-rig sets itself; give the value another name")
+        }
+        for other in seen {
+            if std.text.ascii_upper_str(other) == upper { problems.push("env: ${other} and ${m.key} differ only in case, which Windows reads as one variable") }
+        }
+        seen.push(m.key.clone())
+    }
+}
+
+struct SetAt { leaf: Leaf, call: u64 }
+
+/// Two parts of one file that hold on every machine may not set one leaf to two values, nor a leaf
+/// where the other sets keys. A part inside `m.when` is checked only against itself.
+fn check_leaves(plan: Plan, calls: Seen, mut found: Problems) {
+    let targets = calls.files.keys()
+    targets.sort()
+    for target in targets {
+        let seen: Vec<SetAt> = []
+        for i in calls.files.lookup(target) ?? [] {
+            let call = plan.calls[i]
+            let .File { format, doc } = call.asks else { continue }
+            for leaf in doc.leaves() {
+                for other in seen {
+                    if !overlaps(format, other.leaf.path, leaf.path) { continue }
+                    let theirs = plan.calls[other.call]
+                    if other.call != i && !(call.when.is_empty() && theirs.when.is_empty()) { continue }
+                    let why = leaf_clash(format, other.leaf, leaf, short(theirs.at), !call.when.is_empty())
+                    if !why.is_empty() { found.add(call.at, "${call.what()}: ${why}") }
+                }
+                seen.push(SetAt { leaf: leaf.clone(), call: i })
+            }
+        }
+    }
+}
+
+/// Why two leaves of which one's keys lead to the other's do not agree, or an empty text.
+fn leaf_clash(format: str, before: Leaf, after: Leaf, at: str, in_when: bool) -> str {
+    let same_path = before.path.len() == after.path.len()
+    let other_choices = choices_of(before) != choices_of(after)
+    if same_path && !other_choices && before.mode == after.mode && (before.value.show() == after.value.show() || same_text(format, before.value, after.value)) { return "" }
+    let differ = other_choices || before.mode != after.mode
+    let theirs = if before.path == after.path { "" } else { "${leaf_name(before)} " }
+    let advice = if in_when { "set it once in this call" } else { "set it once, or inside m.when" }
+    "sets ${leaf_name(after)} to ${leaf_value(after, differ)}, which ${at} sets ${theirs}to ${leaf_value(before, differ)}; ${advice}"
+}
+
+fn leaf_name(leaf: Leaf) -> str { if leaf.path.is_empty() { "its content" } else { std.text.join(leaf.path, ".") } }
+
+fn choices_of(leaf: Leaf) -> str {
+    if leaf.value is .Wrapped { choices, .. } { json_list([json_text(choice) for choice in choices]) } else { "" }
+}
+
+fn leaf_value(leaf: Leaf, with_mode: bool) -> str {
+    let shown = if leaf.value is .Wrapped { held, .. } { held[0].show() } else { leaf.value.show() }
+    let choices = choices_of(leaf)
+    if !with_mode { shown } else if choices.is_empty() || choices == "[]" { "${leaf.mode}(${shown})" } else { "${leaf.mode}(${shown}, ${choices})" }
+}
+
+/// A target inside a folder that a link leads into the repo would be written into the repo. A link to
+/// the very file the outer link reaches changes nothing.
+fn check_nesting(plan: Plan, mut found: Problems) {
+    let folders: Vec<(str, u64)> = [("${target_key(plan.calls[i].on, plan.os)}/", i) for i in 0..plan.calls.len() if plan.calls[i].asks is .Link { .. }]
+    for call in plan.calls {
+        let key = target_key(call.on, plan.os)
+        for (within, i) in folders {
+            if !key.starts_with(within) { continue }
+            let outer = plan.calls[i]
+            let .Link { source: folder, .. } = outer.asks else { continue }
+            let names = std.path.normalize(call.on).split("/")
+            let depth = within.split("/").len() - 1
+            let rest = std.text.join([names[i].clone() for i in depth..names.len()], "/")
+            let where_from = "is inside ${outer.on}, which ${short(outer.at)} links into the repo"
+            match call.asks {
+                .Link { source, .. } => if target_key(source, plan.os) != target_key(std.path.join(folder, rest), plan.os) {
+                    found.add(call.at, "${call.what()}: ${where_from}, so this link would be made in the repo; link the folder or the files in it, not both")
+                },
+                .File { .. } => found.add(call.at, "${call.what()}: ${where_from}, so this file would be written into the repo"),
+                _ => {},
+            }
+            break
+        }
+    }
+}
+
+/// The files of the repo the calls name that do not exist.
+fn check_sources(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs } {
+    for call in plan.calls {
+        let named: Vec<(str, str)> = []
+        match call.asks {
+            .Link { source, .. } => named.push(("", source.clone())),
+            .Step { check, run, .. } => {
+                if check.kind == "unchanged" || check.kind == "script" { named.push(("${check.kind}(): ", check.arg.clone())) }
+                if run.kind == "unchanged" || run.kind == "script" { named.push(("${run.kind}(): ", run.arg.clone())) }
+            },
+            _ => {},
+        }
+        for source in named {
+            if in_repo(repo, source.1) && kind_at(std.path.join(repo, source.1)).is_none() { found.add(call.at, "${call.what()}: ${source.0}${missing(repo, source.1)}") }
+        }
+    }
+}
+
+/// Sync commits what a link marks with `sync: true`, in every profile, and the skills by rules of
+/// their own, so no path of the repo may be under two of these.
+fn check_marks(plans: Vec<Plan>, mut found: Problems) {
+    let skills: Vec<str> = []
+    let marks: Vec<Call> = []
+    for plan in plans {
+        for call in plan.calls {
+            if call.asks is .Skills { from, .. } { if !skills.contains(std.path.normalize(from)) { skills.push(std.path.normalize(from)) } }
+        }
+    }
+    for plan in plans {
+        for call in plan.calls {
+            let .Link { source, sync: true } = call.asks else { continue }
+            let path = std.path.normalize(source)
+            let again = false
+            for mark in marks { if mark.at == call.at && mark.show() == call.show() { again = true } }
+            if again { continue }
+            let only = "a repo path may be under one such mark only"
+            for folder in skills {
+                if is_nested(path, folder) { found.add(call.at, "${call.what()}: marks ${path} with sync: true, and an m.skills call takes skills from ${folder}, which sync commits by their own rules; ${only}") }
+            }
+            for mark in marks {
+                let .Link { source: other, .. } = mark.asks else { continue }
+                let theirs = std.path.normalize(other)
+                if is_nested(path, theirs) && path != theirs { found.add(call.at, "${call.what()}: marks ${path} with sync: true, and ${mark.what()} at ${short(mark.at)} marks ${theirs}; ${only}") }
+            }
+            marks.push(call.clone())
+        }
+    }
+}
+
+fn is_nested(a: str, b: str) -> bool { a == b || is_inside_folder(a, b) || is_inside_folder(b, a) }
+
+/// The parts of a `file:line:column`.
+fn file_of(at: str) -> str { at.split(":")[0].clone() }
+
+fn line_number(at: str) -> u64 {
+    let parts = at.split(":")
+    if parts.len() < 3 { 0 } else { std.text.parse_u64(parts[1]) ?? 0 }
+}
+
+/// `at` without its column, as a problem names a place.
+fn short(at: str) -> str { if line_number(at) == 0 { at.clone() } else { "${file_of(at)}:${line_number(at)}" } }

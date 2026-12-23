@@ -1,0 +1,231 @@
+/// Upgrades the tools mise and Homebrew installed, within the versions their own files allow. The
+/// installed versions are read before and after, so what is reported is what changed, whatever the
+/// package manager printed.
+namespace aqt_rig
+
+/// How long one call of a package manager may take in a run nobody watches.
+const UPGRADE_LIMIT: u64 = 60 * MINUTE
+
+const DAY: i64 = 86_400_000_000_000
+
+/// The most of a manager's error text that is kept, from its end.
+const MOST_ERROR_LINES: u64 = 12
+const MOST_ERROR_BYTES: u64 = 2000
+
+/// How aqt-rig talks to a package manager. Every listing is the manager's JSON. `mise upgrade` keeps
+/// each tool within the version its file asks for, and `brew upgrade` skips pinned formulae.
+struct Manager { name: str, program: str, installed: Vec<str>, outdated: Vec<str>, upgrade: Vec<str> }
+
+fn manager_called(name: str) -> Manager {
+    if name == "mise" {
+        return Manager { name: "mise", program: "mise", installed: ["ls", "--current", "--json"], outdated: ["outdated", "--json"], upgrade: ["upgrade", "--yes"] }
+    }
+    Manager { name: name.clone(), program: "brew", installed: ["info", "--json=v2", "--installed"], outdated: ["outdated", "--formula", "--json=v2"], upgrade: ["upgrade", "--formula"] }
+}
+
+/// What one manager did. `outcome` is `ran`, `skipped` or `failed`, and `message` says why.
+struct Upgraded { manager: str, outcome: str, message: str = "", changed: Vec<ToolChange> = [], interrupted: bool = false }
+
+/// `from` is empty for a new tool, and `to` for one that is gone.
+struct ToolChange { tool: str, from: str, to: str }
+
+struct UpgradeRun { home: str, managers: Vec<str>, limit: u64, dry: bool }
+
+/// Another upgrade holds the lock, or the result could not be saved.
+enum NoUpgrade { Busy, Broken { why: str } }
+
+/// Upgrades each manager in turn, saves the result and says whether an interrupt ended it, after which
+/// no other manager starts. A dry run lists what is outdated and saves nothing.
+fn UpgradeRun.run(u: UpgradeRun, mut out: Printer) -> (Data, bool) needs { OnMachine } fails { NoUpgrade } {
+    let at = now_text()
+    if u.dry { return (upgrade_data(at, [u.preview(manager_called(name), mut out) for name in u.managers]), false) }
+    let store = open_store(u.home)
+    let result = nothing()
+    let interrupted = false
+    try {
+        make_folders(store.folder, 0o700)?
+        std.sys.Fs.with_lock(store.file("upgrade.lock"), .ExclusiveNonBlocking) { =>
+            let all: Vec<Upgraded> = []
+            for name in u.managers {
+                let m = manager_called(name)
+                let done = if interrupted { upgrade_failed(m, "interrupted before it started", mut out) } else { u.upgrade(m, mut out) }
+                interrupted = interrupted || done.interrupted
+                all.push(done)
+            }
+            result = upgrade_data(at, all)
+            store.update({ mut state => state.edit(Edit { path: ["upgrade"], to: .Some(result.clone()) }) })?
+        }?
+    } catch {
+        std.sys.IoError { kind, path } => if kind is .WouldBlock { fail NoUpgrade.Busy } else { fail NoUpgrade.Broken { why: "${path}: ${kind.message()}" } },
+        Trouble { why } => fail NoUpgrade.Broken { why: "save the state: ${why}" },
+    }
+    (result, interrupted)
+}
+
+fn upgrade_data(at: str, managers: Vec<Upgraded>) -> Data {
+    let items: Vec<Data> = []
+    for m in managers {
+        let item = words([("manager", m.manager.clone()), ("outcome", m.outcome.clone()), ("message", m.message.clone())])
+        let changed = [Data.Object { keys: [text_key("tool", c.tool), text_key("from", c.from), text_key("to", c.to)] } for c in m.changed]
+        if !changed.is_empty() { item.put(["changed"], .List { items: changed }) }
+        items.push(item)
+    }
+    let run = words([("at", at.clone())])
+    run.put(["managers"], .List { items })
+    run
+}
+
+/// Runs the manager and returns what it printed.
+fn UpgradeRun.ask(u: UpgradeRun, m: Manager, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } {
+    let program = tool_program(m.program, args, u.home)?
+    program.limit = u.limit
+    std.text.from_utf8_lossy(start_program(program)?.stdout.view_of())
+}
+
+fn UpgradeRun.preview(u: UpgradeRun, m: Manager, mut out: Printer) -> Upgraded needs { OnMachine } {
+    try {
+        let tools = read_outdated(m, u.ask(m, m.outdated)?)?
+        for (tool, current, latest, pinned) in tools {
+            if pinned { out.say("info", m.name, "${tool} ${current} is pinned and stays; ${latest} is available") }
+            else { out.say("warn", m.name, "${tool} ${current} would become ${latest}") }
+        }
+        if tools.is_empty() { out.say("ok", m.name, "everything is up to date") }
+        Upgraded { manager: m.name.clone(), outcome: "ran" }
+    } catch {
+        RunError { name, args, ended, stdout, stderr } => upgrade_ended(m, RunError { name, args, ended, stdout, stderr }, "", mut out),
+        BadFile { why } => upgrade_failed(m, why, mut out),
+    }
+}
+
+fn UpgradeRun.upgrade(u: UpgradeRun, m: Manager, mut out: Printer) -> Upgraded needs { OnMachine } {
+    let interrupted = false
+    let done = u.upgrade_and_list(m, mut interrupted, mut out)
+    done.interrupted = done.interrupted || interrupted
+    done
+}
+
+/// `interrupted` says that the upgrade was, whatever the listing after it gives.
+fn UpgradeRun.upgrade_and_list(u: UpgradeRun, m: Manager, mut interrupted: bool, mut out: Printer) -> Upgraded needs { OnMachine } {
+    try {
+        let before = read_installed_tools(m, u.ask(m, m.installed)?)?
+        out.say("info", m.name, "upgrading")
+        let ran: Result<str, RunError> = try u.ask(m, m.upgrade)
+        interrupted = ran is .Err(e) && e.ended is .Interrupted
+        let listed: Result<str, RunError> = try u.ask(m, m.installed)
+        let why = if ran is .Err(e) { upgrade_error(e) } else { "" }
+        let after = match listed { .Ok(text) => read_installed_tools(m, text)?, .Err(e) => return upgrade_ended(m, e, why, mut out) }
+        let changed = tool_changes(before, after)
+        for c in changed {
+            out.say("ok", m.name, if c.from.is_empty() { "${c.tool} ${c.to} installed" } else if c.to.is_empty() { "${c.tool} ${c.from} removed" } else { "${c.tool} ${c.from} to ${c.to}" })
+        }
+        if ran is .Err(e) {
+            let failed = upgrade_ended(m, e, "", mut out)
+            failed.changed = changed
+            return failed
+        }
+        if changed.is_empty() { out.say("ok", m.name, "nothing changed") }
+        Upgraded { manager: m.name.clone(), outcome: "ran", changed }
+    } catch {
+        RunError { name, args, ended, stdout, stderr } => upgrade_ended(m, RunError { name, args, ended, stdout, stderr }, "", mut out),
+        BadFile { why } => upgrade_failed(m, why, mut out),
+    }
+}
+
+/// A manager that is not installed is skipped. `earlier` is what went wrong before.
+fn upgrade_ended(m: Manager, e: RunError, earlier: str, mut out: Printer) -> Upgraded needs { Console } {
+    if e.ended is .NotFound {
+        let message = "${m.program} is not installed"
+        out.say("info", m.name, "skipped, ${message}")
+        return Upgraded { manager: m.name.clone(), outcome: "skipped", message }
+    }
+    let failed = upgrade_failed(m, if earlier.is_empty() { upgrade_error(e) } else { "${earlier}\n${upgrade_error(e)}" }, mut out)
+    failed.interrupted = e.ended is .Interrupted
+    failed
+}
+
+fn upgrade_failed(m: Manager, message: str, mut out: Printer) -> Upgraded needs { Console } {
+    out.say("fail", m.name, "failed: ${message}")
+    Upgraded { manager: m.name.clone(), outcome: "failed", message: message.clone() }
+}
+
+/// The end of what the manager wrote, where it says why it failed, without empty lines and the lines
+/// every failure of mise ends with.
+fn upgrade_error(e: RunError) -> str {
+    let kept: Vec<str> = []
+    for line in e.stderr.lines() {
+        let text = line.trim().clone()
+        if !text.is_empty() && !text.starts_with("mise ERROR Version:") && !text.starts_with("mise ERROR Run with --verbose") { kept.push(text) }
+    }
+    if kept.is_empty() { return e.text() }
+    let from = std.num.max(kept.len(), MOST_ERROR_LINES) - MOST_ERROR_LINES
+    while from + 1 < kept.len() && std.text.join(kept.slice(from, kept.len()), "\n").len() > MOST_ERROR_BYTES { from += 1 }
+    let text = std.text.join(kept.slice(from, kept.len()), "\n")
+    if text.len() > MOST_ERROR_BYTES {
+        let start = text.len() - MOST_ERROR_BYTES
+        while text.floor_char_boundary(start) != start { start += 1 }
+        text = "...${text[start..]}"
+    }
+    let head = "${e.name} ${std.text.join(e.args, " ")}"
+    if e.ended is .TimedOut { limit } { "${e.name} stopped after ${limit_text(limit)}: ${head}: ${text}" } else { "${head}: ${text}" }
+}
+
+fn tool_changes(before: Map<str, str>, after: Map<str, str>) -> Vec<ToolChange> {
+    let names = before.keys()
+    add_new(mut names, after.keys())
+    names.sort()
+    let changes = [ToolChange { tool: name.clone(), from: before.lookup(name) ?? "", to: after.lookup(name) ?? "" } for name in names]
+    [c.clone() for c in changes if c.from != c.to]
+}
+
+fn read_listing(m: Manager, what: str, text: str) -> Data fails { BadFile } {
+    try { read_json(text)? } catch { bad => fail BadFile { why: "read ${m.program} ${what}: ${bad.why}" } }
+}
+
+fn items_of(d: Data, key: str) -> Vec<Data> { if d.at([key.clone()]) is .Some(.List { items }) { items.clone() } else { [] } }
+
+/// The version of each installed tool: of mise the active ones, of Homebrew the linked one, or the
+/// newest when none is linked. Casks are left out.
+fn read_installed_tools(m: Manager, text: str) -> Map<str, str> fails { BadFile } {
+    let found: Map<str, str> = Map.new()
+    let listing = read_listing(m, if m.program == "mise" { "ls" } else { "info" }, text)?
+    if m.program == "mise" {
+        let .Object { keys } = listing else { fail BadFile { why: "read mise ls: expected an object" } }
+        for tool in keys {
+            let .List { items } = tool.data else { continue }
+            let active = [v.word("version") for v in items if v.word("installed") == "true" && v.word("active") == "true"]
+            if !active.is_empty() { found.insert(tool.name.clone(), std.text.join(active, ", ")) }
+        }
+        return found
+    }
+    for formula in items_of(listing, "formulae") {
+        let installed = items_of(formula, "installed")
+        let linked = formula.word("linked_keg")
+        if formula.at(["linked_keg"]) is .Some(.Scalar { kind: .Text, .. }) { found.insert(formula.word("name"), linked) }
+        else if !installed.is_empty() { found.insert(formula.word("name"), installed[installed.len() - 1].word("version")) }
+    }
+    found
+}
+
+/// Each tool the manager would upgrade: its name, its version, the latest one, and whether it is pinned.
+fn read_outdated(m: Manager, text: str) -> Vec<(str, str, str, bool)> fails { BadFile } {
+    let listing = read_listing(m, "outdated", text)?
+    if m.program != "mise" {
+        return [(f.word("name"), std.text.join(texts_at(f, ["installed_versions"]), ", "), f.word("current_version"), f.word("pinned") == "true") for f in items_of(listing, "formulae")]
+    }
+    let .Object { keys } = listing else { fail BadFile { why: "read mise outdated: expected an object" } }
+    let tools: Vec<(str, str, str, bool)> = [(tool.name.clone(), tool.data.word("current"), tool.data.word("latest"), false) for tool in keys]
+    tools.sort_by { (a: (str, str, str, bool), b: (str, str, str, bool)) -> std.Ordering => a.0.cmp(b.0) }
+    tools
+}
+
+/// Whether the timer owes an upgrade: none ran here, or the last one is a period old. After a run in
+/// which a manager failed, for example offline, the next one is owed a day later. A timer fires a few
+/// seconds more or less than an interval after the last time, so an upgrade may come a little early.
+fn upgrade_is_due(state: Data, rig: Rig, now: i64) -> bool {
+    let .Some(last) = state.at(["upgrade"]) else { return true }
+    let at = std.time.parse_rfc3339(last.word("at")) ?? return true
+    let wait = if rig.upgrade_every == "daily" { DAY } else { 7 * DAY }
+    for m in items_of(last, "managers") { if m.word("outcome") == "failed" { wait = DAY } }
+    let early = std.num.min(300_000_000_000, rig.sync_every_s.to_i64() * 500_000_000)
+    now - at.ns >= wait - early
+}

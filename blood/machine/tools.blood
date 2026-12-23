@@ -1,0 +1,158 @@
+/// The programs aqt-rig downloads for a repo that needs them on a machine that lacks them. Each has one
+/// version, and nothing of a download runs before its SHA-256 matched.
+namespace aqt_rig
+
+@derive(Copy, Eq)
+pub enum Tool { Varlock, TypeScript, Node }
+
+/// A release archive, a gzipped tar, and where the program is in it.
+struct Archive { url: str, sha256: str, size: u64, program: str }
+
+/// For each tool and system: the name of the archive, its SHA-256 and its size. They are those of
+/// `checksums.txt` of the Varlock release, of the assets GitHub lists for the TypeScript release, and of
+/// `SHASUMS256.txt` of the Node release.
+const ARCHIVES: [(str, str, str, str, u64); 14] = [
+    ("varlock", "linux/amd64", "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566),
+    ("varlock", "linux/arm64", "varlock-linux-arm64.tar.gz", "900dfc310a8d94023bc74bfe034903fe5580ac69809740e5baf03b96998d9d71", 42718680),
+    ("varlock", "linux-musl/amd64", "varlock-linux-musl-x64.tar.gz", "abc643e6d53498984a8de3f4834a4526715aed4a71135eb9fa5c431ae14ab7f7", 40238486),
+    ("varlock", "linux-musl/arm64", "varlock-linux-musl-arm64.tar.gz", "85ec2c5e3e75582b9f55351eabc9211521f131932c41d1356801eea2971bfac3", 40084480),
+    ("varlock", "darwin/arm64", "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460),
+    ("typescript", "linux/amd64", "typescript-linux-x64.tgz", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
+    ("typescript", "linux/arm64", "typescript-linux-arm64.tgz", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
+    ("typescript", "linux-musl/amd64", "typescript-linux-x64.tgz", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
+    ("typescript", "linux-musl/arm64", "typescript-linux-arm64.tgz", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
+    ("typescript", "darwin/arm64", "typescript-darwin-arm64.tgz", "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673", 10658185),
+    ("node", "linux/amd64", "node-v26.14.0-linux-x64.tar.gz", "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c", 63855950),
+    ("node", "linux/arm64", "node-v26.14.0-linux-arm64.tar.gz", "206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7", 63136600),
+    ("node", "linux-musl/amd64", "node-v26.14.0-linux-x64-musl.tar.gz", "aa2362a7060d38d68e42eec92b6044117a447b1435053d0d7a732584520fc75f", 62538603),
+    ("node", "darwin/arm64", "node-v26.14.0-darwin-arm64.tar.gz", "1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe", 58318372),
+]
+
+/// How to get a tool, with no flags: a command copied from a run with `--repo` or `--home` would download
+/// for another checkout or into the real home.
+const DOWNLOAD_HINT: str = "aqt-rig tools downloads one for this checkout"
+
+fn Tool.name(t: Tool) -> str { match t { .Varlock => "varlock", .TypeScript => "typescript", .Node => "node" } }
+
+pub fn Tool.release(t: Tool) -> str { match t { .Varlock => "1.25.0", .TypeScript => "7.1.2", .Node => "26.14.0" } }
+
+fn Tool.text(t: Tool) -> str { "${t.name()} ${t.release()}" }
+
+fn Tool.archive(t: Tool, system: str) -> Option<Archive> {
+    let (from, program) = match t {
+        .Varlock => ("https://github.com/dmno-dev/varlock/releases/download/varlock%40${t.release()}", "varlock"),
+        .TypeScript => ("https://github.com/microsoft/TypeScript/releases/download/v${t.release()}", "package/lib/tsc"),
+        .Node => ("https://nodejs.org/dist/v${t.release()}", ""),
+    }
+    for (name, for_system, file, sha256, size) in ARCHIVES {
+        if name != t.name() || for_system != system { continue }
+        if t is .Node { program = "${std.text.strip_suffix(file, ".tar.gz") ?? ""}/bin/node" }
+        return .Some(Archive { url: "${from}/${file}", sha256: sha256.clone(), size, program })
+    }
+    .None
+}
+
+/// This machine as `ARCHIVES` names it.
+fn this_system() -> str needs { std.sys.Env, std.sys.Fs } {
+    let arch = match std.os.uname_arch() { .Some(.X86_64) => "amd64", .Some(.Aarch64) => "arm64", _ => "unknown" }
+    "${if std.os.macos() { "darwin" } else if runs_on_musl() { "linux-musl" } else { "linux" }}/${arch}"
+}
+
+/// Whether the programs of the system load musl, as on Alpine. The loader files alone mislead: a glibc
+/// system can have musl beside it, and Alpine can have loaders with the names of glibc. A static shell
+/// names no loader, so `ls` answers then.
+fn runs_on_musl() -> bool needs { std.sys.Fs } {
+    for program in ["/bin/sh", "/bin/ls"] {
+        let start = start_of(program)
+        if start.contains("/ld-musl-") { return true }
+        if start.contains("/ld-linux") { return false }
+    }
+    false
+}
+
+fn start_of(program: str) -> str needs { std.sys.Fs } {
+    try {
+        let file = std.sys.Fs.open_os(std.path.OsPath.from_str(program), .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let start = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_some(file, mut start)?
+        std.text.from_utf8_lossy(start.view_of())
+    } catch { _ => "" }
+}
+
+/// How to get a tool that is missing, or an empty text where aqt-rig has no download for this machine.
+fn download_hint(t: Tool) -> str needs { std.sys.Env, std.sys.Fs } { if t.archive(this_system()).is_some() { DOWNLOAD_HINT } else { "" } }
+
+/// The same, with another way to get it where there is no download.
+fn missing_hint(t: Tool) -> str needs { std.sys.Env, std.sys.Fs } {
+    let hint = download_hint(t)
+    if hint.is_empty() { "aqt-rig has no download of ${t.name()} for this machine, so install one on the tool path, for example with mise" } else { hint }
+}
+
+fn tool_folder(home: str, t: Tool) -> str { open_store(home).file("tools/${t.name()}/${t.release()}") }
+
+/// aqt-rig's own copy of a tool, where its download puts it, or an empty text where there is no download.
+pub fn own_tool(home: str, t: Tool) -> str needs { std.sys.Env, std.sys.Fs } {
+    match t.archive(this_system()) { .Some(archive) => std.path.join(tool_folder(home, t), archive.program), .None => "" }
+}
+
+/// What a program answers to `--version` in the folder of the repo, where a shim of mise that has no
+/// version for it answers nothing.
+fn version_of(path: str, repo: str, search: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    let set: Vec<(str, str)> = [("PATH", search.clone())]
+    for pair in QUIET { set.push(pair.clone()) }
+    try {
+        std.text.from_utf8_lossy(start_program(Program { name: name_of(path), path: path.clone(), args: ["--version"], folder: repo.clone(), env: child_env(own_env(), set), limit: 10 * SECOND })?.stdout.view_of()).trim().clone()
+    } catch { e => if e.ended is .Interrupted { fail Interrupted {} } else { "" } }
+}
+
+/// `PATH` as a terminal has it, then the folders of installers.
+fn terminal_path(home: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let folders: Vec<str> = [std.sys.Env.var("PATH") ?? ""]
+    for folder in tool_folders(home) { folders.push(folder.clone()) }
+    std.text.join(folders, ":")
+}
+
+/// The `tsc` of the pinned version: the first on the path, else aqt-rig's own copy, or an empty text. One
+/// of another version is passed over, so every machine judges a commit alike.
+fn find_tsc(home: str, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    let search = terminal_path(home)
+    let wanted = "Version ${Tool.TypeScript.release()}"
+    for folder in search.split(":") {
+        let .Some(path) = find_program("tsc", folder) else { continue }
+        if version_of(path, repo, search)? == wanted { return path }
+    }
+    let own = own_tool(home, .TypeScript)
+    if !own.is_empty() && is_file(own) && version_of(own, repo, search)? == wanted { own } else { "" }
+}
+
+/// Downloads a tool and makes it aqt-rig's own copy, with all else its archive holds. One that does not
+/// start is removed, so it never counts as there.
+fn install_tool(home: str, t: Tool, archive: Archive) needs { OnMachine } fails { Trouble, Interrupted } {
+    let folder = tool_folder(home, t)
+    let stage = stage_of(folder)
+    let file = "${stage}.tar.gz"
+    remove_folder(stage)
+    errdefer remove_folder(stage)
+    defer { let _ = try std.sys.Fs.remove(file) }
+    try { make_folders(folder_of(folder), 0o700)?; make_folders(stage, 0o700)? } catch { e => fail trouble(e) }
+    download(archive.url, file, archive.size, home)?
+    let size = try { std.sys.Fs.lstat(file)?.len } catch { e => fail trouble(e) }
+    if size != archive.size { fail Trouble { why: "the download of ${archive.url} has ${size} bytes, not the pinned ${archive.size}" } }
+    let sum = file_sum(std.path.OsPath.from_str(file))?
+    if sum != archive.sha256 { fail Trouble { why: "the download of ${archive.url} has SHA-256 ${sum}, not the pinned ${archive.sha256}" } }
+    try {
+        // What it holds is known, since it is the archive that was pinned.
+        let tar = tool_program("tar", ["-xzof", file.clone(), "-C", stage.clone()], home)?
+        tar.limit = 2 * MINUTE
+        let _ = start_program(tar)?
+    } catch { e => if e.ended is .Interrupted { fail Interrupted {} } else { fail Trouble { why: "unpack the download: ${e.text()}" } } }
+    if !is_file(std.path.join(stage, archive.program)) { fail Trouble { why: "the download holds no ${archive.program}" } }
+    if exists_at(folder) { try { std.sys.Fs.remove_tree(folder)? } catch { e => fail trouble(e) } }
+    rename_entry(stage, folder)?
+    let own = std.path.join(folder, archive.program)
+    if version_of(own, home, terminal_path(home))?.is_empty() {
+        remove_folder(folder)
+        fail Trouble { why: "it does not start${if t is .Node { "; Node needs libstdc++ and libatomic" } else { "" }}" }
+    }
+}

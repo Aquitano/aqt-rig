@@ -1,0 +1,187 @@
+/// The `m.skills` calls of a profile: which skills of the repo are linked into which folder.
+namespace aqt_rig
+
+/// What stops the skills of a profile from being linked.
+fn check_skills(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs } {
+    let calls: Vec<Call> = [call.clone() for call in plan.calls if call.asks is .Skills { .. }]
+    for i in 0..calls.len() {
+        let call = calls[i]
+        let .Skills { from, options } = call.asks else { continue }
+        let folder = std.path.normalize(call.on)
+        if !folder.starts_with("~/") || folder.contains("..") { found.add(call.at, "skills ${call.on}: is not in the home folder; write it as ~/...") }
+        let source = std.path.normalize(from)
+        if source == "." { found.add(call.at, "skills: from: . must be a folder inside the repo, not the repo root") }
+        else if source.starts_with("/") || !in_repo(repo, source) { found.add(call.at, "skills: from: ${source} is outside the repo") }
+        for problem in option_problems(options) { found.add(call.at, "skills ${call.on}: ${problem}") }
+        if i > 0 { check_one_source(calls[0], call, mut found) }
+    }
+    // A folder inside another one would have its skills linked and removed by both calls.
+    for i in 0..calls.len() {
+        for j in i + 1..calls.len() {
+            let a = target_key(calls[i].on, "mac")
+            let b = target_key(calls[j].on, "mac")
+            if a != b && !is_inside_folder(a, b) && !is_inside_folder(b, a) { continue }
+            found.add(calls[j].at, if calls[i].at == calls[j].at {
+                "skills ${calls[j].on} overlaps ${calls[i].on}; when agents read one skills folder, set skills: false on all but one of them"
+            } else {
+                "skills ${calls[j].on} overlaps ${calls[i].on} of the m.skills call at ${short(calls[i].at)}; give each its own folder"
+            })
+        }
+    }
+}
+
+/// What stands in the way of the skills of a profile: another call on the folder, or a source that
+/// holds none.
+fn check_skill_folders(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs } {
+    for call in plan.calls {
+        let .Skills { from, .. } = call.asks else { continue }
+        let own = own_folder_problem(call.on, plan.os)
+        if !own.is_empty() { found.add(call.at, "skills ${call.on} ${own}") } else { check_skill_target(plan, call, mut found) }
+        let source = std.path.normalize(from)
+        let folder = std.path.join(repo, source)
+        if source == "." || !in_repo(repo, source) { continue }
+        if is_file(folder) { found.add(call.at, "skills: from: ${source} is a file, not a folder of skills"); continue }
+        if !is_folder(folder) {
+            let close = close_name(repo, source)
+            found.add(call.at, "skills: from: ${source} does not exist${if close.is_empty() { "; to keep a folder without skills, add ${source}/.gitkeep" } else { close }}")
+        }
+    }
+}
+
+/// Two skills with one name, and names in the options that no skill has. A sync that commits a deleted
+/// skill leaves such a name behind on every machine, so nothing but `validate` and a push that
+/// changes the config stops on one.
+fn check_skill_names(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs } {
+    for call in plan.calls {
+        let .Skills { from, options } = call.asks else { continue }
+        let source = std.path.normalize(from)
+        let folder = std.path.join(repo, source)
+        if source == "." || !in_repo(repo, source) || !is_folder(folder) { continue }
+        let skills = try { skill_folders(folder)? } catch { e => { found.add(call.at, "skills: from: ${e.why}"); continue } }
+        for clash in same_names(skills) { found.add(call.at, "skills: ${clash.0} in ${source} would both be linked as ${clash.1}; rename one") }
+        for problem in try { unknown_skills(options, skills)? } catch { std.json.Bad { .. } => [] } { found.add(call.at, "skills: ${problem.0} is not a skill in ${source}${problem.1}") }
+    }
+}
+
+fn check_skill_target(plan: Plan, call: Call, mut found: Problems) {
+    let folder = target_key(call.on, plan.os)
+    for link in plan.calls {
+        if !(link.asks is .Link { .. }) { continue }
+        let target = target_key(link.on, plan.os)
+        if folder == target { found.add(call.at, "skills ${call.on} is also linked by profile ${plan.profile}; drop one of them"); return }
+        if is_inside_folder(folder, target) {
+            found.add(call.at, "skills ${call.on} is inside ${link.on}, which profile ${plan.profile} links into the repo at ${short(link.at)}, so its skills would be linked in the repo")
+            return
+        }
+    }
+}
+
+/// The skills in a folder as slash paths from it: a folder with a `SKILL.md`, directly in it or in a
+/// group, a folder that has none itself.
+fn skill_folders(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let skills: Vec<str> = []
+    for name in list_names(folder)? {
+        let inside = std.path.join(folder, name)
+        if look_for(std.path.join(inside, "SKILL.md"))? is .Some(.File) { skills.push(name.clone()); continue }
+        if !(look_for(inside)? is .Some(.Dir)) { continue }
+        for inner in list_names(inside)? {
+            if look_for(std.path.join(std.path.join(inside, inner), "SKILL.md"))? is .Some(.File) { skills.push("${name}/${inner}") }
+        }
+    }
+    skills
+}
+
+/// The first two skills whose links would have one name, as macOS and Windows compare names.
+fn same_names(skills: Vec<str>) -> Vec<(str, str)> {
+    for i in 0..skills.len() {
+        for j in 0..i {
+            if std.text.eq_fold(last_name(skills[i]), last_name(skills[j])) { return [("${skills[j]} and ${skills[i]}", last_name(skills[i]))] }
+        }
+    }
+    []
+}
+
+fn last_name(path: str) -> str { std.path.file_name(path) ?? "" }
+
+/// The names in the options that no skill has, each with a close one.
+fn unknown_skills(options: str, skills: Vec<str>) -> Vec<(str, str)> fails { std.json.Bad } {
+    let names = [last_name(skill) for skill in skills]
+    let unknown: Vec<(str, str)> = []
+    let fields = std.json.Cursor.new(options)
+    while fields.next_field()? is .Some(field) {
+        let key = field.key_str()?
+        let written: Vec<str> = []
+        let each = field.value
+        if key == "requires" {
+            while each.next_field()? is .Some(skill) { written.push(skill.key_str()?) }
+        } else {
+            while each.next_elem()? is .Some(item) {
+                let pattern = item.as_str()?
+                if !holds_any(pattern, "*?[") && !skills.contains(pattern) { written.push(pattern) }
+            }
+        }
+        for name in written { if !names.contains(name) { unknown.push(("${key}: ${name}", suggest(name, names))) } }
+    }
+    unknown
+}
+
+/// A machine records one source of skills, so every call of a profile takes them from there.
+fn check_one_source(first: Call, call: Call, mut found: Problems) {
+    let .Skills { from: theirs, .. } = first.asks else { return }
+    let .Skills { from: ours, .. } = call.asks else { return }
+    let a = std.path.normalize(theirs)
+    let b = std.path.normalize(ours)
+    if a == b { return }
+    found.add(call.at, if first.at == call.at {
+        "two agents() calls of this profile take skills from ${a} and ${b}; give each the same skills: { from }"
+    } else {
+        "skills ${call.on} takes its skills from ${b}, and skills ${first.on} of the m.skills call at ${short(first.at)} from ${a}; every m.skills call of a profile takes them from one folder"
+    })
+}
+
+fn option_problems(options: str) -> Vec<str> {
+    try { read_options(options)? } catch { std.json.Bad { .. } => ["expected a mapping"] }
+}
+
+fn read_options(options: str) -> Vec<str> fails { std.json.Bad } {
+    let problems: Vec<str> = []
+    let fields = std.json.Cursor.new(options)
+    while fields.next_field()? is .Some(field) {
+        let key = field.key_str()?
+        let kind = field.value.kind()?
+        match key {
+            "only" | "exclude" => {
+                if !(kind is .Array) { problems.push("${key}: expected a list"); continue }
+                let items = field.value
+                while items.next_elem()? is .Some(item) {
+                    if !(item.kind()? is .Str) { problems.push("${key}: expected a single value"); continue }
+                    let pattern = item.as_str()?
+                    if !is_pattern(pattern) { problems.push("${key}: ${pattern} is not a glob pattern: syntax error in pattern") }
+                }
+            },
+            "requires" => if !(kind is .Object) { problems.push("requires: expected a mapping") },
+            _ => problems.push("unknown key ${key}${suggest(key, ["only", "exclude", "requires"])}"),
+        }
+    }
+    problems
+}
+
+/// Whether every `[` of a glob closes after at least one character, and no `\` ends it.
+fn is_pattern(glob: str) -> bool {
+    let i: u64 = 0
+    while i < glob.len() {
+        let c = glob.byte(i)
+        i = i + 1
+        if c == '\\' {
+            if i == glob.len() { return false }
+            i = i + 1
+        } else if c == '[' {
+            if i < glob.len() && glob.byte(i) == '^' { i = i + 1 }
+            let start = i
+            while i < glob.len() && (glob.byte(i) != ']' || i == start) { i = i + if glob.byte(i) == '\\' { 2u64 } else { 1 } }
+            if i >= glob.len() || glob.byte(start) == ']' { return false }
+            i = i + 1
+        }
+    }
+    true
+}

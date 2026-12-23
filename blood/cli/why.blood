@@ -1,0 +1,197 @@
+/// `why`: which call declares a path in the home folder, and where each of its values comes from.
+/// A sensitive value is named and never shown.
+namespace aqt_rig
+
+struct WhyCall { call: Call, leaves: Vec<WhyLeaf> = [] }
+
+/// A value a part of a file sets, and where it comes from: one for a literal, and one for each value
+/// of the machine it reads.
+struct WhyLeaf {
+    path: Vec<str>,
+    mode: str = "",
+    /// `literal`, `env` or `fact`.
+    source: str,
+    name: str = "",
+    /// As JSON, or nothing when it is not here or sensitive.
+    value: str = "",
+    available: bool = false,
+    /// It comes from `.or()`, since the value is optional and unset here.
+    fallback: bool = false,
+    /// `wrote`, `found` or `not-yet`, from the records.
+    held: str = "not-yet",
+}
+
+/// A path as `rig.ts` names it. One that is not `~` or absolute is relative to the current folder.
+fn target_of(path: str, home: str, folder: str) -> str {
+    if path == "~" || path.starts_with("~/") { return trim_slash(path) }
+    trim_slash(display(std.path.normalize(std.path.join(folder, path)), home))
+}
+
+fn trim_slash(path: str) -> str { std.text.strip_suffix(path, "/") ?? path.clone() }
+
+/// The links and file parts at a path, and the steps whose check names it.
+fn declaring(plan: Plan, home: str, path: str) -> Vec<Call> {
+    let full = std.path.normalize(expand_home(path, home))
+    let calls: Vec<Call> = []
+    for c in plan.calls {
+        let on = match c.asks {
+            .Link { .. } | .File { .. } => c.on.clone(),
+            .Step { check, .. } => if check.kind == "isLink" || check.kind == "exists" { check.arg.clone() } else { "" },
+            _ => "",
+        }
+        if !on.is_empty() && std.path.normalize(expand_home(on, home)) == full { calls.push(c.clone()) }
+    }
+    calls
+}
+
+fn explain(known: Known, store: Store, declared: Vec<Call>) -> Vec<WhyCall> needs { std.sys.Fs } {
+    let files = files_of(Plan { profile: "", os: "", calls: declared.clone() })
+    let all: Vec<WhyCall> = []
+    for c in declared {
+        let why = WhyCall { call: c.clone() }
+        if c.asks is .File { format, doc } {
+            let keyed = is_keyed(format)
+            for leaf in doc.leaves() {
+                for each in explain_leaf(known, leaf) {
+                    let l = each.clone()
+                    if keyed { l.mode = leaf.mode.clone() }
+                    why.leaves.push(l)
+                }
+            }
+            let records = store.records(c.on) ?? .None
+            let holds = known.decide(c.when) is .Holds
+            for file in files { if file.target == c.on && records is .Some(stored) { mark_held(mut why.leaves, file, stored, keyed || holds && renders_as_written(known, file, stored)) } }
+        }
+        all.push(why)
+    }
+    all
+}
+
+/// Says of each value whether aqt-rig wrote it or found it already so. A file written whole holds the
+/// values of a part only while it renders as aqt-rig last wrote it.
+fn mark_held(mut leaves: Vec<WhyLeaf>, file: RigFile, stored: FileRecords, holds: bool) {
+    if !holds { return }
+    for l in mut leaves {
+        for kept in stored.records {
+            let same = if is_keyed(file.format) { l.path.len() == kept.path.len() && overlaps(file.format, l.path, kept.path) } else { kept.path.is_empty() }
+            if same { l.held = if kept.record.before == kept.record.base { "found" } else { "wrote" } }
+        }
+    }
+}
+
+fn renders_as_written(known: Known, file: RigFile, stored: FileRecords) -> bool {
+    if stored.format != file.format || stored.records.len() != 1 { return false }
+    let r = render(known, file)
+    let .Some(base) = stored.records[0].record.base else { return false }
+    r.missing.is_empty() && r.bad.is_empty() && one_line_ending(base.plain()) == one_line_ending(r.text)
+}
+
+fn explain_leaf(known: Known, leaf: Leaf) -> Vec<WhyLeaf> {
+    let read: Vec<Value> = []
+    push_reads(leaf.value, mut read)
+    if read.is_empty() { return [WhyLeaf { path: leaf.path.clone(), source: "literal", value: leaf.value.data().json(false), available: true }] }
+    let all: Vec<WhyLeaf> = []
+    for v in read {
+        let l = WhyLeaf { path: leaf.path.clone(), source: "fact" }
+        match v {
+            .Fact { name } => {
+                l.name = name.clone()
+                if known.facts.lookup(name) is .Some(json) { l.available = true; l.value = json_text(v_text(json)) }
+            },
+            .Env { name, .. } => { l.source = "env"; l.name = name.clone(); l.fill(known, v) },
+            _ => {},
+        }
+        all.push(l)
+    }
+    all
+}
+
+/// The text of a value given as JSON: a string as it is, anything else as it is written.
+fn v_text(json: str) -> str { json_value(json).plain() }
+
+fn json_value(json: str) -> Value { .Literal { json: json.clone() } }
+
+fn WhyLeaf.fill(mut l: WhyLeaf, known: Known, v: Value) {
+    let resolved = known.resolve(v)
+    let sensitive = !resolved.sensitive.is_empty()
+    let own = known.values.lookup(l.name)
+    l.available = own.is_some() && !known.unavailable.contains(l.name)
+    if l.available { if own is .Some(json) && !sensitive { l.value = json_text(v_text(json)) }; return }
+    if resolved.missing.is_empty() {
+        l.fallback = true
+        if !sensitive { l.value = resolved.value.data().json(false) }
+    }
+}
+
+/// Every value of the machine that `v` reads, with `fmt` opened into its parts.
+fn push_reads(v: Value, mut read: Vec<Value>) {
+    match v {
+        .Env { .. } | .Fact { .. } => read.push(v.clone()),
+        .Fmt { parts } => for part in parts { push_reads(part, mut read) },
+        .List { items } => for item in items { push_reads(item, mut read) },
+        .Object { members } => for m in members { push_reads(m.value, mut read) },
+        .Wrapped { held, .. } => push_reads(held[0], mut read),
+        .Literal { .. } => {},
+    }
+}
+
+fn WhyLeaf.says(l: WhyLeaf) -> str {
+    let name = "${if l.source == "env" { "env." } else { "m." }}${l.name}"
+    if l.source == "literal" { l.value.clone() }
+    else if l.fallback { if l.value.is_empty() { "${name}, not set here, uses fallback" } else { "${name}, not set here, falls back to ${l.value}" } }
+    else if !l.value.is_empty() { "${name}, here ${l.value}" }
+    else if l.available { "${name}, set here" } else { "${name}, not set here" }
+}
+
+fn why_text(all: Vec<WhyCall>) -> str {
+    let out = ""
+    for why in all {
+        let c = why.call
+        let from = c.id.find(":") ?? 0
+        out.push("${c.kind()} ${c.id[from + 1..]}\n  at      ${c.at}\n")
+        for site in c.via { out.push("  via     ${site}\n") }
+        for condition in c.when { out.push("  when    ${condition.show()}\n") }
+        if c.asks is .Link { source, .. } { out.push("  source  ${source}\n") }
+        for l in why.leaves {
+            let key = if l.path.is_empty() { "its content" } else { std.text.join(l.path, ".") }
+            let held = match l.held { "wrote" => "aqt-rig wrote it", "found" => "aqt-rig found it already so", _ => "aqt-rig does not hold it yet" }
+            out.push("  sets    ${key}: ${l.says()}; ${held}${if l.mode.is_empty() { "" } else { " [${l.mode}]" }}\n")
+        }
+    }
+    out
+}
+
+/// The document of `why --json`.
+fn why_json(path: str, profile: str, all: Vec<WhyCall>) -> str {
+    let calls: Vec<str> = []
+    for why in all {
+        let c = why.call
+        let o = Object {}
+        o.text("id", c.id)
+        o.text("kind", c.kind())
+        o.text("at", c.at)
+        o.raw("via", json_list([json_text(site) for site in c.via]))
+        o.raw("when", json_list([json_text(condition.show()) for condition in c.when]))
+        if c.asks is .Link { source, .. } { o.optional("source", source) }
+        let leaves: Vec<str> = []
+        for l in why.leaves {
+            let each = Object {}
+            each.optional("mode", l.mode)
+            each.text("key", std.text.join(l.path, "."))
+            each.text("source", l.source)
+            each.optional("name", l.name)
+            if !l.value.is_empty() { each.raw("value", l.value) }
+            each.raw("available", if l.available { "true" } else { "false" })
+            each.text("held", l.held)
+            if l.fallback { each.raw("fallback", "true") }
+            leaves.push(each.done())
+        }
+        if !leaves.is_empty() { o.raw("leaves", json_list(leaves)) }
+        calls.push(o.done())
+    }
+    let o = Object {}
+    o.text("path", path)
+    o.text("profile", profile)
+    o.raw("declared", json_list(calls))
+    "${std.json.format_pretty(o.done()) ?? o.done()}\n"
+}

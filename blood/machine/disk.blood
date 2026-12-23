@@ -1,0 +1,274 @@
+/// What stands on the disk of a machine and how aqt-rig changes it: whole files that are never cut
+/// short, links, and entries it only touches while they are the ones it looked at.
+namespace aqt_rig
+
+/// Why something on the disk could not be read or changed.
+pub struct Trouble { why: str }
+
+fn trouble(e: std.sys.IoError) -> Trouble { Trouble { why: "${e.path}: ${e.kind.message()}" } }
+
+/// Whether nothing is there, also because a folder on the way is a file. A path that may not be
+/// read is not missing.
+fn is_missing(e: std.sys.IoError) -> bool { e.kind is .NotFound | .NotDir }
+
+/// An entry as it was looked at. A file made where one was removed can get its inode, so the time
+/// it changed counts too.
+@derive(Eq)
+pub struct Look { id: Option<std.sys.FileId> = .None, changed: i64 = 0, link: str = "" }
+
+fn look_at(path: str) -> Look needs { std.sys.Fs } {
+    let found = (try std.sys.Fs.lstat(path)).ok()
+    let .Some(info) = found else { return Look {} }
+    Look { id: info.file_id(), changed: info.modified.ns, link: if info.kind is .Symlink { std.sys.Fs.read_link(path) ?? "" } else { "" } }
+}
+
+/// What stands at `path` itself, a link not followed, or `None`, also where nothing can be looked up.
+/// `look_for` tells the two apart.
+fn entry_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    match (try std.sys.Fs.lstat(path)) { .Ok(info) => .Some(info.kind), .Err(_) => .None }
+}
+
+fn name_of(path: str) -> str { std.path.file_name(path) ?? "" }
+
+fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+/// Whether something, a dead link included, is seen at `path`.
+fn exists_at(path: str) -> bool needs { std.sys.Fs } { entry_at(path).is_some() }
+
+fn is_link(path: str) -> bool needs { std.sys.Fs } { entry_at(path) is .Some(.Symlink) }
+
+/// Whether two paths reach one file or folder.
+fn same_entry(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x = id_at(a)
+    x.is_some() && x == id_at(b)
+}
+
+fn id_at(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) { .Ok(info) => info.file_id(), .Err(_) => .None }
+}
+
+const MOST_LINKS: u64 = 64
+
+/// `path` with every link on it followed as the system does, `..` after a link included, and what
+/// does not exist yet kept as written.
+fn canonical(path: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.resolve(path)).ok() is .Some(real) { return real }
+    let at = "/"
+    let names = path.split("/")
+    names.reverse()
+    let links: u64 = 0
+    while names.len() > 0 {
+        let name = names.pop() ?? ""
+        if name.is_empty() || name == "." { continue }
+        if name == ".." { at = folder_of(at); continue }
+        let next = std.path.join(at, name)
+        if links < MOST_LINKS && is_link(next) {
+            links += 1
+            let text = std.sys.Fs.read_link(next) ?? ""
+            if text.starts_with("/") { at = "/" }
+            let more = text.split("/")
+            more.reverse()
+            for each in more { names.push(each.clone()) }
+        } else { at = next }
+    }
+    at
+}
+
+/// `path` with the links in its folder followed, but not one at its own name.
+fn located(path: str) -> str needs { std.sys.Fs } {
+    std.path.join(canonical(folder_of(path)), name_of(path))
+}
+
+/// Where the link at `path` points, spelled as `located` does, or `None` when it is no link.
+fn link_target(path: str) -> Option<str> needs { std.sys.Fs } {
+    let read: Result<str, std.sys.IoError> = try std.sys.Fs.read_link(path)
+    match read { .Ok(text) => .Some(located(std.path.join(canonical(folder_of(path)), text))), .Err(_) => .None }
+}
+
+fn is_within(path: str, folder: str) -> bool {
+    let clean = std.path.normalize(folder)
+    let inner = std.path.normalize(path)
+    inner == clean || clean == "/" || inner.starts_with("${clean}/")
+}
+
+/// Whether `path` lies in the home folder, as written or with the links on the way followed. A
+/// record of a path outside was made for another home, and aqt-rig never acts on it.
+fn in_home(path: str, home: str) -> bool needs { std.sys.Fs } {
+    is_within(path, home) || is_within(located(path), canonical(home))
+}
+
+/// A path as people read it: `~/.gitconfig`.
+fn display(path: str, home: str) -> str {
+    let clean = std.path.normalize(home)
+    if path.starts_with("${clean}/") { "~${path[clean.len()..]}" } else { path.clone() }
+}
+
+const IN_REPO: str = "it is in the repo or holds it, so aqt-rig skips it; link a folder or the files in it, not both"
+
+/// How the reason starts that names a link on the way.
+const BEHIND_LINK: str = "in the way: "
+
+/// Whether making or replacing `path` would change the repo: its folder lies in the repo, or it is
+/// the repo or a folder above it. Folders are compared as files, whatever leads to them.
+fn touches_repo(path: str, repo: str) -> bool needs { std.sys.Fs } {
+    let .Some(root) = id_at(repo) else { return false }
+    if entry_at(path) is .Some(.Dir) {
+        let here = id_at(path)
+        for folder in folders_up(canonical(repo)) { if id_at(folder) == here { return true } }
+    }
+    for folder in folders_up(canonical(folder_of(path))) { if id_at(folder) == .Some(root) { return true } }
+    false
+}
+
+/// `path` and every folder above it.
+fn folders_up(path: str) -> Vec<str> {
+    let all: Vec<str> = [path.clone()]
+    let at = path.clone()
+    while at != "/" && !at.is_empty() {
+        at = std.path.parent(at) ?? ""
+        if !at.is_empty() { all.push(at.clone()) }
+    }
+    all
+}
+
+/// The nearest folder between `from` and `path` that is a link. What lies behind one is not where
+/// the path shows, so aqt-rig acts on nothing there.
+fn link_on_the_way(path: str, from: str) -> Option<str> needs { std.sys.Fs } {
+    if !is_within(path, from) { return .None }
+    let top = std.path.normalize(from)
+    for folder in folders_up(folder_of(std.path.normalize(path))) {
+        if folder == top { return .None }
+        if is_link(folder) { return .Some(folder.clone()) }
+    }
+    .None
+}
+
+/// Why aqt-rig may not act on `path`, or an empty text.
+fn out_of_reach(path: str, from: str, home: str, repo: str) -> str needs { std.sys.Fs } {
+    if touches_repo(path, repo) { return IN_REPO }
+    match link_on_the_way(path, from) {
+        .Some(folder) => "${BEHIND_LINK}${display(folder, home)} is a link, and aqt-rig acts on no target behind one",
+        .None => "",
+    }
+}
+
+/// Puts `data` at `path` so that a crash or a power cut leaves the old file or the new one, whole:
+/// a file beside it is written, flushed and renamed into place, and the folder is flushed. The file
+/// is private. One that is `theirs` keeps its mode, and one that takes the place of a link to a
+/// script stays a script. What came to stand at `path` meanwhile stays, and the write fails.
+fn replace_file(path: str, data: [u8], theirs: bool) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    if !replace_seen(path, data, theirs, look_at(path))? { fail Trouble { why: "${path}: changed while aqt-rig wrote it, so it stays" } }
+}
+
+/// The same for a file whose new content was made from what `seen` saw. Says whether it was still that.
+fn replace_seen(path: str, data: [u8], theirs: bool, seen: Look) -> bool needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    let written = try {
+        make_folders(folder_of(path), 0o700)?
+        let file = std.sys.AtomicFile.create(path, 0o600)?
+        let filled: Result<(), std.sys.IoError> = try {
+            file.write_all(data)?
+            if theirs && mode_to_keep(path) is .Some(mode) { set_mode(file, mode, path)? }
+        }
+        if filled is .Err(e) {
+            file.abort()
+            fail e.clone()
+        }
+        let (temp, fd) = file.into_parts()
+        errdefer { let _ = try std.sys.Fs.remove_os(temp) }
+        let flushed: Result<(), std.sys.IoError> = try std.sys.Fs.sync(fd, .Stable)
+        std.sys.Fs.close(move fd)?
+        if flushed is .Err(e) { fail e.clone() }
+        let same = look_at(path) == seen
+        if same { std.sys.Fs.rename_os(temp, std.path.OsPath.from_str(path))? } else { std.sys.Fs.remove_os(temp)? }
+        same
+    } catch { e => fail trouble(e) }
+    if !written { return false }
+    // The new file is in place, so a folder that cannot be flushed fails nothing.
+    let _ = try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder_of(path)))
+    remove_leftovers(path)
+    true
+}
+
+/// Writes a private file whole or not at all, without waiting for the disk: a power cut can lose it, so it
+/// is for what the next run makes again.
+fn write_soon(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    make_folders(folder_of(path), 0o700)?
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    let filled: Result<(), std.sys.IoError> = try file.write_all(data)
+    if filled is .Err(e) { file.abort(); fail e.clone() }
+    file.commit()?
+}
+
+/// Waits until the disk has a file that `write_soon` wrote.
+fn flush_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let flushed: Result<(), std.sys.IoError> = try std.sys.Fs.sync(fd, .Ordered)
+    std.sys.Fs.close(move fd)?
+    if flushed is .Err(e) { fail e.clone() }
+}
+
+const LEFTOVER_AGE_NS: i64 = 3_600_000_000_000
+
+/// Removes the half-written files that killed runs left beside `path`, now written, which can hold a secret. A young
+/// one may be another run's that still writes.
+fn remove_leftovers(path: str) needs { std.sys.Fs } {
+    let start = ".${name_of(path)}.blood-tmp-"
+    let folder = folder_of(path)
+    let now = look_at(path).changed
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if !entry.name.starts_with(start) || !(entry.kind is .File) { continue }
+        let left = std.path.join(folder, entry.name)
+        if (try std.sys.Fs.lstat(left)) is .Ok(info) && now - info.modified.ns > LEFTOVER_AGE_NS { let _ = try std.sys.Fs.remove(left) }
+    }
+}
+
+fn set_mode(file: std.sys.AtomicFile, mode: u32, path: str) needs { std.sys.FsSys } fails { std.sys.IoError } {
+    try { let _ = std.sys.FsSys.fchmod(file.borrow_fd().raw_fd(), mode)? } catch { _ => fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+}
+
+/// Gives a file that aqt-rig made its mode.
+fn chmod_file(path: str, mode: u32) needs { std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    let changed: Result<i32, std.os.Errno> = try std.sys.FsSys.fchmod(std.os.Fd.borrow(fd).raw_fd(), mode)
+    std.sys.Fs.close(move fd)?
+    if changed is .Err(_) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+}
+
+/// A link gives a private file and the execute bit of what it reached: a value the new file holds
+/// must not take the mode of a readable file of the repo.
+fn mode_to_keep(path: str) -> Option<u32> needs { std.sys.Fs } {
+    let .Some(info) = (try std.sys.Fs.lstat(path)).ok() else { return .None }
+    if info.kind is .File { return .Some((info.mode & 0o777).to_u32()) }
+    if !(info.kind is .Symlink) { return .None }
+    let .Some(reached) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { return .None }
+    if reached.kind is .File { .Some(0o600 | (reached.mode & 0o100).to_u32()) } else { .None }
+}
+
+/// Makes `folder` and what is missing above it, each with `mode`.
+fn make_folders(folder: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_folder(folder) { return }
+    let above = std.path.parent(folder) ?? ""
+    if !above.is_empty() && above != folder { make_folders(above, mode)? }
+    try { std.sys.Fs.create_dir_mode(folder, mode)? } catch { e => if !(e.kind is .Exists && is_folder(folder)) { fail e } }
+}
+
+fn remove_entry(path: str) needs { std.sys.Fs } fails { Trouble } { try { std.sys.Fs.remove(path)? } catch { e => fail trouble(e) } }
+
+fn rename_entry(from: str, to: str) needs { std.sys.Fs } fails { Trouble } { try { std.sys.Fs.rename(from, to)? } catch { e => fail trouble(e) } }
+
+/// Makes `path` a link to `source`, relative to the folder it stands in.
+fn make_link(path: str, source: str) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        let folder = folder_of(path)
+        make_folders(folder, 0o750)?
+        std.sys.Fs.symlink(std.path.relative(canonical(folder), source), path)?
+    } catch { e => fail trouble(e) }
+}
+
+/// Where something in the way moves: `backup`, or with `-2`, `-3` and so on when that is taken.
+fn free_backup(backup: str) -> str needs { std.sys.Fs } {
+    let path = backup.clone()
+    let n: u64 = 2
+    while exists_at(path) { path = "${backup}-${n}"; n += 1 }
+    path
+}

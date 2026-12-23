@@ -1,0 +1,107 @@
+/// How sync sorts the uncommitted changes: what it commits, and why the rest waits.
+namespace aqt_rig
+
+/// Why sync leaves a changed file for the owner.
+@derive(Copy, Eq)
+pub enum WaitReason {
+    Quiet, Staged,
+    /// A git repository is in it, which git would commit as a submodule without the files.
+    NestedRepo,
+    Copied, Outside,
+}
+
+pub fn WaitReason.code(w: WaitReason) -> str {
+    match w { .Quiet => "quiet", .Staged => "staged", .NestedRepo => "nested-repo", .Copied => "copied-skill", .Outside => "outside-skills" }
+}
+
+pub struct Waiting { path: str, why: WaitReason }
+
+/// `skills` and `marks` are ready to commit, in the order of their paths.
+pub struct Pending { skills: Vec<Skill> = [], marks: Vec<str> = [], waiting: Vec<Waiting> = [] }
+
+/// How long a skill or a marked file stays unchanged before sync commits it.
+const QUIET_NS: i64 = 600_000_000_000
+
+/// A skill, or a marked file or folder, with its changes.
+struct Group { path: str, copied: bool = false, changes: Vec<LocalChange> = [] }
+
+fn group_change(mut groups: Vec<Group>, path: str, copied: bool, change: LocalChange) {
+    for g in mut groups { if g.path == path { g.changes.push(change.clone()); return } }
+    groups.push(Group { path: path.clone(), copied, changes: [change.clone()] })
+}
+
+/// Sorts the changes. A skill is ready when it is not copied, nothing of it is staged and nothing in
+/// it changed within the quiet time before `now`. A marked file is ready by the same rules.
+pub fn sort_changes(repo: str, changes: Vec<LocalChange>, scope: Scope, now: i64) -> Pending needs { std.sys.Fs } fails { Trouble } {
+    let pending = Pending {}
+    let skills: Vec<Group> = []
+    let marks: Vec<Group> = []
+    for change in changes {
+        match scope.skill_of(change.path) {
+            .Some(skill) => group_change(mut skills, skill.folder, scope.copied.contains(skill.name), change),
+            .None => match scope.mark_of(change.path) {
+                .Some(mark) => group_change(mut marks, mark, false, change),
+                .None => pending.waiting.push(Waiting { path: change.path.clone(), why: .Outside }),
+            },
+        }
+    }
+    pending.marks = ready_groups(repo, mut marks, now, mut pending.waiting)?
+    pending.skills = [Skill { name: last_name(folder), folder: folder.clone() } for folder in ready_groups(repo, mut skills, now, mut pending.waiting)?]
+    pending
+}
+
+fn ready_groups(repo: str, mut groups: Vec<Group>, now: i64, mut waiting: Vec<Waiting>) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    groups.sort_by { (a: Group, b: Group) -> std.Ordering => a.path.cmp(b.path) }
+    let ready: Vec<str> = []
+    for g in groups {
+        match reason_to_wait(repo, g, now)? {
+            .None => ready.push(g.path.clone()),
+            .Some(why) => for change in g.changes { waiting.push(Waiting { path: change.path.clone(), why }) },
+        }
+    }
+    ready
+}
+
+fn reason_to_wait(repo: str, g: Group, now: i64) -> Option<WaitReason> needs { std.sys.Fs } fails { Trouble } {
+    if g.copied { return .Some(.Copied) }
+    // Committing would replace the staged version with the one in the working tree.
+    if g.changes.any({ change => change.staged }) { return .Some(.Staged) }
+    match last_change(std.path.join(repo, g.path))? {
+        .None => .Some(.NestedRepo),
+        .Some(changed) => if now - changed < QUIET_NS { .Some(.Quiet) } else { .None },
+    }
+}
+
+/// When `path` or anything in it last changed, or `None` when a `.git` is in it. A deleted file
+/// leaves nothing to date, but it changed the folder that held it, so a path that is gone has the
+/// date of the nearest folder above it that is left.
+fn last_change(path: str) -> Option<i64> needs { std.sys.Fs } fails { Trouble } {
+    if entry_at(path) is .Some(_) { return newest_in(path)? }
+    let folder = folder_of(path)
+    while folder != "/" && entry_at(folder).is_none() { folder = folder_of(folder) }
+    try { .Some(std.sys.Fs.lstat(folder)?.modified.ns) } catch { e => fail trouble(e) }
+}
+
+fn newest_in(path: str) -> Option<i64> needs { std.sys.Fs } fails { Trouble } {
+    if name_of(path) == ".git" { return .None }
+    try {
+        let info = std.sys.Fs.lstat(path)?
+        let newest = info.modified.ns
+        if !(info.kind is .Dir) { return .Some(newest) }
+        let listing = std.sys.Fs.list_lossless(path)?
+        for name in listing.invalid {
+            let inner = std.sys.Fs.stat_os(std.path.OsPath.from_str(path).join_in(.Posix, name.view_of()))?
+            // A folder without a name in UTF-8 cannot be looked into, and may hold a .git or a draft: it waits.
+            if inner.kind is .Dir { newest = std.i64.MAX } else if inner.modified.ns > newest { newest = inner.modified.ns }
+        }
+        for entry in listing.entries {
+            let inner = newest_in(std.path.join(path, entry.name))? ?? return .None
+            if inner > newest { newest = inner }
+        }
+        .Some(newest)
+    } catch {
+        // It went while this looked, and what is left may still hold a .git.
+        std.sys.IoError { kind, path } => if kind is .NotFound { .Some(0) } else { fail trouble(std.sys.IoError { kind, path }) },
+        _ => ?,
+    }
+}

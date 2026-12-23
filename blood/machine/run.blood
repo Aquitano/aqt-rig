@@ -1,0 +1,305 @@
+/// The one way aqt-rig starts a program: found only in absolute folders, without the 1Password
+/// tokens, stopped with everything it started when its time is up, and with one error that says how
+/// it ended.
+namespace aqt_rig
+
+const SECOND: u64 = 1_000_000_000
+const MINUTE: u64 = 60 * SECOND
+
+/// How long output is waited for once its program ended, since a child such as ssh can hold it open.
+const OUTPUT_WAIT: u64 = 5 * SECOND
+
+/// How soon a Ctrl-C and the end of a limit are seen.
+const LOOK_AGAIN: u64 = SECOND / 20
+
+/// The names a 1Password service account token goes by: 1Password's own, and the one Varlock's docs
+/// use.
+const TOKENS: [str; 2] = ["OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"]
+
+/// What printing a line needs, the log included.
+pub bundle Console = { std.sys.Stdio, std.sys.Fs, std.sys.Clock }
+
+/// What a command that changes this machine needs.
+pub bundle OnMachine = { std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Random, Prompter }
+
+/// Where the output of a program goes.
+@derive(Copy, Eq)
+pub enum OutputTo {
+    /// Into what `start` returns.
+    Kept,
+    Dropped,
+    /// To the standard output and error of aqt-rig.
+    Terminal,
+    /// Both to standard error, since with `--json` standard output holds one document.
+    Errors,
+}
+
+pub struct Program {
+    /// What messages call it.
+    name: str,
+    path: str,
+    args: Vec<str> = [],
+    folder: str,
+    /// All of its environment, as `child_env` makes it.
+    env: Vec<str>,
+    /// What it reads from standard input, which is empty otherwise.
+    input: Vec<u8> = [],
+    output: OutputTo = .Kept,
+    /// How long it may run, in nanoseconds, or 0. With a limit it leads a process group of its own,
+    /// so its end reaches all it started. Without one it stays in the group of the terminal.
+    limit: u64 = 0,
+    /// A Ctrl-C or a stop request to aqt-rig does not end it.
+    steady: bool = false,
+}
+
+/// What a program that exited with 0 wrote, and how long it ran, in nanoseconds.
+pub struct RanProgram { stdout: Vec<u8>, stderr: str, took: u64 }
+
+pub enum ProgramEnd {
+    NotFound,
+    NotStarted { why: str },
+    /// It ran, and nothing says how it ended.
+    Lost { why: str },
+    /// With another code than 0.
+    Exited { code: u8 },
+    Killed { signal: u8 },
+    TimedOut { limit: u64 },
+    /// By a Ctrl-C or a stop request to aqt-rig, so the whole run has to end.
+    Interrupted,
+}
+
+/// Whether the program ran at all, so it may have changed something.
+pub fn ProgramEnd.ran(e: ProgramEnd) -> bool { !(e is .NotFound | .NotStarted { .. }) }
+
+/// A program that did not exit with 0, with what it had written.
+pub struct RunError { name: str, args: Vec<str>, ended: ProgramEnd, stdout: Vec<u8> = [], stderr: str = "" }
+
+/// The run was told to stop, which is no failure of what it was doing.
+pub struct Interrupted {}
+
+pub fn ProgramEnd.why(e: ProgramEnd) -> str {
+    match e {
+        .NotFound => "it is not on the tool path",
+        .NotStarted { why } | .Lost { why } => why.clone(),
+        .Exited { code } => "exit status ${code}",
+        .Killed { signal } => "signal: ${signal_name(signal)}",
+        .TimedOut { limit } => "stopped after ${limit_text(limit)}",
+        .Interrupted => "stopped by an interrupt",
+    }
+}
+
+/// The program with its arguments, how it ended and its standard error.
+pub fn RunError.text(e: RunError) -> str {
+    let said = if e.stderr.trim().is_empty() { "" } else { ": ${e.stderr.trim()}" }
+    let words: Vec<str> = [e.name.clone()]
+    for arg in e.args { words.push(arg.clone()) }
+    "${std.text.join(words, " ")}: ${e.ended.why()}${said}"
+}
+
+fn signal_name(number: u8) -> str {
+    match number {
+        1 => "hangup",
+        2 => "interrupt",
+        6 => "aborted",
+        9 => "killed",
+        11 => "segmentation fault",
+        13 => "broken pipe",
+        15 => "terminated",
+        _ => "signal ${number}",
+    }
+}
+
+/// A limit as people read it: `2m0s`, `10s`, `200ms`.
+fn limit_text(ns: u64) -> str {
+    if ns < SECOND { return "${ns / 1_000_000}ms" }
+    let seconds = ns / SECOND
+    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m${seconds % 60}s" }
+}
+
+/// Runs a program to its end. A Ctrl-C ends it too, and is told apart from a failure.
+pub fn start_program(p: Program) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } { start_to_end(p, false, { _ => })? }
+
+/// The same, and `hear` gets what the program writes to standard error as soon as it is there, and
+/// what it writes to standard output when that is kept. Standard error is kept in any case.
+pub fn start_heard(p: Program, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } { start_to_end(p, true, hear)? }
+
+fn start_to_end(p: Program, heard: bool, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } {
+    let began = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let ended: Option<ProgramEnd> = try { launch(p, heard, hear, mut out, mut err)? } catch { e => .Some(.NotStarted { why: not_started(p, e) }) }
+    let stderr = std.text.from_utf8_lossy(err.view_of())
+    let stdout = out.into_vec()
+    match ended {
+        .Some(ended) => fail RunError { name: p.name.clone(), args: p.args.clone(), ended: ended.clone(), stdout, stderr },
+        .None => RanProgram { stdout, stderr, took: std.sys.Clock.now() - began },
+    }
+}
+
+/// A missing folder reads like a missing program, so it is named.
+fn not_started(p: Program, e: std.sys.IoError) -> str needs { std.sys.Fs } {
+    if e.kind is .NotFound && !is_folder(p.folder) { "the folder ${p.folder} does not exist" } else { "${p.path} did not start: ${e.kind.message()}" }
+}
+
+/// Starts the program and stays with it. `None` is an exit with 0.
+fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> Option<ProgramEnd> needs { std.sys.Process, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let stream: std.sys.Stream = match p.output { .Kept => .Capture, .Dropped => .Null, .Terminal | .Errors => .Inherit }
+    let command = std.sys.command(p.path)
+    command.args = p.args.clone()
+    // The shell gives its place to the program, with standard output where standard error goes.
+    if p.output is .Errors {
+        command.program = "/bin/sh"
+        command.args = ["-c", "exec \"$$0\" \"$$@\" >&2", p.path.clone()]
+        for arg in p.args { command.args.push(arg.clone()) }
+    }
+    command.cwd = p.folder.clone()
+    command.env = .Some(p.env.clone())
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: if p.input.is_empty() { .Null } else { .Pipe }, stdout: stream.clone(), stderr: if heard { .Capture } else { stream },
+        own_group: p.limit > 0, reset_sigpipe: true,
+    })?
+    let stopped: Result<Option<ProgramEnd>, std.sys.IoError> = try stay_with(mut child, signals, p, heard, hear, mut out, mut err)
+    match stopped {
+        .Ok(.None) => match std.sys.IoChild.close_exit(move child) ?? .Unknown {
+            .Code { code } => if code == 0 { .None } else { .Some(.Exited { code }) },
+            .Signal { number } => .Some(.Killed { signal: number }),
+            .Unknown => .Some(.Lost { why: "nothing says how it ended" }),
+        },
+        .Ok(why) => {
+            std.sys.IoChild.abort(move child)
+            why.clone()
+        },
+        .Err(e) => {
+            std.sys.IoChild.abort(move child)
+            .Some(.Lost { why: "lost touch with it: ${e.kind.message()}" })
+        },
+    }
+}
+
+/// Feeds the program and takes its output until it ended and closed it. Says why it has to be
+/// stopped before that, also while only a child of it still holds the output.
+fn stay_with(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher, p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> Option<ProgramEnd>
+    needs { std.sys.Process, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    let fed: u64 = 0
+    let exited: Option<u64> = .None
+    let out_open = p.output is .Kept
+    let err_open = heard || p.output is .Kept
+    let told_out: u64 = 0
+    let told_err: u64 = 0
+    loop {
+        if heard {
+            if out.len() > told_out { hear(out.view_of()[told_out..]); told_out = out.len() }
+            if err.len() > told_err { hear(err.view_of()[told_err..]); told_err = err.len() }
+        }
+        let now = std.sys.Clock.now()
+        // Taken from the queue for a steady program too, or it would end the next one.
+        let told_to_stop = std.sys.Signals.try_recv(signals)?.is_some()
+        let stop: Option<ProgramEnd> = if told_to_stop && !p.steady { .Some(.Interrupted) }
+            else if p.limit > 0 && now - began >= p.limit { .Some(.TimedOut { limit: p.limit }) }
+            else { .None }
+        if stop.is_some() {
+            let _ = try child.read_stdout_within(mut out, 0)
+            let _ = try child.read_stderr_within(mut err, 0)
+            return stop
+        }
+        let wait = if p.limit > 0 { std.num.min(LOOK_AGAIN, p.limit - (now - began)) } else { LOOK_AGAIN }
+        match exited {
+            .None => {
+                if fed < p.input.len() {
+                    fed = feed(mut child, p.input, fed)?
+                    if fed == p.input.len() { child.close_stdin() } else { wait = SECOND / 1000 }
+                }
+                if heard && err_open {
+                    err_open = has_more(try child.read_stderr_within(mut err, wait))?
+                    if out_open { out_open = has_more(try child.read_stdout_within(mut out, 0))? }
+                    wait = 0
+                }
+                if child.wait_within(wait)?.is_some() { exited = .Some(std.sys.Clock.now()) }
+            },
+            .Some(at) => {
+                if !out_open && !err_open || now - at >= OUTPUT_WAIT { return .None }
+                if out_open { out_open = has_more(try child.read_stdout_within(mut out, wait))? }
+                else { err_open = has_more(try child.read_stderr_within(mut err, wait))? }
+            },
+        }
+    }
+}
+
+/// How much of `input` the program has now. One that reads no more has had all it wants.
+fn feed(mut child: std.sys.IoChild, input: Vec<u8>, from: u64) -> u64 fails { std.sys.IoError } {
+    try { from + child.write_some(input.view_of()[from..])? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => from,
+        std.sys.IoError { kind: .BrokenPipe, .. } => input.len(),
+        e => fail e,
+    }
+}
+
+fn has_more(read: Result<u64, std.sys.IoError>) -> bool fails { std.sys.IoError } {
+    match read {
+        .Ok(n) => n > 0,
+        .Err(e) => if e.kind is .TimedOut { true } else { fail e.clone() },
+    }
+}
+
+/// A program of the tool path, or one given with its whole path, run from `home`.
+pub fn tool_program(name: str, args: Vec<str>, home: str) -> Program needs { std.sys.Env, std.sys.Fs } fails { RunError } {
+    let search = tool_path(home)
+    let path = if name.starts_with("/") { name.clone() } else { find_program(name, search) ?? "" }
+    if path.is_empty() { fail RunError { name: name.clone(), args: args.clone(), ended: .NotFound } }
+    Program { name: name.clone(), path, args: args.clone(), folder: home.clone(), env: child_env(own_env(), [("PATH", search.clone())]) }
+}
+
+/// `PATH` with the folders in front that installers add to shell profiles, so a tool an earlier step
+/// installed is found alike from a terminal and from a timer.
+pub fn tool_path(home: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let folders = tool_folders(home)
+    folders.push(std.sys.Env.var("PATH") ?? "")
+    std.text.join(folders, ":")
+}
+
+/// The folders installers add to shell profiles that exist here. A relative one would run a program
+/// from the current folder.
+fn tool_folders(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let own: Vec<str> = [std.path.join(home, ".local/bin"), std.path.join(home, ".local/share/mise/shims")]
+    let folders: Vec<str> = if std.os.macos() { ["/opt/homebrew/bin", own[0].clone(), own[1].clone(), "/usr/local/bin"] }
+        else { [own[0].clone(), own[1].clone(), "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"] }
+    [folder.clone() for folder in folders if folder.starts_with("/") && is_folder(folder)]
+}
+
+/// The first program called `name` in the absolute folders of a list such as `PATH`.
+pub fn find_program(name: str, search: str) -> Option<str> needs { std.sys.Fs } {
+    for folder in search.split(":") {
+        let path = std.path.join(folder, name)
+        if folder.starts_with("/") && is_program(path) { return .Some(path) }
+    }
+    .None
+}
+
+fn is_program(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(info) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { return false }
+    info.kind is .File && info.mode & 0o111 != 0
+}
+
+fn is_token(name: str) -> bool {
+    for token in TOKENS { if std.text.ascii_upper_str(name) == token { return true } }
+    false
+}
+
+/// The environment of aqt-rig itself, tokens included.
+fn own_env() -> Vec<(str, str)> needs { std.sys.Env } { std.sys.Env.vars() }
+
+/// The environment of a program: `vars` without the 1Password tokens, and `set` added or in place of
+/// what has its name. Only `set` brings a token back, which the Varlock run that reads values does.
+pub fn child_env(vars: Vec<(str, str)>, set: Vec<(str, str)>) -> Vec<str> {
+    let env: Vec<str> = []
+    for (name, value) in vars {
+        let replaced = false
+        for (other, _) in set { if other == name { replaced = true } }
+        if !replaced && !is_token(name) && !name.is_empty() { env.push("${name}=${value}") }
+    }
+    for (name, value) in set { env.push("${name}=${value}") }
+    env
+}

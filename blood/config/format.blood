@@ -1,0 +1,108 @@
+/// What each file format can hold, and which keys of it name one value.
+namespace aqt_rig
+
+/// Why `format` cannot hold `value` at `path`, or an empty text. A value of the machine counts as text.
+fn misfit(format: str, path: Vec<str>, value: Value) -> str {
+    let last = path[path.len() - 1].clone()
+    match format {
+        "toml" => {
+            let literals: Vec<str> = []
+            push_literals(value, mut literals)
+            for json in literals {
+                if json == "null" { return "TOML has no null" }
+                if is_huge_integer(json) { return "TOML holds no integer that needs more than 64 bits" }
+            }
+            ""
+        },
+        "ini" => {
+            if path.len() > 2 { return "INI holds keys and sections of keys, nothing deeper" }
+            if value is .List { .. } { return "INI holds no lists" }
+            if is_null(value) { return "INI holds only text" }
+            if path.len() == 2 && (path[0].is_empty() || path[0] == "__proto__" || holds_any(path[0], "].\r\n")) {
+                return "[${path[0]}]: the key cannot be written in INI"
+            }
+            // npm ends a key at the first `=`, reads one that ends in `[]` as a list and drops `__proto__`.
+            if last.is_empty() || last == "__proto__" || holds_any(last, "=\r\n") || last.len() > 2 && last.ends_with("[]") {
+                return "${quoted(last)}: the key cannot be written in INI"
+            }
+            ""
+        },
+        "gitconfig" => {
+            if path.len() != 2 && path.len() != 3 { return "a gitconfig leaf is section.variable or section.subsection.variable" }
+            if !is_git_name(path[0]) { return bad_git_name(path[0]) }
+            if path.len() == 3 && (path[1].is_empty() || holds_any(path[1], "\n\0")) { return bad_git_name(path[1]) }
+            if !is_git_name(last) || !std.text.is_ascii_alpha(last.byte(0)) { return bad_git_name(last) }
+            let fits = match value {
+                .List { items } => {
+                    let all = true
+                    for item in items { if item is .List { .. } || item is .Object { .. } || is_null(item) { all = false } }
+                    all
+                },
+                _ => !is_null(value),
+            }
+            if fits { "" } else { "a gitconfig variable holds text or a list of text" }
+        },
+        _ => "",
+    }
+}
+
+fn bad_git_name(name: str) -> str { "${quoted(name)}: the name cannot be written in a gitconfig" }
+
+fn is_git_name(name: str) -> bool {
+    for i in 0..name.len() {
+        if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '-' { return false }
+    }
+    !name.is_empty()
+}
+
+/// Whether `text` holds one of the ASCII characters in `any`.
+fn is_one_of(c: u8, any: str) -> bool {
+    for i in 0..any.len() { if any.byte(i) == c { return true } }
+    false
+}
+
+fn holds_any(text: str, any: str) -> bool {
+    for i in 0..text.len() {
+        for j in 0..any.len() { if text.byte(i) == any.byte(j) { return true } }
+    }
+    false
+}
+
+fn is_null(v: Value) -> bool { if v is .Literal { json } { json == "null" } else { false } }
+
+/// Adds every literal in `v`, as JSON.
+fn push_literals(v: Value, mut found: Vec<str>) {
+    match v {
+        .List { items } => for item in items { push_literals(item, mut found) },
+        .Object { members } => for m in members { push_literals(m.value, mut found) },
+        .Literal { json } => found.push(json.clone()),
+        _ => {},
+    }
+}
+
+fn is_huge_integer(json: str) -> bool {
+    let from: u64 = if json.starts_with("-") { 1 } else { 0 }
+    if from == json.len() { return false }
+    for i in from..json.len() { if !std.text.is_ascii_digit(json.byte(i)) { return false } }
+    (std.text.parse_i64(json) ?? 0) == 0 && json != "0" && json != "-0"
+}
+
+/// Whether two paths name one value, or one leads into the other. Git compares section and variable
+/// names without case, and `section.name` and `section.name.variable` are two variables.
+fn overlaps(format: str, a: Vec<str>, b: Vec<str>) -> bool {
+    if format == "gitconfig" && a.len() != b.len() { return false }
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let same = if format == "gitconfig" && (i == 0 || i == a.len() - 1) { std.text.eq_fold(a[i], b[i]) } else { a[i] == b[i] }
+        if !same { return false }
+    }
+    true
+}
+
+/// Whether the format holds both as the same text: INI and git files know only text, so `false` and
+/// `"false"` are one value there.
+fn same_text(format: str, a: Value, b: Value) -> bool {
+    if format != "ini" && format != "gitconfig" { return false }
+    let x = match a { .Literal { json } => a.text() ?? json, _ => return false }
+    let y = match b { .Literal { json } => b.text() ?? json, _ => return false }
+    x == y
+}

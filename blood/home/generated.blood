@@ -1,0 +1,647 @@
+/// Writing the files a plan declares into the home folder, and giving back what was there when a
+/// line goes. The rule decides every address of a file; this reads the file and its records, and
+/// makes the decision true.
+namespace aqt_rig
+
+/// What deciding a file reads.
+pub struct FileEnv {
+    repo: str,
+    home: str,
+    store: Store,
+    /// The profile the plan is of, which the records name.
+    profile: str,
+    known: Known,
+    /// The files that take the profile's values, by target.
+    overwrite: Vec<str> = [],
+    /// The paths of the links apply made.
+    links: Vec<Link> = [],
+    /// In a dry run, what a path holds once a target of another kind there was given back.
+    after_release: Map<str, Restoration> = Map.new(),
+    /// What someone agreed to replace: entries at a path, and values in a file.
+    entries: Vec<InTheWay> = [],
+    values: Vec<ValueQuestion> = [],
+}
+
+/// A moved copy that comes back, or an earlier content from the records, or nothing.
+pub struct Restoration { copy: str = "", content: Option<Data> = .None }
+
+/// Something that stands where a file goes, as it was when a person was asked about it.
+pub struct InTheWay { target: str, path: str, found: Found, look: Look }
+
+/// A value that a file holds and the profile sets otherwise. No output shows it.
+/// `shown` is the path as people may see it.
+pub struct ValueQuestion { target: str, path: Vec<str>, shown: Vec<str>, seen: Option<Data> }
+
+@derive(Copy, Eq)
+pub enum FileState {
+    Created, InStep, Updated, GaveBack,
+    /// An app changed a file written whole, and the profile did not change it: kept.
+    AppEdited,
+    /// A file written key by key keeps some values that the profile sets otherwise.
+    KeptLeaves,
+    /// A file written whole holds what aqt-rig did not write, or both sides changed it: kept.
+    Waiting,
+    /// The file does not parse: kept, and the run fails.
+    BrokenLive,
+    /// `--overwrite` named it.
+    Overwritten,
+    NeedsValues,
+    /// What its parts want cannot be written into it.
+    BrokenRendering,
+    Unreadable,
+    /// A folder or a link to somewhere else stands there: kept until someone agrees.
+    InTheWay,
+    /// The file changed during the run, so nothing of it was written.
+    Raced,
+    NotApplied,
+}
+
+@derive(Copy, Eq)
+pub enum Why { None, LineGone, WhenFalse, OtherProfile }
+
+/// How one address of a file ended. It never shows a value.
+pub struct AddressDone {
+    path: Vec<str>,
+    /// The path without the keys of a sensitive value.
+    shown: Vec<str>,
+    outcome: Outcome,
+    writes: bool,
+    reset: bool,
+    blocked: bool,
+    /// Why it is given back.
+    why: Why,
+    /// What an app holds at a key that `sync()` wraps, for sync only, and whether `sync()` allows it.
+    app_value: Option<Data> = .None,
+    allowed: bool = false,
+}
+
+pub struct FileDone {
+    file: RigFile,
+    state: FileState = .InStep,
+    addresses: Vec<AddressDone> = [],
+    written: bool = false,
+    removed: bool = false,
+    /// The decision removes the file, which aqt-rig created.
+    removes: bool = false,
+    /// The decision changes the content, as opposed to making a link a file with what it led to.
+    changes: bool = false,
+    overwrite: bool = false,
+    missing: Vec<str> = [],
+    /// For a link in the way: what a yes would do. None or one.
+    if_replaced: Vec<FileDone> = [],
+    found: Found = .Nothing,
+    /// Where a folder in the way went.
+    moved: str = "",
+    /// Where the owner's file was copied before aqt-rig's first write into it.
+    copy: str = "",
+    /// Where the folder is that moved aside, once the file is given back, and what became of it.
+    restore: str = "",
+    restored: bool = false,
+    copy_gone: bool = false,
+    err: str = "",
+    /// No output may quote the file: it holds, or its parts want, a sensitive value.
+    hides: bool = false,
+    decided: Vec<Decided> = [],
+    /// What the file held and what it holds after the decision.
+    before: Option<Data> = .None,
+    after: Option<Data> = .None,
+}
+
+fn FileDone.fails(done: FileDone, state: FileState, err: str) -> FileDone { FileDone { state, err: err.clone(), ..done.clone() } }
+
+/// A target as a run reads it: what stands there, its content and its records.
+struct Target {
+    path: str,
+    found: Found,
+    look: Look,
+    live: Option<Data>,
+    records: FileRecords,
+    /// What the write needs and leaves. `aside` is where a folder in the way goes, which the
+    /// records name before it moves, and `tried` says the write began.
+    secret: bool = false,
+    copies: bool = false,
+    aside: str = "",
+    tried: bool = false,
+    moved: str = "",
+    written: bool = false,
+    removed: bool = false,
+    copy: str = "",
+    made_copy: bool = false,
+    blocked_by: Option<Found> = .None,
+}
+
+/// Whether the link at `path` is still as apply made it. One the owner points elsewhere is the owner's.
+fn FileEnv.made(env: FileEnv, path: str) -> bool needs { std.sys.Fs } { if find_link(env.links, path) is .Some(link) { link.still_made() } else { false } }
+
+/// Decides one file, and with `write` makes it so.
+pub fn do_file(env: FileEnv, file: RigFile, write: bool) -> FileDone needs { std.sys.Fs, std.sys.FsSys } {
+    let r = render(env.known, file)
+    let done = FileDone { file: file.clone(), overwrite: env.overwrite.contains(file.target), hides: r.secret, missing: r.missing.clone() }
+    if !r.exposed.is_empty() { return done.fails(.BrokenRendering, exposed_text(r.exposed)) }
+    let path = expand_home(file.target, env.home)
+    if !write && env.after_release.lookup(path) is .Some(restoration) { return after_release(env, done, r, path, restoration) }
+    if (try std.sys.Fs.lstat(path)) is .Err(e) && !is_missing(e) { return done.fails(.Unreadable, trouble(e).why) }
+    let found = inspect(path, env.repo, env.made(path))
+    done.found = found.clone()
+    if link_on_the_way(path, env.home).is_some() { return done.fails(.InTheWay, "${file.target}: ${out_of_reach(path, env.home, env.home, env.repo)}") }
+    // Nothing is wanted here, and what stands there is not what aqt-rig wrote: only the records go.
+    if r.none && !(found is .Nothing | .RealFile) { return done.at(env, r, path, .Nothing, .None, write) }
+    let live: Option<Data> = match (try read_live(env, path, found)) { .Ok(data) => data.clone(), .Err(e) => return done.fails(.Unreadable, e.why) }
+    if !found.stops_a_file() { return done.at(env, r, path, found, live, write) }
+    let agreed = env.agreed(path, found)
+    if agreed || found is .OtherLink { .. } {
+        let replaced = done.at(env, r, path, found, live, write && agreed)
+        // A yes is not remembered, so what is in the way stays until the file can be written.
+        if agreed && !(replaced.state is .NeedsValues) { return replaced }
+        done.if_replaced = [replaced]
+        done.missing = []
+    }
+    done.fails(.InTheWay, if touches_repo(path, env.repo) { "${file.target}: ${IN_REPO}" } else { "" })
+}
+
+/// Whether someone agreed to replace exactly what stands at `path` now.
+fn FileEnv.agreed(env: FileEnv, path: str, found: Found) -> bool needs { std.sys.Fs } {
+    for e in env.entries { if e.path == path { return e.found == found && look_at(path) == e.look } }
+    false
+}
+
+/// A target in a dry run whose path first gets back what stood there.
+fn after_release(env: FileEnv, done: FileDone, r: Rendering, path: str, restoration: Restoration) -> FileDone needs { std.sys.Fs, std.sys.FsSys } {
+    let why = out_of_reach(path, env.home, env.home, env.repo)
+    if !why.is_empty() { return done.fails(.InTheWay, why) }
+    if restoration.content.is_some() { return done.at(env, r, path, .RealFile, restoration.content, false) }
+    if restoration.copy.is_empty() { return done.at(env, r, path, .Nothing, .None, false) }
+    let copy = restoration.copy
+    if !in_home(copy, env.home) || is_link(copy) || link_on_the_way(copy, env.home).is_some() { return done.fails(.Unreadable, way_changed(copy).why) }
+    match entry_at(copy) {
+        .None => done.at(env, r, path, .Nothing, .None, false),
+        .Some(.Dir) => FileDone { state: .InTheWay, found: .RealFolder, ..done.clone() },
+        .Some(_) => match (try read_live(env, copy, .RealFile)) {
+            .Ok(live) => done.at(env, r, path, .RealFile, live, false),
+            .Err(e) => done.fails(.Unreadable, e.why),
+        },
+    }
+}
+
+/// The content at a target. A link holds one only while it leads into the repo or to a file of the
+/// owner; a folder holds none.
+fn read_live(env: FileEnv, path: str, found: Found) -> Option<Data> needs { std.sys.Fs } fails { Trouble } {
+    match found {
+        .Nothing | .RealFolder => return .None,
+        .Replaceable { to } => if !is_within(to, canonical(env.repo)) { return .None },
+        .OtherLink { .. } | .RealFile => {},
+    }
+    if is_folder(path) { .None } else { read_file(path)? }
+}
+
+fn read_file(path: str) -> Option<Data> needs { std.sys.Fs } fails { Trouble } {
+    try { .Some(file_data(std.sys.Fs.read(path)?)) } catch { e => if is_missing(e) { .None } else { fail trouble(e) } }
+}
+
+/// Decides a file whose target is free or replaced with consent.
+fn FileDone.at(begun: FileDone, env: FileEnv, r: Rendering, path: str, found: Found, live: Option<Data>, write: bool) -> FileDone needs { std.sys.Fs, std.sys.FsSys } {
+    let done = FileDone { found: found.clone(), before: live.clone(), ..begun.clone() }
+    let file = done.file.clone()
+    if !r.missing.is_empty() { done.state = .NeedsValues; return done }
+    if !r.bad.is_empty() { return done.fails(.BrokenRendering, r.bad) }
+    let stored = match (try env.records_of(file)) { .Ok(records) => records.clone(), .Err(e) => return done.fails(.Unreadable, e.why) }
+    if stored.secret { done.hides = true }
+    let content: Content = .Whole { held: live.clone() }
+    if is_keyed(file.format) {
+        match (try read_keys(file.format, live)) {
+            .Ok(tree) => content = .Keys { tree: tree.clone() },
+            .Err(bad) => return done.fails(.BrokenLive, if done.hides { "the file does not parse as ${file.format}; the parser's message is not shown, since it may quote a secret the file holds" } else { bad.why }),
+        }
+    }
+    let was = content.clone()
+    let recorded = stored.clone()
+    let addresses = env.addresses(file, r, stored)
+    // A file that is not there is made anew, whatever the records say: the owner deleted it.
+    let decided = decide(mut content, addresses, Consent { overwrite: done.overwrite, gone: live.is_none() })
+    let writes = false
+    for d in decided { if d.write.is_some() { writes = true } }
+    match (try new_content(file.format, live, content, decided, stored.created)) {
+        .Ok(after) => done.after = after.clone(),
+        .Err(bad) => { done.decided = decided; return done.fails(.BrokenRendering, bad.why) },
+    }
+    done.changes = writes && done.after != done.before
+    done.removes = writes && live.is_some() && done.after.is_none()
+    let t = Target { path: path.clone(), found: found.clone(), look: look_at(path), live: live.clone(), records: stored }
+    t.copies = done.changes && !done.removes && t.is_first_write(was, decided)
+    if touches_repo(path, env.repo) && (writes || t.found is .Replaceable { .. } | .OtherLink { .. }) { done.err = "${file.target}: ${IN_REPO}" }
+    else if write { done.make(env, was, mut decided, mut t, r) }
+    else if t.copies { done.copy = copy_path(path, live) }
+    let raced = done.state is .Raced
+    if r.none && done.err.is_empty() { done.move_back(env, path, t.records.moved_to, write) }
+    done.sum_up(env, r, decided, recorded, live.is_some())
+    if raced { done.state = .Raced }
+    done
+}
+
+fn read_keys(format: str, live: Option<Data>) -> Data fails { BadFile } {
+    match live {
+        .None => .Object { keys: [] },
+        .Some(.Scalar { text, .. }) => read_document(format, text)?,
+        .Some(_) => fail BadFile { why: "the file is not UTF-8 text" },
+    }
+}
+
+fn edits_of(decided: Vec<Decided>) -> Vec<Edit> {
+    let edits: Vec<Edit> = []
+    for d in decided { if d.write is .Some(to) { edits.push(Edit { path: d.address.path.clone(), to: to.clone() }) } }
+    edits
+}
+
+/// What the file holds once the decided writes are made, or `None` when it goes: aqt-rig made it,
+/// and no key and no comment is left in it.
+fn new_content(format: str, live: Option<Data>, after: Content, decided: Vec<Decided>, created: bool) -> Option<Data> fails { BadFile } {
+    if after is .Whole { held } { return held.clone() }
+    let edits = edits_of(decided)
+    if edits.is_empty() { return live.clone() }
+    let text = if live is .Some(.Scalar { text, .. }) { text.clone() } else if format == "json" { "{}\n" } else { "" }
+    let out = edit_document(format, text, edits)?
+    let left = without_mark(out).split_whitespace()
+    if created && live.is_some() && (left.is_empty() || format == "json" && std.text.join(left, "") == "{}") { return .None }
+    .Some(text_data(out))
+}
+
+/// The records of a file, or none. Records of another format belong to another file, but for the
+/// mark of a secret, which is the target's.
+fn FileEnv.records_of(env: FileEnv, file: RigFile) -> FileRecords needs { std.sys.Fs } fails { Trouble } {
+    let found = env.store.records(file.target)?
+    if found is .None { found = env.respelled(file) }
+    let .Some(records) = found else { return FileRecords { target: file.target.clone(), format: file.format.clone() } }
+    if records.format == file.format { records.clone() } else { FileRecords { target: file.target.clone(), format: file.format.clone(), secret: records.secret } }
+}
+
+/// The records kept under another spelling of the same file, such as `~/.Foo` where names ignore case.
+fn FileEnv.respelled(env: FileEnv, file: RigFile) -> Option<FileRecords> needs { std.sys.Fs } {
+    let path = expand_home(file.target, env.home)
+    if !exists_at(path) { return .None }
+    let (all, _) = env.store.all_records()
+    for records in all { if records.target != file.target && same_entry(expand_home(records.target, env.home), path) { return .Some(records.clone()) } }
+    .None
+}
+
+/// What the parts declare, in order, then what the records hold that no part declares.
+fn FileEnv.addresses(env: FileEnv, file: RigFile, r: Rendering, stored: FileRecords) -> Vec<Address> {
+    let keyed = is_keyed(file.format)
+    let held: Map<str, u64> = Map.new()
+    for i in 0..stored.records.len() { held.insert(address_key(keyed, stored.records[i].path), i) }
+    let seen: Set<str> = Set.new()
+    let addresses: Vec<Address> = []
+    let wanted: Vec<WantedLeaf> = if r.none { [] } else if keyed { r.leaves.clone() } else { [WantedLeaf { path: [], data: text_data(r.text), mode: "", secret: r.secret }] }
+    for leaf in wanted {
+        let key = address_key(keyed, leaf.path)
+        if seen.contains(key) { continue }
+        seen.insert(key.clone())
+        let record: Option<Record> = match held.lookup(key) { .Some(i) => .Some(stored.records[i].record.clone()), .None => .None }
+        addresses.push(Address { path: leaf.path.clone(), want: .Some(leaf.data.clone()), record, declared: leaf.declared, enforce: keyed && leaf.mode == "enforce", yes: env.answer(file.target, leaf.path) })
+    }
+    for kept in stored.records {
+        let key = address_key(keyed, kept.path)
+        if seen.contains(key) { continue }
+        seen.insert(key)
+        let room = false
+        if keyed { for leaf in r.leaves { if overlaps(file.format, leaf.path, kept.path) { room = true } } }
+        addresses.push(Address { path: if keyed { kept.path.clone() } else { [] }, want: .None, record: .Some(kept.record.clone()), declared: r.names(stored, kept), keep_on_release: keyed, make_room: room })
+    }
+    addresses
+}
+
+/// How much of the path of a record `rig.ts` named. The Go release does not save it, so without it the
+/// plan tells, and in a file with a secret only the first name is sure to be none of its keys.
+fn Rendering.names(r: Rendering, stored: FileRecords, kept: Kept) -> Option<u64> {
+    if kept.declared.is_some() { return kept.declared }
+    for leaf in r.leaves {
+        let .Some(count) = leaf.declared else { continue }
+        if kept.path.len() > count && leaf.path.slice(0, count).clone() == kept.path.slice(0, count).clone() { return .Some(count) }
+    }
+    if stored.secret && kept.path.len() > 1 { .Some(1) } else { .None }
+}
+
+/// What a record saves of that: in a file without a secret, only what is no plain path.
+fn Address.names(a: Address, secret: bool) -> Option<u64> { if a.declared.is_none() && secret { .Some(a.path.len()) } else { a.declared } }
+
+fn address_key(keyed: bool, path: Vec<str>) -> str { if keyed { json_list([json_text(name) for name in path]) } else { "" } }
+
+fn FileEnv.answer(env: FileEnv, target: str, path: Vec<str>) -> Option<Option<Data>> {
+    for q in env.values { if q.target == target && q.path == path { return .Some(q.seen.clone()) } }
+    .None
+}
+
+/// Whether the write is aqt-rig's first into a file of the owner that holds something. Each record
+/// then still says that what was there before is what stands there.
+fn Target.is_first_write(t: Target, was: Content, decided: Vec<Decided>) -> bool {
+    if !(t.found is .RealFile) || t.records.created { return false }
+    if t.live is .Some(.Scalar { text, .. }) && text.is_empty() { return false }
+    for d in decided {
+        if d.address.record is .Some(record) && !was.same(record.before, was.settle(record, d.live).base) { return false }
+    }
+    true
+}
+
+/// Where the copy of the owner's file goes. One that a killed run made holds the same and serves again.
+fn copy_path(path: str, live: Option<Data>) -> str needs { std.sys.Fs } {
+    let copy = "${path}.pre-aqt-rig"
+    if entry_at(copy) is .Some(.File) && live.is_some() && (read_file(copy) ?? .None) == live {
+        let mode = mode_to_keep(copy)
+        if mode == .Some(0o600) || mode == mode_to_keep(path) { return copy }
+    }
+    free_backup(copy)
+}
+
+/// Makes the decision true, with the records saved around the write.
+fn FileDone.make(mut done: FileDone, env: FileEnv, was: Content, mut decided: Vec<Decided>, mut t: Target, r: Rendering) needs { std.sys.Fs, std.sys.FsSys } {
+    let file = done.file.clone()
+    let known = false
+    for d in decided {
+        if d.address.record.is_some() { known = true }
+        if d.write.is_some() && d.address.want.is_some() && r.is_secret(file.format, d.address.path) { t.secret = true }
+    }
+    let stored = t.records.clone()
+    stored.created = stored.created || t.live.is_none() && !known
+    // Nothing else ever takes the mark of a secret from a file that is gone.
+    if stored.secret && !exists_at(t.path) {
+        stored.secret = false
+        let unmarked: Result<(), Trouble> = try env.store.save_records(FileRecords { ..stored.clone() })
+        if unmarked is .Err(e) { done.err = e.why; return }
+    }
+    if is_folder(t.path) { t.aside = free_backup("${t.path}.pre-aqt-rig") }
+    let addresses = [d.address.clone() for d in decided]
+    let edits = edits_of(decided)
+    let after = done.after.clone()
+    let saved = false
+    let stopped = carry_out(was, mut decided) { step => match step {
+        .Save { records } => { saved = true; env.save(file, stored, t, addresses, records) },
+        .Write => t.write(env, file.format, was, edits, after, stored.created),
+    } }
+    if !saved && stopped.is_none() && stored.lacks_names(addresses) { stopped = env.save(file, stored, t, addresses, [a.record.clone() for a in addresses]) }
+    done.written = t.written
+    done.removed = t.removed
+    done.moved = t.moved.clone()
+    done.copy = t.copy.clone()
+    if t.blocked_by is .Some(found) { done.found = found.clone() }
+    else if stopped is .Some(.Broken { why }) { done.err = why.clone() }
+    if stopped is .Some(.Changed) { done.state = .Raced; return }
+    // A link the file replaces becomes a file, also when its content stays.
+    if t.found is .Replaceable { .. } | .OtherLink { .. } && t.live is .Some(live) && !t.written && done.err.is_empty() && t.blocked_by.is_none() {
+        let seen = look_at(t.path)
+        let changed: Option<Stopped> = if t.reread(env) == t.live { t.put(env, live, seen) } else { .Some(.Changed) }
+        match changed {
+            .None => { done.written = t.written; done.moved = t.moved.clone() },
+            .Some(.Changed) => done.state = .Raced,
+            .Some(.Broken { why }) => done.err = why.clone(),
+        }
+    }
+}
+
+/// Whether a record of a declared address does not say yet which of its names may be shown.
+fn FileRecords.lacks_names(stored: FileRecords, addresses: Vec<Address>) -> bool {
+    for a in addresses {
+        if a.want.is_none() { continue }
+        for kept in stored.records { if kept.path == a.path && kept.declared != a.names(stored.secret) { return true } }
+    }
+    false
+}
+
+fn Rendering.is_secret(r: Rendering, format: str, path: Vec<str>) -> bool {
+    if !is_keyed(format) { return r.secret }
+    for leaf in r.leaves { if leaf.secret && overlaps(format, leaf.path, path) { return true } }
+    false
+}
+
+/// Saves the records of a file, in the order of its addresses. A record the plan declares becomes
+/// the current profile's.
+fn FileEnv.save(env: FileEnv, file: RigFile, stored: FileRecords, t: Target, addresses: Vec<Address>, records: Vec<Option<Record>>) -> Option<Stopped> needs { std.sys.Fs, std.sys.FsSys } {
+    let out = FileRecords { target: file.target.clone(), format: file.format.clone(), created: if t.tried && !t.written && !t.removed { t.records.created } else { stored.created } }
+    // A write that began and failed takes its mark back, and a file that is gone has none.
+    out.secret = stored.secret && !t.removed || t.secret && (!t.tried || t.written)
+    out.moved_to = if !stored.moved_to.is_empty() && in_home(stored.moved_to, env.home) { stored.moved_to.clone() } else if t.tried { t.moved.clone() } else { t.aside.clone() }
+    for i in 0..addresses.len() {
+        let a = addresses[i].clone()
+        let .Some(record) = records[i] else { continue }
+        let profile = env.profile.clone()
+        if a.want.is_none() { for kept in stored.records { if kept.path == a.path || !is_keyed(file.format) { profile = kept.profile.clone() } } }
+        out.records.push(Kept { path: a.path, declared: a.names(out.secret), profile, record: record.clone() })
+    }
+    let saved: Result<(), Trouble> = try {
+        env.store.save_records(out)?
+        if stored.target != file.target { env.store.save_records(FileRecords { target: stored.target.clone() })? }
+    }
+    match saved { .Ok(_) => .None, .Err(e) => .Some(.Broken { why: e.why.clone() }) }
+}
+
+/// The content now, or something that equals no content when the entry is not the one that was read.
+fn Target.reread(mut t: Target, env: FileEnv) -> Option<Data> needs { std.sys.Fs } {
+    t.tried = true
+    if t.found is .Replaceable { .. } | .OtherLink { .. } && look_at(t.path) != t.look { return .Some(.List { items: [] }) }
+    read_live(env, t.path, t.found) ?? .Some(.List { items: [] })
+}
+
+/// Writes the file unless something it decided on changed since. An app's change to another key
+/// does not stop it, and stays.
+fn Target.write(mut t: Target, env: FileEnv, format: str, was: Content, edits: Vec<Edit>, after: Option<Data>, created: bool) -> Option<Stopped> needs { std.sys.Fs, std.sys.FsSys } {
+    let seen = look_at(t.path)
+    let now = t.reread(env)
+    let next = after.clone()
+    if now != t.live {
+        if now.is_some() != t.live.is_some() || !is_keyed(format) && !was.same(now, t.live) { return .Some(.Changed) }
+        if is_keyed(format) {
+            let content: Content = .Keys { tree: read_keys(format, now) ?? return .Some(.Changed) }
+            for edit in edits { if !same_spot(was.look(edit.path), content.look(edit.path)) { return .Some(.Changed) } }
+            let decided = [Decided { address: Address { path: edit.path.clone(), want: .None }, live: .None, outcome: .Wrote, write: .Some(edit.to.clone()) } for edit in edits]
+            next = new_content(format, now, content, decided, created) ?? return .Some(.Changed)
+        }
+    }
+    match next { .Some(data) => t.put(env, data, seen), .None => t.remove(env) }
+}
+
+fn same_spot(a: Spot, b: Spot) -> bool {
+    match a {
+        .Free => b is .Free,
+        .Blocked => b is .Blocked,
+        .Holds { data } => if b is .Holds { data: other } { data.same(other) } else { false },
+    }
+}
+
+/// Puts content at the target and clears what someone agreed to replace.
+/// `seen` is the file the content was made from.
+fn Target.put(mut t: Target, env: FileEnv, data: Data, seen: Look) -> Option<Stopped> needs { std.sys.Fs, std.sys.FsSys } {
+    let at_write = seen.clone()
+    let done: Result<bool, Trouble> = try {
+        let why = out_of_reach(t.path, env.home, env.home, env.repo)
+        if !why.is_empty() { fail Trouble { why: "${t.path}: ${why}" } }
+        let found = inspect(t.path, env.repo, env.made(t.path))
+        if found.stops_a_file() {
+            if !env.agreed(t.path, found) { t.blocked_by = .Some(found.clone()); fail Trouble { why: "${found.says()} is in the way" } }
+            // The rename below replaces a link to a file. A folder, or a link to one, goes first.
+            if is_folder(t.path) { t.clear(found)?; at_write = Look {} }
+        }
+        if t.copies {
+            if !(found is .RealFile) { return .Some(.Changed) }
+            if !t.keep_copy()? { return .Some(.Changed) }
+        }
+        let wrote: Result<bool, Trouble> = try replace_seen(t.path, data.content(), true, at_write)
+        if !(wrote is .Ok(true)) && t.made_copy { let _ = try remove_entry(t.copy); t.copy = "" }
+        match move wrote { .Ok(same) => same, .Err(e) => fail e }
+    }
+    match done { .Ok(same) => if same { t.written = true; .None } else { .Some(.Changed) }, .Err(e) => .Some(.Broken { why: e.why.clone() }) }
+}
+
+/// The bytes of a file's content.
+fn Data.content(d: Data) -> Vec<u8> { match d { .Raw { bytes } => bytes.clone(), _ => std.bytes.of_str(d.plain()) } }
+
+/// Copies the owner's file beside it, with its mode and never over anything, before the first write
+/// into it. Says whether it is still the file that was read.
+fn Target.keep_copy(mut t: Target) -> bool needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    if look_at(t.path) != t.look || read_file(t.path)? != t.live { return false }
+    let copy = copy_path(t.path, t.live)
+    let .Some(live) = t.live else { return false }
+    let mode = mode_to_keep(t.path) ?? 0o600
+    let kept = exists_at(copy)
+    try {
+        if kept {
+            if mode_to_keep(copy) != .Some(mode) { chmod_file(copy, mode)? }
+            t.copy = copy
+            return true
+        }
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(copy), .CreateNew, 0o600)?
+        let filled: Result<(), std.sys.IoError> = try {
+            std.sys.Fs.write_all(fd, live.content())?
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        std.sys.Fs.close(move fd)?
+        if filled is .Err(e) { let _ = try std.sys.Fs.remove(copy); fail e.clone() }
+        chmod_file(copy, mode)?
+    } catch { e => fail Trouble { why: "copy ${t.path} before the first write: ${trouble(e).why}" } }
+    t.copy = copy
+    t.made_copy = true
+    true
+}
+
+/// Takes a folder, or a link to one, out of the way. A folder moves to exactly the path the records
+/// name, and stays when that is taken, since no record names another.
+fn Target.clear(mut t: Target, found: Found) needs { std.sys.Fs } fails { Trouble } {
+    if !(found is .RealFolder) { remove_entry(t.path)?; return }
+    if exists_at(t.aside) { fail Trouble { why: "${t.path}: ${t.aside} is taken, so the folder in the way stays" } }
+    rename_entry(t.path, t.aside)?
+    t.moved = t.aside.clone()
+}
+
+fn Target.remove(mut t: Target, env: FileEnv) -> Option<Stopped> needs { std.sys.Fs } {
+    let why = out_of_reach(t.path, env.home, env.home, env.repo)
+    if !why.is_empty() { return .Some(.Broken { why: "${t.path}: ${why}" }) }
+    match (try std.sys.Fs.remove(t.path)) {
+        .Err(e) => if !is_missing(e) { return .Some(.Broken { why: trouble(e).why }) },
+        .Ok(_) => {},
+    }
+    t.removed = true
+    .None
+}
+
+/// Moves back the folder that moved aside for the file, once the file is given back. Without
+/// `write` it only names the folder.
+fn FileDone.move_back(mut done: FileDone, env: FileEnv, path: str, moved_to: str, write: bool) needs { std.sys.Fs, std.sys.FsSys } {
+    if !write {
+        if !moved_to.is_empty() && (done.removes || !exists_at(path)) { done.restore = moved_to.clone() }
+        return
+    }
+    try {
+        let stored = env.records_of(done.file)?
+        if stored.moved_to.is_empty() || !stored.records.is_empty() { return }
+        done.restore = stored.moved_to.clone()
+        let (restored, gone) = give_back_copy(stored.moved_to, path, env.home, env.home, env.repo)?
+        done.restored = restored
+        done.copy_gone = gone
+        stored.moved_to = ""
+        env.store.save_records(stored)?
+    } catch { Trouble { why } => done.err = why }
+}
+
+/// `recorded` is what was on record before the run, since giving back removes it.
+fn FileDone.sum_up(mut done: FileDone, env: FileEnv, r: Rendering, decided: Vec<Decided>, recorded: FileRecords, had_file: bool) {
+    let keyed = is_keyed(done.file.format)
+    let all: Vec<Outcome> = []
+    for d in decided {
+        all.push(d.outcome)
+        if d.outcome is .Settled { continue }
+        let a = AddressDone { path: d.address.path.clone(), shown: d.address.shown(), outcome: d.outcome, writes: d.write.is_some(), reset: d.reset, blocked: d.blocked, why: .None }
+        if d.address.want.is_none() { a.why = env.why_gone(done.file, recorded, d.address.path) }
+        if d.outcome is .ChangedOutside | .Conflict {
+            for leaf in r.leaves { if leaf.path == d.address.path && leaf.synced is .Some(wrapped) { a.app_value = d.live.clone(); a.allowed = wrapped.allows(d.live) } }
+        }
+        done.addresses.push(a)
+    }
+    let keeps = all.contains(.InTheWay) || all.contains(.ChangedOutside) || all.contains(.Conflict)
+    done.state = if all.contains(.Raced) { .Raced }
+        else if all.contains(.Failed) { .NotApplied }
+        else if !had_file && all.contains(.Wrote) { .Created }
+        else if keeps && keyed { .KeptLeaves }
+        else if keeps && all.contains(.ChangedOutside) { .AppEdited }
+        else if keeps { .Waiting }
+        else if all.contains(.Wrote) { if done.overwrite { .Overwritten } else { .Updated } }
+        else if all.contains(.GaveBack) { .GaveBack }
+        else { .InStep }
+    done.decided = decided.clone()
+}
+
+/// Why the plan no longer declares an address.
+fn FileEnv.why_gone(env: FileEnv, file: RigFile, recorded: FileRecords, path: Vec<str>) -> Why {
+    let keyed = is_keyed(file.format)
+    for kept in recorded.records { if (kept.path == path || !keyed) && kept.profile != env.profile { return .OtherProfile } }
+    for part in file.parts {
+        if !(env.known.decide(part.when) is .DoesNotHold { .. }) { continue }
+        if !keyed { return .WhenFalse }
+        if part.asks is .File { doc, .. } { for leaf in doc.leaves() { if leaf.path == path { return .WhenFalse } } }
+    }
+    .LineGone
+}
+
+/// The files that have records and are not among `files` in the same format, which apply gives back,
+/// and the record files that cannot be read.
+pub fn released_files(env: FileEnv, files: Vec<RigFile>) -> (Vec<RigFile>, Vec<Trouble>) needs { std.sys.Fs } {
+    let (all, troubles) = env.store.all_records()
+    let released: Vec<RigFile> = []
+    for records in all {
+        let path = expand_home(records.target, env.home)
+        // One that only marks a secret goes once its file is gone.
+        if records.records.is_empty() && records.moved_to.is_empty() && exists_at(path) { continue }
+        let declared = false
+        for file in files {
+            if file.format == records.format && (file.target == records.target || same_entry(expand_home(file.target, env.home), path)) { declared = true }
+        }
+        if !declared { released.push(RigFile { target: records.target.clone(), format: records.format.clone() }) }
+    }
+    (released, troubles)
+}
+
+/// The values in the way of the files that can be written here, for the one question.
+pub fn values_in_the_way(env: FileEnv, files: Vec<RigFile>) -> Vec<ValueQuestion> needs { std.sys.Fs, std.sys.FsSys } {
+    let questions: Vec<ValueQuestion> = []
+    for file in files {
+        if env.overwrite.contains(file.target) || !render(env.known, file).writes() { continue }
+        let done = do_file(FileEnv { after_release: [], ..env.clone() }, file, false)
+        if done.found.stops_a_file() || done.before.is_none() { continue }
+        for d in done.decided {
+            if d.outcome is .InTheWay && !d.blocked { questions.push(ValueQuestion { target: file.target.clone(), path: d.address.path.clone(), shown: d.address.shown(), seen: d.live.clone() }) }
+        }
+    }
+    questions
+}
+
+/// The files that can be written here and where a folder or a foreign link stands, without a link
+/// to a file that a yes could not write.
+pub fn files_in_the_way(env: FileEnv, files: Vec<RigFile>) -> Vec<InTheWay> needs { std.sys.Fs, std.sys.FsSys } {
+    let all: Vec<InTheWay> = []
+    for file in files {
+        if !render(env.known, file).writes() { continue }
+        let path = expand_home(file.target, env.home)
+        let found = inspect(path, env.repo, env.made(path))
+        if !found.stops_a_file() || !out_of_reach(path, env.home, env.home, env.repo).is_empty() { continue }
+        let done = do_file(FileEnv { after_release: [], ..env.clone() }, file, false)
+        if done.if_replaced.len() > 0 && !done.if_replaced[0].err.is_empty() { continue }
+        all.push(InTheWay { target: file.target.clone(), path: path.clone(), found, look: look_at(path) })
+    }
+    all
+}

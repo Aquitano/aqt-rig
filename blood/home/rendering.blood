@@ -1,0 +1,119 @@
+/// The files a plan declares, and what each should hold on this machine.
+namespace aqt_rig
+
+/// A file with the calls that set it, in the order `rig.ts` made them.
+pub struct RigFile { target: str, format: str, parts: Vec<Call> = [] }
+
+/// A value a file should hold at `path`.
+pub struct WantedLeaf {
+    path: Vec<str>,
+    data: Data,
+    mode: str,
+    /// It comes from a sensitive value.
+    secret: bool,
+    /// The value with `sync()` around it, or nothing.
+    synced: Option<Value> = .None,
+    /// How much of the path `rig.ts` names, when the rest are keys of a sensitive value.
+    declared: Option<u64> = .None,
+}
+
+/// The parts of a file that hold on this machine, folded in order, with its values filled in.
+pub struct Rendering {
+    leaves: Vec<WantedLeaf> = [],
+    /// The content of a file that is written whole.
+    text: str = "",
+    /// Why it cannot be written from its object.
+    bad: str = "",
+    missing: Vec<str> = [],
+    /// The sensitive names its conditions read.
+    exposed: Vec<str> = [],
+    /// Some part of it reads a sensitive value.
+    secret: bool = false,
+    /// No part of it holds here.
+    none: bool = true,
+}
+
+/// Whether a file is changed key by key, so that an app can keep its own keys in it.
+fn is_keyed(format: str) -> bool { format == "json" || format == "toml" }
+
+pub fn files_of(plan: Plan) -> Vec<RigFile> {
+    let files: Vec<RigFile> = []
+    let places: Map<str, u64> = Map.new()
+    for c in plan.calls {
+        let .File { format, .. } = c.asks else { continue }
+        let at = places.lookup(c.on) ?? files.len()
+        if at == files.len() {
+            places.insert(c.on.clone(), at)
+            files.push(RigFile { target: c.on.clone(), format: format.clone() })
+        }
+        files[at].parts.push(c.clone())
+    }
+    files
+}
+
+/// The file a person named: as the config writes it, or by the path the shell makes of `~/`. A name
+/// with `..` in it names none, since a link on its way may lead elsewhere.
+pub fn find_file(files: Vec<RigFile>, name: str, home: str) -> Option<RigFile> {
+    if name.split("/").contains("..") { return .None }
+    for file in files { if file.target == name || std.path.normalize(name) == expand_home(file.target, home) { return .Some(file.clone()) } }
+    .None
+}
+
+pub fn render(known: Known, file: RigFile) -> Rendering {
+    let out = Rendering {}
+    let holds = false
+    for part in file.parts {
+        match known.decide(part.when) {
+            .DoesNotHold { .. } => continue,
+            .Undecided { missing } => { add_new(mut out.missing, missing); continue },
+            .Exposes { names } => { add_new(mut out.exposed, names); continue },
+            .Holds => {},
+        }
+        holds = true
+        let .File { doc, .. } = part.asks else { continue }
+        let resolved = known.resolve(doc)
+        add_new(mut out.missing, resolved.missing)
+        if !resolved.sensitive.is_empty() { out.secret = true }
+        if !resolved.missing.is_empty() { continue }
+        if file.format == "text" { out.text = resolved.value.plain() } else { out.add(known, file.format, doc) }
+    }
+    out.none = !holds && out.missing.is_empty() && out.exposed.is_empty()
+    if out.missing.is_empty() && (file.format == "ini" || file.format == "gitconfig") {
+        let leaves = [DataLeaf { path: leaf.path.clone(), data: leaf.data.clone() } for leaf in out.leaves]
+        if file.format == "ini" { out.text = write_ini(leaves) }
+        else { try { out.text = write_gitconfig(leaves)? } catch { BadFile { why } => out.bad = why } }
+    }
+    out
+}
+
+/// Folds the leaves of a part over those before it: each takes the place of the same leaf, and
+/// replaces what it leads into or what leads into it.
+fn Rendering.add(mut out: Rendering, known: Known, format: str, doc: Value) {
+    let first = out.leaves.is_empty() && format != "gitconfig"
+    for leaf in doc.leaves() {
+        let resolved = known.resolve(leaf.value)
+        let wanted = WantedLeaf {
+            path: leaf.path.clone(), data: resolved.value.data(), mode: leaf.mode.clone(), secret: !resolved.sensitive.is_empty(),
+            synced: if leaf.mode == "sync" { .Some(leaf.value.clone()) } else { .None },
+        }
+        if !(wanted.data is .Object { .. }) { out.fold(format, wanted, first); continue }
+        // A value of the machine can be an object, whose keys then have no mode of their own.
+        for inner in wanted.data.leaves() {
+            let path = leaf.path.clone()
+            for name in inner.path { path.push(name.clone()) }
+            out.fold(format, WantedLeaf { path, data: inner.data.clone(), mode: "", secret: wanted.secret, declared: if wanted.secret { .Some(leaf.path.len()) } else { .None } }, first)
+        }
+    }
+}
+
+fn Rendering.fold(mut out: Rendering, format: str, next: WantedLeaf, first: bool) {
+    if first { out.leaves.push(next.clone()); return }
+    for leaf in mut out.leaves {
+        if leaf.path.len() == next.path.len() && overlaps(format, leaf.path, next.path) { leaf = next.clone(); return }
+    }
+    out.leaves = [leaf.clone() for leaf in out.leaves if !overlaps(format, leaf.path, next.path)]
+    out.leaves.push(next.clone())
+}
+
+/// Whether the file can be written here.
+fn Rendering.writes(r: Rendering) -> bool { !r.none && r.missing.is_empty() && r.exposed.is_empty() && r.bad.is_empty() }

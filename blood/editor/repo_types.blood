@@ -1,0 +1,100 @@
+/// The types of what a repo holds: the paths a link may name, and the skills in each folder of skills.
+namespace aqt_rig
+
+/// More members of a union slow an editor down.
+const MOST_PATHS: u64 = 1000
+
+/// How deep the paths go when all of them are too many. Below a folder at this depth every path is
+/// allowed.
+const PATH_DEPTH: u64 = 3
+
+struct RepoPaths { paths: Vec<str> = [], folders: Vec<str> = [], limited: bool = false }
+
+/// The type `Repository`, which the helper reads. `files` are those of the repo, as slash paths.
+fn repository_types(repo: str, files: Vec<str>) -> str needs { std.sys.Fs } {
+    let known = paths_of(files)
+    let skills: Vec<str> = []
+    for folder in source_folders(files) {
+        let names = skill_folders(std.path.join(repo, folder)) ?? []
+        if !names.is_empty() { skills.push("${plain_json(folder)}:${plain_list(names)}") }
+    }
+    "\nexport type Repository = {\"paths\":${plain_list(known.paths)},\"folders\":${plain_list(known.folders)},\"skills\":{${std.text.join(skills, ",")}},\"limited\":${yes_no(known.limited)}};\n"
+}
+
+fn plain_json(text: str) -> str { let out = ""; push_json_string(mut out, text, false); out }
+
+fn plain_list(texts: Vec<str>) -> str { json_list([plain_json(text) for text in texts]) }
+
+/// Every path, or fewer levels of them until they are few enough.
+fn paths_of(files: Vec<str>) -> RepoPaths {
+    if paths_to_depth(files, 0) is .Some(all) { return all }
+    let depth = PATH_DEPTH
+    while depth > 0 {
+        if paths_to_depth(files, depth) is .Some(some) { return some }
+        depth -= 1
+    }
+    RepoPaths { limited: true }
+}
+
+/// The paths of at most `depth` names, or all of them for 0, and the folders at that depth.
+fn paths_to_depth(files: Vec<str>, depth: u64) -> Option<RepoPaths> {
+    let paths: Set<str> = Set.new()
+    let folders: Set<str> = Set.new()
+    for file in files {
+        let names = file.split("/")
+        // git lists a repo inside this one as a folder, with a slash at its end.
+        if names[names.len() - 1].is_empty() { names.truncate(names.len() - 1) }
+        let path = ""
+        for i in 0..names.len() {
+            path.push(if i == 0 { names[i].clone() } else { "/${names[i]}" })
+            paths.insert(path.clone())
+            if i + 1 == depth && i + 1 < names.len() { folders.insert(path.clone()); break }
+        }
+        if paths.len() + folders.len() > MOST_PATHS { return .None }
+    }
+    .Some(RepoPaths { paths: in_name_order(paths), folders: in_name_order(folders) })
+}
+
+fn in_name_order(set: Set<str>) -> Vec<str> {
+    let all = set.items()
+    all.sort()
+    all
+}
+
+/// The folders that can be the `from` of skills: the one above a skill, and the one above its group.
+fn source_folders(files: Vec<str>) -> Vec<str> {
+    let folders: Set<str> = Set.new()
+    for file in files {
+        if name_of(file) != "SKILL.md" { continue }
+        let above = std.path.parent(std.path.parent(file) ?? "") ?? ""
+        for folder in [above.clone(), std.path.parent(above) ?? ""] {
+            if !folder.is_empty() && folder != "." && !"/${folder}".contains("/.") { folders.insert(folder.clone()) }
+        }
+    }
+    in_name_order(folders)
+}
+
+/// A folder of the repo, and when a name in it last came, went or changed.
+@derive(Eq)
+pub struct FolderTime { path: str, changed: i64 }
+
+fn changed_at(path: str) -> i64 needs { std.sys.Fs } { match (try std.sys.Fs.lstat(path)) { .Ok(info) => info.modified.ns, .Err(_) => 0 } }
+
+/// The folders whose names make up the paths of the repo.
+fn folder_times(repo: str) -> Vec<FolderTime> needs { std.sys.Fs } {
+    let found: Vec<FolderTime> = []
+    let ahead: Vec<str> = [repo.clone()]
+    while (try ahead.pop()).ok() is .Some(folder) {
+        // Taken before the folder is read, so a change in between counts as one.
+        found.push(FolderTime { path: folder.clone(), changed: changed_at(folder) })
+        for entry in std.sys.Fs.list(folder) ?? [] {
+            if entry.kind is .Dir && !in_skipped_folder(entry.name) { ahead.push(std.path.join(folder, entry.name)) }
+        }
+    }
+    found
+}
+
+fn have_changed(folders: Vec<FolderTime>) -> bool needs { std.sys.Fs } {
+    for folder in folders { if changed_at(folder.path) != folder.changed { return true } }
+    false
+}

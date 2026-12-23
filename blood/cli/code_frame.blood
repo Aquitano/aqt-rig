@@ -1,0 +1,21 @@
+/// The lines around a problem, as a person at a terminal sees them below its message.
+namespace aqt_rig
+
+/// The place a message starts with, as `modules/base.ts:4: ...`, in the repo. An empty text when it names
+/// none, or no line that is there.
+fn code_frame(repo: str, message: str) -> str needs { std.sys.Fs } {
+    let parts = message.splitn(":", 3)
+    if parts.len() < 3 || holds_any(parts[0], " \n") || !in_repo(repo, parts[0]) { return "" }
+    let line = std.text.parse_u64(parts[1]) ?? 0
+    let text = read_or_empty(std.path.join(repo, parts[0])) ?? ""
+    let lines = text.split("\n")
+    if text.is_empty() || line == 0 || line > lines.len() { return "" }
+    let last = std.num.min(line + 1, lines.len())
+    let width = "${last}".len()
+    let frame = ""
+    for number in std.num.max(line, 2) - 1..last + 1 {
+        let shown = "${number}"
+        frame.push("  ${if number == line { ">" } else { " " }} ${" ".repeat(width - shown.len())}${shown} | ${lines[number - 1].trim_end()}\n")
+    }
+    frame
+}

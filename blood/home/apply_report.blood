@@ -1,0 +1,330 @@
+/// What a run of apply decided and did, in words for people and as items for `--json`. It names
+/// paths, keys and value names, never a value.
+namespace aqt_rig
+
+/// One file, link, step or folder of a run: what happens to it, and why when that is no plain write.
+pub struct Item {
+    kind: str,
+    /// The path as the config writes it, or the name of a step.
+    target: str,
+    path: str = "",
+    /// The folder of the agent that a link to a skill is in.
+    agent: str = "",
+    folders: Vec<str> = [],
+    action: str,
+    reason: str = "",
+    missing: Vec<str> = [],
+    /// The addresses of a file that are not quietly in step.
+    keys: Vec<ItemKey> = [],
+}
+
+pub struct ItemKey { path: Vec<str>, outcome: str, reason: str = "" }
+
+/// A key `sync()` wraps whose value an app changed here. `conflict` says the repo changed it too.
+pub struct AppChange { target: str, path: Vec<str>, value: Option<Data>, allowed: bool, conflict: bool }
+
+/// How a run ended.
+pub struct ApplyReport {
+    profile: str = "",
+    items: Vec<Item> = [],
+    /// The parts of the run that were not evaluated, so the items do not say all.
+    gaps: Vec<str> = [],
+    failed: Vec<str> = [],
+    /// The inputs that kept a run nobody watches from applying, since they differ from HEAD.
+    held_back: Vec<str> = [],
+    waiting: Vec<str> = [],
+    kept: Vec<str> = [],
+    in_the_way: Vec<str> = [],
+    app_changes: Vec<AppChange> = [],
+    /// The result as the state keeps it, once saved, and that of a settings-only run, which is not.
+    saved: Option<Data> = .None,
+    /// What ended the run early.
+    stopped: Option<ApplyStop> = .None,
+}
+
+fn Item.json(i: Item) -> str {
+    let o = Object {}
+    o.text("kind", i.kind)
+    o.text("target", i.target)
+    o.optional("path", i.path)
+    o.optional("agent", i.agent)
+    o.texts("folders", i.folders)
+    o.text("action", i.action)
+    o.optional("reason", i.reason)
+    o.texts("missing", i.missing)
+    if !i.keys.is_empty() {
+        let keys: Vec<str> = []
+        for k in i.keys {
+            let key = Object {}
+            key.text("path", std.text.join(k.path, "."))
+            key.texts("segments", k.path)
+            key.text("outcome", k.outcome)
+            key.optional("reason", k.reason)
+            keys.push(key.done())
+        }
+        o.raw("keys", json_list(keys))
+    }
+    o.done()
+}
+
+fn Why.reason(w: Why) -> str { match w { .None => "", .LineGone => "line-gone", .WhenFalse => "condition-false", .OtherProfile => "other-profile" } }
+
+fn Why.says(w: Why) -> str {
+    match w { .None => "", .LineGone => "the line that set it is gone", .WhenFalse => "its m.when no longer holds", .OtherProfile => "the machine took another profile" }
+}
+
+fn outcome_name(o: Outcome, blocked: bool) -> str {
+    if blocked { return "blocked" }
+    match o {
+        .Wrote => "wrote", .FoundAsDeclared => "found", .Settled => "settled", .GaveBack => "gave-back", .Released => "released",
+        .InTheWay => "own-value", .ChangedOutside => "changed-outside", .Conflict => "conflict", .ChangedSince => "changed-since",
+        .Failed => "failed", .Raced => "raced",
+    }
+}
+
+/// The item of one file. `dry` is a run that only plans.
+fn FileDone.item(done: FileDone, home: str, dry: bool) -> Item {
+    let (action, reason) = done.action()
+    let item = Item { kind: "file", target: done.file.target.clone(), path: expand_home(done.file.target, home), missing: done.missing.clone(), action, reason }
+    if done.state is .KeptLeaves && (done.written || dry && done.changes) { item.action = "update" }
+    if done.removed || dry && done.removes { item.action = "remove"; item.reason = done.given_reason() }
+    for a in done.addresses {
+        let key = ItemKey { path: a.shown.clone(), outcome: outcome_name(a.outcome, a.blocked), reason: if a.reset { "reset" } else { a.why.reason() } }
+        // A release is done only once the records without it are saved.
+        if !done.err.is_empty() && a.outcome is .Released && !dry { key.outcome = "failed" }
+        item.keys.push(key)
+    }
+    if !done.err.is_empty() && item.action != "fail" { item.action = "fail"; item.reason = "error" }
+    item
+}
+
+fn FileDone.action(done: FileDone) -> (str, str) {
+    match done.state {
+        .Created => ("create", ""),
+        .InStep => ("none", ""),
+        .Updated => ("update", ""),
+        .Overwritten => ("update", "overwrite"),
+        .GaveBack => ("give-back", done.given_reason()),
+        .AppEdited => ("keep", "changed-outside"),
+        .KeptLeaves | .Waiting => ("keep", done.kept_reason()),
+        .InTheWay => ("keep", "in-the-way"),
+        .Raced => ("keep", "raced"),
+        .NeedsValues => ("wait", "waits-for-values"),
+        .BrokenRendering => ("fail", "cannot-render"),
+        .BrokenLive | .Unreadable => ("fail", "unreadable"),
+        .NotApplied => ("fail", "not-applied"),
+    }
+}
+
+/// The one reason a file gives back for, or nothing when its keys have several.
+fn FileDone.given_reason(done: FileDone) -> str {
+    let reason = ""
+    for a in done.addresses {
+        if !(a.outcome is .GaveBack) { continue }
+        if reason.is_empty() { reason = a.why.reason() } else if reason != a.why.reason() { return "" }
+    }
+    reason
+}
+
+/// The reason of the kept address that most needs a person.
+fn FileDone.kept_reason(done: FileDone) -> str {
+    let own = false
+    let blocked = false
+    for a in done.addresses {
+        if a.outcome is .Conflict { return "conflict" }
+        if a.blocked { blocked = true } else if a.outcome is .InTheWay { own = true }
+    }
+    if own { "own-value" } else if blocked { "blocked" } else { "changed-outside" }
+}
+
+fn LinkDone.item(done: LinkDone, kind: str) -> Item {
+    let (action, reason) = match done.entry.step {
+        .Create => ("create", ""),
+        .InPlace => ("none", ""),
+        .Relink => ("update", ""),
+        .InTheWay => (if done.replaced { "update" } else { "keep" }, "in-the-way"),
+        .SourceMissing => ("fail", "source-missing"),
+        .RemoveDead => ("remove", "dead-link"),
+        .RemoveStale => ("remove", "not-declared"),
+        .MoveBack => ("give-back", "not-declared"),
+        .Forget => ("forget", "not-declared"),
+    }
+    let failed = !done.err.is_empty() && action != "fail"
+    Item {
+        kind: kind.clone(), target: done.entry.target.clone(), path: done.entry.path.clone(),
+        action: if failed { "fail" } else { action }, reason: if failed { "error" } else { reason },
+    }
+}
+
+const MOST_NAMES: u64 = 3
+
+/// The first few names, then how many more there are.
+fn some_names(names: Vec<str>) -> str {
+    if names.len() <= MOST_NAMES { return std.text.join(names, ", ") }
+    "${std.text.join(names.slice(0, MOST_NAMES), ", ")} and ${names.len() - MOST_NAMES} more"
+}
+
+fn counted(n: u64, one: str, many: str) -> str { if n == 1 { "1 ${one}" } else { "${n} ${many}" } }
+
+fn would(dry: bool, planned: str, done: str) -> str { if dry { planned.clone() } else { done.clone() } }
+
+fn AddressDone.name(a: AddressDone) -> str { if a.shown.is_empty() { "its content" } else { std.text.join(a.shown, ".") } }
+
+const UP_TO_DATE: str = "up to date"
+
+/// What a line about the file says, and how bad that is. `hint` says how to set missing values.
+fn FileDone.says(done: FileDone, dry: bool, hint: str) -> (str, str) {
+    let (level, text) = done.state_says(dry, hint)
+    text = done.with_put_back(dry, text)
+    let given = done.given_says(dry)
+    if !given.is_empty() && !(done.state is .GaveBack) { text.push("; ${given}") }
+    if done.removed || dry && done.removes { text.push("; ${would(dry, "would remove the file, which aqt-rig created", "removed the file, which aqt-rig created")}") }
+    let released: Vec<str> = []
+    let since: Vec<str> = []
+    for a in done.addresses {
+        if a.outcome is .Released && !a.path.is_empty() { released.push(a.name()) }
+        if a.outcome is .ChangedSince { since.push(a.name()) }
+    }
+    if !released.is_empty() && (dry || done.err.is_empty()) { text.push("; ${would(dry, "would stop managing", "stopped managing")} ${some_names(released)}, kept in place") }
+    if !since.is_empty() { text.push("; ${would(dry, "would keep", "kept")} ${some_names(since)}, changed since aqt-rig wrote it, which is the app's from now on") }
+    (level, text)
+}
+
+fn FileDone.state_says(done: FileDone, dry: bool, hint: str) -> (str, str) {
+    match done.state {
+        .Created => ("ok", would(dry, "would be created", "created")),
+        .InStep => ("ok", UP_TO_DATE),
+        .Updated => ("ok", would(dry, "would be updated", "updated")),
+        .GaveBack => ("ok", done.given_says(dry)),
+        .AppEdited => ("info", "changed by an app, kept"),
+        .KeptLeaves => done.kept_says(dry),
+        .Waiting => {
+            for a in done.addresses {
+                if a.outcome is .InTheWay { return ("warn", "holds content aqt-rig did not write, kept; apply in a terminal asks to replace it, and keeps the old content to give back") }
+            }
+            ("warn", "changed outside aqt-rig, kept; an update waits (aqt-rig diff, apply --overwrite ${shell_arg(done.file.target)})")
+        },
+        .Overwritten => ("ok", would(dry, "would take the profile's version", "took the profile's version")),
+        .BrokenLive => ("fail", "does not parse, kept; retried next run"),
+        .Unreadable => ("fail", "cannot be read, kept; retried next run"),
+        .NotApplied => ("fail", "not applied, nothing of it changed; retried next run"),
+        .NeedsValues => ("warn", "waits for ${some_names(done.missing)}; ${hint}"),
+        .BrokenRendering => ("fail", "what its parts want cannot be written into it"),
+        .Raced => ("warn", "changed while apply ran, so nothing of it was written; the next run decides it again"),
+        .InTheWay => {
+            let text = "${done.found.says()} is in the way, kept; apply in a terminal asks to replace it"
+            if !done.if_replaced.is_empty() { text.push("; ${done.if_replaced[0].if_yes(hint)}") }
+            else if !done.missing.is_empty() { text.push("; it also waits for ${some_names(done.missing)}; ${hint}") }
+            ("warn", text)
+        },
+    }
+}
+
+/// What a yes to replacing a link in the way would do with what it points to.
+fn FileDone.if_yes(done: FileDone, hint: str) -> str {
+    let (_, then) = done.says(true, hint)
+    if !done.err.is_empty() || done.state is .NeedsValues | .BrokenLive | .BrokenRendering | .Unreadable { return "a yes leaves it for now: ${then}" }
+    if done.changes { "a yes makes it a real file and changes its content: ${then}" } else { "a yes makes it a real file with the content it points to, unchanged: ${then}" }
+}
+
+/// Names the keys that go back to the declared value, in place of `text` when that is all the run
+/// writes.
+fn FileDone.with_put_back(done: FileDone, dry: bool, text: str) -> str {
+    let reset: Vec<str> = []
+    let other = false
+    for a in done.addresses { if a.reset { reset.push(a.name()) } else if a.writes { other = true } }
+    if reset.is_empty() { return text.clone() }
+    let back = "${would(dry, "would put back", "put back")} ${some_names(reset)}, which changed outside aqt-rig"
+    if done.state is .Updated && !other { back } else { "${text}; ${back}" }
+}
+
+/// What a file gives back, grouped by the reason.
+fn FileDone.given_says(done: FileDone, dry: bool) -> str {
+    let parts: Vec<str> = []
+    for why in [Why.LineGone, Why.WhenFalse, Why.OtherProfile] {
+        let names: Vec<str> = []
+        for a in done.addresses { if a.outcome is .GaveBack && a.why == why { names.push(a.name()) } }
+        if !names.is_empty() { parts.push("${would(dry, "would give back", "gave back")} ${some_names(names)}, since ${why.says()}") }
+    }
+    std.text.join(parts, "; ")
+}
+
+/// The keys a file keeps of an app, and whether its other keys were written.
+fn FileDone.kept_says(done: FileDone, dry: bool) -> (str, str) {
+    let changed: Vec<str> = []
+    let own: Vec<str> = []
+    let conflict: Vec<str> = []
+    let blocked: Vec<str> = []
+    let writes = false
+    for a in done.addresses {
+        if a.writes && !(a.outcome is .GaveBack) && !a.reset { writes = true }
+        if a.blocked { blocked.push(a.name()) }
+        else if a.outcome is .ChangedOutside { changed.push(a.name()) }
+        else if a.outcome is .Conflict { conflict.push(a.name()) }
+        else if a.outcome is .InTheWay { own.push(a.name()) }
+    }
+    let parts: Vec<str> = []
+    if !changed.is_empty() { parts.push("changed by an app, kept: ${some_names(changed)}") }
+    if !own.is_empty() { parts.push("keeps the file's own ${some_names(own)}; apply in a terminal asks to replace ${if own.len() == 1 { "it" } else { "them" }}") }
+    if !conflict.is_empty() { parts.push("keeps the app's ${some_names(conflict)}, changed outside aqt-rig and in the config (aqt-rig diff, apply --overwrite ${shell_arg(done.file.target)})") }
+    if !blocked.is_empty() { parts.push("keeps what is in the way of ${some_names(blocked)}; clear it by hand") }
+    if writes { parts.push(would(dry, "would write the other keys", "wrote the other keys")) }
+    (if own.is_empty() && conflict.is_empty() && blocked.is_empty() { "info" } else { "warn" }, std.text.join(parts, "; "))
+}
+
+/// The line for an error: `text` with the error after it, or only the error when it says it all.
+fn with_error(text: str, err: str) -> str {
+    if err.starts_with("env.") { return err.clone() }
+    for own in [IN_REPO, BEHIND_LINK] { if err.contains(own) { return err[err.find(own) ?? 0..].clone() } }
+    "${text}: ${err}"
+}
+
+fn LinkDone.says(done: LinkDone, dry: bool) -> (str, str) {
+    let e = done.entry
+    match e.step {
+        .Create => ("ok", would(dry, "would be created", "created")),
+        .Relink => ("ok", would(dry, "would be pointed at the repo again", "pointed at the repo again")),
+        .InTheWay => if done.replaced { ("ok", "${e.found.says()} was in the way, replaced with a link") }
+            else { ("warn", "${e.found.says()} is in the way, kept; apply in a terminal asks to replace it") },
+        .SourceMissing => ("fail", "its source is missing from the repo"),
+        .RemoveDead => ("ok", would(dry, "dead link would be removed", "dead link removed")),
+        .RemoveStale => ("ok", would(dry, "no longer in the profile, would be removed", "no longer in the profile, removed")),
+        .MoveBack => ("ok", "no longer in the profile, and nothing is at its path"),
+        .Forget => ("info", "no longer in the profile, and what is at its path is not the link aqt-rig put there, so it stays and aqt-rig forgets it"),
+        .InPlace => ("ok", "in place"),
+    }
+}
+
+/// What became of the real file or folder that a removed link or file had replaced. `stays` says
+/// the owner's stands at its place.
+fn restored_says(copy: str, home: str, dry: bool, stays: bool, restored: bool, gone: bool) -> str needs { std.sys.Fs } {
+    let at = display(copy, home)
+    if dry && !stays && in_home(copy, home) { "what it replaced would move back from ${at}" }
+    else if restored { "what it replaced moved back from ${at}" }
+    else if gone { "what it replaced was moved to ${at}, which is gone, so nothing came back" }
+    else { "what it replaced stays at ${at}" }
+}
+
+/// The one question of a run: everything in the way, every real file and folder a yes moves, and
+/// every value a yes replaces, by its key.
+fn in_the_way_question(entries: Vec<InTheWay>, values: Vec<ValueQuestion>) -> str {
+    let moved: Vec<str> = []
+    let others: Vec<str> = []
+    let kept: Vec<str> = []
+    let keyed = false
+    for e in entries { if e.found is .RealFile | .RealFolder { moved.push("${e.target} (${e.found.says()})") } else { others.push("${e.target} (${e.found.says()})") } }
+    for q in values {
+        kept.push(if q.path.is_empty() { "${q.target} (its content)" } else { "${q.target} ${std.text.join(q.shown, ".")}" })
+        if !q.path.is_empty() { keyed = true }
+    }
+    let n = entries.len() + values.len()
+    let all = moved.clone()
+    for name in kept { all.push(name.clone()) }
+    for name in others { all.push(name.clone()) }
+    let many = if entries.is_empty() { "values are" } else if values.is_empty() { "paths are" } else { "paths and values are" }
+    let text = "${counted(n, if entries.is_empty() { "value is" } else { "path is" }, many)} in the way: ${some_names(all)}. "
+    if !moved.is_empty() { text.push("Replacing moves ${counted(moved.len(), "real file or folder", "real files and folders")} aside to a .pre-aqt-rig path: ${std.text.join(moved, ", ")}. ") }
+    if keyed { text.push("Removing a JSON or TOML setting later leaves its current value in place. ") }
+    text.push(if n == 1 { "Replace it? [y/N] " } else { "Replace them all? [y/N] " })
+    text
+}

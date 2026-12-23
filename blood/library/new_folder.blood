@@ -1,0 +1,44 @@
+/// New folders that appear whole: one is filled beside its place under another name, and takes its
+/// own name in one step.
+namespace aqt_rig
+
+/// Writes files that are not there yet below `folder`, and makes the folders they need.
+fn write_new_files(folder: str, files: Vec<TextFile>, file_mode: u32, folder_mode: u32) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        for file in files {
+            let path = std.path.join(folder, file.path)
+            make_folders(folder_of(path), folder_mode)?
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, file_mode)?
+            let written: Result<(), std.sys.IoError> = try {
+                std.sys.Fs.write_all(fd, file.text)?
+                std.sys.Fs.sync(fd, .Stable)?
+            }
+            std.sys.Fs.close(move fd)?
+            if written is .Err(e) { fail e.clone() }
+        }
+    } catch { e => fail trouble(e) }
+}
+
+/// The name a folder has until it is whole. It is always the same, so the next run removes what one
+/// that was cut off left there.
+fn stage_of(path: str) -> str { std.path.join(folder_of(path), ".${name_of(path)}.aqt-rig-new") }
+
+/// Fills the stage of `path`. The caller moves it into place.
+fn fill_stage(path: str, files: Vec<TextFile>, mode: u32) -> str needs { std.sys.Fs } fails { Trouble } {
+    let stage = stage_of(path)
+    remove_folder(stage)
+    errdefer remove_folder(stage)
+    try { make_folders(stage, mode)? } catch { e => fail trouble(e) }
+    write_new_files(stage, files, 0o600, mode)?
+    stage
+}
+
+/// The mode of a folder that is about to be replaced.
+fn folder_mode(path: str) -> u32 needs { std.sys.Fs } { match (try std.sys.Fs.lstat(path)) { .Ok(info) => (info.mode & 0o777).to_u32(), .Err(_) => 0o750 } }
+
+/// Makes `path` a new folder with these files. It fails when something with content is there.
+fn make_whole_folder(path: str, files: Vec<TextFile>) needs { std.sys.Fs } fails { Trouble } {
+    let stage = fill_stage(path, files, 0o750)?
+    errdefer remove_folder(stage)
+    rename_entry(stage, path)?
+}

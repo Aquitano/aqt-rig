@@ -1,0 +1,94 @@
+namespace aqt_rig
+
+fn ask_mapper(mut projects: Vec<EditorProject>, method: str, params: str) -> str needs { OnMachine } fails { std.json.Bad, Interrupted } {
+    answer_typescript(mut projects, "{\"id\":1,\"method\":\"${method}\",\"params\":${params}}", "/nowhere")?
+}
+
+fn mapped(name: str, content: str) -> str { transform([EditorProject { handle: "h", repo: "/r", machines: "/r/machines.yaml", why: "", text: "types" }], "h", name, content) }
+
+fn diagnostic(start: u64, length: u64, why: str) -> str { "{\"diagnostics\":[{\"code\":1,\"length\":${length},\"messageText\":${json_text(why)},\"start\":${start}}],\"extension\":\".ts\",\"text\":\"declare const data: any; export default data;\"}" }
+
+test "each editor buffer becomes a module, and what is wrong in it is placed by bytes" {
+    assert mapped("a.toml", "theme = '日'") == "{\"extension\":\".ts\",\"text\":${json_text("const data = { value: {\"theme\":\"日\"} } as const; export default data.value;")}}"
+    let broken = mapped("a.toml", "theme = '日'\r\ninvalid = !\r\n")
+    assert broken.contains("\"start\":15}") && broken.contains("\"length\":11,")
+    assert mapped("a.yaml", "a: 1\na: 2\n") == diagnostic(5, 4, "duplicate mapping key")
+    assert mapped("a.txt", "x") == diagnostic(0, 1, "unsupported data file a.txt")
+    assert mapped("x/repo.aqt", "// x") == "{\"extension\":\".ts\",\"text\":\"types\"}"
+}
+
+test "each profile in machines.yaml stands for the line of its machine" {
+    let content = "# server: none\r\nlaptop: liin\r\n\r\n\"server\": 001\r\nbad/id: x\r\nno: ~\r\n"
+    let answer = mapped("/r/machines.yaml", content)
+    let start = content.splitn("laptop", 2)[0].len()
+    let server = content.splitn("\"server\"", 2)[0].len()
+    assert answer.contains(",6,${start},12,1,0],[") && answer.contains(",5,${server},13,1,0]]")
+    assert answer.contains(json_text("[\"liin\",\"001\",] satisfies readonly Name[];")[1..])
+    assert mapped("/r/machines.yaml", "# none\n").contains("export default undefined;")
+    assert !mapped("/other/machines.yaml", content).contains("mappings")
+}
+
+test "a header is read to its end, and a broken one stops the mapper" {
+    for (header, told) in [("Content-Length: 5\r\n\r\nabcde", "21 5"), ("content-length:5\nX: y\n\nab", "23 5"), ("Content-Le", "more"), ("Content-Length: 0\r\n\r\n", "refused"), ("Content-Length: -1\r\n\r\n", "refused"), ("Content-Length: 99999999\r\n\r\n", "refused")] {
+        let read: Result<Option<(u64, u64)>, Trouble> = try read_header(std.bytes.of_str(header))
+        assert match read { .Ok(.Some((from, length))) => "${from} ${length}", .Ok(.None) => "more", .Err(_) => "refused" } == told
+    }
+}
+
+test "a project is open until its handle is closed" {
+    provide { std.sys.Host, std.sys.FsSys, Shipped, Prompter.Terminal } {
+        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            let repo = repo_with(folder, [("tsconfig.json", MAPPED), ("rig.ts", ""), ("s/one/SKILL.md", "")])?
+            let projects: Vec<EditorProject> = []
+            let open = "{\"projectHandle\":\"h\",\"configFileName\":\"${repo}/tsconfig.json\"}"
+            let index = "{\"projectHandle\":\"h\",\"fileName\":\"${repo}/${MAPPER_INDEX}\",\"content\":\"//\"}"
+            assert ask_mapper(mut projects, "openProject", open)?.contains("\"watchedFiles\":null")
+            assert ask_mapper(mut projects, "transform", index)?.contains("run aqt-rig --repo . validate")
+            write_live_helper(repo)?
+            assert ask_mapper(mut projects, "openProject", open)?.contains("${repo}/s/one/SKILL.md") && projects.len() == 1
+            assert ask_mapper(mut projects, "transform", index)?.contains(json_text("{\"s\":[\"one\"]}")[1..15])
+            let before = read_in_repo(repo, MAPPER_INDEX)
+            let input = Requests { data: std.bytes.Bytes.new(), queue: [] }
+            std.sys.Fs.write("${repo}/new", [])?
+            projects[0].look_again(folder, mut input)
+            let after = read_in_repo(repo, MAPPER_INDEX)
+            assert before != after
+            projects[0].look_again(folder, mut input)
+            assert read_in_repo(repo, MAPPER_INDEX) == after
+            assert ask_mapper(mut projects, "closeProject", "{\"projectHandle\":\"h\"}")? == "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":null}" && projects.is_empty()
+            assert ask_mapper(mut projects, "nope", "null")?.contains("-32601") && answer_typescript(mut projects, "{\"method\":\"initialized\"}", folder)?.is_empty()
+        }?
+    }
+}
+
+test "more folders are looked at less often" {
+    let project = EditorProject { handle: "h", repo: "/r" }
+    assert rest_for([project.clone()]) == LOOK_EVERY
+    for n in 0u64..2500 { project.folders.push(FolderTime { path: "/r/${n}", changed: 0 }) }
+    assert rest_for([project.clone()]) == 3 * LOOK_EVERY
+}
+
+test "only a whole schema is taken for one" {
+    let good = "{\"type\":\"object\",\"properties\":{\"model\":{},\"model_provider\":{}}}"
+    assert AGENT_SCHEMAS[1].checked(std.bytes.of_str(good)) == good && AGENT_SCHEMAS[0].checked(std.bytes.of_str(good)).is_empty()
+    for bad in ["", "<html>", "${good} }", good.replace("object", "array"), good.replace("\"model\":{}", "\"model\":true"), good[..20].clone()] { assert AGENT_SCHEMAS[1].checked(std.bytes.of_str(bad)).is_empty() }
+}
+
+test "a newer schema replaces the kept one only when all of it came" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            let old = "{\"type\":\"object\",\"properties\":{\"model\":{},\"model_provider\":{}}}"
+            let new = old.replace("\"model\":{}", "\"model\":{\"a\":1}")
+            let file = "${folder}/schemas/codex.json"
+            std.sys.Fs.make_dir_all(folder_of(file))?
+            let input = Requests { data: std.bytes.Bytes.new(), queue: [std.sys.Poll.open()?] }
+            for (answer, ending, kept) in [("<html>", "printf 200", old.clone()), (new.clone(), "printf 404", old.clone()), (new[..30].clone(), "printf 200; exit 28", old.clone()), (new.clone(), "printf 200", new.clone())] {
+                std.sys.Fs.write(file, std.bytes.of_str(old))?
+                make_script("${folder}/.local/bin/curl", "printf '%s' '${answer}'; ${ending}")?
+                let copy = SchemaCopy { schema: AGENT_SCHEMAS[1].clone(), file: file.clone(), text: "", due: 0 }
+                copy.refresh(folder, mut input)
+                assert std.sys.Fs.read_text(file)? == kept && copy.due > std.sys.Clock.now()
+            }
+        }?
+    }
+}

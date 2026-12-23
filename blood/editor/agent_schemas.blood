@@ -1,0 +1,83 @@
+/// The settings schemas that Claude Code and Codex publish, kept for a day in the state folder. They
+/// add new settings to the types of the agents module, which holds both as they were at its release.
+namespace aqt_rig
+
+/// A schema at its one address. `key` is a setting that tells it from any other document.
+struct AgentSchema { name: str, url: str, key: str }
+
+const AGENT_SCHEMAS: [AgentSchema; 2] = [
+    AgentSchema { name: "claude", url: "https://www.schemastore.org/claude-code-settings.json", key: "cleanupPeriodDays" },
+    AgentSchema { name: "codex", url: "https://learn.chatgpt.com/docs/config-schema.json", key: "model_provider" },
+]
+
+const MOST_SCHEMA: u64 = 1 << 20
+const SCHEMA_AGE: u64 = 24 * 60 * MINUTE
+const SCHEMA_LIMIT: u64 = 8 * SECOND
+
+/// How long to wait after a download failed, and after the project opened or someone typed.
+const SCHEMA_RETRY: u64 = 60 * MINUTE
+const SCHEMA_DELAY: u64 = 10 * SECOND
+
+/// The kept copy of a schema, and when to ask for a newer one, by the clock that only goes forward.
+struct SchemaCopy { schema: AgentSchema, file: str, text: str, due: u64 }
+
+/// The copies for a repo with the agents module.
+fn schema_copies(home: str, files: Vec<str>) -> Vec<SchemaCopy> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let copies: Vec<SchemaCopy> = []
+    if (std.sys.Env.var("AQT_RIG_AGENT_SCHEMAS") ?? "") == "pinned" || !(std.sys.Env.var("CI") ?? "").is_empty() || !std.path.is_abs(home) { return copies }
+    for schema in AGENT_SCHEMAS {
+        if !files.contains("lib/agents/schemas/${schema.name}.ts") { continue }
+        let file = open_store(home).file("schemas/${schema.name}.json")
+        let kept: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded_nofollow(file, MOST_SCHEMA)
+        let text = match kept { .Ok(bytes) => schema.checked(bytes.view_of()), .Err(_) => "" }
+        let age = std.sys.Clock.wall().ns - changed_at(file)
+        let fresh = !text.is_empty() && age >= 0 && age < SCHEMA_AGE.to_i64()
+        copies.push(SchemaCopy { schema: schema.clone(), file, text, due: std.sys.Clock.now() + if fresh { SCHEMA_AGE - age.to_u64() } else { SCHEMA_DELAY } })
+    }
+    copies
+}
+
+/// The document when it is the schema, or an empty text. It becomes part of the types as it is, so all
+/// of it has to be JSON.
+fn AgentSchema.checked(s: AgentSchema, bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
+    let whole = read_json(text) ?? return ""
+    let known = bytes.len() <= MOST_SCHEMA && !text.contains("\u{FFFD}") && whole.word("type") == "object"
+        && whole.at(["properties", s.key.clone()]) is .Some(.Object { .. }) && whole.at(["properties", "model"]) is .Some(.Object { .. })
+    if known { text } else { "" }
+}
+
+/// Asks for a newer schema when it is time, and keeps the old one unless a whole new one came.
+/// TypeScript watches the file. Someone typing ends the download, which starts again later.
+fn SchemaCopy.refresh(mut c: SchemaCopy, home: str, mut input: Requests) needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Poll } {
+    if std.sys.Clock.now() < c.due { return }
+    let got = try { download_schema(c.schema.url, home, mut input)? } catch { _ => .None }
+    let .Some(bytes) = got else { c.due = std.sys.Clock.now() + if input.is_waiting(0) { SCHEMA_DELAY } else { SCHEMA_RETRY }; return }
+    let text = c.schema.checked(bytes.view_of())
+    let saved: Result<(), Trouble> = try { if text.is_empty() { fail Trouble { why: "" } }; replace_file(c.file, text, false)? }
+    c.due = std.sys.Clock.now() + if saved is .Ok(_) { SCHEMA_AGE } else { SCHEMA_RETRY }
+}
+
+/// What the address answers with 200, or `None`. Blood's own TLS is not audited yet, so curl asks, and
+/// follows no redirect.
+fn download_schema(url: str, home: str, mut input: Requests) -> Option<std.bytes.Bytes> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll } fails { RunError, std.sys.IoError } {
+    let curl = tool_program("curl", ["-q", "--silent", "--globoff", "--proto", "=https", "--max-time", "${SCHEMA_LIMIT / SECOND}", "--max-filesize", "${MOST_SCHEMA}", "--write-out", "%{http_code}", url.clone()], home)?
+    let command = std.sys.command(curl.path)
+    command.args = curl.args.clone()
+    command.cwd = curl.folder.clone()
+    command.env = .Some(curl.env.clone())
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let until = std.sys.Clock.now() + SCHEMA_LIMIT + SECOND
+    let out = std.bytes.Bytes.new()
+    while has_more(try child.read_stdout_within(mut out, 0)) ?? false {
+        if out.len() > MOST_SCHEMA + 3 || std.sys.Clock.now() > until || input.is_waiting(LOOK_AGAIN) {
+            std.sys.IoChild.abort(move child)
+            return .None
+        }
+    }
+    let ended = std.sys.IoChild.close_exit(move child)?
+    let code = out.len() - std.num.min(out.len(), 3u64)
+    if !(ended is .Code { code: 0 }) || std.text.from_utf8_lossy(out.view_of()[code..]) != "200" { return .None }
+    out.truncate(code)
+    .Some(out)
+}

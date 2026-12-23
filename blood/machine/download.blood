@@ -1,0 +1,51 @@
+/// Downloads over HTTPS. Blood's own TLS is not audited yet, so `curl` asks, with no setting of the user's
+/// `.curlrc` and only HTTPS on the way.
+namespace aqt_rig
+
+const DOWNLOAD_LIMIT: u64 = 10 * MINUTE
+
+/// The most a download with no known size may bring.
+const MOST_BYTES: u64 = 512 << 20
+
+/// Downloads into the file `into`, at most `most` bytes.
+fn download(url: str, into: str, most: u64, home: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    if !url.starts_with("https://") { fail Trouble { why: "refusing to download ${url}, which is not an HTTPS URL" } }
+    let args: Vec<str> = [
+        "-q", "--silent", "--show-error", "--fail", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "10",
+        "--max-filesize", "${most}", "--write-out", "%{http_code}", "--output", into.clone(), "--url", url.clone(),
+    ]
+    let answered = try {
+        let curl = tool_program("curl", args, home)?
+        curl.limit = DOWNLOAD_LIMIT
+        start_program(curl)?.stdout
+    } catch { e => {
+        if e.ended is .Interrupted { fail Interrupted {} }
+        fail Trouble { why: "download ${url}: ${if e.ended is .NotFound { "curl is required, and it is not on the tool path" } else if e.stderr.trim().is_empty() || !(e.ended is .Exited { .. }) { e.ended.why() } else { e.stderr.trim().clone() }}" }
+    } }
+    let code = std.text.from_utf8_lossy(answered.view_of())
+    if code != "200" { fail Trouble { why: "download ${url}: the server answered ${code}" } }
+    // An older curl does not hold the limit when the server names no size.
+    let size = try { std.sys.Fs.lstat(into)?.len } catch { e => fail trouble(e) }
+    if size > most { fail Trouble { why: "the download of ${url} exceeds ${if most == MOST_BYTES { "512 MiB" } else { "the pinned ${most} bytes" }}" } }
+}
+
+fn file_sum(path: std.path.OsPath) -> str needs { std.sys.Fs } fails { Trouble } {
+    let sum = std.crypto.Sha256.new()
+    try {
+        let file = std.sys.Fs.open_os(path, .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let part = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(file, mut part)? > 0 {
+            sum.update(part.view_of())
+            part.clear()
+        }
+    } catch { e => fail trouble(e) }
+    hex_of(sum.finish())
+}
+
+fn hex_of(sum: [u8; 32]) -> str {
+    let text = ""
+    for i in 0u64..32 { push_hex(mut text, sum[i]) }
+    text
+}

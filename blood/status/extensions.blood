@@ -1,0 +1,314 @@
+/// Installs the extensions of a repo from the commit its checkout is on and runs them with Node. An
+/// extension observes a run: it reads the status, and nothing it does changes the run.
+namespace aqt_rig
+
+const EXTENSIONS: str = "extensions"
+
+/// The file Node runs in the folder of an extension. A folder without it holds what extensions share.
+const EXTENSION_ENTRY: str = "index.ts"
+
+const EXTENSION_LIMIT: u64 = 2 * MINUTE
+
+/// Names the command an extension follows, and tells an aqt-rig that an extension started to run none.
+const EVENT_NAME: str = "AQT_RIG_EVENT"
+
+const NEEDS_NODE: str = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
+
+const NOT_STARTED: str = "interrupted before it started"
+
+/// An extension that did not end well after an event.
+pub struct FailedExtension { name: str, event: str, why: str }
+
+/// Why no Node runs the extensions.
+pub enum NoNode {
+    /// None that is there runs `.ts` files.
+    NoneRuns { why: str },
+    /// Nobody could look for one.
+    NotLooked { why: str },
+}
+
+/// Whether the commit the checkout in `repo` is on has an extension. A folder without a `.git` of its
+/// own and a checkout without a commit have none.
+fn has_extension(repo: str) -> bool needs { Programs } fails { Trouble } {
+    let .Some((git, head)) = own_commit(repo)? else { return false }
+    let files = try { git.tree(head, [EXTENSIONS])? } catch { e => fail Trouble { why: "read the commit ${repo} is on: ${e.why}" } }
+    for file in files {
+        let parts = file.path.split("/")
+        if file.is_file() && parts.len() == 3 && is_extension_name(parts[1]) && parts[2] == EXTENSION_ENTRY { return true }
+    }
+    false
+}
+
+/// The checkout in `repo` itself, never one around it, and the commit it is on. Reading it fetches
+/// nothing.
+fn own_commit(repo: str) -> Option<(Git, str)> needs { Programs } fails { Trouble } {
+    let folder = std.path.join(repo, ".git")
+    if !exists_at(folder) { return .None }
+    let git = Git { folder: repo.clone(), env: ["GIT_DIR=${folder}", "GIT_NO_LAZY_FETCH=1"] }
+    try {
+        let .Some(head) = git.find(["rev-parse", "-q", "--verify", "HEAD"])? else {
+            // This fails for a branch git cannot read, and not for one without a commit.
+            let _ = git.text(["symbolic-ref", "HEAD"])?
+            return .None
+        }
+        if (try git.resolve(head)) is .Err(_) { fail failed_git("commit ${head} is not in the repo") }
+        .Some((git, head))
+    } catch { e => fail Trouble { why: "read the commit ${repo} is on: ${e.why}" } }
+}
+
+fn is_extension_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && (c != '-' || i == 0) { return false }
+    }
+    !name.is_empty()
+}
+
+/// What the state says about the installed extensions: `commit`, `folder` and those that `failed`.
+fn installed_extensions(store: Store) -> Option<Data> needs { std.sys.Fs } fails { Trouble } {
+    let state = store.load()?
+    if state.at([EXTENSIONS]) is .Some(found) { .Some(found.to_owned()) } else { .None }
+}
+
+/// Makes the installed extensions those of the commit `repo` is on, or removes them when it has none. A
+/// commit without `rig.yaml`, and one that cannot be installed, leaves the last install as it was.
+fn install_extensions(store: Store, repo: str) needs { Programs, std.sys.FsSys, Shipped } fails { Trouble } {
+    let .Some((git, head)) = own_commit(repo)? else { return }
+    let root = store.file(EXTENSIONS)
+    let installed = installed_extensions(store)?
+    let current = false
+    if installed is .Some(now) {
+        let folder = std.path.join(root, now.word("folder"))
+        // A new aqt-rig installs its own helper again.
+        current = is_folder(folder) && (std.sys.Fs.read_text(std.path.join(folder, HELPER_FILE)) ?? "") == extension_helper(folder)?
+        if current && now.word("commit") == head { remove_other_installs(root, now.word("folder"))?; return }
+    }
+    try {
+        let .Some(settings) = git.show(head, RIG_FILE)? else { return }
+        let problems: Vec<Problem> = []
+        let _ = parse_rig(std.text.from_utf8_lossy(settings), mut problems)
+        if !problems.is_empty() { fail Trouble { why: "rig.yaml at ${head}: ${why_broken(problems)}" } }
+        let files = git.tree(head, [EXTENSIONS])?
+        if files.is_empty() {
+            if installed.is_some() { store.update({ mut state => state.take([EXTENSIONS]) })? }
+            if exists_at(root) { std.sys.Fs.remove_tree(root)? }
+            return
+        }
+        // Most commits change no extension, and then the install stays.
+        let tree = git.text(["rev-parse", "${head}:${EXTENSIONS}"])?.trim().clone()
+        if current && installed is .Some(now) && now.word("tree") == tree {
+            store.update({ mut state => state.put([EXTENSIONS, "commit"], text_data(head)) })?
+            remove_other_installs(root, now.word("folder"))?
+            return
+        }
+        // The install the state names stays whole until the state names the new one.
+        let folder = name_of(unpack_extensions(git, head, files, root)?)
+        store.update({ mut state =>
+            state.put([EXTENSIONS, "commit"], text_data(head))
+            state.put([EXTENSIONS, "folder"], text_data(folder))
+            state.put([EXTENSIONS, "tree"], text_data(tree))
+        })?
+        remove_other_installs(root, folder)?
+    } catch {
+        GitFailed { why, .. } => fail Trouble { why: "install the extensions of ${head}: ${why}" },
+        std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
+        Trouble { why } => fail Trouble { why },
+    }
+}
+
+/// Removes every install but the one in `folder`, also what a run that was cut off left.
+fn remove_other_installs(root: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
+    for name in names_in(root) { if name != folder { try { std.sys.Fs.remove_tree(std.path.join(root, name))? } catch { e => fail trouble(e) } } }
+}
+
+/// Writes the files and the helper into a new folder in `root`, laid out as the repo is, so that
+/// relative imports find what they find there. The folder has its name only once it is whole.
+fn unpack_extensions(git: Git, head: str, files: Vec<TreeEntry>, root: str) -> str needs { Programs, std.sys.FsSys, Shipped } fails { Trouble } {
+    let stage = std.path.join(root, ".install")
+    remove_folder(stage)
+    errdefer remove_folder(stage)
+    try {
+        for file in files {
+            if !file.is_file() { fail Trouble { why: "${file.path} is ${if file.mode == LINK_MODE { "a link" } else { "a submodule" }}, not a file" } }
+            if holds_any(file.path, "\n\r") { fail Trouble { why: "${quoted(file.path)} has a line break in its name" } }
+            if !is_within(file.path, EXTENSIONS) { fail Trouble { why: "${quoted(file.path)} is not a path inside the repo" } }
+        }
+        let contents = git.read_objects([file.object.clone() for file in files])?
+        for i in 0..files.len() {
+            let .Some(content) = contents[i] else { fail Trouble { why: "git has no content for ${files[i].path}" } }
+            let path = std.path.join(stage, files[i].path)
+            write_soon(path, content)?
+            if files[i].mode == "100755" { chmod_file(path, 0o700)? }
+        }
+        write_soon(std.path.join(stage, HELPER_FILE), extension_helper(stage)?)?
+        // The state names the install as whole, so all of it is on the disk first.
+        for file in files { flush_file(std.path.join(stage, file.path))? }
+        flush_file(std.path.join(stage, HELPER_FILE))?
+        let folder = free_backup(std.path.join(root, head))
+        rename_entry(stage, folder)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
+        folder
+    } catch {
+        GitFailed { why, .. } => fail Trouble { why: "install the extensions of ${head}: ${why}" },
+        std.sys.IoError { kind, path } => fail Trouble { why: "install the extensions of ${head}: ${path}: ${kind.message()}" },
+        Trouble { why } => fail Trouble { why: "install the extensions of ${head}: ${why}" },
+    }
+}
+
+/// The helper beside the extensions installed in `folder`. Node drops its types, so the values stay open.
+fn extension_helper(folder: str) -> str needs { Programs, Shipped } fails { Trouble } {
+    "${helper_text()}${NO_VALUES}${repository_types(folder, repo_files(folder)?)}"
+}
+
+/// Runs each installed extension once for each event, in the order of their names, and gives those that
+/// failed. The state keeps them in place of the ones of the last run. Once an interrupt stops one,
+/// none starts after it, and `steady` ones run to their end.
+fn run_extensions(at: Here, repo: str, events: Vec<str>, status: str, steady: bool) -> Vec<FailedExtension> needs { OnMachine } fails { Trouble } {
+    let failed: Vec<FailedExtension> = []
+    let store = open_store(at.home)
+    let .Some(installed) = installed_extensions(store)? else { return failed }
+    let folder = std.path.join(std.path.join(store.file(EXTENSIONS), installed.word("folder")), EXTENSIONS)
+    let names = installed_names(folder)?
+    let node = ""
+    let why_none = ""
+    if !names.is_empty() { try { node = find_node(at.home, repo, steady)? } catch { NoNode.NoneRuns { why } => why_none = why, NoNode.NotLooked { why } => why_none = why } }
+    for event in events {
+        for name in names {
+            let why = why_none.clone()
+            if why.is_empty() {
+                let ended: Result<RanProgram, RunError> = try start_heard(Program {
+                    name: node.clone(), path: node.clone(), args: ["--disable-warning=ExperimentalWarning", EXTENSION_ENTRY], folder: std.path.join(folder, name),
+                    env: extension_env(at.home, repo, [(EVENT_NAME, event.clone())]), input: std.bytes.of_str(status),
+                    output: if at.json { .Kept } else { .Terminal }, limit: EXTENSION_LIMIT, steady,
+                }, { said => let _ = try std.sys.Stdio.write_err_bytes(said) })
+                let .Err(e) = ended else { continue }
+                why = e.ended.why()
+                let said = last_message(e.stderr)
+                if e.ended is .Exited { .. } | .Killed { .. } && !said.is_empty() { why = "${why}: ${said}" }
+                if e.ended is .Interrupted { why_none = NOT_STARTED }
+            }
+            failed.push(FailedExtension { name: name.clone(), event: event.clone(), why: std.text.join(why.split_whitespace(), " ") })
+        }
+    }
+    let at_time = now_text()
+    let items = [words([("name", f.name.clone()), ("event", f.event.clone()), ("error", f.why.clone()), ("at", at_time.clone())]) for f in failed]
+    store.update({ mut state =>
+        let same = if state.at([EXTENSIONS]) is .Some(now) { now.word("commit") == installed.word("commit") } else { false }
+        if same { state.edit(Edit { path: [EXTENSIONS, "failed"], to: if items.is_empty() { .None } else { .Some(.List { items: items.clone() }) } }) }
+    })?
+    failed
+}
+
+fn installed_names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let entries = try { std.sys.Fs.list(folder)? } catch { e => fail trouble(e) }
+    let names = [entry.name.clone() for entry in entries if is_extension_name(entry.name) && entry_at("${folder}/${entry.name}/${EXTENSION_ENTRY}") is .Some(.File)]
+    names.sort()
+    names
+}
+
+/// The environment Node runs with, and `more`.
+fn extension_env(home: str, repo: str, more: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let set: Vec<(str, str)> = [("PATH", tool_path(home)), ("HOME", home.clone()), ("DOTFILES", repo.clone())]
+    for each in more { set.push(each.clone()) }
+    child_env(own_env(), set)
+}
+
+/// The Node that runs the extensions of `repo`: the first on the tool path when it runs `.ts` files,
+/// and otherwise aqt-rig's own copy.
+fn find_node(home: str, repo: str, steady: bool) -> str needs { OnMachine } fails { NoNode } {
+    // A version manager answers here as it does for the extensions installed below.
+    try { make_folders(open_store(home).file(EXTENSIONS), 0o700)? } catch { e => fail NoNode.NotLooked { why: trouble(e).why } }
+    let why = "; found none"
+    if find_program("node", tool_path(home)) is .Some(path) {
+        why = why_not_node(path, home, repo, steady)?
+        if why.is_empty() { return path }
+    }
+    let own = own_tool(home, .Node)
+    if is_program(own) && why_not_node(own, home, repo, steady)?.is_empty() { return own }
+    fail NoNode.NoneRuns { why: "${NEEDS_NODE}${why}${if own.is_empty() { "" } else { "; aqt-rig tools downloads one for this checkout" }}" }
+}
+
+/// Why the Node at `path` runs no `.ts` files, or an empty text.
+fn why_not_node(path: str, home: str, repo: str, steady: bool) -> str needs { OnMachine } fails { NoNode } {
+    // A shim of mise would install a missing Node to answer.
+    let env = extension_env(home, repo, [("MISE_AUTO_INSTALL", "false"), ("MISE_NOT_FOUND_AUTO_INSTALL", "false")])
+    let asked: Result<RanProgram, RunError> = try start_program(Program { name: path.clone(), path: path.clone(), args: ["--version"], folder: open_store(home).file(EXTENSIONS), env, limit: EXTENSION_LIMIT, steady })
+    match asked {
+        .Ok(ran) => {
+            let version = std.text.from_utf8_lossy(ran.stdout.view_of()).trim()
+            if runs_typescript(version) { "" } else { "; found ${version} at ${path}" }
+        },
+        .Err(e) => if e.ended is .Interrupted { fail NoNode.NotLooked { why: NOT_STARTED } } else { ": ${e.text()}" },
+    }
+}
+
+/// Whether the Node that prints this version runs `.ts` files without a flag.
+fn runs_typescript(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() < 3 || !version.starts_with("v") { return false }
+    let major = std.text.parse_u64(parts[0][1..]) ?? 0
+    let minor = std.text.parse_u64(parts[1]) ?? 0
+    major > 23 || major == 23 && minor >= 6 || major == 22 && minor >= 18
+}
+
+/// The message of the error Node stopped with, or what the extension printed last. Node indents the stack,
+/// the properties and the cause of an error below its message, and closes the properties with a `}`.
+fn last_message(stderr: str) -> str {
+    let last = ""
+    for line in stderr.split("\n") {
+        let text = line.trim_end()
+        if !text.is_empty() && text != "}" && !text.starts_with(" ") && !text.starts_with("\t") && !text.starts_with("Node.js v") { last = text.clone() }
+    }
+    last
+}
+
+/// The files of code under `extensions/` that import the bare name `aqt-rig`. `tsc` finds it through
+/// `tsconfig.json`, and Node, which runs them, does not.
+fn check_extensions(repo: str) -> Vec<Problem> needs { std.sys.Fs } {
+    let problems: Vec<Problem> = []
+    let files: Vec<str> = []
+    push_repo_files(mut files, std.path.join(repo, EXTENSIONS), "${EXTENSIONS}/")
+    for file in files {
+        let path = std.path.join(repo, file)
+        if !is_loaded_code(file) || !(entry_at(path) is .Some(.File)) { continue }
+        let code = try { std.sys.Fs.read(path)? } catch { e => { problems.push(Problem { path: file.clone(), message: "cannot be read: ${e.kind.message()}" }); continue } }
+        let line = bare_import_line(std.text.from_utf8_lossy(code))
+        if line == 0 { continue }
+        let up = ""
+        for _ in 1..file.split("/").len() { up.push("../") }
+        problems.push(Problem { path: file.clone(), line, message: "imports \"${HELPER_NAME}\", which tsc finds through the paths of tsconfig.json and Node does not, so the extension fails on every run; import \"${up}${HELPER_FILE}\" instead" })
+    }
+    problems
+}
+
+/// Whether Node loads the file. It never loads a file of declarations.
+fn is_loaded_code(file: str) -> bool {
+    if file.ends_with(".d.ts") || file.ends_with(".d.mts") { return false }
+    file.ends_with(".ts") || file.ends_with(".mts") || file.ends_with(".js") || file.ends_with(".mjs")
+}
+
+/// The line of the first import of `aqt-rig` that Node keeps, or 0.
+fn bare_import_line(code: str) -> u64 {
+    for name in import_names(code) {
+        let before = code[..name.from].clone()
+        if code[name.from..name.to] == HELPER_NAME && !names_types(before) { return before.split("\n").len() }
+    }
+    0
+}
+
+/// Whether the import that ends in `before`, up to the quote of its name, is one of types, which Node
+/// drops. A default import called `type` is none, and `import()` is one unless something awaits it.
+fn names_types(before: str) -> bool {
+    let start = std.num.max(last_at(before, "import"), last_at(before, "export"))
+    let names = before[start + 6..before.len() - 1].trim_start()
+    if names.starts_with("(") { return !before[..start].trim_end().ends_with("await") }
+    if !names.starts_with("type") || names.len() < 5 || is_word_byte(names.byte(4)) { return false }
+    let after_type = names[4..].trim()
+    after_type != "from" && !after_type.starts_with(",")
+}
+
+/// Where `part` last starts in `text`, or 0.
+fn last_at(text: str, part: str) -> u64 {
+    let parts = text.split(part)
+    if parts.len() < 2 { 0 } else { text.len() - parts[parts.len() - 1].len() - part.len() }
+}

@@ -1,0 +1,227 @@
+/// What a profile declares, before a machine supplies its values.
+namespace aqt_rig
+
+pub struct Plan { profile: str, os: str, calls: Vec<Call> }
+
+/// One call `rig.ts` made on the machine of a profile.
+pub struct Call {
+    id: str,
+    /// Where it stands, as `file:line:column`.
+    at: str,
+    /// The calls that led to this one from the profile, innermost first.
+    via: Vec<str> = [],
+    /// All of these must hold on a machine that makes the call.
+    when: Vec<Condition> = [],
+    /// The path in the home folder of a link, a file or a skills folder, or the name of a step.
+    on: str = "",
+    asks: Asked,
+}
+
+pub enum Asked {
+    Link { source: str, sync: bool },
+    File { format: str, doc: Value },
+    Step { check: Action, run: Action, undo: Option<Action>, strict_undo: bool, env: Vec<Member> },
+    Clean { folders: Vec<str> },
+    Skills { from: str, options: str },
+}
+
+pub struct Condition { value: Value, is: Value }
+
+/// A check or a command of a step: its kind and its argument.
+pub struct Action { kind: str, arg: str, download: Option<Download> = .None }
+
+pub struct Download { url: str, sha256: str, target: str, executable: bool }
+
+fn read_profile(name: str, profile: std.json.Cursor) -> Plan fails { std.json.Bad } {
+    let calls: Vec<Call> = []
+    let list = profile.field("calls")?
+    while list.next_elem()? is .Some(call) { calls.push(read_call(call)?) }
+    if profile.get_field("skills")? is .Some(skills) {
+        let each = skills
+        while each.next_elem()? is .Some(call) { calls.push(read_skills(call)?) }
+    }
+    Plan { profile: name.clone(), os: profile.field("os")?.as_str()?, calls }
+}
+
+fn read_call(c: std.json.Cursor) -> Call fails { std.json.Bad } {
+    let kind = c.field("kind")?.as_str()?
+    let target = one_spelling(c.str_or("target", "")?)
+    let call = Call {
+        id: c.field("id")?.as_str()?, at: c.field("at")?.as_str()?, via: strings(c, "via")?, on: target.clone(),
+        asks: match kind {
+            "link" => .Link { source: c.field("source")?.as_str()?, sync: c.bool_or("sync", false)? },
+            "file" => .File { format: c.field("format")?.as_str()?, doc: read_value(c.field("doc")?)? },
+            "step" => read_step(c)?,
+            _ => .Clean { folders: strings(c, "folders")? },
+        },
+    }
+    match kind {
+        "link" | "file" => call.id = "${kind}:${target}",
+        "step" => call.on = c.field("name")?.as_str()?,
+        _ => {},
+    }
+    if c.get_field("when")? is .Some(when) {
+        let each = when
+        while each.next_elem()? is .Some(condition) {
+            let is = condition.field("is")?
+            call.when.push(Condition { value: read_value(is.index(0)?)?, is: read_value(is.index(1)?)? })
+        }
+    }
+    call
+}
+
+fn read_step(c: std.json.Cursor) -> Asked fails { std.json.Bad } {
+    let undo: Option<Action> = match c.get_field("undo")? { .Some(undo) => .Some(read_action(undo)?), .None => .None }
+    let env: Vec<Member> = []
+    if c.get_field("env")? is .Some(names) {
+        let fields = names
+        while fields.next_field()? is .Some(field) { env.push(Member { key: field.key_str()?, value: read_value(field.value)? }) }
+    }
+    env.sort_by { (a: Member, b: Member) -> std.Ordering => a.key.cmp(b.key) }
+    .Step { check: read_action(c.field("check")?)?, run: read_action(c.field("run")?)?, undo, strict_undo: c.bool_or("strictUndo", false)?, env }
+}
+
+fn read_action(c: std.json.Cursor) -> Action fails { std.json.Bad } {
+    let fields = c
+    let .Some(field) = fields.next_field()? else { return Action { kind: "", arg: "" } }
+    let kind = field.key_str()?
+    if kind != "download" { return Action { kind, arg: field.value.as_str()? } }
+    let d = Download {
+        url: field.value.field("url")?.as_str()?, target: field.value.field("target")?.as_str()?,
+        sha256: std.text.ascii_lower_str(field.value.field("sha256")?.as_str()?), executable: field.value.bool_or("executable", false)?,
+    }
+    Action { kind, arg: "${d.url} to ${d.target} (sha256 ${d.sha256}, executable ${d.executable})", download: .Some(d) }
+}
+
+fn read_skills(c: std.json.Cursor) -> Call fails { std.json.Bad } {
+    let dir = c.field("dir")?.as_str()?
+    let from = c.field("from")?.as_str()?
+    let options = match c.get_field("options")? { .Some(options) => sorted_json(options)?, .None => "{}" }
+    Call { id: "skills:${dir}", at: c.field("at")?.as_str()?, on: dir, asks: .Skills { from, options } }
+}
+
+fn strings(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } {
+    let found: Vec<str> = []
+    if c.get_field(key)? is .Some(list) {
+        let each = list
+        while each.next_elem()? is .Some(item) { found.push(item.as_str()?) }
+    }
+    found
+}
+
+/// JSON with the keys of each object in order.
+fn sorted_json(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    match c.kind()? {
+        .Object => {
+            let members: Vec<(str, str)> = []
+            let fields = c
+            while fields.next_field()? is .Some(field) { members.push((field.key_str()?, sorted_json(field.value)?)) }
+            members.sort_by { (a: (str, str), b: (str, str)) -> std.Ordering => a.0.cmp(b.0) }
+            "{${std.text.join(["${json_text(key)}:${json}" for (key, json) in members], ",")}}"
+        },
+        .Array => {
+            let items: Vec<str> = []
+            let each = c
+            while each.next_elem()? is .Some(item) { items.push(sorted_json(item)?) }
+            json_list(items)
+        },
+        .Str => json_text(c.as_str()?),
+        _ => std.text.from_utf8_lossy(c.raw()?),
+    }
+}
+
+pub fn Call.kind(c: Call) -> str {
+    match c.asks { .Link { .. } => "link", .File { .. } => "file", .Step { .. } => "step", .Clean { .. } => "clean", .Skills { .. } => "skills" }
+}
+
+/// The kind and what the call is on, which output names it by and which pairs it with the same call
+/// of another profile.
+pub fn Call.what(c: Call) -> str {
+    match c.asks {
+        .Clean { folders } => "clean ${std.text.join([plan_path(folder) for folder in folders], ", ")}",
+        _ => "${c.kind()} ${c.on}",
+    }
+}
+
+/// The call as output shows it.
+pub fn Call.show(c: Call) -> str {
+    let out = c.what()
+    match c.asks {
+        .Link { source, sync } => {
+            out.push(" to ${plan_path(source)}")
+            if sync { out.push(", sync: true") }
+        },
+        .File { format, doc } => out.push(", ${format}: ${doc.show()}"),
+        .Step { check, run, undo, strict_undo, env } => {
+            out.push(": check ${check.show()}, run ${run.show()}")
+            if undo is .Some(command) {
+                out.push(", undo ${command.show()}")
+                if strict_undo { out.push(", strictUndo") }
+            }
+            for m in env { out.push(", env ${m.key}=${m.value.show()}") }
+        },
+        .Skills { from, options } => out.push(" from ${plan_path(from)}: ${options}"),
+        .Clean { .. } => {},
+    }
+    if !c.when.is_empty() { out.push(", when ${std.text.join([condition.show() for condition in c.when], " and ")}") }
+    out
+}
+
+fn Action.show(a: Action) -> str { "${a.kind} ${quoted(a.arg)}" }
+
+pub fn Condition.show(c: Condition) -> str { "${c.value.show()}.is(${c.is.show()})" }
+
+/// The names of `env` the call reads, each once and in order.
+pub fn Call.env(c: Call) -> Vec<str> {
+    let read: Vec<str> = []
+    match c.asks {
+        .File { doc, .. } => doc.push_env(mut read),
+        .Step { env, .. } => for m in env { m.value.push_env(mut read) },
+        _ => {},
+    }
+    for condition in c.when { condition.value.push_env(mut read) }
+    read.sort()
+    let names: Vec<str> = []
+    for name in read {
+        if names.is_empty() || names[names.len() - 1] != name { names.push(name.clone()) }
+    }
+    names
+}
+
+/// The top keys of a file's data, which pair two parts of one file.
+fn Call.keys(c: Call) -> str {
+    let keys: Vec<str> = []
+    if c.asks is .File { doc, .. } {
+        let held = if doc is .Wrapped { held, .. } { held[0].clone() } else { doc.clone() }
+        if held is .Object { members } { for m in members { keys.push(quoted(m.key)) } }
+    }
+    keys.sort()
+    std.text.join(keys, ",")
+}
+
+fn plan_path(path: str) -> str {
+    if path.contains(",") || path.contains("\"") || path.contains("\r") || path.contains("\n") || path.contains("\t") { quoted(path) }
+    else { path.clone() }
+}
+
+/// The one way to write a target: no empty name, no `.` and no `/` at the end.
+fn one_spelling(target: str) -> str {
+    let root = if target.starts_with("~/") { "~/" } else if target.starts_with("/") { "/" } else { return target.clone() }
+    let rest = target[root.len()..].clone()
+    "${root}${std.text.join([name.clone() for name in rest.split("/") if !name.is_empty() && name != "."], "/")}"
+}
+
+/// `; did you mean <known>?` for the closest known name, when it is close.
+fn suggest(name: str, known: Vec<str>) -> str {
+    let best = ""
+    let limit = std.num.max(1u64, name.len() / 4)
+    for candidate in known {
+        if std.text.damerau_levenshtein(name, candidate, limit) is .Some(d) {
+            if d == 0 { continue }
+            best = "; did you mean ${candidate}?"
+            if d == 1 { break }
+            limit = d - 1
+        }
+    }
+    best
+}

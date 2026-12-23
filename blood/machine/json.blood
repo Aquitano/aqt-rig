@@ -1,0 +1,41 @@
+/// JSON written key by key.
+namespace aqt_rig
+
+/// A JSON object built key by key. An empty text or list of an optional key is left out.
+pub struct Object { out: str = "{" }
+
+fn Object.key(mut o: Object, name: str) {
+    if o.out.len() > 1 { o.out.push(",") }
+    push_json(mut o.out, name)
+    o.out.push(":")
+}
+
+pub fn Object.text(mut o: Object, name: str, value: str) {
+    o.key(name)
+    push_json(mut o.out, value)
+}
+
+pub fn Object.optional(mut o: Object, name: str, value: str) {
+    if !value.is_empty() { o.text(name, value) }
+}
+
+pub fn Object.raw(mut o: Object, name: str, json: str) {
+    o.key(name)
+    o.out.push(json)
+}
+
+pub fn Object.texts(mut o: Object, name: str, values: Vec<str>) {
+    if values.is_empty() { return }
+    let items = [json_text(value) for value in values]
+    o.raw(name, "[${std.text.join(items, ",")}]")
+}
+
+pub fn Object.done(o: Object) -> str { "${o.out}}" }
+
+fn json_text(value: str) -> str {
+    let out = ""
+    push_json(mut out, value)
+    out
+}
+
+fn json_list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }

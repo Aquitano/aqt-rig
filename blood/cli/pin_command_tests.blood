@@ -1,0 +1,10 @@
+namespace aqt_rig
+
+test "a pin changes its own line of rig.yaml and nothing else" {
+    assert with_pin("", "0.6.1")? == "rig: \"0.6.1\"\n"
+    assert with_pin("# only a comment", "0.6.1")? == "# only a comment\nrig: \"0.6.1\"\n"
+    assert with_pin("sync:\r\n  every: 2h\r\nrig: '0.5.0'   # why\r\n", ">=0.7.0")? == "sync:\r\n  every: 2h\r\nrig: \">=0.7.0\" # why\r\n"
+    for kept in ["{sync: {every: 2h}}\n", "rig:\n  0.5.0\n", "rig: [a]\n", "\"rig\": 0.5.0\n"] {
+        assert (try with_pin(kept, "0.6.1")) is .Err(_)
+    }
+}

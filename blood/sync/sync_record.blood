@@ -1,0 +1,169 @@
+/// How a sync ended, and what `state.json` remembers of it.
+namespace aqt_rig
+
+@derive(Copy, Eq)
+pub enum SyncState { Ok, Offline, Conflict, Blocked, PushFailed, Error }
+
+pub fn SyncState.code(s: SyncState) -> str {
+    match s { .Ok => "ok", .Offline => "offline", .Conflict => "conflict", .Blocked => "blocked", .PushFailed => "push-failed", .Error => "error" }
+}
+
+/// Why a sync did not end ok. `code` is one that `skills/aqt-rig/codes.md` lists.
+pub struct Reason { code: str, message: str, files: Vec<str> = [] }
+
+/// A commit of one own skill or of one marked file. A dry run gives no hash.
+pub struct SyncCommit { skill: str = "", file: str = "", hash: str = "" }
+
+/// How sync moved the checkout to what the remote has.
+@derive(Copy, Eq)
+pub enum Update { None, FastForward, Merge }
+
+pub fn Update.code(u: Update) -> str { match u { .None => "", .FastForward => "fast-forward", .Merge => "merge" } }
+
+/// What a sync did with a key `sync()` wraps whose value an app changed.
+@derive(Copy, Eq)
+pub enum Sharing {
+    Shared,
+    /// The repo changed the value too, so the app's stays on this machine.
+    Conflict,
+    Held { why: HeldReason },
+}
+
+@derive(Copy, Eq)
+pub enum HeldReason { Unpushed, NoPush, PushFailed, NotAllowed, NoCommit, SignFailed, SignByHand }
+
+pub fn HeldReason.code(h: HeldReason) -> str {
+    match h {
+        .Unpushed => "config-unpushed", .NoPush => "no-push", .PushFailed => "push-failed", .NotAllowed => "not-allowed",
+        .NoCommit => "no-commit", .SignFailed => "sign-failed", .SignByHand => "sign-by-hand",
+    }
+}
+
+pub fn HeldReason.says(h: HeldReason) -> str {
+    match h {
+        .Unpushed => "this machine has config commits that sync does not push, and a shared value goes out after them",
+        .NoPush => "--no-push",
+        .PushFailed => "the push failed",
+        .NotAllowed => "the app's value is not one sync() allows",
+        .NoCommit => "the repo has no commit yet",
+        .SignFailed => NOT_SIGNED,
+        .SignByHand => "the timer signs only with an SSH key file that needs no passphrase or agent; a sync you start at a terminal signs it",
+    }
+}
+
+/// A key `sync()` wraps, without its value, and what sync did with it.
+pub struct SharedSetting { file: str, key: str, sharing: Sharing }
+
+pub struct SyncResult {
+    state: SyncState = .Ok,
+    reason: Option<Reason> = .None,
+    at: str,
+    committed: Vec<SyncCommit> = [],
+    waiting: Vec<Waiting> = [],
+    update: Update = .None,
+    /// How many commits the update brought in.
+    incoming: u64 = 0,
+    pushed: u64 = 0,
+    /// How many commits wait for the owner's push, since they touch the files `held_by`.
+    held: u64 = 0,
+    held_by: Vec<str> = [],
+    /// A run in a repo without a remote.
+    local_only: bool = false,
+    /// The release a run held for. It stays through runs that stop before they check a pin.
+    wanted_release: str = "",
+    /// What apply saved, without the changes it made, when it ran.
+    applied: Option<Data> = .None,
+    shared: Vec<SharedSetting> = [],
+}
+
+/// The result as `state.json` and `sync --json` hold it.
+pub fn SyncResult.data(r: SyncResult) -> Data {
+    let keys: Vec<Key> = [text_key("state", r.state.code())]
+    if r.reason is .Some(reason) { keys.push(Key { name: "reason", data: reason.data() }) }
+    keys.push(text_key("at", r.at))
+    push_items(mut keys, "committed", [words([("skill", c.skill.clone()), ("file", c.file.clone()), ("hash", c.hash.clone())]) for c in r.committed])
+    push_items(mut keys, "waiting", [words([("path", w.path.clone()), ("why", w.why.code())]) for w in r.waiting])
+    if r.update != .None { keys.push(text_key("update", r.update.code())) }
+    push_count(mut keys, "incoming", r.incoming)
+    push_count(mut keys, "pushed", r.pushed)
+    push_count(mut keys, "held", r.held)
+    push_items(mut keys, "held_by", [text_data(file) for file in r.held_by])
+    if r.local_only { keys.push(Key { name: "local_only", data: .Scalar { kind: .Bool, text: "true" } }) }
+    if !r.wanted_release.is_empty() { keys.push(text_key("wanted_release", r.wanted_release)) }
+    if r.applied is .Some(applied) { keys.push(Key { name: "apply", data: applied.clone() }) }
+    push_items(mut keys, "shared_settings", [s.data() for s in r.shared])
+    .Object { keys }
+}
+
+fn Reason.data(r: Reason) -> Data {
+    let keys: Vec<Key> = [text_key("code", r.code), text_key("message", r.message)]
+    push_items(mut keys, "files", [text_data(file) for file in r.files])
+    .Object { keys }
+}
+
+fn SharedSetting.data(s: SharedSetting) -> Data {
+    let state = match s.sharing { .Shared => "shared", .Conflict => "conflict", .Held { .. } => "held" }
+    let reason = if s.sharing is .Held { why } { why.code() } else { "" }
+    words([("file", s.file.clone()), ("key", s.key.clone()), ("state", state), ("reason", reason)])
+}
+
+fn text_key(name: str, text: str) -> Key { Key { name: name.clone(), data: text_data(text) } }
+
+fn push_items(mut keys: Vec<Key>, name: str, items: Vec<Data>) { if !items.is_empty() { keys.push(Key { name: name.clone(), data: .List { items: items.clone() } }) } }
+
+fn push_count(mut keys: Vec<Key>, name: str, n: u64) { if n > 0 { keys.push(Key { name: name.clone(), data: .Scalar { kind: .Integer, text: "${n}" } }) } }
+
+/// Records a run that has begun as an error, so one that is cut off never leaves an earlier ok
+/// behind. `said_at` is the time for people.
+fn start_sync(mut state: Data, at: str, said_at: str) {
+    if !(state.at(["sync"]) is .Some(.Object { .. })) { state.put(["sync"], .Object { keys: [] }) }
+    let run = SyncResult {
+        state: .Error, at: at.clone(), wanted_release: wanted_release(state),
+        reason: .Some(Reason { code: "unfinished", message: "a sync started at ${said_at} and has not finished; if none is running, it was cut off" }),
+    }
+    state.put(["sync", "last"], run.data())
+    set_first(mut state, "first_attempt_at", at)
+}
+
+/// The release the last run held for, or an empty text.
+fn wanted_release(state: Data) -> str {
+    if state.at(["sync", "last"]) is .Some(last) { last.word("wanted_release") } else { "" }
+}
+
+/// Saves how a run ended, and since when pushes fail or commits are held.
+fn record_sync(mut state: Data, r: SyncResult) {
+    if !(state.at(["sync"]) is .Some(.Object { .. })) { state.put(["sync"], .Object { keys: [] }) }
+    state.put(["sync", "last"], r.data())
+    set_first(mut state, "first_attempt_at", r.at)
+    if r.state == .Ok { state.put(["sync", "last_ok_at"], text_data(r.at)) }
+    if r.state == .PushFailed { set_first(mut state, "push_failing_since", r.at) } else { state.take(["sync", "push_failing_since"]) }
+    // Any other run may have stopped before the push, so it says nothing about what is held.
+    if r.held > 0 { set_first(mut state, "held_since", r.at) }
+    else if r.state == .Ok || r.state == .PushFailed { state.take(["sync", "held_since"]) }
+}
+
+/// Sets a time that is not set yet. The Go release writes a time that never was as the year 1.
+fn set_first(mut state: Data, key: str, at: str) {
+    let since = if state.at(["sync"]) is .Some(record) { record.word(key) } else { "" }
+    if since.is_empty() || since.starts_with("0001-") { state.put(["sync", key.clone()], text_data(at)) }
+}
+
+/// A time in the zone of the machine, as RFC 3339, with its fraction of a second or without.
+fn local_time(t: std.time.Timestamp, exact: bool) -> str needs { std.sys.Clock } {
+    let offset = std.sys.Clock.zone_offset(t) ?? 0
+    let at = std.time.at_offset(t, offset)
+    let out = "${std.time.format_date(at.date)}T${std.time.format_time(at.time)}"
+    let nano: u64 = at.time.nano.to_u64()
+    if exact && nano > 0 {
+        let digits = "${1_000_000_000 + nano}"
+        while digits.ends_with("0") { digits = digits[..digits.len() - 1].clone() }
+        out.push(".${digits[1..]}")
+    }
+    if offset == 0 { out.push("Z"); return out }
+    let minutes: u64 = (if offset < 0 { -offset } else { offset }).to_u64() / 60
+    out.push(if offset < 0 { "-" } else { "+" })
+    out.push("${two_digits(minutes / 60)}:${two_digits(minutes % 60)}")
+    out
+}
+
+fn two_digits(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }

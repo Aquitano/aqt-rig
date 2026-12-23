@@ -1,0 +1,122 @@
+/// Shares what apps changed at the keys `sync()` wraps with every machine.
+namespace aqt_rig
+
+/// Commits the values apps changed to the files of their keys, all in one commit, and pushes it before
+/// the checkout moves to it. A refused push leaves nothing behind, and the next run tries again. The
+/// result names a value as shared only once it is published.
+fn SyncRun.share(mut r: SyncRun) needs { SyncHost } fails { SyncStop, GitFailed } {
+    let report = r.done.applied.clone()
+    if report.is_none() { report = r.done.settings.clone() }
+    let .Some(ran) = report else { return }
+    let settings: Vec<SharedSetting> = []
+    let files = r.shared_files(ran.app_changes, mut settings)
+    r.done.result.shared = [s.clone() for s in settings if s.sharing != .Shared]
+    if files.is_empty() { return }
+    let names = a_few([s.name() for s in settings if s.sharing == .Shared])
+    if r.in.dry_run {
+        Teller.say("ok", "shared", "would share ${names}")
+        r.done.result.shared = settings
+        return
+    }
+    let commit = try { r.share_commit("chore(settings): sync ${names} from ${r.in.machine}", files)? } catch {
+        SignHeld { why } => { r.done.result.shared = hold(settings, why); return },
+        _ => ?,
+    }
+    if !r.done.result.local_only {
+        try { r.git.push(r.upstream.remote, commit, r.upstream.merge)? } catch { e => {
+            r.push_failed(e)
+            r.done.result.shared = hold(settings, .PushFailed)
+            Teller.say("fail", "shared", "push failed, retried next run: ${one_line(e.said)}")
+            return
+        } }
+        r.done.result.shared = settings.clone()
+    }
+    r.move_to(r.target, commit)?
+    r.done.result.shared = settings
+    r.target = commit
+    Teller.say("ok", "shared", "shared ${names}")
+    // The records still hold the value from before the app's change, so its next one would read as a
+    // conflict until they hold the shared value.
+    let after = Applier.apply(ApplyHow { settings_only: true })
+    r.done.after_share = .Some(after.clone())
+    after.stop()?
+}
+
+fn SharedSetting.name(s: SharedSetting) -> str { "${s.key} in ${s.file}" }
+
+/// The settings with those the run was about to share held for `why`.
+fn hold(settings: Vec<SharedSetting>, why: HeldReason) -> Vec<SharedSetting> {
+    let held = settings.clone()
+    for s in mut held { if s.sharing == .Shared { s.sharing = .Held { why } } }
+    held
+}
+
+/// Decides for each key an app changed, and returns the files of those to share with their content.
+fn SyncRun.shared_files(r: SyncRun, changes: Vec<AppChange>, mut settings: Vec<SharedSetting>) -> Vec<(str, str)> needs { Teller } {
+    let files: Vec<(str, str)> = []
+    let kept: Vec<str> = []
+    let held = r.sharing_held()
+    for change in changes {
+        let s = SharedSetting { file: change.target.clone(), key: std.text.join(change.path, "."), sharing: .Shared }
+        if change.conflict {
+            s.sharing = .Conflict
+            kept.push(s.name())
+        } else if !change.allowed {
+            s.sharing = .Held { why: .NotAllowed }
+            Teller.say("warn", "shared", "${s.name()}: not shared, the app's value is not one sync() allows there")
+        } else if held is .Some(why) {
+            s.sharing = .Held { why }
+        } else {
+            let text: Result<str, Trouble> = try preference_text(change.target, change.path, change.value ?? nothing())
+            match text {
+                .Ok(content) => files.push((preference_file(change.target, change.path), content.clone())),
+                .Err(e) => {
+                    s.sharing = .Held { why: .NotAllowed }
+                    Teller.say("warn", "shared", "${s.name()}: not shared, its file ${e.why}")
+                },
+            }
+        }
+        settings.push(s)
+    }
+    if !kept.is_empty() { Teller.say("warn", "shared", "${a_few(kept)}: kept here, the repo's value changed too") }
+    if held is .Some(why) && settings.len() > kept.len() { Teller.say("info", "shared", "nothing shared: ${why.says()}") }
+    files
+}
+
+/// Why this run shares nothing, or `None`. A shared value goes out only after every config commit of
+/// this machine, which sync does not push.
+fn SyncRun.sharing_held(r: SyncRun) -> Option<HeldReason> {
+    let result: view SyncResult = r.done.result
+    if r.target.is_empty() { .Some(.NoCommit) }
+    else if result.held > 0 { .Some(.Unpushed) }
+    else if result.local_only { .None }
+    else if r.in.no_push { .Some(.NoPush) }
+    else if result.state == .PushFailed { .Some(.PushFailed) }
+    else { .None }
+}
+
+/// The share commit is not made, since it cannot be signed as git config asks.
+struct SignHeld { why: HeldReason }
+
+/// Makes the commit of `files`, signed as git config says. A value never goes out unsigned instead.
+fn SyncRun.share_commit(r: SyncRun, message: str, files: Vec<(str, str)>) -> str needs { SyncHost } fails { SignHeld, GitFailed } {
+    let format = try { r.git.signing_format()? } catch { e => fail not_signed(false, e.said) }
+    let quietly = r.in.scheduled || !r.in.at_terminal
+    if r.in.scheduled && !format.is_empty() {
+        let asks_nobody = try { r.git.signs_without_asking(format)? } catch { e => fail not_signed(false, e.said) }
+        if !asks_nobody { fail not_signed(true, "") }
+    }
+    let signing: Signing = if format.is_empty() { .Unsigned } else if quietly { .Quietly } else { .AtTerminal }
+    try { r.git.commit_files(r.target, message, files, signing)? } catch {
+        NotSigned { why } => fail not_signed(r.in.scheduled, why),
+        _ => ?,
+    }
+}
+
+/// Says that the values are held, for a sync started by hand to sign or for the next run to try again.
+fn not_signed(by_hand: bool, said: str) -> SignHeld needs { Teller } {
+    let why: HeldReason = if by_hand { .SignByHand } else { .SignFailed }
+    let retried = if by_hand { "" } else { "; retried next run" }
+    Teller.say(if by_hand { "info" } else { "warn" }, "shared", "not shared, ${why.says()}${retried}${if said.is_empty() { "" } else { ": ${one_line(said)}" }}")
+    SignHeld { why }
+}

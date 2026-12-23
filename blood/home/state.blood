@@ -1,0 +1,204 @@
+/// What aqt-rig remembers of a machine, in one folder of its home: `state.json`, and one file of
+/// records for each file it writes. The Go release reads and writes the same files.
+namespace aqt_rig
+
+pub struct Store { folder: str }
+
+fn open_store(home: str) -> Store { Store { folder: std.path.join(home, OWN_STATE[2..].clone()) } }
+
+fn Store.file(s: Store, name: str) -> str { std.path.join(s.folder, name) }
+
+/// The whole state. Commands change only the members they know, so what another release added
+/// stays.
+fn Store.load(s: Store) -> Data needs { std.sys.Fs } fails { Trouble } {
+    let path = s.file("state.json")
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Object { keys: [] },
+        std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
+        _ => fail Trouble { why: "${path}: is not UTF-8 text" },
+    }
+    let state = try { read_json(text)? } catch { bad => fail Trouble { why: "${path}: ${bad.why}" } }
+    let wrong = misshapen(state)
+    if !wrong.is_empty() { fail Trouble { why: "${path}: ${wrong} is not what aqt-rig writes there" } }
+    state
+}
+
+/// The first part of the state that does not have the shape aqt-rig gives it, or nothing. Read as empty,
+/// it would lose what the owner's files were before.
+fn misshapen(state: Data) -> str {
+    for key in ["apply", "sync", "upgrade", "skills", "report", "extensions", "unchanged"] {
+        if !(state.at([key.clone()]) is .None | .Some(.Object { .. }) | .Some(.Scalar { kind: .Null, .. })) { return key.clone() }
+    }
+    if state.at(["unchanged"]) is .Some(.Object { keys }) { for key in keys { if !is_text(key.data) { return "unchanged" } } }
+    for (key, texts) in [("links", ["path", "source"]), ("skill_links", ["path", "source"]), ("installed", ["name", "profile"])] {
+        let items: Vec<Data> = match state.at([key.clone()]) { .None | .Some(.Scalar { kind: .Null, .. }) => [], .Some(.List { items }) => items.clone(), _ => return key.clone() }
+        for item in items {
+            for name in texts { if !(item.at([name.clone()]) is .Some(data) && is_text(data)) { return key.clone() } }
+            if item.at(["moved_to"]) is .Some(data) && !is_text(data) { return key.clone() }
+        }
+    }
+    ""
+}
+
+fn is_text(d: Data) -> bool { d is .Scalar { kind: .Text, .. } }
+
+/// Loads the state, changes it and saves it while no other run can do the same.
+fn Store.update(s: Store, change: (mut Data) -> ()) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    try {
+        make_folders(s.folder, 0o700)?
+        std.sys.Fs.with_lock(s.file("state.lock"), .Exclusive) { =>
+            let state = s.load()?
+            change(mut state)
+            replace_file(s.file("state.json"), "${state.json(true)}\n", false)?
+        }?
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
+        Trouble { why } => fail Trouble { why },
+    }
+}
+
+/// A link aqt-rig made, by absolute paths. `moved_to` is where the real file or folder went that
+/// stood there, which moves back when the link goes.
+pub struct Link { path: str, source: str, moved_to: str = "" }
+
+/// The links under `key`, `links` or `skill_links`.
+fn links_in(state: Data, key: str) -> Vec<Link> {
+    let links: Vec<Link> = []
+    if state.at([key.clone()]) is .Some(.List { items }) {
+        for item in items { links.push(Link { path: item.word("path"), source: item.word("source"), moved_to: item.word("moved_to") }) }
+    }
+    links
+}
+
+fn set_links(mut state: Data, key: str, links: Vec<Link>) {
+    let items: Vec<Data> = []
+    for link in links { items.push(words([("path", link.path.clone()), ("source", link.source.clone()), ("moved_to", link.moved_to.clone())])) }
+    state.edit(Edit { path: [key.clone()], to: if items.is_empty() { .None } else { .Some(.List { items }) } })
+}
+
+/// The text at `key`, or an empty one.
+fn Data.word(d: Data, key: str) -> str {
+    if d.at([key.clone()]) is .Some(.Scalar { text, .. }) { text.clone() } else { "" }
+}
+
+/// An object of texts, without the empty ones.
+fn words(pairs: Vec<(str, str)>) -> Data {
+    let keys: Vec<Key> = []
+    for (name, text) in pairs { if !text.is_empty() { keys.push(Key { name: name.clone(), data: text_data(text) }) } }
+    .Object { keys }
+}
+
+/// What aqt-rig remembers of one file it writes. The values are real, secrets included, since giving
+/// back needs them: they stay in private files and are never shown.
+pub struct FileRecords {
+    /// The file as the config writes it.
+    target: str,
+    format: str = "",
+    /// A run wrote a value of a secret into the file, or was about to. An app may have moved it
+    /// anywhere since, so this stays until the file is gone.
+    secret: bool = false,
+    /// The file was not there before aqt-rig wrote it.
+    created: bool = false,
+    /// Where a folder in the way went, which moves back once the file is given back.
+    moved_to: str = "",
+    records: Vec<Kept> = [],
+}
+
+/// The record of one address, with the profile that last declared it. `declared` is as an address has it.
+pub struct Kept { path: Vec<str>, declared: Option<u64> = .None, profile: str, record: Record }
+
+/// A name that comes from the target alone, so no other target ever moves the records.
+fn records_name(target: str) -> str {
+    let sum = std.crypto.sha256(target)
+    let name = ""
+    for i in 0u64..16 { push_hex(mut name, sum[i]) }
+    name
+}
+
+/// The records of a target. A file that does not read as records of that target counts as none,
+/// which is safe: without a record nothing is replaced without a yes.
+fn Store.records(s: Store, target: str) -> Option<FileRecords> needs { std.sys.Fs } fails { Trouble } {
+    let found = read_records(s.file("records/${records_name(target)}"))?
+    if found is .Some(records) && records.target == target { found } else { .None }
+}
+
+/// The records of every file that has any, and what could not be read.
+fn Store.all_records(s: Store) -> (Vec<FileRecords>, Vec<Trouble>) needs { std.sys.Fs } {
+    let all: Vec<FileRecords> = []
+    let troubles: Vec<Trouble> = []
+    let names = try { list_names(s.file("records"))? } catch { e => return ([], [e]) }
+    names.sort()
+    for name in names {
+        let path = s.file("records/${name}")
+        match (try std.sys.Fs.lstat(path)) { .Ok(info) => if !(info.kind is .File) { continue }, .Err(e) => { if !is_missing(e) { troubles.push(trouble(e)) }; continue } }
+        match (try read_records(path)) {
+            .Ok(found) => if found is .Some(records) && records_name(records.target) == name { all.push(records.clone()) },
+            .Err(e) => troubles.push(e.clone()),
+        }
+    }
+    (all, troubles)
+}
+
+/// Replaces the records of a file, which has none when there is nothing left to remember.
+fn Store.save_records(s: Store, r: FileRecords) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    let path = s.file("records/${records_name(r.target)}")
+    if r.records.is_empty() && !r.secret && r.moved_to.is_empty() {
+        try { std.sys.Fs.remove(path)? } catch { e => if !is_missing(e) { fail trouble(e) } }
+        return
+    }
+    let o = Object {}
+    o.text("target", r.target)
+    o.text("format", r.format)
+    if r.secret { o.raw("secret", "true") }
+    if r.created { o.raw("created", "true") }
+    o.optional("moved_to", r.moved_to)
+    let items: Vec<str> = []
+    for kept in r.records {
+        let k = Object {}
+        if kept.record.enforced { k.raw("enforced", "true") }
+        k.raw("address", json_list([json_text(name) for name in kept.path]))
+        if kept.declared is .Some(count) { k.raw("declared", "${count}") }
+        if kept.record.before is .Some(data) { k.raw("before", data.record()) }
+        if kept.record.base is .Some(data) { k.raw("base", data.record()) }
+        if kept.record.pending is .Some(data) { k.raw("pending", data.record()) }
+        k.text("profile", kept.profile)
+        items.push(k.done())
+    }
+    o.raw("records", json_list(items))
+    replace_file(path, o.done(), false)?
+}
+
+fn read_records(path: str) -> Option<FileRecords> needs { std.sys.Fs } fails { Trouble } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => if is_missing(e) { return .None } else { fail trouble(e) } }
+    let read: Result<FileRecords, std.json.Bad> = try {
+        let whole = std.json.Cursor.new(bytes)
+        let records = parse_records(whole)?
+        whole.skip_value()?
+        if !whole.at_end() { fail std.json.Bad { at: whole.offset(), field: .None, expected: "nothing after the value", found: .Other } }
+        records
+    }
+    if read is .Ok(records) && !records.target.is_empty() { .Some(records.clone()) } else { .None }
+}
+
+fn parse_records(c: std.json.Cursor) -> FileRecords fails { std.json.Bad } {
+    let r = FileRecords {
+        target: c.str_or("target", "")?, format: c.str_or("format", "")?, secret: c.bool_or("secret", false)?,
+        created: c.bool_or("created", false)?, moved_to: c.str_or("moved_to", "")?,
+    }
+    if c.opt_field("records")? is .Some(list) {
+        let each = list
+        while each.next_elem()? is .Some(k) {
+            let count: Option<u64> = if k.opt_field("declared")? is .Some(n) { .Some(n.as_u64()?) } else { .None }
+            r.records.push(Kept {
+                declared: count,
+                path: if k.opt_field("address")?.is_some() { strings(k, "address")? } else { [] }, profile: k.str_or("profile", "")?,
+                record: Record { before: recorded(k, "before")?, base: recorded(k, "base")?, pending: recorded(k, "pending")?, enforced: k.bool_or("enforced", false)? },
+            })
+        }
+    }
+    r
+}
+
+fn recorded(c: std.json.Cursor, key: str) -> Option<Data> fails { std.json.Bad } {
+    if c.opt_field(key)? is .Some(value) { .Some(read_data(value)?) } else { .None }
+}
