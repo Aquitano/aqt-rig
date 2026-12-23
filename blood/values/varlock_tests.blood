@@ -5,7 +5,7 @@ const PRINTED: str = r#"{"blobFormatVersion":1,"config":{"GIT_EMAIL":{"isSensiti
 
 /// A repo with a schema, and a home whose Varlock prints `printed` for `load`, writes to standard
 /// error and exits with `code`. It notes its calls and its environment in the home.
-fn varlock_in(folder: str, printed: str, said: str, code: u64) -> Varlock needs { std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError, std.os.Errno } {
+fn varlock_in(folder: str, printed: str, said: str, code: u64) -> Varlock needs { std.sys.Env, std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
     let r = stepper(folder)?
     std.sys.Fs.write("${r.repo}/.env.schema", std.bytes.of_str("GIT_EMAIL=\n"))?
     std.sys.Fs.write("${r.home}/printed", std.bytes.of_str(printed))?
@@ -18,7 +18,8 @@ fn unread_text(loaded: VarlockAnswer) -> str { match loaded { .Unread { why } =>
 
 test "each value is kept as Varlock's JSON holds it" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "GIT_EMAIL is broken", 1)?
             let .Items { items } = v.load([])? else { assert false; return }
             assert items.len() == 11
@@ -37,7 +38,8 @@ test "only the run that reads values gets a token, and no run what a shell says 
     provide { std.sys.Host, Owner, std.sys.FsSys } {
         let given = std.sys.EnvPatch.new().set("OP_SERVICE_ACCOUNT_TOKEN", "ops_sentinel")?.set("_VARLOCK_ENV", "x")?.set("__VARLOCK_RUN", "x")?.set("RIG_PROFILE", "x")?.set("GIT_EMAIL", "from-the-shell")?.set("FORCE_COLOR", "3")?
         provide { std.sys.Env.Overlay(move given) } {
-            std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+                let folder = test_path(made)
                 let v = varlock_in(folder, "{\"config\":{\"OP_SERVICE_ACCOUNT_TOKEN\":{\"value\":\"ops_sentinel\"},\"OP_TOKEN\":{\"value\":\"ops_sentinel\"},\"HIDDEN\":{\"value\":1,\"isInternal\":true},\"EDITOR\":{\"value\":\"vi\"}}}", "", 0)?
                 let .Items { items } = v.load(["GIT_EMAIL"])? else { assert false; return }
                 assert items.keys() == ["EDITOR"]
@@ -61,7 +63,8 @@ test "what Varlock writes to standard error is never told" {
             ("{\"config\":{},\"errors\":{\"root\":[\"other\",\".env.local: secret-value\"]}}", "", 1, "varlock could not read .env.local${SEE_WHY}"),
             ("{\"config\":{},\"errors\":{\"root\":[\"secret-value\"]}}", "", 1, "varlock could not load .env.schema${SEE_WHY}"),
         ] {
-            std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+            std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+                let folder = test_path(made)
                 let v = varlock_in(folder, printed, said, code)?
                 assert unread_text(v.load([])?) == told
             }?
@@ -70,8 +73,10 @@ test "what Varlock writes to standard error is never told" {
 }
 
 test "a Varlock that does not answer gives its place to the next, and one that came later is found" {
+    if on_windows() { return } // Its own copy is a .exe there, which no script can stand in for.
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 0)?
             let own = own_tool(v.home, .Varlock)
             std.sys.Fs.rename("${v.home}/.local/bin/varlock", "${folder}/varlock")?

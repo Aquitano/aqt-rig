@@ -79,7 +79,8 @@ fn cloned(top: str) -> Git needs { Programs } fails { GitFailed, std.sys.IoError
 
 test "a skill travels and an owner's config waits for the owner" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Engine } {
-        std.r#test.with_temp_dir("aqt-rig-") { path: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let path = test_path(made)
             let top = std.sys.Fs.resolve(path)?
             let git = cloned(top)?
             let there = Git { folder: join_path(top, "remote.git") }
@@ -107,7 +108,8 @@ fn refused(git: Git) -> str needs { std.sys.Host, Engine, Owner } fails { GitFai
 
 test "a push is judged by its commit and not by the working tree" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Engine } {
-        std.r#test.with_temp_dir("aqt-rig-") { path: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let path = test_path(made)
             let git = cloned(std.sys.Fs.resolve(path)?)?
             put(git.folder, "rig.ts", "throw new Error(\"broken\")\n")?
             assert refused(git)? == ""

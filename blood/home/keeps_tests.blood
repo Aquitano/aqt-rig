@@ -1,8 +1,10 @@
 namespace aqt_rig
 
 test "a file is replaced also where its folder cannot be flushed" {
+    if on_windows() { return } // A mode closes no folder there.
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let home = "${std.sys.Fs.resolve(folder)?}/home"
             std.sys.Fs.create_dir_mode(home, 0o300)?
             replace_file("${home}/a", "one", false)?
@@ -13,8 +15,10 @@ test "a file is replaced also where its folder cannot be flushed" {
 }
 
 test "a folder that cannot be read is no empty one" {
+    if on_windows() { return } // A mode closes no folder there.
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let top = std.sys.Fs.resolve(folder)?
             for name in ["skills/one", "skills/group/two"] {
                 make_folders("${top}/${name}", 0o755)?
@@ -36,7 +40,8 @@ test "a folder that cannot be read is no empty one" {
 
 test "a state that lost its text or its shape stops the run" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let store = Store { folder: std.sys.Fs.resolve(folder)? }
             assert store.load()?.json(false) == "{}"
             for wrong in ["", " \n", "[]", "{\"links\": 5}", "{\"links\": [{\"path\": 3}]}", "{\"installed\": [{}]}", "{\"unchanged\": {\"a\": 1}}", "{} x"] {

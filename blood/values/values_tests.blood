@@ -27,6 +27,11 @@ fn make_checkout(repo: str, ignored: str) needs { std.sys.Host, Owner } fails { 
     let _ = start_program(tool_program("git", ["init", "-q", repo.clone()], repo)?)?
 }
 
+/// Runs git in `folder` whatever repository a variable names.
+fn git_there(folder: str, args: Vec<str>) -> RanProgram needs { std.sys.Host, Owner } fails { RunError } {
+    start_program(Program { env: child_env(vars_for_git(), []), folder: folder.clone(), ..tool_program("git", args, folder)? })?
+}
+
 fn asked(m: MachineValues, v: Varlock, names: Vec<str>) -> str needs { std.sys.Host, std.sys.FsSys, Owner } {
     let own = v.clone()
     provide { Prompter.Answers } { match (try m.ask(mut own, names)) { .Ok(_) => "saved", .Err(stop) => stop.text() } }
@@ -34,7 +39,8 @@ fn asked(m: MachineValues, v: Varlock, names: Vec<str>) -> str needs { std.sys.H
 
 test "a plan gets the values that are right, and a line on each that is not" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 1)?
             let plan = plan_reading(["GIT_EMAIL", "PORT", "TIMEOUT_MS", "API_KEY", "MISUSED", "SECRET", "RETRIES", "UNDECLARED"], ["OTHER"])
             std.sys.Fs.write("${v.repo}/.env.local", std.bytes.of_str("TIMEOUT_MS='abc'\nexport PORT = '99999999'\n# GIT_EMAIL=x\n"))?
@@ -61,7 +67,8 @@ test "a plan gets the values that are right, and a line on each that is not" {
 
 test "without Varlock every value waits, and nothing is asked" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, "", "", 1)?
             let plan = plan_reading(["GIT_EMAIL"], [])
             let m = read_values_of(plan, mut v, Map.new())?
@@ -74,7 +81,8 @@ test "without Varlock every value waits, and nothing is asked" {
 
 test "answers are added in single quotes, for the owner alone" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 1)?
             make_checkout(v.repo, ".env.local\n")?
             let file = "${v.repo}/.env.local"
@@ -83,14 +91,15 @@ test "answers are added in single quotes, for the owner alone" {
             // The one the schema calls public is shown while it is typed, and the other is not.
             assert asked(m, v, ["GIT_EMAIL", "NPM_AUTH_TOKEN"]) == "saved"
             assert std.sys.Fs.read_text(file)? == "GIT_SIGNING_FORMAT=ssh\nGIT_EMAIL='me@example.test'\nNPM_AUTH_TOKEN='it\\'s \"$$HOME\" $${X} C:\\Users\\new #no comment'\n"
-            assert std.sys.Fs.lstat(file)?.mode & 0o777 == 0o600
+            assert on_windows() || std.sys.Fs.lstat(file)?.mode & 0o777 == 0o600
         }?
     }
 }
 
 test "nothing is saved when one answer is missing, or when a commit could take it" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 1)?
             make_checkout(v.repo, "")?
             let m = read_values_of(plan_reading([], []), mut v, Map.new())?
@@ -106,14 +115,15 @@ test "nothing is saved when one answer is missing, or when a commit could take i
 
 test "a values file that git would take is named, whatever repo a hook points at" {
     provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("GIT_DIR", "/gone") ?? std.sys.EnvPatch.new()) } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 1)?
             assert find_unguarded(v)?.is_empty() && local_is_ignored(v)
             std.sys.Fs.write("${v.repo}/.env.local", std.bytes.of_str("A=1\n"))?
-            let _ = start_program(Program { name: "git", path: "/usr/bin/git", args: ["init", "-q"], folder: v.repo.clone(), env: ["PATH=/usr/bin:/bin"] })?
+            let _ = git_there(v.repo, ["init", "-q"])?
             assert [u.text() for u in find_unguarded(v)?] == [".env.local holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.local to .gitignore"]
             assert !local_is_ignored(v)
-            let _ = start_program(Program { name: "git", path: "/usr/bin/git", args: ["add", ".env.local"], folder: v.repo.clone(), env: ["PATH=/usr/bin:/bin"] })?
+            let _ = git_there(v.repo, ["add", ".env.local"])?
             std.sys.Fs.write("${v.repo}/.gitignore", std.bytes.of_str(".env.local\n"))?
             assert find_unguarded(v)?[0].tracked && !local_is_ignored(v)
         }?
@@ -122,19 +132,20 @@ test "a values file that git would take is named, whatever repo a hook points at
 
 test "a repo that was only found starts neither Varlock nor git" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let v = varlock_in(folder, PRINTED, "", 1)?
             v.chosen = false
             make_script("${folder}/bin/git", "touch ${folder}/git-ran; echo true")?
             make_script("${v.repo}/.local/bin/git", "touch ${folder}/git-ran; echo true")?
-            provide { std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", "${folder}/bin:/usr/bin:/bin")?) } {
+            provide { std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", "${folder}/bin${LIST_SEPARATOR}${std.sys.Env.var("PATH") ?? ""}")?) } {
                 let m = read_values_of(plan_reading(["GIT_EMAIL"], []), mut v, Map.new())?
                 assert m.unread is .Some(.NotChosen) && m.known.unavailable == ["GIT_EMAIL"]
                 assert v.describe("GIT_EMAIL")?.is_empty() && !v.is_there()? && find_unguarded(v)?.is_empty()
                 assert asked(m, v, ["GIT_EMAIL"]) == AskStop.NotIgnored.text()
                 assert !exists_at("${v.home}/calls") && !exists_at("${folder}/git-ran")
                 // In a chosen repo the git of the PATH runs, and never one the repo holds.
-                std.sys.Fs.remove("${folder}/bin/git")?
+                std.sys.Fs.remove_tree("${folder}/bin")?
                 v.chosen = true
                 assert local_is_ignored(v) && !exists_at("${folder}/git-ran")
             }
@@ -144,7 +155,8 @@ test "a repo that was only found starts neither Varlock nor git" {
 
 test "only a decorator in the header of the schema names a profile" {
     provide { std.sys.Host, Owner } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             for (schema, line) in [
                 ("# Values\n# @currentEnv=$$RIG_PROFILE\n# ---\nRIG_PROFILE=\n", 2u64), ("# @defaultSensitive=false @currentEnv = $$RIG_PROFILE\nRIG_PROFILE=\n", 1),
                 ("# removed @currentEnv=$$RIG_PROFILE\n# ---\nGIT_EMAIL=\n", 0), ("# ---\n# @currentEnv=$$RIG_PROFILE\nGIT_EMAIL=\n", 0),

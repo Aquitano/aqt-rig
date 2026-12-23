@@ -65,7 +65,8 @@ test "settings name the line of each problem" {
 
 test "the code around a problem is shown with its line marked" {
     provide { std.sys.Host, Owner } {
-        std.r#test.with_temp_dir("aqt-rig-") { path: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let path = test_path(made)
             std.sys.Fs.write(join_path(path, "a.ts"), std.bytes.of_str("one\n  two\nthree"))?
             assert code_frame(path, "a.ts:2: wrong: here") == "    1 | one\n  > 2 |   two\n    3 | three\n"
             assert code_frame(path, "a.ts:1: wrong") == "  > 1 | one\n    2 |   two\n"

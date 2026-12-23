@@ -6,7 +6,8 @@ fn ran(code: str) -> str needs { std.sys.Host, Engine } fails { std.sys.IoError 
 /// The same with other files in the repo, each a name and its text.
 fn ran_beside(code: str, files: Vec<(str, str)>) -> str needs { std.sys.Host, Engine } fails { std.sys.IoError } {
     let source = "import { profile, rig } from \"aqt-rig\"\n${code}\nexport default rig({ profiles: { p: profile(\"linux\", () => {}) } })"
-    std.r#test.with_temp_dir("aqt-rig-") { path: str =>
+    std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+        let path = test_path(made)
         let repo = std.sys.Fs.resolve(path)?
         std.sys.Fs.write(join_path(repo, ENTRY), std.bytes.of_str(source))?
         for file in files { std.sys.Fs.write(join_path(repo, file.0), std.bytes.of_str(file.1))? }

@@ -37,7 +37,8 @@ test "a header is read to its end, and a broken one stops the mapper" {
 
 test "a project is open until its handle is closed" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let repo = repo_with(folder, [("tsconfig.json", MAPPED), ("rig.ts", ""), ("s/one/SKILL.md", "")])?
             let projects: Vec<EditorProject> = []
             let open = "{\"projectHandle\":\"h\",\"configFileName\":\"${repo}/tsconfig.json\"}"
@@ -76,7 +77,8 @@ test "only a whole schema is taken for one" {
 
 test "a newer schema replaces the kept one only when all of it came" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let old = "{\"type\":\"object\",\"properties\":{\"model\":{},\"model_provider\":{}}}"
             let new = old.replace("\"model\":{}", "\"model\":{\"a\":1}")
             let file = "${folder}/schemas/codex.json"

@@ -17,7 +17,8 @@ fn read_in_repo(repo: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.r
 
 test "only a plain project whose one mapper is aqt-rig's may start it" {
     provide { std.sys.Host, Owner } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let mapper = "{\"package\":\"./.rig/mapper\"}"
             for (project, uses) in [
                 (MAPPED, true),
@@ -43,7 +44,8 @@ test "only a plain project whose one mapper is aqt-rig's may start it" {
 
 test "the mapper is ready only as this binary wrote it, and nothing is written through a link out of the repo" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let repo = repo_with(folder, [("tsconfig.json", MAPPED), (".env.schema", "A=\n")])?
             let varlock = Varlock { home: folder.clone(), repo: repo.clone() }
             assert !mapper_ready(repo)
@@ -55,7 +57,7 @@ test "the mapper is ready only as this binary wrote it, and nothing is written t
                 std.sys.Fs.write("${repo}/tsconfig.json", std.bytes.of_str(project))?
                 std.sys.Fs.remove_tree("${repo}/.rig")?
                 std.sys.Fs.make_dir_all("${folder}/outside")?
-                std.sys.Fs.symlink("${folder}/outside", "${repo}/.rig")?
+                make_link(join_path(repo, ".rig"), join_path(folder, "outside"))?
                 let refused = try { let _ = write_helper(repo, mut varlock)?; "" } catch { Trouble { why } => why, Interrupted {} => "" }
                 assert refused.contains("leads outside the repo")
                 assert names_in("${folder}/outside").is_empty()
@@ -66,7 +68,8 @@ test "the mapper is ready only as this binary wrote it, and nothing is written t
 
 test "without the mapper the helper holds the types Varlock wrote, or text and the reason" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
-        std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
             let repo = repo_with(folder, [("a/b", "x"), ("s/one/SKILL.md", "x"), ("rig.ts", "")])?
             let home = join_path(folder, "home")
             let varlock = Varlock { home: home.clone(), repo: repo.clone() }
