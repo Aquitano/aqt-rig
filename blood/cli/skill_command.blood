@@ -9,7 +9,7 @@ fn skill_print(at: Here, file: str) -> Answer needs { Shipped } fails { Stop } {
     if at.json { Answer { result: "{\"text\":${json_text(text)}}" } } else { Answer { text } }
 }
 
-fn skill_install(at: Here, global: bool, local: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn skill_install(at: Here, global: bool, local: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     if global && local { fail wrong_use("pass either --global or --local, not both") }
     let everywhere = global
     if !global && !local {

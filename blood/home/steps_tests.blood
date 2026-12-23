@@ -24,7 +24,7 @@ fn told(r: StepDone) -> str {
 }
 
 test "a step runs only when its check fails" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             std.sys.Fs.write("${r.repo}/make-y.sh", std.bytes.of_str("touch \"$$HOME/.y\"\n"))?
@@ -43,7 +43,7 @@ test "a step runs only when its check fails" {
 }
 
 test "a repo that was only found has no command of its checks run" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             r.chosen = false
@@ -55,7 +55,7 @@ test "a repo that was only found has no command of its checks run" {
 }
 
 test "only a check that ran to its end says that a step is gone" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             for check in [act("shell", "exit 1"), act("exists", "~/.missing"), act("onPath", "no-such-tool-aqt-rig")] { assert r.is_gone(check, []) ?? false }
@@ -69,7 +69,7 @@ test "only a check that ran to its end says that a step is gone" {
 }
 
 test "a check or a command that hangs fails at its limit" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             r.check_limit = SECOND / 5
@@ -85,7 +85,7 @@ test "a check or a command that hangs fails at its limit" {
 }
 
 test "a stop request during the check keeps the command from starting" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             let during_check = r.run(shell_step("kill -TERM $$PPID; sleep 5", "touch ran"), false)
@@ -98,7 +98,7 @@ test "a stop request during the check keeps the command from starting" {
 }
 
 test "a command sees the repo, the tool path and each value as its text, and no token" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         let given = std.sys.EnvPatch.new().set("OP_SERVICE_ACCOUNT_TOKEN", "ops_sentinel")?.set("op_token", "ops_sentinel")?
         provide { std.sys.Env.Overlay(move given) } {
             std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
@@ -129,7 +129,7 @@ test "a sensitive value keeps a step from running, and a missing one makes it wa
 }
 
 test "unchanged compares with the hash of the last success" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             let file = "${r.repo}/install.sh"
@@ -165,7 +165,7 @@ fn download_step(sum: str) -> ReadyStep {
 }
 
 test "a download gets its name only once its sum matches, and replaces nothing" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             fake_curl(r, "worker", "200")?
@@ -187,7 +187,7 @@ test "a download gets its name only once its sum matches, and replaces nothing" 
 }
 
 test "a file that appears during a download stays" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             let target = "${r.home}/.local/bin/tool"
@@ -199,7 +199,7 @@ test "a file that appears during a download stays" {
 }
 
 test "a download never goes behind a link or into the repo" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             std.sys.Fs.symlink(r.repo, "${r.home}/.local")?
@@ -210,7 +210,7 @@ test "a download never goes behind a link or into the repo" {
 }
 
 test "an installer comes over HTTPS and runs with bash, and its file goes" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let r = stepper(folder)?
             let temp = "${folder}/temp"

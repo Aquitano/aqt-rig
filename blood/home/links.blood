@@ -111,32 +111,32 @@ fn is_dead(path: str) -> bool needs { std.sys.Fs } {
 
 /// Whether the link still points where aqt-rig made it point.
 fn Link.still_made(link: Link) -> bool needs { std.sys.Fs } {
-    if link_target(link.path) is .Some(to) { to == located(link.source) } else { false }
+    if link_target(link.path) is .Some(to) { same_path(to, located(link.source)) } else { false }
 }
 
 fn find_link(links: Vec<Link>, path: str) -> Option<Link> {
-    for link in links { if std.path.normalize(link.path) == path { return .Some(link.clone()) } }
+    for link in links { if same_path(link.path, path) { return .Some(link.clone()) } }
     .None
 }
 
 pub fn plan_links(input: LinkInput) -> Vec<LinkEntry> needs { std.sys.Fs } {
     let repo = canonical(input.repo)
     let wanted: Set<str> = Set.new()
-    for want in input.want { wanted.insert(std.path.normalize(want.path)) }
+    for want in input.want { wanted.insert(clean_path(want.path)) }
     let planned: Set<str> = Set.new()
     let entries: Vec<LinkEntry> = []
     for folder in input.clean {
         let names = names_in(folder)
         names.sort()
         for name in names {
-            let path = std.path.join(folder, name)
-            if wanted.contains(path) || planned.contains(path) || !is_link(path) || !is_dead(path) || !is_within(link_target(path) ?? "/", repo) { continue }
+            let path = join_path(folder, name)
+            if wanted.contains(path) || planned.contains(path) || !is_link(path) || !is_dead(path) || !is_within(link_target(path) ?? "", repo) { continue }
             planned.insert(path.clone())
             entries.push(input.entry(.RemoveDead, path, repo))
         }
     }
     for link in input.recorded {
-        let path = std.path.normalize(link.path)
+        let path = clean_path(link.path)
         if wanted.contains(path) || planned.contains(path) { continue }
         planned.insert(path.clone())
         let step: LinkStep = if link.still_made() { .RemoveStale } else if !link.moved_to.is_empty() && !exists_at(path) { .MoveBack } else { .Forget }
@@ -145,7 +145,7 @@ pub fn plan_links(input: LinkInput) -> Vec<LinkEntry> needs { std.sys.Fs } {
         entries.push(e)
     }
     for want in input.want {
-        let path = std.path.normalize(want.path)
+        let path = clean_path(want.path)
         if planned.contains(path) { continue }
         planned.insert(path.clone())
         let record = find_link(input.recorded, path)
@@ -173,7 +173,7 @@ fn LinkInput.entry(input: LinkInput, step: LinkStep, path: str, repo: str) -> Li
 fn decide_link(want: WantedLink, path: str, repo: str, ours: bool) -> (LinkStep, Found) needs { std.sys.Fs } {
     if !exists_at(want.source) { return (.SourceMissing, .Nothing) }
     // The path can be the source itself, through a folder above it that links into the repo.
-    if link_target(path) == .Some(want.source.clone()) || same_entry(path, want.source) { return (.InPlace, .Nothing) }
+    if link_target(path) is .Some(to) && same_path(to, want.source) || same_entry(path, want.source) { return (.InPlace, .Nothing) }
     let found = inspect(path, repo, ours)
     match found { .Nothing => (.Create, found), .Replaceable { .. } => (.Relink, found), _ => (.InTheWay, found) }
 }
@@ -181,20 +181,21 @@ fn decide_link(want: WantedLink, path: str, repo: str, ours: bool) -> (LinkStep,
 /// Whether `to` is where the skill of this name was among the shared skills, in a group or not.
 fn WantedLink.moved_from(want: WantedLink, to: str) -> bool {
     if want.skills.is_empty() || !is_within(to, want.skills) { return false }
-    std.path.relative(want.skills, to).split("/").len() <= 2 && name_of(to) == name_of(want.path)
+    relative_path(want.skills, to).split("/").len() <= 2 && same_path(name_of(to), name_of(want.path))
 }
 
 /// Why no link may be made, or no dead one removed, at the path, or an empty text. No yes changes
 /// that, so nobody is asked.
-fn LinkEntry.refused(e: LinkEntry) -> str needs { std.sys.Fs } {
+fn LinkEntry.refused(e: LinkEntry) -> str needs { std.sys.Fs, Owner } {
     if !(e.step is .Create | .Relink | .InTheWay | .RemoveDead) { return "" }
     let why = out_of_reach(e.path, e.from, e.home, e.repo)
+    if why.is_empty() && is_network_folder(e.source) { why = NETWORK_FOLDER }
     if why.is_empty() { "" } else { "${e.target}: ${why}" }
 }
 
 /// Carries out a plan. What is in the way is replaced only with `replace`, which someone at a
 /// terminal decides.
-pub fn carry_out_links(entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs } {
+pub fn carry_out_links(entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs, Owner } {
     let all: Vec<LinkDone> = []
     for planned in entries {
         let .Some(e) = planned.now() else { continue }
@@ -227,7 +228,7 @@ fn LinkEntry.now(planned: LinkEntry) -> Option<LinkEntry> needs { std.sys.Fs } {
     .Some(e)
 }
 
-fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs } fails { Trouble } {
+fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs, Owner } fails { Trouble } {
     let e = done.entry.clone()
     match e.step {
         .InPlace => {},
@@ -255,28 +256,34 @@ fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs } fa
 /// Puts the link where something else stands and says where a real file or folder went. The link is
 /// made beside it first, so one that cannot be made leaves all as it was, and a link is replaced in
 /// one step.
-fn swap_in(e: LinkEntry) -> str needs { std.sys.Fs } fails { Trouble } {
-    let staged = std.path.join(folder_of(e.path), ".${name_of(e.path)}.aqt-rig-new")
+fn swap_in(e: LinkEntry) -> str needs { std.sys.Fs, Owner } fails { Trouble } {
+    let staged = join_path(folder_of(e.path), ".${name_of(e.path)}.aqt-rig-new")
     // A killed run may have left its link.
     if is_link(staged) { remove_entry(staged)? }
     staged = free_backup(staged)
     make_link(staged, e.source)?
     let moved = ""
+    let aside = ""
     try {
         if e.found is .RealFile | .RealFolder {
             let backup = free_backup(e.backup)
             try { make_folders(folder_of(backup), 0o750)? } catch { io => fail trouble(io) }
             rename_entry(e.path, backup)?
             moved = backup
+        } else if on_windows() && exists_at(e.path) {
+            // Windows renames nothing over a junction.
+            aside = free_backup("${staged}-old")
+            rename_entry(e.path, aside)?
         }
         rename_entry(staged, e.path)?
     } catch {
         Trouble { why } => {
-            if !moved.is_empty() { let _ = try rename_entry(moved, e.path) }
+            for back in [moved.clone(), aside.clone()] { if !back.is_empty() { let _ = try rename_entry(back, e.path) } }
             let _ = try remove_entry(staged)
             fail Trouble { why }
         },
     }
+    if !aside.is_empty() { let _ = try remove_entry(aside) }
     moved
 }
 

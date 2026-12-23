@@ -69,7 +69,7 @@ fn SyncRun.trusted_scope(r: SyncRun, head: str, upstream: str, newest: Vec<str>)
     }
     for folder in r.git.folders_with(upstream, SKILL_FILE, scope.folders)? {
         if known.contains(folder) { continue }
-        let looked: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.lstat(std.path.join(r.in.repo, folder))
+        let looked: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.lstat(join_path(r.in.repo, folder))
         let is_new = match looked { .Err(e) => e.kind is .NotFound, .Ok(info) => info.kind is .Dir && r.is_skill_in_other_case(scope, known, folder) }
         if is_new { scope.add_skills([folder.clone()]) }
     }
@@ -79,9 +79,9 @@ fn SyncRun.trusted_scope(r: SyncRun, head: str, upstream: str, newest: Vec<str>)
 /// Whether the working tree finds `folder` under another spelling, as the very folder of a trusted
 /// skill. That is how a file system that ignores case shows a skill renamed only in case.
 fn SyncRun.is_skill_in_other_case(r: SyncRun, scope: Scope, known: Vec<str>, folder: str) -> bool needs { std.sys.Fs } {
-    let path = std.path.join(r.in.repo, folder)
+    let path = join_path(r.in.repo, folder)
     for other in known {
-        let there = std.path.join(r.in.repo, other)
+        let there = join_path(r.in.repo, other)
         if scope.skills.contains(other) && entry_at(there) is .Some(.Dir) && same_entry(path, there) { return true }
     }
     false

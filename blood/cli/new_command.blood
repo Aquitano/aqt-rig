@@ -43,9 +43,9 @@ fn new_command(at: Here, folder: str, given: NewFlags, mut out: Printer) -> Answ
 fn new_place(at: Here, folder: str) -> str needs { std.sys.Fs } fails { Stop } {
     let machine = machine_here(at)?
     for named in [folder.clone(), at.repo_flag.clone(), at.repo_env.clone(), machine.repo.clone()] {
-        if !named.is_empty() { return std.path.normalize(std.path.join(at.folder, expand_home(named, at.home))) }
+        if !named.is_empty() { return clean_path(join_path(at.folder, expand_home(named, at.home))) }
     }
-    std.path.join(at.home, ".dotfiles")
+    join_path(at.home, ".dotfiles")
 }
 
 fn skill_choices() -> Vec<Choice> {
@@ -117,7 +117,10 @@ fn next_steps(at: Here, dir: str) -> Vec<str> needs { OnMachine, Engine } {
     if !timer { init.push(" --no-timer") }
     let does = "sets this machine up${with}${if timer { ", remembers this repo, and turns the hourly timer on" } else { " and remembers this repo" }}"
     let width = std.num.max(preview.len(), init.len())
-    ["${preview}${" ".repeat(width - preview.len())}  ${shows}", "${init}${" ".repeat(width - init.len())}  ${does}", last]
+    let steps: Vec<str> = ["${preview}${" ".repeat(width - preview.len())}  ${shows}", "${init}${" ".repeat(width - init.len())}  ${does}"]
+    if on_windows() { steps.push("these commands are for PowerShell") }
+    steps.push(last)
+    steps
 }
 
 /// The profile this machine remembers, when the new repo does not declare it, and the one the repo
@@ -142,6 +145,6 @@ fn agent_prompt(dir: str, flags: str) -> str {
     "Set up my config with aqt-rig in ${dir}.
 If I have dotfiles already, migrate them. First read the aqt-rig skill
 (`aqt-rig skill print`) and run `aqt-rig${flags} module list`.
-Build the config from the modules and m.* calls aqt-rig ships instead of
+${if on_windows() { "Run aqt-rig commands in PowerShell, which these paths are written for.\n" } else { "" }}Build the config from the modules and m.* calls aqt-rig ships instead of
 porting my old setup file by file, and give me a reason for each shell step."
 }

@@ -8,7 +8,7 @@ pub struct InitFlags { url: str, profile: str, no_timer: bool, replace: bool, in
 /// What the locked part of `init` did.
 struct SetUp { repo: str, profile: str, id: str, report: ApplyReport }
 
-fn init_command(at: Here, flags: InitFlags, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn init_command(at: Here, flags: InitFlags, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     if flags.profile.starts_with("--") { fail wrong_use("--profile needs a name, and got ${flags.profile}, which is another flag") }
     let policy = tool_policy(flags.install_tools)?
     flags.check()?
@@ -22,7 +22,7 @@ fn init_command(at: Here, flags: InitFlags, mut out: Printer) -> Answer needs { 
 }
 
 /// `saved` turns true once `machine.yaml` has the settings of the flags.
-fn init_repo(at: Here, repo: str, flags: InitFlags, policy: ToolPolicy, mut saved: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn init_repo(at: Here, repo: str, flags: InitFlags, policy: ToolPolicy, mut saved: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let store = open_store(at.home)
     let done = try {
         make_folders(store.folder, 0o700)?
@@ -68,7 +68,7 @@ fn InitFlags.save(f: InitFlags, at: Here, mut out: Printer) -> Machine needs { C
     let machine = machine_here(at)?
     let token: Vec<u8> = []
     try {
-        if !f.token_file.is_empty() { token = std.sys.Fs.read_os(std.path.OsPath.from_str(std.path.join(at.folder, f.token_file)))? }
+        if !f.token_file.is_empty() { token = std.sys.Fs.read_os(std.path.OsPath.from_str(join_path(at.folder, f.token_file)))? }
     } catch { e => fail failed("read the report token: ${trouble(e).why}") }
     try {
         if !f.id.is_empty() || !f.report_url.is_empty() {
@@ -85,7 +85,7 @@ fn InitFlags.save(f: InitFlags, at: Here, mut out: Printer) -> Machine needs { C
     machine
 }
 
-fn set_up(at: Here, repo: str, flags: InitFlags, machine: Machine, policy: ToolPolicy, mut out: Printer) -> SetUp needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn set_up(at: Here, repo: str, flags: InitFlags, machine: Machine, policy: ToolPolicy, mut out: Printer) -> SetUp needs { OnMachine, Engine, Shipped } fails { Stop } {
     get_checkout(at, repo, flags.url, mut out)?
     if !has_rig(repo) { fail failed("${repo} has no rig.yaml, so it is no config repository") }
     hold_for_pin(repo, mut out)?
@@ -185,7 +185,7 @@ fn Config.has_no_default(c: Config, machine: Machine) -> bool {
     machine.profile.is_empty() && !c.default.any({ chosen => chosen.0 == this_os() })
 }
 
-fn turn_timer_on(at: Here, repo: str, mut out: Printer) -> (Job, JobSpec) needs { OnMachine, Owner } fails { Stop } {
+fn turn_timer_on(at: Here, repo: str, mut out: Printer) -> (Job, JobSpec) needs { OnMachine } fails { Stop } {
     try { schedule(at, repo, mut out)? } catch {
         Trouble { why } => fail failed(why),
         RunError { name, args, ended, stdout, stderr } => fail failed(RunError { name, args, ended, stdout, stderr }.text()),
@@ -200,7 +200,7 @@ fn profile_needs_name(at: Here) -> Stop needs { std.sys.Fs, std.sys.Stdio, Engin
         .Err(stop) => stop,
         .Ok(repo) => {
             let config = load_config(repo.path)
-            let file = std.path.join(repo.path, "rig.ts")
+            let file = join_path(repo.path, "rig.ts")
             if !config.problems.is_empty() { stop_for(config.problems[0]) }
             else if config.plans.is_empty() { wrong_use("--profile needs a name, and ${file} declares no profile yet") }
             else { wrong_use("--profile needs a name; the profiles in ${file} are:\n${config.list_profiles()}") }

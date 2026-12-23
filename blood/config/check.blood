@@ -100,7 +100,7 @@ fn download_problem(file: Download, os: str) -> str {
     let host = if file.url.starts_with("https://") { file.url.split("/")[2].clone() } else { "" }
     if host.is_empty() || holds_any(host, "@ ") || file.url.contains("#") { return "download() needs an HTTPS URL without credentials or a fragment" }
     if file.sha256.len() != 64 || (try std.text.from_hex(file.sha256)) is .Err(_) { return "download() needs a SHA-256 of 64 hex digits" }
-    let clean = file.target.starts_with("~/") && file.target != "~/" && std.path.normalize(file.target) == file.target
+    let clean = file.target.starts_with("~/") && file.target != "~/" && clean_path(file.target) == file.target
     if !clean || holds_any(file.target, ":\\\0") || file.target.contains("..") { return "download() needs a file under ~/ without . or .. in its path" }
     unsafe_target(file.target, os)
 }
@@ -183,12 +183,12 @@ fn check_nesting(plan: Plan, mut found: Problems) {
             if !key.starts_with(within) { continue }
             let outer = plan.calls[i]
             let .Link { source: folder, .. } = outer.asks else { continue }
-            let names = std.path.normalize(call.on).split("/")
+            let names = clean_path(call.on).split("/")
             let depth = within.split("/").len() - 1
             let rest = std.text.join([names[i].clone() for i in depth..names.len()], "/")
             let where_from = "is inside ${outer.on}, which ${short(outer.at)} links into the repo"
             match call.asks {
-                .Link { source, .. } => if target_key(source, plan.os) != target_key(std.path.join(folder, rest), plan.os) {
+                .Link { source, .. } => if target_key(source, plan.os) != target_key(join_path(folder, rest), plan.os) {
                     found.add(call.at, "${call.what()}: ${where_from}, so this link would be made in the repo; link the folder or the files in it, not both")
                 },
                 .File { .. } => found.add(call.at, "${call.what()}: ${where_from}, so this file would be written into the repo"),
@@ -212,7 +212,7 @@ fn check_sources(repo: str, plan: Plan, mut found: Problems) needs { std.sys.Fs 
             _ => {},
         }
         for source in named {
-            if in_repo(repo, source.1) && kind_at(std.path.join(repo, source.1)).is_none() { found.add(call.at, "${call.what()}: ${source.0}${missing(repo, source.1)}") }
+            if in_repo(repo, source.1) && kind_at(join_path(repo, source.1)).is_none() { found.add(call.at, "${call.what()}: ${source.0}${missing(repo, source.1)}") }
         }
     }
 }
@@ -224,13 +224,13 @@ fn check_marks(plans: Vec<Plan>, mut found: Problems) {
     let marks: Vec<Call> = []
     for plan in plans {
         for call in plan.calls {
-            if call.asks is .Skills { from, .. } { if !skills.contains(std.path.normalize(from)) { skills.push(std.path.normalize(from)) } }
+            if call.asks is .Skills { from, .. } { if !skills.contains(clean_path(from)) { skills.push(clean_path(from)) } }
         }
     }
     for plan in plans {
         for call in plan.calls {
             let .Link { source, sync: true } = call.asks else { continue }
-            let path = std.path.normalize(source)
+            let path = clean_path(source)
             let again = false
             for mark in marks { if mark.at == call.at && mark.show() == call.show() { again = true } }
             if again { continue }
@@ -240,7 +240,7 @@ fn check_marks(plans: Vec<Plan>, mut found: Problems) {
             }
             for mark in marks {
                 let .Link { source: other, .. } = mark.asks else { continue }
-                let theirs = std.path.normalize(other)
+                let theirs = clean_path(other)
                 if is_nested(path, theirs) && path != theirs { found.add(call.at, "${call.what()}: marks ${path} with sync: true, and ${mark.what()} at ${short(mark.at)} marks ${theirs}; ${only}") }
             }
             marks.push(call.clone())

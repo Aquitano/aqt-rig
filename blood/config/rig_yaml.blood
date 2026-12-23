@@ -16,7 +16,7 @@ const RIG_FILE: str = "rig.yaml"
 
 pub fn read_rig(repo: str, mut problems: Vec<Problem>) -> Rig needs { std.sys.Fs } {
     let s = Settings { path: RIG_FILE }
-    let top = read_settings(mut s, std.path.join(repo, RIG_FILE))
+    let top = read_settings(mut s, join_path(repo, RIG_FILE))
     rig_from(mut s, top, mut problems)
 }
 

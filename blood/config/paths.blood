@@ -1,5 +1,83 @@
-/// Targets under the home folder, and paths of the repo.
+/// Targets under the home folder, and paths of the repo. An absolute path is written as the system
+/// writes it, so on Windows with a drive and `\`. A relative one is a path of the repo, a target or
+/// what a link holds, and has `/` everywhere.
 namespace aqt_rig
+
+const SEPARATOR: str = if std.os.target() is .Windows { "\\" } else { "/" }
+
+/// What stands between the folders of `PATH`.
+const LIST_SEPARATOR: str = if std.os.target() is .Windows { ";" } else { ":" }
+
+const HOME_VARIABLE: str = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
+
+fn on_windows() -> bool { std.os.target() is .Windows }
+
+/// Whether `path` names one place whatever the current folder is. On Windows `/x` does not, since it
+/// lies on the current drive.
+fn is_absolute(path: str) -> bool { if on_windows() { std.path.is_fully_qualified_win(path) } else { std.path.is_abs(path) } }
+
+/// An absolute path as Windows tools write it. The prefix that lets a path be long is not part of its name.
+fn native(path: str) -> str {
+    let plain = path.replace("/", "\\")
+    if (try std.text.strip_prefix(plain, "\\\\?\\UNC\\")).ok() is .Some(share) { return "\\\\${share}" }
+    std.text.strip_prefix(plain, "\\\\?\\") ?? plain
+}
+
+fn join_path(folder: str, path: str) -> str {
+    if !on_windows() { return std.path.join(folder, path) }
+    if is_absolute(path) { return native(path) }
+    if is_absolute(folder) { native(std.path.join_in(.Windows, native(folder), path)) } else { std.path.join(folder, path) }
+}
+
+/// `path` without `.`, `..` and empty names.
+fn clean_path(path: str) -> str {
+    if on_windows() && is_absolute(path) { std.path.normalize_in(.Windows, native(path)) } else { std.path.normalize(path) }
+}
+
+/// The folder that holds `path`, or `None` for the root and an empty path.
+fn parent_path(path: str) -> Option<str> {
+    if on_windows() && is_absolute(path) { (try std.path.parent_in(.Windows, path)).ok() } else { (try std.path.parent(path)).ok() }
+}
+
+/// The way from `folder` to `path`, with `/`. It is absolute when the two are on different drives.
+fn relative_path(folder: str, path: str) -> str {
+    if !on_windows() { return std.path.relative(folder, path) }
+    let way = std.path.relative_in(.Windows, folder, path)
+    if is_absolute(way) { way } else { way.replace("\\", "/") }
+}
+
+/// Whether a way that `relative_path` gave stays in the folder it starts from.
+fn leads_out(way: str) -> bool { way == ".." || way.starts_with("../") || is_absolute(way) }
+
+fn name_of(path: str) -> str { if on_windows() { std.path.file_name_in(.Windows, path) ?? "" } else { std.path.file_name(path) ?? "" } }
+
+fn folder_of(path: str) -> str { parent_path(path) ?? root_of(path) }
+
+/// `/`, or on Windows the root of the drive or the share.
+fn root_of(path: str) -> str {
+    if !on_windows() { return "/" }
+    let whole = native(path)
+    let end = std.path.parse_win_prefix(whole).prefix_end
+    "${whole[..end]}\\"
+}
+
+/// The names of `path` below its root.
+fn names_below(path: str) -> Vec<str> {
+    if !on_windows() { return path.split("/") }
+    let whole = native(path)
+    whole[std.path.parse_win_prefix(whole).root_end..].clone().split("\\")
+}
+
+/// Whether two absolute paths are spelled alike. Windows ignores case.
+fn same_path(a: str, b: str) -> bool { if on_windows() { std.text.eq_fold(clean_path(a), clean_path(b)) } else { clean_path(a) == clean_path(b) } }
+
+fn is_within(path: str, folder: str) -> bool {
+    let start = clean_path(folder)
+    if same_path(path, start) { return true }
+    if !start.ends_with(SEPARATOR) { start.push(SEPARATOR) }
+    let inner = clean_path(path)
+    if on_windows() { inner.len() > start.len() && std.text.eq_fold(first_bytes(inner, start.len()), start) } else { inner.starts_with(start) }
+}
 
 /// The folders that hold aqt-rig's own files: `machine.yaml` with the report token, and the state.
 const OWN_CONFIG: str = "~/.config/aqt-rig"
@@ -7,7 +85,7 @@ const OWN_STATE: str = "~/.local/state/aqt-rig"
 
 /// A target as a profile for `os` compares it. macOS and Windows ignore case.
 fn target_key(target: str, os: str) -> str {
-    let key = std.path.normalize(target.replace("\\", "/"))
+    let key = clean_path(target.replace("\\", "/"))
     if os == "linux" { return key }
     let folded = ""
     for c in key.chars() { folded.push_char(std.text.fold_char(c)) }
@@ -36,7 +114,7 @@ fn own_folder_problem(target: str, os: str) -> str {
 
 /// Whether a target is `~`, `~/..`, `/` or the root of a drive.
 fn holds_home(target: str) -> bool {
-    let clean = std.path.normalize(target)
+    let clean = clean_path(target)
     if clean == "/" || clean.len() == 2 && clean.ends_with(":") || clean.len() == 3 && clean.ends_with(":/") { return true }
     if !"${target}/".starts_with("~/") { return false }
     for name in target.split("/") {
@@ -83,12 +161,12 @@ fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
 fn missing(repo: str, path: str) -> str needs { std.sys.Fs } { "${path} does not exist${close_name(repo, path)}" }
 
 fn close_name(repo: str, path: str) -> str needs { std.sys.Fs } {
-    let folder = std.path.parent(path) ?? ""
-    suggest(path, [std.path.join(folder, name) for name in names_in(std.path.join(repo, folder))])
+    let folder = parent_path(path) ?? ""
+    suggest(path, [join_path(folder, name) for name in names_in(join_path(repo, folder))])
 }
 
 /// Whether a slash path of the repo stays in it, following links.
 fn in_repo(repo: str, path: str) -> bool needs { std.sys.Fs } {
-    let rel = std.path.relative(canonical(repo), canonical(std.path.join(repo, path)))
-    rel != ".." && !rel.starts_with("../")
+    let rel = relative_path(canonical(repo), canonical(join_path(repo, path)))
+    !leads_out(rel)
 }

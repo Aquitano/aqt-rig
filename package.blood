@@ -24,7 +24,9 @@ Package {
                 "blood/engine",
             ]
             c_flags: ["-O2", "-w", "-D_GNU_SOURCE"]
-            libs: ["m"]
         }
+        linux: Link { libs: ["m"] }
+        macos: Link { libs: ["m"] }
+        windows: Link { libs: ["advapi32"] }
     }
 }

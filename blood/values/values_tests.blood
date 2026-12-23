@@ -22,18 +22,18 @@ layer Prompter.Answers: Prompter needs { std.sys.Fs } {
 }
 
 /// Makes the repo a checkout whose `.gitignore` holds `ignored`.
-fn make_checkout(repo: str, ignored: str) needs { std.sys.Host } fails { std.sys.IoError, RunError } {
+fn make_checkout(repo: str, ignored: str) needs { std.sys.Host, Owner } fails { std.sys.IoError, RunError } {
     std.sys.Fs.write("${repo}/.gitignore", std.bytes.of_str(ignored))?
     let _ = start_program(tool_program("git", ["init", "-q", repo.clone()], repo)?)?
 }
 
-fn asked(m: MachineValues, v: Varlock, names: Vec<str>) -> str needs { std.sys.Host, std.sys.FsSys } {
+fn asked(m: MachineValues, v: Varlock, names: Vec<str>) -> str needs { std.sys.Host, std.sys.FsSys, Owner } {
     let own = v.clone()
     provide { Prompter.Answers } { match (try m.ask(mut own, names)) { .Ok(_) => "saved", .Err(stop) => stop.text() } }
 }
 
 test "a plan gets the values that are right, and a line on each that is not" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 1)?
             let plan = plan_reading(["GIT_EMAIL", "PORT", "TIMEOUT_MS", "API_KEY", "MISUSED", "SECRET", "RETRIES", "UNDECLARED"], ["OTHER"])
@@ -60,7 +60,7 @@ test "a plan gets the values that are right, and a line on each that is not" {
 }
 
 test "without Varlock every value waits, and nothing is asked" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, "", "", 1)?
             let plan = plan_reading(["GIT_EMAIL"], [])
@@ -73,7 +73,7 @@ test "without Varlock every value waits, and nothing is asked" {
 }
 
 test "answers are added in single quotes, for the owner alone" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 1)?
             make_checkout(v.repo, ".env.local\n")?
@@ -89,7 +89,7 @@ test "answers are added in single quotes, for the owner alone" {
 }
 
 test "nothing is saved when one answer is missing, or when a commit could take it" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 1)?
             make_checkout(v.repo, "")?
@@ -105,7 +105,7 @@ test "nothing is saved when one answer is missing, or when a commit could take i
 }
 
 test "a values file that git would take is named, whatever repo a hook points at" {
-    provide { std.sys.Host, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("GIT_DIR", "/gone") ?? std.sys.EnvPatch.new()) } {
+    provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("GIT_DIR", "/gone") ?? std.sys.EnvPatch.new()) } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 1)?
             assert find_unguarded(v)?.is_empty() && local_is_ignored(v)
@@ -121,7 +121,7 @@ test "a values file that git would take is named, whatever repo a hook points at
 }
 
 test "a repo that was only found starts neither Varlock nor git" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 1)?
             v.chosen = false
@@ -143,7 +143,7 @@ test "a repo that was only found starts neither Varlock nor git" {
 }
 
 test "only a decorator in the header of the schema names a profile" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             for (schema, line) in [
                 ("# Values\n# @currentEnv=$$RIG_PROFILE\n# ---\nRIG_PROFILE=\n", 2u64), ("# @defaultSensitive=false @currentEnv = $$RIG_PROFILE\nRIG_PROFILE=\n", 1),
@@ -158,7 +158,7 @@ test "only a decorator in the header of the schema names a profile" {
 }
 
 test "the facts of the machine" {
-    provide { std.sys.Host, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("USER", "second") ?? std.sys.EnvPatch.new()) } {
+    provide { std.sys.Host, Owner, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("USER", "second") ?? std.sys.EnvPatch.new()) } {
         let facts = machine_facts("/home/a", "linux")
         let arch = facts.get("arch")?
         assert facts.get("home")? == "\"/home/a\"" && facts.get("wsl")? == "false" && (arch == "\"amd64\"" || arch == "\"arm64\"")

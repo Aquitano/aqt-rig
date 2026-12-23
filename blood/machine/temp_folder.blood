@@ -7,7 +7,7 @@ fn make_temp_folder(what: str) -> str needs { std.sys.Env, std.sys.Fs } fails { 
     let above = canonical(std.sys.temp_dir())
     let path = ""
     for attempt in 0u64..64 {
-        path = std.path.join(above, "${what}${process}-${std.u64.wrapping_add(seed, attempt)}")
+        path = join_path(above, "${what}${process}-${std.u64.wrapping_add(seed, attempt)}")
         let made: Result<(), std.sys.IoError> = try std.sys.Fs.create_dir_mode(path, 0o700)
         match made { .Ok(_) => return path, .Err(e) => if !(e.kind is .Exists) { fail trouble(e) } }
     }

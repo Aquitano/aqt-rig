@@ -9,7 +9,7 @@ fn wrong_env_use(why: str) -> Stop {
     Stop { usage: "aqt-rig env add <NAME> [--public], for example: aqt-rig env add GIT_EMAIL --public", ..wrong_use(why) }
 }
 
-fn env_add(at: Here, names: Vec<str>, public: bool, mut out: Printer) -> Answer needs { OnMachine, Owner, Shipped } fails { Stop } {
+fn env_add(at: Here, names: Vec<str>, public: bool, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
     if names.len() != 1 || names[0].contains("=") { fail wrong_env_use(ONE_NAME) }
     let name = names[0].clone()
     if !is_value_name(name) { fail wrong_env_use("a name must use letters, digits and _ and cannot start with a digit") }
@@ -26,7 +26,7 @@ fn env_add(at: Here, names: Vec<str>, public: bool, mut out: Printer) -> Answer 
 }
 
 fn declare_name(at: Here, repo: Repo, name: str, public: bool, mut out: Printer) needs { OnMachine, Shipped } fails { Stop } {
-    let path = std.path.join(repo.path, SCHEMA)
+    let path = join_path(repo.path, SCHEMA)
     if exists_at(path) && !(entry_at(path) is .Some(.File)) { fail failed("${SCHEMA} is a link or not a file; env add edits only a file of the repo") }
     let is_new = !exists_at(path)
     let added = try {

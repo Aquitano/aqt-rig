@@ -69,7 +69,7 @@ fn WaitingStatus.json(w: WaitingStatus, repo: str) -> str {
     let files: Vec<str> = []
     for file in w.files {
         let one = Object {}
-        one.text("path", std.path.join(repo, file.path))
+        one.text("path", join_path(repo, file.path))
         one.text("why", file.why.code())
         files.push(one.done())
     }

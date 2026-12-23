@@ -137,7 +137,7 @@ fn point_imports(file: str, code: str, module: str, files: Vec<TextFile>) -> str
         if written != old && !written.starts_with("${old}/") { continue }
         let inside = std.text.strip_prefix(written, "${old}/") ?? ""
         let .Some(target) = module_file(inside, files) else { continue }
-        let path = std.path.relative(std.path.parent(file) ?? "", "${MODULES}/${module}/${target}")
+        let path = relative_path(parent_path(file) ?? "", "${MODULES}/${module}/${target}")
         out.push(code[done..name.from])
         out.push(if path.starts_with(".") { path } else { "./${path}" })
         done = name.to

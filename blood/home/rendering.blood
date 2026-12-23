@@ -55,7 +55,7 @@ pub fn files_of(plan: Plan) -> Vec<RigFile> {
 /// with `..` in it names none, since a link on its way may lead elsewhere.
 pub fn find_file(files: Vec<RigFile>, name: str, home: str) -> Option<RigFile> {
     if name.split("/").contains("..") { return .None }
-    for file in files { if file.target == name || std.path.normalize(name) == expand_home(file.target, home) { return .Some(file.clone()) } }
+    for file in files { if file.target == name || clean_path(name) == expand_home(file.target, home) { return .Some(file.clone()) } }
     .None
 }
 

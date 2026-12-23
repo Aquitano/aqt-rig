@@ -62,7 +62,7 @@ fn Taking.take(mut t: Taking, mut v: Value, path: Vec<str>) needs { std.sys.Fs }
     }
     if !(v is .Wrapped { mode, .. } && mode == "sync") { return }
     let file = preference_file(t.target, path)
-    let read: Result<Option<Data>, Trouble> = try read_preference(std.path.join(t.repo, file), t.target, path, v)
+    let read: Result<Option<Data>, Trouble> = try read_preference(join_path(t.repo, file), t.target, path, v)
     match read {
         .Err(e) => t.wrong.push((file, std.text.join(path, "."), e.why.clone())),
         .Ok(value) => {

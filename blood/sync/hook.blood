@@ -56,7 +56,7 @@ pub fn HookResult.needs_owner(h: HookResult) -> bool { h.outcome == .Foreign || 
 /// else wrote stays, and so does a link, wherever it leads.
 pub fn ensure_hook(repo: str) -> HookResult needs { Programs, std.sys.FsSys } fails { Trouble } {
     let (folder, git_folder) = try { (Git { folder: repo.clone() }).hooks_folder()? } catch { e => fail Trouble { why: e.why } }
-    let path = std.path.join(folder, "pre-push")
+    let path = join_path(folder, "pre-push")
     let there = entry_at(path)
     if there is .Some(kind) {
         if !(kind is .File) { return HookResult { outcome: .Foreign, path } }
@@ -89,7 +89,7 @@ fn write_hook(path: str, is_new: bool) needs { std.sys.Fs, std.sys.FsSys } fails
 /// Checks the refs a push sends, as git gives them to the hook on standard input, and fails for the
 /// first whose commit changes what the build reads and holds a config with problems. It looks at the
 /// commits alone, never at the working tree.
-pub fn check_push(repo: str, remote: str, refs: str) needs { Programs, std.sys.Stdio, Engine } fails { Trouble } {
+pub fn check_push(repo: str, remote: str, refs: str) needs { Programs, std.sys.Stdio, Engine, Owner } fails { Trouble } {
     let git = Git { folder: repo.clone() }
     for line in refs.lines() {
         // <local ref> <local commit> <remote ref> <remote commit>
@@ -107,7 +107,7 @@ pub fn check_push(repo: str, remote: str, refs: str) needs { Programs, std.sys.S
 fn is_no_commit(hash: str) -> bool { std.text.trim_matches(hash, "0").is_empty() }
 
 /// Why the push of `commit` is refused, or an empty text.
-fn refusal(git: Git, remote: str, commit: str, theirs: str) -> str needs { Programs, std.sys.Stdio, Engine } fails { GitFailed, Trouble } {
+fn refusal(git: Git, remote: str, commit: str, theirs: str) -> str needs { Programs, std.sys.Stdio, Engine, Owner } fails { GitFailed, Trouble } {
     let entries = git.tree(commit, [])?
     // Without a commit to compare with, every file counts as changed.
     let base: Option<str> = if !is_no_commit(theirs) && (try git.resolve(theirs)) is .Ok(_) { .Some(theirs.clone()) } else { git.merge_base(commit, "refs/remotes/${remote}/HEAD")? }
@@ -170,7 +170,7 @@ fn is_in_skill(entries: Vec<TreeEntry>, path: str) -> bool {
 /// Puts a commit into a folder: what the build reads with its content, every other file empty, since
 /// only its path counts, and a submodule as the empty folder a clone has. The links come last, so no
 /// file is written through one, and a link that leads out of the repo is left out.
-fn export(git: Git, entries: Vec<TreeEntry>, folder: str) needs { Programs } fails { GitFailed, Trouble } {
+fn export(git: Git, entries: Vec<TreeEntry>, folder: str) needs { Programs, Owner } fails { GitFailed, Trouble } {
     let read = [e.clone() for e in entries if e.mode == LINK_MODE || e.is_file() && is_build_input(e.path)]
     let contents = git.read_objects([e.object.clone() for e in read])?
     let content_of = Map.new<str, u64>()
@@ -178,7 +178,7 @@ fn export(git: Git, entries: Vec<TreeEntry>, folder: str) needs { Programs } fai
     let links: Vec<(str, str)> = []
     for e in entries {
         if !stays_inside(e.path) { fail Trouble { why: "${quoted(e.path)} is not a path inside the repo" } }
-        let path = std.path.join(folder, e.path)
+        let path = join_path(folder, e.path)
         let content: Vec<u8> = []
         if content_of.lookup(e.path) is .Some(i) {
             content = (contents[i].clone()) ?? fail Trouble { why: "git has no content for ${e.path}" }
@@ -195,8 +195,8 @@ fn export(git: Git, entries: Vec<TreeEntry>, folder: str) needs { Programs } fai
             } else { make_folders(path, 0o700)? }
         } catch { why => fail trouble(why) }
     }
+    for (path, target) in links { place_file_link(path, target)? }
     try {
-        for (path, target) in links { std.sys.Fs.symlink(target, path)? }
         let top = canonical(folder)
         let outside = [path.clone() for (path, _) in links if !is_within(canonical(path), top)]
         for path in outside { std.sys.Fs.remove(path)? }

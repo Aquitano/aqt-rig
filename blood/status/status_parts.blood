@@ -34,7 +34,7 @@ fn reason_json(reason: Data, repo: str) -> str {
     let o = Object {}
     o.text("code", reason.word("code"))
     o.text("message", reason.word("message"))
-    o.texts("files", [std.path.join(repo, file) for file in texts_at(reason, ["files"])])
+    o.texts("files", [join_path(repo, file) for file in texts_at(reason, ["files"])])
     o.done()
 }
 

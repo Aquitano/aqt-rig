@@ -75,7 +75,8 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
     let options = std.sys.SpawnOptions.piped()
     options.stdin = if start.input.is_empty() { .Null } else { .Pipe }
     options.own_group = !start.at_terminal
-    options.detached = !start.at_terminal
+    // A detached program of Windows has no console, so each program it starts would open a window.
+    options.detached = !start.at_terminal && !on_windows()
     try {
         let child = std.sys.spawn_io(command, options)?
         let out = std.bytes.Bytes.new()
@@ -218,7 +219,7 @@ pub fn Git.checkout(g: Git) -> Checkout needs { Programs } fails { GitFailed } {
     let git_folder = lines[2].trim_end()
     let operation = ""
     for (file, name) in [("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
-        if operation.is_empty() && exists_at(std.path.join(git_folder, file)) { operation = name.clone() }
+        if operation.is_empty() && exists_at(join_path(git_folder, file)) { operation = name.clone() }
     }
     Checkout { own: lines[0] == "true" && lines[1].is_empty(), operation, branch: g.find(["symbolic-ref", "-q", "--short", "HEAD"])? ?? "", head: g.head() }
 }
@@ -257,7 +258,7 @@ pub fn Git.in_index(g: Git, path: str) -> bool needs { Programs } fails { GitFai
 
 /// The folder git takes hooks from, which `core.hooksPath` moves, and the git folder worktrees share.
 pub fn Git.hooks_folder(g: Git) -> (str, str) needs { Programs } fails { GitFailed } {
-    (std.path.normalize(g.git_path("hooks")?), g.text(["rev-parse", "--path-format=absolute", "--git-common-dir"])?)
+    (clean_path(g.git_path("hooks")?), g.text(["rev-parse", "--path-format=absolute", "--git-common-dir"])?)
 }
 
 /// A file on disk that git tracks, as the index spells it, or would add.
@@ -271,7 +272,7 @@ pub fn Git.unignored(g: Git, paths: Vec<str>) -> Vec<Unignored> needs { Programs
     for path in paths { args.push(":(literal,icase)${path}") }
     for entry in g.list(args)? {
         let parts = entry.splitn(" ", 2)
-        if parts.len() < 2 || !exists_at(std.path.join(g.folder, parts[1])) { continue }
+        if parts.len() < 2 || !exists_at(join_path(g.folder, parts[1])) { continue }
         // An unmerged file is listed once per stage, and a folder of that name by its files.
         let named = false
         for path in paths { if std.text.eq_fold(path, parts[1]) { named = true } }
@@ -580,11 +581,11 @@ pub fn Git.commit_path(g: Git, parent: str, message: str, path: str) -> str need
 fn Git.tree_after(g: Git, parent: str, change: Vec<str>) -> str needs { Programs } fails { GitFailed } {
     let folder = try { make_temp_folder("aqt-rig-index-")? } catch { e => fail failed_git(e.why) }
     defer remove_folder(folder)
-    let start = GitStart { env: ["GIT_INDEX_FILE=${std.path.join(folder, "index")}"] }
+    let start = GitStart { env: ["GIT_INDEX_FILE=${join_path(folder, "index")}"] }
     let tree = ""
     let commands: Vec<Vec<str>> = [["read-tree", parent.clone()], change.clone(), ["write-tree"]]
     for command in commands {
-        let args: Vec<str> = ["-c", "core.splitIndex=false", "-c", "core.hooksPath=${std.path.join(folder, "no-hooks")}"]
+        let args: Vec<str> = ["-c", "core.splitIndex=false", "-c", "core.hooksPath=${join_path(folder, "no-hooks")}"]
         args.append_cloned(command)
         tree = std.text.from_utf8_lossy(g.run(args, start)?).trim()
     }
@@ -675,7 +676,7 @@ pub fn Git.departures(g: Git, paths: Vec<str>) -> Vec<Departed> needs { Programs
 struct FilesAt { files: Vec<str> = [], others: Vec<str> = [] }
 
 fn Git.files_at(g: Git, mut found: FilesAt, path: str) needs { std.sys.Fs } fails { GitFailed } {
-    let full = std.path.join(g.folder, path)
+    let full = join_path(g.folder, path)
     let info = try { std.sys.Fs.lstat(full)? } catch { e => if is_missing(e) { return } else { fail failed_git(trouble(e).why) } }
     if info.kind is .File { found.files.push(path.clone()); return }
     if !(info.kind is .Dir) { found.others.push(path.clone()); return }
@@ -688,7 +689,7 @@ fn Git.files_at(g: Git, mut found: FilesAt, path: str) needs { std.sys.Fs } fail
 fn Git.blob_ids(g: Git, files: Vec<str>) -> Vec<str> needs { Programs } fails { GitFailed } {
     if files.is_empty() { return [] }
     // hash-object reads these paths from the top of the working tree, also with -C.
-    let lines = [git_quoted(std.path.join(g.folder, file)) for file in files]
+    let lines = [git_quoted(join_path(g.folder, file)) for file in files]
     let ids = std.text.from_utf8_lossy(g.run(["hash-object", "--stdin-paths"], GitStart { input: std.bytes.of_str("${std.text.join(lines, "\n")}\n") })?).split_whitespace()
     if ids.len() != files.len() { fail failed_git("git hash-object: ${ids.len()} ids for ${files.len()} files") }
     ids

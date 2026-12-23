@@ -9,7 +9,9 @@
 #include <string.h>
 #include <time.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/resource.h>
 #endif
 
@@ -22,6 +24,9 @@
 #ifdef __APPLE__
 #define PREFIX "_"
 #define RODATA "__TEXT,__const"
+#elif defined _WIN32
+#define PREFIX ""
+#define RODATA ".rdata,\"dr\""
 #else
 #define PREFIX ""
 #define RODATA ".rodata"
@@ -97,9 +102,13 @@ static char *copy(const char *data, size_t len) {
 }
 
 static int64_t now_ns(void) {
+#ifdef _WIN32
+  return (int64_t)GetTickCount64() * 1000000;
+#else
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+#endif
 }
 
 static module *find_module(rig *r, const char *name) {
@@ -157,7 +166,7 @@ static JSModuleDef *compile(JSContext *ctx, const module *m) {
   if (JS_IsException(compiled)) return NULL;
   JSModuleDef *def = JS_VALUE_GET_PTR(compiled);
   JSValue meta = JS_GetImportMeta(ctx, def);
-  const char *slash = strrchr(m->file, '/');
+  const char *slash = strrchr(m->file, m->file[0] == '/' ? '/' : '\\');
   JS_SetPropertyStr(ctx, meta, "url", JS_NewString(ctx, m->url));
   JS_SetPropertyStr(ctx, meta, "filename", JS_NewString(ctx, m->file));
   JS_SetPropertyStr(ctx, meta, "dirname", JS_NewStringLen(ctx, m->file, slash ? (size_t)(slash - m->file) : 0));

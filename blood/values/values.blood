@@ -82,7 +82,7 @@ fn typed_secret(prompt: str) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.
 
 /// Reads the values for the names a plan uses. Varlock runs once.
 pub fn read_values_of(plan: Plan, mut varlock: Varlock, facts: Map<str, str>) -> MachineValues
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Trouble, Interrupted } {
     let used = names_of(plan, true)
     let old = profile_header(varlock.repo)?
     let loaded: VarlockAnswer = if old > 0 { .Unread { why: .OldHeader { line: old } } } else { varlock.load(used)? }
@@ -211,7 +211,7 @@ pub fn MachineValues.hidden(m: MachineValues) -> Vec<str> {
 /// Asks for each name, with its description from the schema, and adds the answers to `.env.local`.
 /// Nothing is asked unless git ignores that file, and nothing is saved unless all are answered.
 pub fn MachineValues.ask(m: MachineValues, mut varlock: Varlock, names: Vec<str>)
-    needs { Prompter, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { AskStop } {
+    needs { Prompter, std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { AskStop } {
     try {
         if !local_is_ignored(varlock) { fail AskStop.NotIgnored }
         let lines = ""
@@ -256,17 +256,17 @@ fn unfit(answer: str) -> str {
 
 /// Adds lines to the end of the file and changes none that is there. Only the owner may read it.
 fn append_local(repo: str, lines: str) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
-    let path = std.path.join(repo, LOCAL)
+    let path = join_path(repo, LOCAL)
     let before = read_or_empty(path)?
     let text = if before.is_empty() || before.ends_with("\n") { lines.clone() } else { "\n${lines}" }
     try {
         let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o600)?
         defer std.sys.Fs.close_quiet(move file)
-        let _ = std.sys.FsSys.fchmod(file.borrow().raw_fd(), 0o600)?
+        set_open_mode(file.borrow().raw_fd(), 0o600, path) ?? fail Trouble { why: "${path}: its mode cannot be set, so nothing was saved" }
         std.sys.Fs.write_all(file, text)?
     } catch {
         std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
-        std.os.Errno { .. } => fail Trouble { why: "${path}: its mode cannot be set, so nothing was saved" },
+        Trouble { why } => fail Trouble { why },
     }
 }
 
@@ -277,7 +277,7 @@ fn read_or_empty(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
 
 /// The names `.env.local` has a line for, as Varlock reads one.
 fn local_names(repo: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
-    [name_set_on(line) for line in read_or_empty(std.path.join(repo, LOCAL))?.lines() if !name_set_on(line).is_empty()]
+    [name_set_on(line) for line in read_or_empty(join_path(repo, LOCAL))?.lines() if !name_set_on(line).is_empty()]
 }
 
 /// The name a line sets, also after `export`, or an empty text.
@@ -297,7 +297,7 @@ fn assigned(text: str) -> str {
 /// `.env.<profile>`, which it would do again on this machine alone.
 pub fn profile_header(repo: str) -> u64 needs { std.sys.Fs } fails { Trouble } {
     let number: u64 = 0
-    for line in read_or_empty(std.path.join(repo, SCHEMA))?.split("\n") {
+    for line in read_or_empty(join_path(repo, SCHEMA))?.split("\n") {
         number += 1
         let text = line.trim()
         if text.is_empty() { continue }
@@ -371,7 +371,7 @@ pub fn find_unguarded(at: Varlock) -> Vec<Unguarded> needs { Programs } fails { 
         let known = false
         for other in found { if other.file == file { known = true } }
         // A folder of that name is listed by its files.
-        if !known && std.text.ascii_lower_str(file) == LOCAL && exists_at(std.path.join(at.repo, file)) { found.push(Unguarded { file, tracked: !entry.starts_with("?") }) }
+        if !known && std.text.ascii_lower_str(file) == LOCAL && exists_at(join_path(at.repo, file)) { found.push(Unguarded { file, tracked: !entry.starts_with("?") }) }
     }
     found
 }

@@ -7,7 +7,7 @@ fn code_frame(repo: str, message: str) -> str needs { std.sys.Fs } {
     let parts = message.splitn(":", 3)
     if parts.len() < 3 || holds_any(parts[0], " \n") || !in_repo(repo, parts[0]) { return "" }
     let line = std.text.parse_u64(parts[1]) ?? 0
-    let text = read_or_empty(std.path.join(repo, parts[0])) ?? ""
+    let text = read_or_empty(join_path(repo, parts[0])) ?? ""
     let lines = text.split("\n")
     if text.is_empty() || line == 0 || line > lines.len() { return "" }
     let last = std.num.min(line + 1, lines.len())

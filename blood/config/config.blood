@@ -99,7 +99,7 @@ fn in_file_order(problems: Vec<Problem>) -> Vec<Problem> {
 
 /// `machines.yaml` gives a machine, by its id, one of the profiles.
 fn machines_problems(repo: str, c: Config) -> Vec<Problem> needs { std.sys.Fs } {
-    let file = std.path.join(repo, "machines.yaml")
+    let file = join_path(repo, "machines.yaml")
     if !is_file(file) { return [] }
     let s = Settings { path: "machines.yaml" }
     let top = read_settings(mut s, file)

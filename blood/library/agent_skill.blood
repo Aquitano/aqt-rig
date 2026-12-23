@@ -68,33 +68,33 @@ fn install_for_agents(home: str, mut done: Vec<SkillInstalled>) needs { std.sys.
 
 /// Installs the skill in `from`, the folder of the repo that holds its shared skills.
 fn install_in_repo(repo: str, from: str) -> SkillInstalled needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
-    let folder = std.path.normalize(from)
+    let folder = clean_path(from)
     if folder.starts_with("/") || folder == ".." || folder.starts_with("../") { fail Trouble { why: "the skills folder ${from} is outside the repository" } }
     let linked = link_in_path(repo, "${folder}/${OWN_SKILL}")
     if !linked.is_empty() && linked != "${folder}/${OWN_SKILL}" { fail Trouble { why: "the skills folder ${from}: ${linked} is a link, and aqt-rig acts on no target behind one" } }
-    install_skill(std.path.join(repo, folder), "${folder}/${OWN_SKILL}")?
+    install_skill(join_path(repo, folder), "${folder}/${OWN_SKILL}")?
 }
 
 /// Writes the skill into the folder `skills`. What an owner added to a folder aqt-rig wrote stays.
 fn install_skill(skills: str, shown: str) -> SkillInstalled needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
-    let folder = std.path.join(skills, OWN_SKILL)
+    let folder = join_path(skills, OWN_SKILL)
     let files = skill_files()
     if !exists_at(folder) {
         make_whole_folder(folder, files)?
         return SkillInstalled { shown: shown.clone(), outcome: .Installed }
     }
-    let from = if entry_at(folder) is .Some(.Dir) { release_of_page(plain_text(std.path.join(folder, SKILL_PAGE))) } else { "" }
+    let from = if entry_at(folder) is .Some(.Dir) { release_of_page(plain_text(join_path(folder, SKILL_PAGE))) } else { "" }
     if from.is_empty() { return SkillInstalled { shown: shown.clone(), outcome: .Foreign } }
     let same = true
-    for file in files { if plain_text(std.path.join(folder, file.path)) != file.text { same = false } }
+    for file in files { if plain_text(join_path(folder, file.path)) != file.text { same = false } }
     if same { return SkillInstalled { shown: shown.clone(), outcome: .Unchanged } }
     for file in files {
-        let path = std.path.join(folder, file.path)
+        let path = join_path(folder, file.path)
         if exists_at(path) && !(entry_at(path) is .Some(.File)) { fail Trouble { why: "update ${folder}: ${path} is in the way, not a file, so the skill stays as it was" } }
     }
     // The page with the mark goes last, so after a run that was cut off the next one goes on.
     files.reverse()
-    for file in files { replace_file(std.path.join(folder, file.path), file.text, false)? }
+    for file in files { replace_file(join_path(folder, file.path), file.text, false)? }
     SkillInstalled { shown: shown.clone(), outcome: .Updated { from } }
 }
 

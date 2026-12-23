@@ -33,8 +33,8 @@ pub fn plan_skills(plan: Plan, repo: str, home: str, has: str -> bool) -> SkillP
     for call in plan.calls { if call.asks is .Skills { .. } { calls.push(call.clone()) } }
     if calls.is_empty() { return out }
     let .Skills { from, .. } = calls[0].asks else { return out }
-    let source = std.path.normalize(from)
-    let folder = canonical(std.path.join(repo, source))
+    let source = clean_path(from)
+    let folder = canonical(join_path(repo, source))
     if !is_folder(folder) { fail Trouble { why: "skills: from: ${source} is no folder of the repo" } }
     let folders = skill_folders(folder)?
     folders.sort()
@@ -60,7 +60,7 @@ pub fn plan_skills(plan: Plan, repo: str, home: str, has: str -> bool) -> SkillP
                 let fate: SkillFate = .Linked
                 if !wishes.gets(each) { fate = .LeftOut }
                 else if wishes.needs_command.lookup(name) is .Some(command) { if !has(command) { fate = .Lacks { command } } }
-                agent.skills.push(AgentSkill { path: std.path.join(path, name), name, fate, source: std.path.join(std.path.join(canonical(repo), source), each) })
+                agent.skills.push(AgentSkill { path: join_path(path, name), name, fate, source: join_path(join_path(canonical(repo), source), each) })
             }
         }
         out.agents.push(agent)
@@ -158,7 +158,7 @@ pub fn SkillPlan.wants(p: SkillPlan, home: str) -> Vec<WantedLink> {
             if !(skill.fate is .Linked) { continue }
             wants.push(WantedLink {
                 target: display(skill.path, home), path: skill.path.clone(), source: skill.source.clone(),
-                backup: std.path.join("${agent.folder}.pre-aqt-rig", skill.name), from: agent.folder.clone(), skills: p.folder.clone(),
+                backup: join_path("${agent.folder}.pre-aqt-rig", skill.name), from: agent.folder.clone(), skills: p.folder.clone(),
             })
         }
     }
@@ -194,7 +194,7 @@ pub fn held_skills(records: Vec<Link>, home: str, repo: str) -> SkillPlan needs 
     let plan = SkillPlan {}
     for record in records {
         let folder = folder_of(record.path)
-        if !is_within(record.source, canonical(repo)) || !is_file(std.path.join(record.source, "SKILL.md")) || !leads_home(folder, home) { continue }
+        if !is_within(record.source, canonical(repo)) || !is_file(join_path(record.source, "SKILL.md")) || !leads_home(folder, home) { continue }
         let at = plan.agents.len()
         for i in 0..plan.agents.len() { if plan.agents[i].folder == folder { at = i } }
         if at == plan.agents.len() { plan.agents.push(Agent { name: display(folder, home), folder: folder.clone(), leads_to: link_target(folder) ?? "" }) }
@@ -218,7 +218,7 @@ pub fn skill_records(state: Data, home: str) -> Vec<Link> needs { std.sys.Fs } {
         let names = names_in(folder)
         names.sort()
         for name in names {
-            let link = Link { path: std.path.join(folder, name), source: std.path.join(source, name) }
+            let link = Link { path: join_path(folder, name), source: join_path(source, name) }
             if link_target(link.path) == .Some(link.source.clone()) && find_link(records, link.path).is_none() { records.push(link) }
         }
     }

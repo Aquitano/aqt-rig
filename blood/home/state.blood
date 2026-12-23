@@ -4,9 +4,9 @@ namespace aqt_rig
 
 pub struct Store { folder: str }
 
-fn open_store(home: str) -> Store { Store { folder: std.path.join(home, OWN_STATE[2..].clone()) } }
+fn open_store(home: str) -> Store { Store { folder: join_path(home, OWN_STATE[2..].clone()) } }
 
-fn Store.file(s: Store, name: str) -> str { std.path.join(s.folder, name) }
+fn Store.file(s: Store, name: str) -> str { join_path(s.folder, name) }
 
 /// The whole state. Commands change only the members they know, so what another release added
 /// stays.

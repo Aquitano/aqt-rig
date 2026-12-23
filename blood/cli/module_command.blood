@@ -2,7 +2,7 @@
 /// and says which are behind.
 namespace aqt_rig
 
-fn module_list(at: Here, mut out: Printer) -> Answer needs { OnMachine, Owner, Shipped } fails { Stop } {
+fn module_list(at: Here, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
     let repo = repo_to_list(at)?
     let statuses = if repo.is_empty() { [] } else { statuses_of(repo)? }
     let flags = repo_flags(at, repo)
@@ -29,7 +29,7 @@ fn module_list(at: Here, mut out: Printer) -> Answer needs { OnMachine, Owner, S
 }
 
 /// The repo whose copies the list shows, or nothing outside a repo when none is named.
-fn repo_to_list(at: Here) -> str needs { OnMachine, Owner } fails { Stop } {
+fn repo_to_list(at: Here) -> str needs { OnMachine } fails { Stop } {
     let machine = machine_here(at)?
     let is_named = !at.repo_flag.is_empty() || !at.repo_env.is_empty() || !machine.repo.is_empty()
     let repo = try { find_repo(at.place(), machine)? } catch { stop => if stop.error_code == "no-repo" && !is_named { return "" } else { fail stop } }
@@ -64,14 +64,14 @@ fn CopyStatus.object(s: CopyStatus) -> Object {
     o
 }
 
-fn module_outdated(at: Here, mut out: Printer) -> Answer needs { OnMachine, Owner, Shipped } fails { Stop } {
+fn module_outdated(at: Here, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
     let statuses = statuses_of(repo_to_read(at.place())?.path)?
     for status in statuses { out.say("info", status.copy.name, status.says()) }
     if statuses.is_empty() { out.say("info", "outdated", "${COPIES} lists no module; aqt-rig module add <module> copies one") }
     Answer { result: "{\"modules\":${json_list([status.object().done() for status in statuses])}}" }
 }
 
-fn module_add(at: Here, name: str, mut out: Printer) -> Answer needs { OnMachine, Owner, Shipped } fails { Stop } {
+fn module_add(at: Here, name: str, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
     let repo = try { chosen_repo(at, "module add")?.path } catch { stop => fail Stop { message: stop.message.replace("module add changes this machine only from", "module add rewrites imports only in"), ..stop } }
     let done = try { add_module(repo, name)? } catch { e => fail failed(e.why) }
     for file in done.files { out.say("ok", "add", file) }
@@ -90,7 +90,7 @@ struct CopyUpdate { status: CopyStatus, files: Vec<str> = [], diff: str = "" }
 
 /// Updates each copy that is as it was copied and differs from the module this aqt-rig ships, and
 /// says how the plan of each profile changes. It runs `rig.ts` before and after, and no step.
-fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let repo = repo_to_read(at.place())?.path
     let updates = [CopyUpdate { status: status.clone() } for status in statuses_of(repo)? if names.is_empty() || names.contains(status.copy.name)]
     for name in names {

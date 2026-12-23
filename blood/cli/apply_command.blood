@@ -9,7 +9,7 @@ fn chosen_repo(at: Here, command: str) -> Repo needs { std.sys.Fs, std.sys.Stdio
     let machine = machine_here(at)?
     let repo = find_repo(at.place(), machine)?
     if repo.chosen { return repo }
-    let other = if machine.repo.is_empty() { ", which machine.yaml does not name" } else { ", not ${std.path.normalize(machine.repo)} that machine.yaml remembers" }
+    let other = if machine.repo.is_empty() { ", which machine.yaml does not name" } else { ", not ${clean_path(machine.repo)} that machine.yaml remembers" }
     fail Stop {
         code: ATTENTION, error_code: "repo-not-chosen",
         message: "${command} changes this machine only from a repo you chose, and found ${repo.path} from the current folder${other}\npass --repo ${shell_arg(repo.path)} ${if command == "init" { "to set this machine up from it instead" } else { "to this command" }}",
@@ -41,7 +41,7 @@ fn build(at: Here, repo: Repo) -> Built needs { std.sys.Fs, std.sys.Stdio, Engin
 const LOCK_HELD: str = "another aqt-rig run is in progress; run this again when it ends"
 
 /// Applies, and lets a run that stopped say in `--json` that it did not decide everything.
-fn apply_command(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn apply_command(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     try { apply_locked(at, dry, overwrite, require_values, mut out)? } catch {
         stop => {
             if !stop.result.is_empty() { fail stop }
@@ -50,7 +50,7 @@ fn apply_command(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool,
     }
 }
 
-fn apply_locked(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn apply_locked(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     if dry { return apply_here(at, repo_to_read(at.place())?, dry, overwrite, require_values, mut out)? }
     let _ = chosen_repo(at, "apply")?
     let store = open_store(at.home)
@@ -66,7 +66,7 @@ fn apply_locked(at: Here, dry: bool, overwrite: Vec<str>, require_values: bool, 
     match move ended { .Ok(answer) => answer, .Err(stop) => fail stop }
 }
 
-fn apply_here(at: Here, repo: Repo, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn apply_here(at: Here, repo: Repo, dry: bool, overwrite: Vec<str>, require_values: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     hold_for_pin(repo.path, mut out)?
     let built = try { build(at, repo)? } catch {
         Problem { path, line, message, code, more } => {
@@ -106,7 +106,7 @@ fn apply_here(at: Here, repo: Repo, dry: bool, overwrite: Vec<str>, require_valu
 
 /// Applies a profile someone asked for by hand.
 fn run_apply(at: Here, built: Built, wanted: ApplyAsk, mut out: Printer) -> ApplyReport needs { OnMachine } fails { Stop } {
-    if !wanted.dry && !at.is_own_home() { out.say("warn", "home", "install steps run their commands on this machine; --home only changes HOME for them") }
+    if !wanted.dry && !at.is_own_home() { out.say("warn", "home", "install steps run their commands on this machine; --home only changes HOME for them${if on_windows() { ", not USERPROFILE, which Windows tools read" } else { "" }}") }
     let ask = wanted.clone()
     ask.output = if at.json { .Errors } else { .Terminal }
     ask.terminal = can_ask(at) && std.sys.Stdio.is_tty(1)
@@ -125,7 +125,7 @@ fn remind_of_skills(repo: str, config: Config, mut out: Printer) needs { Console
 
 /// Installs the pre-push hook of the clone and says what it did.
 fn install_hook(repo: str, mut out: Printer) needs { OnMachine } {
-    if !exists_at(std.path.join(repo, ".git")) { return }
+    if !exists_at(join_path(repo, ".git")) { return }
     let done: Result<HookResult, Trouble> = try ensure_hook(repo)
     match done {
         .Err(e) => out.say("warn", "hook", e.why),
@@ -133,7 +133,7 @@ fn install_hook(repo: str, mut out: Printer) needs { OnMachine } {
     }
 }
 
-fn own_home() -> str needs { std.sys.Env } { std.path.normalize(std.sys.Env.var("HOME") ?? "") }
+fn own_home() -> str needs { std.sys.Env } { clean_path(std.sys.Env.var(HOME_VARIABLE) ?? "") }
 
 /// Saves an apply that stopped before it changed anything, so `status` says why.
 fn save_stopped(home: str, why: str) -> Data needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Stop } {
@@ -181,7 +181,7 @@ fn push_saved(mut o: Object, saved: Data, repo: str) {
     o.raw("unattended", yes_no(saved.word("unattended") == "true"))
     o.text("head", saved.word("head"))
     o.raw("failed", json_texts(failed))
-    o.raw("held_back", json_texts([std.path.join(repo, name) for name in held]))
+    o.raw("held_back", json_texts([join_path(repo, name) for name in held]))
     o.raw("held_back_since", saved.time("held_back_since"))
     o.raw("in_the_way", json_texts(texts_at(saved, ["in_the_way"])))
     o.raw("undo_waiting", json_texts(texts_at(saved, ["undo_waiting"])))
@@ -206,7 +206,7 @@ fn env_to_read(at: Here, built: Built, known: Known) -> FileEnv needs { std.sys.
     FileEnv { repo: built.repo.path.clone(), home: at.home.clone(), store, profile: built.plan.profile.clone(), known: known.clone(), links: links_in(state, "links") }
 }
 
-fn values_here(at: Here, built: Built, calls: Vec<Call>) -> MachineValues needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Stop } {
+fn values_here(at: Here, built: Built, calls: Vec<Call>) -> MachineValues needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Stop } {
     let facts = machine_facts(at.home, built.plan.os)
     let plan = Plan { calls: calls.clone(), ..built.plan.clone() }
     if !reads_values(plan) { return MachineValues { known: Known { facts } } }
@@ -217,7 +217,7 @@ fn values_here(at: Here, built: Built, calls: Vec<Call>) -> MachineValues needs 
     }
 }
 
-fn diff_command(at: Here, file: str, exit_code: bool, show_content: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn diff_command(at: Here, file: str, exit_code: bool, show_content: bool, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     if show_content && file.is_empty() { fail Stop { code: USAGE, message: "--show-content needs one file to inspect", error_code: "usage" } }
     let repo = repo_to_read(at.place())?
     hold_for_pin(repo.path, mut out)?
@@ -239,7 +239,7 @@ fn diff_command(at: Here, file: str, exit_code: bool, show_content: bool, mut ou
     Answer { code: if exit_code && !differ.is_empty() { ATTENTION } else { DONE }, result: "{\"files\":${json_list(differ)}}" }
 }
 
-fn why_command(at: Here, path: str) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn why_command(at: Here, path: str) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let built = read_built(at)?
     let target = target_of(path, at.home, at.folder)
     let declared = declaring(built.plan, at.home, target)

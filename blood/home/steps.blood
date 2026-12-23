@@ -99,7 +99,7 @@ pub fn ready_step(c: Call, known: Known, hash: str) -> Option<Readied> {
 
 /// Runs the step when its check fails.
 pub fn StepRunner.run(r: StepRunner, step: ReadyStep, dry_run: bool) -> StepDone
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } {
     let (why, hash) = match r.check(step) {
         .Passed => return StepDone { outcome: .Present },
         .Unchecked => return StepDone { outcome: .Unchecked },
@@ -115,10 +115,10 @@ pub fn StepRunner.run(r: StepRunner, step: ReadyStep, dry_run: bool) -> StepDone
 
 /// Runs the undo of a step with the environment its record holds. `Installed` means it succeeded.
 pub fn StepRunner.undo(r: StepRunner, undo: Action, env: Vec<(str, str)>) -> StepDone
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } { r.command(undo, env) }
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } { r.command(undo, env) }
 
 fn StepRunner.command(r: StepRunner, action: Action, env: Vec<(str, str)>) -> StepDone
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } {
     let began = std.sys.Clock.now()
     let done: Result<(), StepStop> = try r.carry_out(action, env, r.step_limit, r.output)
     let took_ms = (std.sys.Clock.now() - began) / 1_000_000
@@ -130,14 +130,14 @@ fn StepRunner.command(r: StepRunner, action: Action, env: Vec<(str, str)>) -> St
 
 /// Whether the check of a step passes, and in words why not.
 pub fn StepRunner.check(r: StepRunner, step: ReadyStep) -> StepCheck
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } {
     let c = step.check
     match c.kind {
         "isLink" => check_says(is_link(expand_home(c.arg, r.home)), "${c.arg} is not a link", ""),
         "exists" => check_says(exists_at(expand_home(c.arg, r.home)), "${c.arg} does not exist", ""),
         "onPath" => check_says(r.has_program(c.arg), "${c.arg} is not on the tool path", ""),
         "unchanged" => {
-            let read: Result<str, Trouble> = try tree_hash(std.path.join(r.repo, c.arg))
+            let read: Result<str, Trouble> = try tree_hash(join_path(r.repo, c.arg))
             match read {
                 .Ok(hash) => check_says(hash == step.hash, if step.hash.is_empty() { "the step has not succeeded here yet" } else { "${c.arg} changed since the step last succeeded" }, hash),
                 .Err(e) => .Broken { stop: StepStop { why: e.why.clone() } },
@@ -171,7 +171,7 @@ fn check_says(passed: bool, why: str, hash: str) -> StepCheck { if passed { .Pas
 /// check that ran to its end and said no counts: a path that does not exist, or a command that
 /// exited with a code. `Err` is a check that says nothing.
 pub fn StepRunner.is_gone(r: StepRunner, check: Action, env: Vec<(str, str)>) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
     match check.kind {
         "isLink" | "exists" => {
             let info = try { std.sys.Fs.lstat(expand_home(check.arg, r.home))? } catch { e => if is_missing(e) { return true } else { fail StepStop { why: trouble(e).why } } }
@@ -191,15 +191,15 @@ fn StepStop.is_interrupt(s: StepStop) -> bool { s.ended is .Some(.Interrupted) }
 
 /// A name with a folder is a path from the repo, where commands run.
 fn StepRunner.has_program(r: StepRunner, name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
-    if name.contains("/") { is_program(std.path.join(r.repo, name)) } else { find_program(name, tool_path(r.home)).is_some() }
+    if name.contains("/") { is_program(join_path(r.repo, name)) } else { find_program(name, tool_path(r.home)).is_some() }
 }
 
 /// Runs a command in the root folder of the repo.
 fn StepRunner.carry_out(r: StepRunner, action: Action, env: Vec<(str, str)>, limit: u64, output: OutputTo)
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
     match action.kind {
         "shell" => r.bash(["-c", action.arg.clone()], env, limit, output)?,
-        "script" => r.bash([std.path.join(r.repo, action.arg)], env, limit, output)?,
+        "script" => r.bash([join_path(r.repo, action.arg)], env, limit, output)?,
         "installer" => r.install(action.arg, env, limit, output)?,
         "pwsh" => {
             let search = tool_path(r.home)
@@ -215,13 +215,27 @@ fn StepRunner.carry_out(r: StepRunner, action: Action, env: Vec<(str, str)>, lim
 }
 
 fn StepRunner.bash(r: StepRunner, args: Vec<str>, env: Vec<(str, str)>, limit: u64, output: OutputTo)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
-    let bash = find_program("bash", std.sys.Env.var("PATH") ?? "") ?? fail StepStop { why: "bash is required to run install steps" }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
+    let bash = find_bash(std.sys.Env.var("PATH") ?? "") ?? fail StepStop { why: "bash is required to run install steps" }
     r.start_shell(bash, args, env, limit, output)?
 }
 
+/// On Windows the bash that came with git, since the first one on `PATH` is often the launcher of WSL.
+fn find_bash(search: str) -> Option<str> needs { std.sys.Fs } {
+    if on_windows() && find_program("git", search) is .Some(git) {
+        // git.exe is in Git\cmd, Git\bin or Git\mingw64\bin.
+        let folder = folder_of(git)
+        for _ in 0..3 {
+            let bash = join_path(folder, "bin/bash.exe")
+            if is_file(bash) { return .Some(bash) }
+            folder = folder_of(folder)
+        }
+    }
+    find_program("bash", search)
+}
+
 fn StepRunner.start_shell(r: StepRunner, shell: str, args: Vec<str>, env: Vec<(str, str)>, limit: u64, output: OutputTo)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
     let own: Vec<(str, str)> = [("PATH", tool_path(r.home)), ("DOTFILES", r.repo.clone()), ("HOME", r.home.clone())]
     let set = [pair.clone() for pair in env if !names_one_of(own, pair.0)]
     for pair in own { set.push(pair.clone()) }
@@ -236,8 +250,8 @@ fn names_one_of(vars: Vec<(str, str)>, name: str) -> bool {
 
 /// Downloads an installer into a private temporary file and runs it with bash.
 fn StepRunner.install(r: StepRunner, url: str, env: Vec<(str, str)>, limit: u64, output: OutputTo)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
-    let temp = std.path.join(std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp", "aqt-rig-installer.sh")
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
+    let temp = join_path(std.sys.temp_dir(), "aqt-rig-installer.sh")
     let file = try { std.sys.AtomicFile.create(temp, 0o600)? } catch { e => fail StepStop { why: trouble(e).why } }
     defer std.sys.AtomicFile.abort(move file)
     let path = file.temp_path().to_str_lossy()
@@ -247,7 +261,7 @@ fn StepRunner.install(r: StepRunner, url: str, env: Vec<(str, str)>, limit: u64,
 
 /// Puts the file of a `download()` at its target once its SHA-256 matches. It never replaces one.
 fn StepRunner.download(r: StepRunner, file: Download)
-    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
     try {
         if r.holds_download(file)? { return }
         let target = expand_home(file.target, r.home)
@@ -258,14 +272,13 @@ fn StepRunner.download(r: StepRunner, file: Download)
         r.fetch(file.url, path.to_str_lossy())?
         let sum = file_sum(path)?
         if sum != file.sha256 { fail Trouble { why: "the download of ${file.url} has SHA-256 ${sum}, not the pinned ${file.sha256}" } }
-        if file.executable { let _ = std.sys.FsSys.fchmod(staged.borrow_fd().raw_fd(), 0o700)? }
+        if file.executable { set_mode(staged, 0o700, file.target)? }
         // A folder on the way may have become a link during the download, and a file that appeared
         // belongs to someone else: a hard link fails when the name is taken.
         if r.holds_download(file)? { return }
         std.sys.Fs.link_os(path, std.path.OsPath.from_str(target))?
     } catch {
         std.sys.IoError { kind, path } => fail StepStop { why: trouble(std.sys.IoError { kind, path }).why, started: true },
-        std.os.Errno { .. } => fail StepStop { why: "${file.target} cannot be made executable", started: true },
         Trouble { why } => fail StepStop { why, started: true },
         StepStop { why, ended, .. } => fail StepStop { why, ended, started: true },
     }
@@ -278,13 +291,13 @@ fn StepRunner.holds_download(r: StepRunner, file: Download) -> bool needs { std.
     if !refused.is_empty() { fail Trouble { why: "${file.target}: ${refused}" } }
     let info = try { std.sys.Fs.lstat(path)? } catch { e => if e.kind is .NotFound { return false } else { fail trouble(e) } }
     if !(info.kind is .File) { fail Trouble { why: "${file.target} is not a regular file" } }
-    if file.executable && info.mode & 0o100 == 0 { fail Trouble { why: "${file.target} is not executable" } }
+    if file.executable && !on_windows() && info.mode & 0o100 == 0 { fail Trouble { why: "${file.target} is not executable" } }
     if file_sum(std.path.OsPath.from_str(path))? != file.sha256 { fail Trouble { why: "${file.target} has a different SHA-256, leaving it in place" } }
     true
 }
 
 fn StepRunner.fetch(r: StepRunner, url: str, into: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { StepStop } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { StepStop } {
     try { download(url, into, MOST_BYTES, r.home)? } catch {
         Trouble { why } => fail StepStop { why },
         Interrupted {} => fail StepStop { why: "download ${url}: ${ProgramEnd.why(.Interrupted)}", ended: .Some(.Interrupted) },

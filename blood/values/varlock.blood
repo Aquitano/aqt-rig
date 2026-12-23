@@ -137,8 +137,8 @@ fn asks_for_static(said: str) -> bool {
 
 /// Runs Varlock once, which lays `.env.local` over the schema by itself. `hidden` are names of the
 /// schema left out of its environment, so a shell and the timer read the same values.
-pub fn Varlock.load(mut v: Varlock, hidden: Vec<str>) -> VarlockAnswer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
-    try { let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(v.repo, SCHEMA)))? } catch { e => if e.kind is .NotFound { return .NoSchema } else { fail trouble(e) } }
+pub fn Varlock.load(mut v: Varlock, hidden: Vec<str>) -> VarlockAnswer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Trouble, Interrupted } {
+    try { let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(join_path(v.repo, SCHEMA)))? } catch { e => if e.kind is .NotFound { return .NoSchema } else { fail trouble(e) } }
     if !v.chosen { return .Unread { why: .NotChosen } }
     let program = v.find()?
     if program.is_empty() { return .Unread { why: .NotFound { hint: missing_hint(.Varlock) } } }
@@ -152,7 +152,7 @@ pub fn Varlock.load(mut v: Varlock, hidden: Vec<str>) -> VarlockAnswer needs { s
 
 /// The description `.env.schema` gives a name, or an empty text. Only that line of `varlock explain`
 /// is read, since the rest shows the first characters of a sensitive value.
-pub fn Varlock.describe(mut v: Varlock, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+pub fn Varlock.describe(mut v: Varlock, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     let program = v.find()?
     if !v.chosen || program.is_empty() { return "" }
     let (out, _) = v.call(program, ["explain", name.clone()], [])?
@@ -164,7 +164,7 @@ pub fn Varlock.describe(mut v: Varlock, name: str) -> str needs { std.sys.Env, s
 
 /// Has Varlock write the TypeScript types that the schema in `folder` asks for with `@generateTsTypes`.
 /// What it prints can quote the schema, so the reason only says that it failed.
-pub fn Varlock.codegen(mut v: Varlock, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+pub fn Varlock.codegen(mut v: Varlock, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Trouble, Interrupted } {
     if !v.chosen { fail Trouble { why: ValuesUnread.NotChosen.text() } }
     let program = v.find()?
     if program.is_empty() { fail Trouble { why: ValuesUnread.NotFound { hint: missing_hint(.Varlock) }.text() } }
@@ -178,7 +178,7 @@ pub fn Varlock.codegen(mut v: Varlock, folder: str) needs { std.sys.Env, std.sys
 
 /// What Varlock wrote to standard output, and how it failed when it did.
 fn Varlock.call(v: Varlock, program: str, args: Vec<str>, hidden: Vec<str>) -> (Vec<u8>, Option<RunError>)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     let own = own_env()
     let vars = [pair.clone() for pair in own if !stays_out(pair.0, hidden)]
     // It colours its text when it sees CI, which breaks reading lines such as `Description:`.
@@ -204,19 +204,19 @@ fn stays_out(name: str, hidden: Vec<str>) -> bool {
 /// that pins none. The short `PATH` of the timer still finds the shims.
 fn Varlock.search(v: Varlock) -> str needs { std.sys.Env, std.sys.Fs } {
     let own = own_tool(v.home, .Varlock)
-    "${terminal_path(v.home)}${if own.is_empty() { "" } else { ":${folder_of(own)}" }}"
+    "${terminal_path(v.home)}${if own.is_empty() { "" } else { "${LIST_SEPARATOR}${folder_of(own)}" }}"
 }
 
 /// The first Varlock on the tool path that answers `--version` in the repo, or the first that did
 /// not, since what it prints says why. A search that found none is made again, since a step may
 /// install one during the run.
-fn Varlock.find(mut v: Varlock) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+fn Varlock.find(mut v: Varlock) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     if !v.chosen { return "" }
     if !v.found.is_empty() && is_file(v.found) { return v.found.clone() }
     v.found = ""
     let search = v.search()
     let failed = ""
-    for folder in search.split(":") {
+    for folder in folders_of(search) {
         let .Some(path) = find_program("varlock", folder) else { continue }
         if !version_of(path, v.repo, search)?.is_empty() { v.found = path; return v.found.clone() }
         if failed.is_empty() { failed = path }
@@ -225,7 +225,7 @@ fn Varlock.find(mut v: Varlock) -> str needs { std.sys.Env, std.sys.Fs, std.sys.
 }
 
 /// Whether Varlock can run here.
-pub fn Varlock.is_there(mut v: Varlock) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+pub fn Varlock.is_there(mut v: Varlock) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     let _ = v.find()?
     !v.found.is_empty()
 }

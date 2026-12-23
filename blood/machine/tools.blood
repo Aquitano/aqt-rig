@@ -5,27 +5,32 @@ namespace aqt_rig
 @derive(Copy, Eq)
 pub enum Tool { Varlock, TypeScript, Node }
 
-/// A release archive, a gzipped tar, and where the program is in it.
+/// A release archive, a gzipped tar or a zip, and where the program is in it.
 struct Archive { url: str, sha256: str, size: u64, program: str }
 
 /// For each tool and system: the name of the archive, its SHA-256 and its size. They are those of
 /// `checksums.txt` of the Varlock release, of the assets GitHub lists for the TypeScript release, and of
 /// `SHASUMS256.txt` of the Node release.
-const ARCHIVES: [(str, str, str, str, u64); 14] = [
+const ARCHIVES: [(str, str, str, str, u64); 19] = [
     ("varlock", "linux/amd64", "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566),
     ("varlock", "linux/arm64", "varlock-linux-arm64.tar.gz", "900dfc310a8d94023bc74bfe034903fe5580ac69809740e5baf03b96998d9d71", 42718680),
     ("varlock", "linux-musl/amd64", "varlock-linux-musl-x64.tar.gz", "abc643e6d53498984a8de3f4834a4526715aed4a71135eb9fa5c431ae14ab7f7", 40238486),
     ("varlock", "linux-musl/arm64", "varlock-linux-musl-arm64.tar.gz", "85ec2c5e3e75582b9f55351eabc9211521f131932c41d1356801eea2971bfac3", 40084480),
     ("varlock", "darwin/arm64", "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460),
+    ("varlock", "windows/amd64", "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246),
     ("typescript", "linux/amd64", "typescript-linux-x64.tgz", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
     ("typescript", "linux/arm64", "typescript-linux-arm64.tgz", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
     ("typescript", "linux-musl/amd64", "typescript-linux-x64.tgz", "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866", 11185715),
     ("typescript", "linux-musl/arm64", "typescript-linux-arm64.tgz", "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea", 10239631),
     ("typescript", "darwin/arm64", "typescript-darwin-arm64.tgz", "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673", 10658185),
+    ("typescript", "windows/amd64", "typescript-win32-x64.tgz", "8b337c0f12bdd65c6377bee8a9457e0f9ad5684d738601af0557de550f4b6b66", 11301666),
+    ("typescript", "windows/arm64", "typescript-win32-arm64.tgz", "48b913856b0a9dc61c41e755db47c19b41d32b39eb07200617aee8ee173b4646", 10252489),
     ("node", "linux/amd64", "node-v26.14.0-linux-x64.tar.gz", "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c", 63855950),
     ("node", "linux/arm64", "node-v26.14.0-linux-arm64.tar.gz", "206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7", 63136600),
     ("node", "linux-musl/amd64", "node-v26.14.0-linux-x64-musl.tar.gz", "aa2362a7060d38d68e42eec92b6044117a447b1435053d0d7a732584520fc75f", 62538603),
     ("node", "darwin/arm64", "node-v26.14.0-darwin-arm64.tar.gz", "1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe", 58318372),
+    ("node", "windows/amd64", "node-v26.14.0-win-x64.zip", "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c", 41097160),
+    ("node", "windows/arm64", "node-v26.14.0-win-arm64.zip", "0ac064b041fe012ca8f95ee97f021f1d9538bb01b891d069a26a1874d1a17c20", 36824372),
 ]
 
 /// How to get a tool, with no flags: a command copied from a run with `--repo` or `--home` would download
@@ -46,7 +51,9 @@ fn Tool.archive(t: Tool, system: str) -> Option<Archive> {
     }
     for (name, for_system, file, sha256, size) in ARCHIVES {
         if name != t.name() || for_system != system { continue }
-        if t is .Node { program = "${std.text.strip_suffix(file, ".tar.gz") ?? ""}/bin/node" }
+        let windows = for_system.starts_with("windows/")
+        if t is .Node { program = if windows { "${std.text.strip_suffix(file, ".zip") ?? ""}/node.exe" } else { "${std.text.strip_suffix(file, ".tar.gz") ?? ""}/bin/node" } }
+        else if windows { program.push(".exe") }
         return .Some(Archive { url: "${from}/${file}", sha256: sha256.clone(), size, program })
     }
     .None
@@ -55,6 +62,7 @@ fn Tool.archive(t: Tool, system: str) -> Option<Archive> {
 /// This machine as `ARCHIVES` names it.
 fn this_system() -> str needs { std.sys.Env, std.sys.Fs } {
     let arch = match std.os.uname_arch() { .Some(.X86_64) => "amd64", .Some(.Aarch64) => "arm64", _ => "unknown" }
+    if on_windows() { return "windows/${match std.os.host_arch_raw() { .Some(.X86_64) => "amd64", .Some(.Aarch64) => "arm64", .None => "unknown" }}" }
     "${if std.os.macos() { "darwin" } else if runs_on_musl() { "linux-musl" } else { "linux" }}/${arch}"
 }
 
@@ -93,12 +101,12 @@ fn tool_folder(home: str, t: Tool) -> str { open_store(home).file("tools/${t.nam
 
 /// aqt-rig's own copy of a tool, where its download puts it, or an empty text where there is no download.
 pub fn own_tool(home: str, t: Tool) -> str needs { std.sys.Env, std.sys.Fs } {
-    match t.archive(this_system()) { .Some(archive) => std.path.join(tool_folder(home, t), archive.program), .None => "" }
+    match t.archive(this_system()) { .Some(archive) => join_path(tool_folder(home, t), archive.program), .None => "" }
 }
 
 /// What a program answers to `--version` in the folder of the repo, where a shim of mise that has no
 /// version for it answers nothing.
-fn version_of(path: str, repo: str, search: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+fn version_of(path: str, repo: str, search: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     let set: Vec<(str, str)> = [("PATH", search.clone())]
     for pair in QUIET { set.push(pair.clone()) }
     try {
@@ -110,15 +118,15 @@ fn version_of(path: str, repo: str, search: str) -> str needs { std.sys.Env, std
 fn terminal_path(home: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let folders: Vec<str> = [std.sys.Env.var("PATH") ?? ""]
     for folder in tool_folders(home) { folders.push(folder.clone()) }
-    std.text.join(folders, ":")
+    std.text.join(folders, LIST_SEPARATOR)
 }
 
 /// The `tsc` of the pinned version: the first on the path, else aqt-rig's own copy, or an empty text. One
 /// of another version is passed over, so every machine judges a commit alike.
-fn find_tsc(home: str, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Interrupted } {
+fn find_tsc(home: str, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Interrupted } {
     let search = terminal_path(home)
     let wanted = "Version ${Tool.TypeScript.release()}"
-    for folder in search.split(":") {
+    for folder in folders_of(search) {
         let .Some(path) = find_program("tsc", folder) else { continue }
         if version_of(path, repo, search)? == wanted { return path }
     }
@@ -143,14 +151,14 @@ fn install_tool(home: str, t: Tool, archive: Archive) needs { OnMachine } fails 
     if sum != archive.sha256 { fail Trouble { why: "the download of ${archive.url} has SHA-256 ${sum}, not the pinned ${archive.sha256}" } }
     try {
         // What it holds is known, since it is the archive that was pinned.
-        let tar = tool_program("tar", ["-xzof", file.clone(), "-C", stage.clone()], home)?
+        let tar = tool_program(if on_windows() { windows_program("tar.exe") } else { "tar" }, [if on_windows() { "-xf" } else { "-xzof" }, file.clone(), "-C", stage.clone()], home)?
         tar.limit = 2 * MINUTE
         let _ = start_program(tar)?
     } catch { e => if e.ended is .Interrupted { fail Interrupted {} } else { fail Trouble { why: "unpack the download: ${e.text()}" } } }
-    if !is_file(std.path.join(stage, archive.program)) { fail Trouble { why: "the download holds no ${archive.program}" } }
+    if !is_file(join_path(stage, archive.program)) { fail Trouble { why: "the download holds no ${archive.program}" } }
     if exists_at(folder) { try { std.sys.Fs.remove_tree(folder)? } catch { e => fail trouble(e) } }
     rename_entry(stage, folder)?
-    let own = std.path.join(folder, archive.program)
+    let own = join_path(folder, archive.program)
     if version_of(own, home, terminal_path(home))?.is_empty() {
         remove_folder(folder)
         fail Trouble { why: "it does not start${if t is .Node { "; Node needs libstdc++ and libatomic" } else { "" }}" }

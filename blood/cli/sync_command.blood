@@ -39,7 +39,7 @@ fn apply_unattended(at: Here, repo: Repo, how: ApplyHow, mut out: Printer) -> Ap
     report
 }
 
-fn sync_command(at: Here, dry: bool, no_push: bool, scheduled: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn sync_command(at: Here, dry: bool, no_push: bool, scheduled: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let events: Vec<str> = ["sync"]
     let interrupted = false
     let ended: Result<Option<Answer>, Stop> = try sync_now(at, dry, no_push, scheduled, mut events, mut interrupted, mut out)
@@ -48,13 +48,13 @@ fn sync_command(at: Here, dry: bool, no_push: bool, scheduled: bool, mut out: Pr
 }
 
 /// `None` when another run is in progress. An upgrade that ran too joins the `events`.
-fn sync_now(at: Here, dry: bool, no_push: bool, scheduled: bool, mut events: Vec<str>, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine, Owner } fails { Stop } {
+fn sync_now(at: Here, dry: bool, no_push: bool, scheduled: bool, mut events: Vec<str>, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine } fails { Stop } {
     let repo = chosen_repo(at, "sync")?
     let machine = machine_here(at)?
     if !dry { try { out.log = open_log(at.home)? } catch { e => fail Stop { code: FAILED, message: e.why } } }
     let input = SyncInput {
         home: at.home.clone(), repo: repo.path.clone(), machine: host_name(), version: VERSION, signers: machine.signers.clone(),
-        dry_run: dry, no_push, scheduled, at_terminal: std.sys.Stdio.is_tty(0),
+        dry_run: dry, no_push, scheduled, at_terminal: has_person(),
     }
     let lines = std.sync.Shared.new_mutex(out.clone())
     let ended: Result<SyncDone, NoSync> = provide { Teller.Shown(lines.share()), Applier.Here(lines.share(), at, repo) } { try run_sync(input) }

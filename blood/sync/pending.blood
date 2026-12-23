@@ -66,7 +66,7 @@ fn reason_to_wait(repo: str, g: Group, now: i64) -> Option<WaitReason> needs { s
     if g.copied { return .Some(.Copied) }
     // Committing would replace the staged version with the one in the working tree.
     if g.changes.any({ change => change.staged }) { return .Some(.Staged) }
-    match last_change(std.path.join(repo, g.path))? {
+    match last_change(join_path(repo, g.path))? {
         .None => .Some(.NestedRepo),
         .Some(changed) => if now - changed < QUIET_NS { .Some(.Quiet) } else { .None },
     }
@@ -95,7 +95,7 @@ fn newest_in(path: str) -> Option<i64> needs { std.sys.Fs } fails { Trouble } {
             if inner.kind is .Dir { newest = std.i64.MAX } else if inner.modified.ns > newest { newest = inner.modified.ns }
         }
         for entry in listing.entries {
-            let inner = newest_in(std.path.join(path, entry.name))? ?? return .None
+            let inner = newest_in(join_path(path, entry.name))? ?? return .None
             if inner > newest { newest = inner }
         }
         .Some(newest)

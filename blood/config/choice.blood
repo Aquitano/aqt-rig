@@ -34,7 +34,7 @@ fn Config.choose_from(c: Config, repo: str, machine: Machine, os: str) -> (str, 
 
 /// What `machines.yaml` assigns to `id`. Only that entry can stop this machine.
 fn assigned_profile(repo: str, id: str, names: Vec<str>) -> str needs { std.sys.Fs } fails { Problem } {
-    let file = std.path.join(repo, "machines.yaml")
+    let file = join_path(repo, "machines.yaml")
     if !is_file(file) { return "" }
     let s = Settings { path: "machines.yaml" }
     let top = read_settings(mut s, file)

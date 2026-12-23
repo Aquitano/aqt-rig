@@ -1,7 +1,7 @@
 namespace aqt_rig
 
 test "a file is replaced also where its folder cannot be flushed" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let home = "${std.sys.Fs.resolve(folder)?}/home"
             std.sys.Fs.create_dir_mode(home, 0o300)?
@@ -13,7 +13,7 @@ test "a file is replaced also where its folder cannot be flushed" {
 }
 
 test "a folder that cannot be read is no empty one" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let top = std.sys.Fs.resolve(folder)?
             for name in ["skills/one", "skills/group/two"] {
@@ -35,7 +35,7 @@ test "a folder that cannot be read is no empty one" {
 }
 
 test "a state that lost its text or its shape stops the run" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let store = Store { folder: std.sys.Fs.resolve(folder)? }
             assert store.load()?.json(false) == "{}"

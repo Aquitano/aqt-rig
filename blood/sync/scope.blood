@@ -25,14 +25,14 @@ pub struct Scope {
 /// config that did not build has none.
 pub fn scope_of(repo: str, config: Config) -> Scope needs { std.sys.Fs } fails { Problem } {
     if config.plans.is_empty() { stop_on(config.problems)? }
-    let copied = try { std.sys.Fs.read_text(std.path.join(repo, MANIFEST))? } catch {
+    let copied = try { std.sys.Fs.read_text(join_path(repo, MANIFEST))? } catch {
         std.sys.IoError { kind, path } => if kind is .NotFound { "{}" } else { fail Problem { path: MANIFEST, message: kind.message() } },
         std.Malformed { .. } => fail Problem { path: MANIFEST, message: "is not UTF-8 text" },
     }
     let folders = skill_sources(repo, config)
     let scope = Scope { marks: marks_of(repo, config, folders), folders, copied: copied_skills(copied)? }
     for folder in scope.folders.clone() {
-        let full = std.path.join(repo, folder)
+        let full = join_path(repo, folder)
         if kind_at(full).is_none() { continue }
         if !is_folder(full) { fail Problem { path: folder.clone(), message: "is a file, where an m.skills call names a folder of skills; aqt-rig validate names the call" } }
         find_skills(mut scope, repo, folder, 2)?
@@ -64,8 +64,8 @@ fn skill_sources(repo: str, config: Config) -> Vec<str> needs { std.sys.Fs } {
     for plan in config.plans {
         for call in plan.calls {
             let .Skills { from, .. } = call.asks else { continue }
-            let folder = std.path.normalize(from)
-            if folder != "." && !std.path.is_abs(folder) && in_repo(repo, folder) { add_new(mut folders, [folder]) }
+            let folder = clean_path(from)
+            if folder != "." && !is_absolute(folder) && in_repo(repo, folder) { add_new(mut folders, [folder]) }
         }
     }
     folders
@@ -78,8 +78,8 @@ fn marks_of(repo: str, config: Config, folders: Vec<str>) -> Vec<str> needs { st
     for plan in config.plans {
         for call in plan.calls {
             let .Link { source, sync: true } = call.asks else { continue }
-            let path = std.path.normalize(source)
-            if !std.path.is_abs(path) && in_repo(repo, path) { add_new(mut all, [path]) }
+            let path = clean_path(source)
+            if !is_absolute(path) && in_repo(repo, path) { add_new(mut all, [path]) }
         }
     }
     let marks: Vec<str> = []
@@ -103,7 +103,7 @@ fn find_skills(mut scope: Scope, repo: str, folder: str, depth: u64) needs { std
 }
 
 fn entries_in(repo: str, folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.list(std.path.join(repo, folder))? } catch { e => if is_missing(e) { [] } else { fail Problem { path: folder.clone(), message: e.kind.message() } } }
+    try { std.sys.Fs.list(join_path(repo, folder))? } catch { e => if is_missing(e) { [] } else { fail Problem { path: folder.clone(), message: e.kind.message() } } }
 }
 
 /// The names of copied skills in the text of a manifest.

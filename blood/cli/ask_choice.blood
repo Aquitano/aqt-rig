@@ -5,7 +5,13 @@ namespace aqt_rig
 pub struct Choice { word: str, means: str = "" }
 
 /// Whether a command may ask: only at a terminal, and never with `--json`.
-fn can_ask(at: Here) -> bool needs { std.sys.Stdio } { !at.json && std.sys.Stdio.is_tty(0) }
+fn can_ask(at: Here) -> bool needs { std.sys.Stdio, Owner } { !at.json && has_person() }
+
+/// Whether someone can type an answer. A scheduled task of Windows has a console without a window.
+fn has_person() -> bool needs { std.sys.Stdio, Owner } {
+    if std.os.target() is .Windows { if Owner.has_window() == 0 { return false } }
+    std.sys.Stdio.is_tty(0)
+}
 
 /// Asks until the answer is one of the words. An empty answer is `usual`.
 fn ask_choice(question: str, choices: Vec<Choice>, usual: str) -> str needs { Prompter } fails { Stop } {

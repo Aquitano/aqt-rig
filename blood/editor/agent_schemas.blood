@@ -24,7 +24,7 @@ struct SchemaCopy { schema: AgentSchema, file: str, text: str, due: u64 }
 /// The copies for a repo with the agents module.
 fn schema_copies(home: str, files: Vec<str>) -> Vec<SchemaCopy> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let copies: Vec<SchemaCopy> = []
-    if (std.sys.Env.var("AQT_RIG_AGENT_SCHEMAS") ?? "") == "pinned" || !(std.sys.Env.var("CI") ?? "").is_empty() || !std.path.is_abs(home) { return copies }
+    if (std.sys.Env.var("AQT_RIG_AGENT_SCHEMAS") ?? "") == "pinned" || !(std.sys.Env.var("CI") ?? "").is_empty() || !is_absolute(home) { return copies }
     for schema in AGENT_SCHEMAS {
         if !files.contains("lib/agents/schemas/${schema.name}.ts") { continue }
         let file = open_store(home).file("schemas/${schema.name}.json")

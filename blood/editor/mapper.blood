@@ -140,7 +140,7 @@ fn answer_typescript(mut projects: Vec<EditorProject>, request: str, home: str) 
 
 fn open_project(handle: str, repo: str, home: str) -> EditorProject needs { OnMachine } fails { Interrupted } {
     let p = EditorProject { handle: handle.clone(), repo: repo.clone() }
-    if !std.path.is_abs(repo) || !mapper_ready(repo) { return p }
+    if !is_absolute(repo) || !mapper_ready(repo) { return p }
     let once = (std.sys.Env.var(MAPPER_ONCE) ?? "") == "1"
     if !once { p.folders = folder_times(repo) }
     try {
@@ -150,7 +150,7 @@ fn open_project(handle: str, repo: str, home: str) -> EditorProject needs { OnMa
         p.text = "${editor_values(home, repo)?}${p.of_files}"
         p.schemas = schema_copies(home, files)
         for copy in p.schemas {
-            p.watched.push(copy.file.clone())
+            p.watched.push(copy.file.replace(SEPARATOR, "/"))
             if !copy.text.is_empty() { p.text.push("declare module \"aqt-rig\" { interface AgentSchemas { ${copy.schema.name}: ${copy.text} } }\n") }
         }
         if once { p.schemas = [] }
@@ -162,10 +162,10 @@ fn open_project(handle: str, repo: str, home: str) -> EditorProject needs { OnMa
         Interrupted {} => fail Interrupted {},
     }
     // validate checks what is saved itself, also without TypeScript.
-    let machines = std.path.join(repo, "machines.yaml")
+    let machines = join_path(repo, "machines.yaml")
     if p.why.is_empty() && !once && uses_mapper(repo, [".yaml"]) && entry_at(machines) is .Some(.File) {
         p.text.push("import type {} from \"../../machines.yaml\";\n")
-        p.machines = machines
+        p.machines = machines.replace(SEPARATOR, "/")
     }
     p
 }
@@ -175,7 +175,7 @@ fn editor_values(home: str, repo: str) -> str needs { OnMachine } fails { Troubl
     if !has_schema(repo) { return "export type CoercedEnvSchema = {}; export type PublicCoercedEnvSchema = {};\n" }
     let (process, seed) = std.sys.Fs.temp_seed("types")
     let folder = ".rig/types-${process}-${seed}"
-    defer remove_folder(std.path.join(repo, folder))
+    defer remove_folder(join_path(repo, folder))
     let varlock = Varlock { home: home.clone(), repo: repo.clone() }
     value_types(mut varlock, folder, "varlock-types.ts")?
 }
@@ -187,13 +187,13 @@ fn watched_files(repo: str, files: Vec<str>) -> Vec<str> needs { Programs } {
         let name = name_of(file)
         if name == "SKILL.md" || name == ".gitignore" || name == ".env" || name.starts_with(".env.") { names.push(file.clone()) }
     }
-    let paths = [std.path.join(repo, name) for name in names]
+    let paths = [join_path(repo, name) for name in names]
     // The `.git` of a worktree is a file that names the folder with the index.
-    let index = std.path.join(repo, ".git/index")
-    paths.push(if is_file(std.path.join(repo, ".git")) { Git { folder: repo.clone() }.git_path("index") ?? index } else { index })
+    let index = join_path(repo, ".git/index")
+    paths.push(if is_file(join_path(repo, ".git")) { Git { folder: repo.clone() }.git_path("index") ?? index } else { index })
     paths.sort()
     paths.dedup()
-    paths
+    [path.replace(SEPARATOR, "/") for path in paths]
 }
 
 fn EditorProject.opened(p: EditorProject) -> str {

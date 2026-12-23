@@ -1,11 +1,11 @@
 /// `upgrade`, and the upgrade the timer's sync runs when one is due.
 namespace aqt_rig
 
-fn upgrade_run(at: Here, managers: Vec<str>, dry: bool) -> UpgradeRun needs { std.sys.Stdio } {
-    UpgradeRun { home: at.home.clone(), managers: managers.clone(), limit: if std.sys.Stdio.is_tty(0) { 0 } else { UPGRADE_LIMIT }, dry }
+fn upgrade_run(at: Here, managers: Vec<str>, dry: bool) -> UpgradeRun needs { std.sys.Stdio, Owner } {
+    UpgradeRun { home: at.home.clone(), managers: managers.clone(), limit: if has_person() { 0 } else { UPGRADE_LIMIT }, dry }
 }
 
-fn upgrade_command(at: Here, dry: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn upgrade_command(at: Here, dry: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let interrupted = false
     let ended: Result<Option<Answer>, Stop> = try upgrade_now(at, dry, mut interrupted, mut out)
     if !dry && !(ended is .Ok(.None)) { after_run(at, ["upgrade"], false, interrupted, mut out) }
@@ -13,7 +13,7 @@ fn upgrade_command(at: Here, dry: bool, mut out: Printer) -> Answer needs { OnMa
 }
 
 /// `None` when there was nothing to upgrade, or another upgrade runs.
-fn upgrade_now(at: Here, dry: bool, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine, Owner } fails { Stop } {
+fn upgrade_now(at: Here, dry: bool, mut interrupted: bool, mut out: Printer) -> Option<Answer> needs { OnMachine, Engine } fails { Stop } {
     let repo = chosen_repo(at, "upgrade")?
     // By hand every manager is upgraded, unless rig.yaml names which.
     let managers = rig_settings(repo.path)?.managers ?? ["mise", "brew-formulae"]

@@ -42,7 +42,7 @@ fn has_extension(repo: str) -> bool needs { Programs } fails { Trouble } {
 /// The checkout in `repo` itself, never one around it, and the commit it is on. Reading it fetches
 /// nothing.
 fn own_commit(repo: str) -> Option<(Git, str)> needs { Programs } fails { Trouble } {
-    let folder = std.path.join(repo, ".git")
+    let folder = join_path(repo, ".git")
     if !exists_at(folder) { return .None }
     let git = Git { folder: repo.clone(), env: ["GIT_DIR=${folder}", "GIT_NO_LAZY_FETCH=1"] }
     try {
@@ -78,9 +78,9 @@ fn install_extensions(store: Store, repo: str) needs { Programs, std.sys.FsSys, 
     let installed = installed_extensions(store)?
     let current = false
     if installed is .Some(now) {
-        let folder = std.path.join(root, now.word("folder"))
+        let folder = join_path(root, now.word("folder"))
         // A new aqt-rig installs its own helper again.
-        current = is_folder(folder) && (std.sys.Fs.read_text(std.path.join(folder, HELPER_FILE)) ?? "") == extension_helper(folder)?
+        current = is_folder(folder) && (std.sys.Fs.read_text(join_path(folder, HELPER_FILE)) ?? "") == extension_helper(folder)?
         if current && now.word("commit") == head { remove_other_installs(root, now.word("folder"))?; return }
     }
     try {
@@ -118,13 +118,13 @@ fn install_extensions(store: Store, repo: str) needs { Programs, std.sys.FsSys, 
 
 /// Removes every install but the one in `folder`, also what a run that was cut off left.
 fn remove_other_installs(root: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
-    for name in names_in(root) { if name != folder { try { std.sys.Fs.remove_tree(std.path.join(root, name))? } catch { e => fail trouble(e) } } }
+    for name in names_in(root) { if name != folder { try { std.sys.Fs.remove_tree(join_path(root, name))? } catch { e => fail trouble(e) } } }
 }
 
 /// Writes the files and the helper into a new folder in `root`, laid out as the repo is, so that
 /// relative imports find what they find there. The folder has its name only once it is whole.
 fn unpack_extensions(git: Git, head: str, files: Vec<TreeEntry>, root: str) -> str needs { Programs, std.sys.FsSys, Shipped } fails { Trouble } {
-    let stage = std.path.join(root, ".install")
+    let stage = join_path(root, ".install")
     remove_folder(stage)
     errdefer remove_folder(stage)
     try {
@@ -136,15 +136,15 @@ fn unpack_extensions(git: Git, head: str, files: Vec<TreeEntry>, root: str) -> s
         let contents = git.read_objects([file.object.clone() for file in files])?
         for i in 0..files.len() {
             let .Some(content) = contents[i] else { fail Trouble { why: "git has no content for ${files[i].path}" } }
-            let path = std.path.join(stage, files[i].path)
+            let path = join_path(stage, files[i].path)
             write_soon(path, content)?
             if files[i].mode == "100755" { chmod_file(path, 0o700)? }
         }
-        write_soon(std.path.join(stage, HELPER_FILE), extension_helper(stage)?)?
+        write_soon(join_path(stage, HELPER_FILE), extension_helper(stage)?)?
         // The state names the install as whole, so all of it is on the disk first.
-        for file in files { flush_file(std.path.join(stage, file.path))? }
-        flush_file(std.path.join(stage, HELPER_FILE))?
-        let folder = free_backup(std.path.join(root, head))
+        for file in files { flush_file(join_path(stage, file.path))? }
+        flush_file(join_path(stage, HELPER_FILE))?
+        let folder = free_backup(join_path(root, head))
         rename_entry(stage, folder)?
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
         folder
@@ -167,7 +167,7 @@ fn run_extensions(at: Here, repo: str, events: Vec<str>, status: str, steady: bo
     let failed: Vec<FailedExtension> = []
     let store = open_store(at.home)
     let .Some(installed) = installed_extensions(store)? else { return failed }
-    let folder = std.path.join(std.path.join(store.file(EXTENSIONS), installed.word("folder")), EXTENSIONS)
+    let folder = join_path(join_path(store.file(EXTENSIONS), installed.word("folder")), EXTENSIONS)
     let names = installed_names(folder)?
     let node = ""
     let why_none = ""
@@ -177,7 +177,7 @@ fn run_extensions(at: Here, repo: str, events: Vec<str>, status: str, steady: bo
             let why = why_none.clone()
             if why.is_empty() {
                 let ended: Result<RanProgram, RunError> = try start_heard(Program {
-                    name: node.clone(), path: node.clone(), args: ["--disable-warning=ExperimentalWarning", EXTENSION_ENTRY], folder: std.path.join(folder, name),
+                    name: node.clone(), path: node.clone(), args: ["--disable-warning=ExperimentalWarning", EXTENSION_ENTRY], folder: join_path(folder, name),
                     env: extension_env(at.home, repo, [(EVENT_NAME, event.clone())]), input: std.bytes.of_str(status),
                     output: if at.json { .Kept } else { .Terminal }, limit: EXTENSION_LIMIT, steady,
                 }, { said => let _ = try std.sys.Stdio.write_err_bytes(said) })
@@ -267,9 +267,9 @@ fn last_message(stderr: str) -> str {
 fn check_extensions(repo: str) -> Vec<Problem> needs { std.sys.Fs } {
     let problems: Vec<Problem> = []
     let files: Vec<str> = []
-    push_repo_files(mut files, std.path.join(repo, EXTENSIONS), "${EXTENSIONS}/")
+    push_repo_files(mut files, join_path(repo, EXTENSIONS), "${EXTENSIONS}/")
     for file in files {
-        let path = std.path.join(repo, file)
+        let path = join_path(repo, file)
         if !is_loaded_code(file) || !(entry_at(path) is .Some(.File)) { continue }
         let code = try { std.sys.Fs.read(path)? } catch { e => { problems.push(Problem { path: file.clone(), message: "cannot be read: ${e.kind.message()}" }); continue } }
         let line = bare_import_line(std.text.from_utf8_lossy(code))

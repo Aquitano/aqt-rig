@@ -28,10 +28,6 @@ fn entry_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
     match (try std.sys.Fs.lstat(path)) { .Ok(info) => .Some(info.kind), .Err(_) => .None }
 }
 
-fn name_of(path: str) -> str { std.path.file_name(path) ?? "" }
-
-fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
-
 /// Whether something, a dead link included, is seen at `path`.
 fn exists_at(path: str) -> bool needs { std.sys.Fs } { entry_at(path).is_some() }
 
@@ -52,21 +48,21 @@ const MOST_LINKS: u64 = 64
 /// `path` with every link on it followed as the system does, `..` after a link included, and what
 /// does not exist yet kept as written.
 fn canonical(path: str) -> str needs { std.sys.Fs } {
-    if (try std.sys.Fs.resolve(path)).ok() is .Some(real) { return real }
-    let at = "/"
-    let names = path.split("/")
+    if (try std.sys.Fs.resolve(path)).ok() is .Some(real) { return clean_path(real) }
+    let at = root_of(path)
+    let names = names_below(path)
     names.reverse()
     let links: u64 = 0
     while names.len() > 0 {
         let name = names.pop() ?? ""
         if name.is_empty() || name == "." { continue }
         if name == ".." { at = folder_of(at); continue }
-        let next = std.path.join(at, name)
+        let next = join_path(at, name)
         if links < MOST_LINKS && is_link(next) {
             links += 1
             let text = std.sys.Fs.read_link(next) ?? ""
-            if text.starts_with("/") { at = "/" }
-            let more = text.split("/")
+            if is_absolute(text) { at = root_of(text) }
+            let more = names_below(text)
             more.reverse()
             for each in more { names.push(each.clone()) }
         } else { at = next }
@@ -76,19 +72,13 @@ fn canonical(path: str) -> str needs { std.sys.Fs } {
 
 /// `path` with the links in its folder followed, but not one at its own name.
 fn located(path: str) -> str needs { std.sys.Fs } {
-    std.path.join(canonical(folder_of(path)), name_of(path))
+    join_path(canonical(folder_of(path)), name_of(path))
 }
 
 /// Where the link at `path` points, spelled as `located` does, or `None` when it is no link.
 fn link_target(path: str) -> Option<str> needs { std.sys.Fs } {
     let read: Result<str, std.sys.IoError> = try std.sys.Fs.read_link(path)
-    match read { .Ok(text) => .Some(located(std.path.join(canonical(folder_of(path)), text))), .Err(_) => .None }
-}
-
-fn is_within(path: str, folder: str) -> bool {
-    let clean = std.path.normalize(folder)
-    let inner = std.path.normalize(path)
-    inner == clean || clean == "/" || inner.starts_with("${clean}/")
+    match read { .Ok(text) => .Some(located(join_path(canonical(folder_of(path)), text))), .Err(_) => .None }
 }
 
 /// Whether `path` lies in the home folder, as written or with the links on the way followed. A
@@ -99,8 +89,8 @@ fn in_home(path: str, home: str) -> bool needs { std.sys.Fs } {
 
 /// A path as people read it: `~/.gitconfig`.
 fn display(path: str, home: str) -> str {
-    let clean = std.path.normalize(home)
-    if path.starts_with("${clean}/") { "~${path[clean.len()..]}" } else { path.clone() }
+    let start = "${clean_path(home)}${SEPARATOR}"
+    if path.starts_with(start) { "~/${path[start.len()..].clone().replace(SEPARATOR, "/")}" } else { path.clone() }
 }
 
 const IN_REPO: str = "it is in the repo or holds it, so aqt-rig skips it; link a folder or the files in it, not both"
@@ -124,9 +114,9 @@ fn touches_repo(path: str, repo: str) -> bool needs { std.sys.Fs } {
 fn folders_up(path: str) -> Vec<str> {
     let all: Vec<str> = [path.clone()]
     let at = path.clone()
-    while at != "/" && !at.is_empty() {
-        at = std.path.parent(at) ?? ""
-        if !at.is_empty() { all.push(at.clone()) }
+    while parent_path(at) is .Some(above) && !above.is_empty() {
+        all.push(above.clone())
+        at = above
     }
     all
 }
@@ -135,8 +125,8 @@ fn folders_up(path: str) -> Vec<str> {
 /// the path shows, so aqt-rig acts on nothing there.
 fn link_on_the_way(path: str, from: str) -> Option<str> needs { std.sys.Fs } {
     if !is_within(path, from) { return .None }
-    let top = std.path.normalize(from)
-    for folder in folders_up(folder_of(std.path.normalize(path))) {
+    let top = clean_path(from)
+    for folder in folders_up(folder_of(clean_path(path))) {
         if folder == top { return .None }
         if is_link(folder) { return .Some(folder.clone()) }
     }
@@ -217,21 +207,25 @@ fn remove_leftovers(path: str) needs { std.sys.Fs } {
     let now = look_at(path).changed
     for entry in std.sys.Fs.list(folder) ?? [] {
         if !entry.name.starts_with(start) || !(entry.kind is .File) { continue }
-        let left = std.path.join(folder, entry.name)
+        let left = join_path(folder, entry.name)
         if (try std.sys.Fs.lstat(left)) is .Ok(info) && now - info.modified.ns > LEFTOVER_AGE_NS { let _ = try std.sys.Fs.remove(left) }
     }
 }
 
-fn set_mode(file: std.sys.AtomicFile, mode: u32, path: str) needs { std.sys.FsSys } fails { std.sys.IoError } {
-    try { let _ = std.sys.FsSys.fchmod(file.borrow_fd().raw_fd(), mode)? } catch { _ => fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+fn set_mode(file: std.sys.AtomicFile, mode: u32, path: str) needs { std.sys.FsSys } fails { std.sys.IoError } { set_open_mode(file.borrow_fd().raw_fd(), mode, path)? }
+
+/// Windows has no modes. A file there is as private as the folder it is in.
+fn set_open_mode(file: i32, mode: u32, path: str) needs { std.sys.FsSys } fails { std.sys.IoError } {
+    if std.os.target() is .Windows { return }
+    try { let _ = std.sys.FsSys.fchmod(file, mode)? } catch { _ => fail std.sys.IoError { kind: .Denied, path: path.clone() } }
 }
 
 /// Gives a file that aqt-rig made its mode.
 fn chmod_file(path: str, mode: u32) needs { std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
-    let changed: Result<i32, std.os.Errno> = try std.sys.FsSys.fchmod(std.os.Fd.borrow(fd).raw_fd(), mode)
+    let changed: Result<(), std.sys.IoError> = try set_open_mode(std.os.Fd.borrow(fd).raw_fd(), mode, path)
     std.sys.Fs.close(move fd)?
-    if changed is .Err(_) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+    if changed is .Err(e) { fail e.clone() }
 }
 
 /// A link gives a private file and the execute bit of what it reached: a value the new file holds
@@ -247,7 +241,7 @@ fn mode_to_keep(path: str) -> Option<u32> needs { std.sys.Fs } {
 /// Makes `folder` and what is missing above it, each with `mode`.
 fn make_folders(folder: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     if is_folder(folder) { return }
-    let above = std.path.parent(folder) ?? ""
+    let above = parent_path(folder) ?? ""
     if !above.is_empty() && above != folder { make_folders(above, mode)? }
     try { std.sys.Fs.create_dir_mode(folder, mode)? } catch { e => if !(e.kind is .Exists && is_folder(folder)) { fail e } }
 }
@@ -256,13 +250,43 @@ fn remove_entry(path: str) needs { std.sys.Fs } fails { Trouble } { try { std.sy
 
 fn rename_entry(from: str, to: str) needs { std.sys.Fs } fails { Trouble } { try { std.sys.Fs.rename(from, to)? } catch { e => fail trouble(e) } }
 
-/// Makes `path` a link to `source`, relative to the folder it stands in.
-fn make_link(path: str, source: str) needs { std.sys.Fs } fails { Trouble } {
-    try {
-        let folder = folder_of(path)
-        make_folders(folder, 0o750)?
-        std.sys.Fs.symlink(std.path.relative(canonical(folder), source), path)?
-    } catch { e => fail trouble(e) }
+/// Makes `path` a link to `source`, relative to the folder it stands in. A link to a folder of Windows
+/// is a junction, which every account may make and which holds an absolute path.
+fn make_link(path: str, source: str) needs { std.sys.Fs, Owner } fails { Trouble } {
+    let folder = folder_of(path)
+    try { make_folders(folder, 0o750)? } catch { e => fail trouble(e) }
+    let way = relative_path(canonical(folder), source)
+    if std.os.target() is .Windows {
+        if !is_folder(source) { place_file_link(path, way)?; return }
+        try { std.sys.Fs.create_dir_mode(path, 0o750)? } catch { e => fail trouble(e) }
+        let refused = Owner.link_folder(path, source)
+        if refused != 0 {
+            remove_folder(path)
+            fail Trouble { why: "make junction ${path}: Windows error ${refused}" }
+        }
+    } else { try { std.sys.Fs.symlink(way, path)? } catch { e => fail trouble(e) } }
+}
+
+const MAY_NOT_LINK: u32 = 1314
+
+/// Makes a symbolic link that holds the text `to`.
+fn place_file_link(path: str, to: str) needs { std.sys.Fs, Owner } fails { Trouble } {
+    if std.os.target() is .Windows {
+        let refused = Owner.link_file(path, to.replace("/", SEPARATOR))
+        if refused == MAY_NOT_LINK { fail Trouble { why: "link ${path}: this Windows account may not make file links; turn on Developer Mode in Settings, System, For developers, or run aqt-rig as an administrator" } }
+        if refused != 0 { fail Trouble { why: "link ${path}: Windows error ${refused}" } }
+    } else { try { std.sys.Fs.symlink(to, path)? } catch { e => fail trouble(e) } }
+}
+
+const NETWORK_FOLDER: str = "its source is a folder on a network drive, and Windows links folders as junctions, which reach only local drives; keep the repo on a local drive"
+
+/// Whether `path` is a folder that a junction cannot reach: Windows makes one, but nothing can open it.
+fn is_network_folder(path: str) -> bool needs { std.sys.Fs, Owner } {
+    if std.os.target() is .Windows {
+        if !is_folder(path) { return false }
+        for each in [path.clone(), canonical(path)] { if each.starts_with("\\\\") || Owner.on_network(each) != 0 { return true } }
+    }
+    false
 }
 
 /// Where something in the way moves: `backup`, or with `-2`, `-3` and so on when that is taken.

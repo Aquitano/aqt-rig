@@ -4,10 +4,10 @@ namespace aqt_rig
 /// The first release that reads a minimum pin.
 const FIRST_MINIMUM: str = "0.6.0"
 
-fn pin_command(at: Here, release: Option<str>, minimum: bool, dry: bool, mut out: Printer) -> Answer needs { OnMachine, Owner } fails { Stop } {
+fn pin_command(at: Here, release: Option<str>, minimum: bool, dry: bool, mut out: Printer) -> Answer needs { OnMachine } fails { Stop } {
     let pin = pin_asked(release, minimum)?
     let repo = repo_to_read(at.place())?.path
-    let file = canonical(std.path.join(repo, RIG_FILE))
+    let file = canonical(join_path(repo, RIG_FILE))
     let ignored: Vec<Problem> = []
     let old = read_rig(repo, mut ignored).pin
     if old == pin {

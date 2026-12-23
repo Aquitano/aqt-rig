@@ -7,6 +7,13 @@ pub extern service Owner {
     /// The path of the running program.
     fn program(mut out: [u8]) -> u64 = "rig_program";
     fn host_name(mut out: [u8]) -> u64 = "rig_host_name";
+    @target(os = "windows") fn has_window() -> i32 = "rig_has_window";
+    @target(os = "windows") fn on_network(path: [u8]) -> i32 = "rig_on_network";
+    /// A link to a file and one to a folder. Both return 0 or the error of Windows.
+    @target(os = "windows") fn link_file(path: [u8], target: [u8]) -> u32 = "rig_link_file";
+    @target(os = "windows") fn link_folder(path: [u8], target: [u8]) -> u32 = "rig_link_folder";
+    /// Lets the programs that start from now on write to standard error, and back.
+    @target(os = "windows") fn output_to_errors(on: i32) = "rig_output_to_errors";
 }
 
 @derive(Eq)
@@ -32,7 +39,7 @@ pub struct Repo {
 /// Where a command runs, and what its flags and the environment say.
 pub struct Where { pub home: str, pub folder: str, pub flag: str, pub env: str }
 
-pub fn machine_file(home: str) -> str { std.path.join(home, ".config/aqt-rig/machine.yaml") }
+pub fn machine_file(home: str) -> str { join_path(home, ".config/aqt-rig/machine.yaml") }
 
 /// Any problem in the file stops the command, so nothing runs on a machine it misread.
 pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem } {
@@ -64,7 +71,7 @@ pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem }
             },
             _ => {
                 m.signers = expand_home(text, home)
-                if !m.signers.starts_with("/") { s.add(e.line, at, "${quoted(text)} is not an absolute path or one that starts with ~/") }
+                if !is_absolute(m.signers) { s.add(e.line, at, "${quoted(text)} is not an absolute path or one that starts with ~/") }
             },
         }
     }
@@ -73,7 +80,7 @@ pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem }
 }
 
 /// The file with the token a report sends.
-fn token_file(home: str) -> str { std.path.join(home, ".config/aqt-rig/report.token") }
+fn token_file(home: str) -> str { join_path(home, ".config/aqt-rig/report.token") }
 
 /// Writes `machine.yaml`, unless it says the same already, and tells whether it changed.
 fn save_machine(home: str, machine: Machine) -> bool needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
@@ -136,20 +143,20 @@ fn is_machine_id(id: str) -> bool {
 }
 
 fn expand_home(path: str, home: str) -> str {
-    if path == "~" { home.clone() } else if path.starts_with("~/") { std.path.join(home, path[2..].clone()) } else { path.clone() }
+    if path == "~" { home.clone() } else if path.starts_with("~/") || on_windows() && path.starts_with("~\\") { join_path(home, path[2..].clone()) } else { path.clone() }
 }
 
 /// The checkout this machine follows when no flag names another.
-fn Machine.checkout(m: Machine, home: str) -> str { std.path.normalize(if m.repo.is_empty() { std.path.join(home, ".dotfiles") } else { expand_home(m.repo, home) }) }
+fn Machine.checkout(m: Machine, home: str) -> str { clean_path(if m.repo.is_empty() { join_path(home, ".dotfiles") } else { expand_home(m.repo, home) }) }
 
-fn has_rig(folder: str) -> bool needs { std.sys.Fs } { is_file(std.path.join(folder, RIG_FILE)) }
+fn has_rig(folder: str) -> bool needs { std.sys.Fs } { is_file(join_path(folder, RIG_FILE)) }
 
 /// The repo the flag names, then the environment, then the current folder or the nearest one above
 /// it with a `rig.yaml` that the user owns, then `machine.yaml`, then `~/.dotfiles`.
 pub fn find_repo(at: Where, machine: Machine) -> Repo needs { std.sys.Fs, Owner } fails { Stop } {
     if !at.flag.is_empty() { return named_repo(at, at.flag, "--repo")? }
     if !at.env.is_empty() { return named_repo(at, at.env, "AQT_RIG_REPO")? }
-    let dotfiles = std.path.join(at.home, ".dotfiles")
+    let dotfiles = join_path(at.home, ".dotfiles")
     let skipped = ""
     let folder = at.folder.clone()
     while !folder.is_empty() {
@@ -159,7 +166,7 @@ pub fn find_repo(at: Where, machine: Machine) -> Repo needs { std.sys.Fs, Owner 
             }
             if skipped.is_empty() { skipped = folder.clone() }
         }
-        let above = std.path.parent(folder) ?? ""
+        let above = parent_path(folder) ?? ""
         if above == folder { break }
         folder = above
     }
@@ -179,7 +186,7 @@ pub fn find_repo(at: Where, machine: Machine) -> Repo needs { std.sys.Fs, Owner 
 }
 
 fn named_repo(at: Where, path: str, by: str) -> Repo needs { std.sys.Fs } fails { Stop } {
-    let full = std.path.normalize(std.path.join(at.folder, expand_home(path, at.home)))
+    let full = clean_path(join_path(at.folder, expand_home(path, at.home)))
     if !has_rig(full) { fail Stop { code: FAILED, message: "${by} names ${full}, which has no rig.yaml", error_code: "no-repo" } }
     Repo { path: full, chosen: true }
 }
@@ -199,7 +206,7 @@ pub fn repo_to_read(at: Where) -> Repo needs { std.sys.Fs, std.sys.Stdio, Owner 
         warn("repo", "skipped ${repo.skipped} because ownership could not be confirmed, using ${repo.path} instead. ${to_choose(repo.skipped)}")
     }
     if !repo.chosen {
-        let other = if machine.repo.is_empty() { ", which machine.yaml does not name" } else { ", not ${std.path.normalize(machine.repo)} that machine.yaml remembers" }
+        let other = if machine.repo.is_empty() { ", which machine.yaml does not name" } else { ", not ${clean_path(machine.repo)} that machine.yaml remembers" }
         warn("repo", "${repo.path} from the current folder${other}, so aqt-rig starts no program it names, such as Varlock or a step check; --repo ${shell_arg(repo.path)} runs them")
     }
     repo
@@ -209,10 +216,15 @@ fn warn(label: str, text: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(show_lines([Line { level: "warn", label: label.clone(), text: text.clone() }]).trim_end())
 }
 
-/// `text` as one word of a command to copy.
+/// `text` as one word of a command to copy, for PowerShell on Windows.
 fn shell_arg(text: str) -> str {
     for i in 0..text.len() {
-        if !std.text.is_ascii_alnum(text.byte(i)) && !is_one_of(text.byte(i), "-_./:") { return "'${text.replace("'", "'\\''")}'" }
+        if std.text.is_ascii_alnum(text.byte(i)) || is_one_of(text.byte(i), if on_windows() { "-_./:\\" } else { "-_./:" }) { continue }
+        if !on_windows() { return "'${text.replace("'", "'\\''")}'" }
+        // PowerShell ends a text at any of these, and reads two in a row as one.
+        let inner = text.clone()
+        for quote in ["'", "\u{2018}", "\u{2019}", "\u{201a}", "\u{201b}"] { inner = inner.replace(quote, "${quote}${quote}") }
+        return "'${inner}'"
     }
     if text.is_empty() { "''" } else { text.clone() }
 }

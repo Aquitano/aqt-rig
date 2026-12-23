@@ -37,11 +37,11 @@ fn Here.place(h: Here) -> Where { Where { home: h.home.clone(), folder: h.folder
 fn here(a: CommandLine) -> Here needs { std.sys.Env, std.sys.FsSys } fails { Stop } {
     let folder = std.sys.cwd() ?? ""
     let named = if a.home.is_empty() { std.sys.Env.var_non_empty("AQT_RIG_HOME") ?? "" } else { a.home.clone() }
-    let home = if named.is_empty() { std.sys.Env.var_non_empty("HOME") ?? fail failed("HOME is not set, so aqt-rig knows no home folder; set it or pass --home") } else { named.clone() }
-    Here { home: std.path.normalize(std.path.join(folder, home)), folder, repo_flag: a.repo.clone(), repo_env: std.sys.Env.var("AQT_RIG_REPO") ?? "", json: a.json, chose_home: !named.is_empty() }
+    let home = if named.is_empty() { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? fail failed("${HOME_VARIABLE} is not set, so aqt-rig knows no home folder; set it or pass --home") } else { named.clone() }
+    Here { home: clean_path(join_path(folder, home)), folder, repo_flag: a.repo.clone(), repo_env: std.sys.Env.var("AQT_RIG_REPO") ?? "", json: a.json, chose_home: !named.is_empty() }
 }
 
-fn answer(a: CommandLine, mut out: Printer) -> Answer needs { std.os.Libc, OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn answer(a: CommandLine, mut out: Printer) -> Answer needs { std.os.Libc, OnMachine, Engine, Shipped } fails { Stop } {
     let at = here(a)?
     match a.command {
         .Apply { dry_run, overwrite, require_values } => return apply_command(at, dry_run, overwrite, require_values, mut out)?,
@@ -141,14 +141,14 @@ fn named_command(spec: cli.Spec, args: Vec<str>) -> str {
 }
 
 /// `init --profile` with nothing after it, which is read again with a name to learn which repo is meant.
-fn without_profile_name(args: Vec<str>) -> Stop needs { OnMachine, Engine, Owner } {
+fn without_profile_name(args: Vec<str>) -> Stop needs { OnMachine, Engine } {
     let named = args.clone()
     named.push("name")
     let read: Result<CommandLine, cli.Usage> = try cli.parse_spec<CommandLine>(cli.describe<CommandLine>(""), named)
     match move read { .Ok(a) => profile_needs_name(try { here(a)? } catch { stop => return stop }), .Err(_) => wrong_use("--profile needs a name") }
 }
 
-fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, Shipped, OnMachine, Engine, Owner } fails { std.sys.IoError } {
+fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, Shipped, OnMachine, Engine } fails { std.sys.IoError } {
     // Other releases read this line, so it stays as it is.
     if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") { std.sys.Stdio.write_out("aqt-rig version ${VERSION}\n")?; return DONE }
     if args.len() == 1 && args[0] == MAPPER {

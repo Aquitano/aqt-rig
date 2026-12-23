@@ -34,7 +34,7 @@ fn write_helper(repo: str, mut varlock: Varlock) -> str needs { OnMachine, Shipp
     let values = NO_VALUES
     if has_schema(repo) {
         // Gone first, so a run that fails leaves no types of an older schema.
-        let old = std.path.join(repo, ".rig/varlock-types.ts")
+        let old = join_path(repo, ".rig/varlock-types.ts")
         try {
             if in_repo(repo, ".rig") && exists_at(old) { remove_entry(old)? }
             let _ = value_types(mut varlock, ".rig/varlock", "../varlock-types.ts")?
@@ -67,15 +67,15 @@ fn helper_text() -> str needs { Shipped } {
 /// the repo. A link in its place gives way to the file.
 fn write_editor_file(repo: str, name: str, text: str) needs { std.sys.Fs } fails { Trouble } {
     let folder = folder_of(name)
-    if !in_repo(repo, folder) { fail Trouble { why: "${folder} leads outside the repo, to ${canonical(std.path.join(repo, folder))}; aqt-rig writes ${HELPER_FILE} only inside the repo" } }
-    if !is_within(canonical(std.path.join(repo, folder)), canonical(std.path.join(repo, ".rig"))) { fail Trouble { why: "${folder} leads out of .rig through a link; aqt-rig writes ${last_name(name)} only there" } }
-    let path = std.path.join(repo, name)
+    if !in_repo(repo, folder) { fail Trouble { why: "${folder} leads outside the repo, to ${canonical(join_path(repo, folder))}; aqt-rig writes ${HELPER_FILE} only inside the repo" } }
+    if !is_within(canonical(join_path(repo, folder)), canonical(join_path(repo, ".rig"))) { fail Trouble { why: "${folder} leads out of .rig through a link; aqt-rig writes ${last_name(name)} only there" } }
+    let path = join_path(repo, name)
     if !is_link(path) && (std.sys.Fs.read_text(path) ?? "") == text { return }
     // An editor would wait for a flush.
     try { make_folders(folder_of(path), 0o750)?; write_soon(path, text)? } catch { e => fail trouble(e) }
 }
 
-fn has_schema(repo: str) -> bool needs { std.sys.Fs } { kind_at(std.path.join(repo, SCHEMA)).is_some() }
+fn has_schema(repo: str) -> bool needs { std.sys.Fs } { kind_at(join_path(repo, SCHEMA)).is_some() }
 
 /// The TypeScript types Varlock gives the values: their type, whether they are public and whether a
 /// machine may leave them unset. `folder`, a folder of `.rig`, gets a schema that imports the one of
@@ -84,7 +84,7 @@ fn value_types(mut varlock: Varlock, folder: str, types: str) -> str needs { OnM
     // `auto=false` keeps a plain `varlock load` from writing them.
     write_editor_file(varlock.repo, "${folder}/${SCHEMA}", "# Written by aqt-rig for Varlock. Do not edit or commit it.\n# @import(../../.env.schema)\n# @generateTsTypes(path=${types}, auto=false, exposeEnv=local, processEnv=strict, importMetaEnv=strict)\n# ---\n")?
     varlock.codegen("${folder}/")?
-    try { read_whole(std.path.join(std.path.join(varlock.repo, folder), types))? } catch { e => fail Trouble { why: "varlock codegen wrote no ${types}: ${e.why}" } }
+    try { read_whole(join_path(join_path(varlock.repo, folder), types))? } catch { e => fail Trouble { why: "varlock codegen wrote no ${types}: ${e.why}" } }
 }
 
 /// The manifest TypeScript reads the mapper's program and file names from.
@@ -97,7 +97,7 @@ fn mapper_manifest() -> str needs { std.sys.Process } fails { Trouble } {
 /// only program `tsconfig.json` lets TypeScript start. A project that extends or references another
 /// one, or that is no plain JSON, could name more.
 fn uses_mapper(repo: str, needed: Vec<str>) -> bool needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(std.path.join(repo, "tsconfig.json")) ?? return false
+    let text = std.sys.Fs.read_text(join_path(repo, "tsconfig.json")) ?? return false
     let project = read_json(text) ?? return false
     if !is_unset(project, "extends") || !is_unset(project, "references") && !(project.at(["references"]) is .Some(.List { items }) && items.is_empty()) { return false }
     let .Some(.List { items: mappers }) = project.at(["contentMappers"]) else { return false }
@@ -115,5 +115,5 @@ fn is_unset(d: Data, key: str) -> bool { match d.at([key.clone()]) { .None | .So
 fn mapper_ready(repo: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     if !uses_mapper(repo, []) || !link_in_path(repo, MAPPER_MANIFEST).is_empty() { return false }
     let wanted = mapper_manifest() ?? return false
-    (std.sys.Fs.read_text(std.path.join(repo, MAPPER_MANIFEST)) ?? "") == wanted
+    (std.sys.Fs.read_text(join_path(repo, MAPPER_MANIFEST)) ?? "") == wanted
 }

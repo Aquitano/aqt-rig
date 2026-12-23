@@ -17,7 +17,7 @@ fn varlock_in(folder: str, printed: str, said: str, code: u64) -> Varlock needs 
 fn unread_text(loaded: VarlockAnswer) -> str { match loaded { .Unread { why } => why.text(), .NoSchema => "no schema", .Items { .. } => "items" } }
 
 test "each value is kept as Varlock's JSON holds it" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "GIT_EMAIL is broken", 1)?
             let .Items { items } = v.load([])? else { assert false; return }
@@ -34,7 +34,7 @@ test "each value is kept as Varlock's JSON holds it" {
 }
 
 test "only the run that reads values gets a token, and no run what a shell says of the values" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         let given = std.sys.EnvPatch.new().set("OP_SERVICE_ACCOUNT_TOKEN", "ops_sentinel")?.set("_VARLOCK_ENV", "x")?.set("__VARLOCK_RUN", "x")?.set("RIG_PROFILE", "x")?.set("GIT_EMAIL", "from-the-shell")?.set("FORCE_COLOR", "3")?
         provide { std.sys.Env.Overlay(move given) } {
             std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
@@ -53,7 +53,7 @@ test "only the run that reads values gets a token, and no run what a shell says 
 }
 
 test "what Varlock writes to standard error is never told" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         for (printed, said, code, told) in [
             ("", "secret-value is wrong", 1u64, "varlock could not load .env.schema (exit status 1)${SEE_WHY}"),
             ("secret-value", "", 0, "varlock could not load .env.schema (it printed no JSON)${SEE_WHY}"),
@@ -70,7 +70,7 @@ test "what Varlock writes to standard error is never told" {
 }
 
 test "a Varlock that does not answer gives its place to the next, and one that came later is found" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let v = varlock_in(folder, PRINTED, "", 0)?
             let own = own_tool(v.home, .Varlock)

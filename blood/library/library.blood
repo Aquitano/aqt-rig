@@ -62,8 +62,8 @@ fn hash_files(files: Vec<TextFile>) -> str {
 
 /// The copies `lib/modules.json` lists, none for a repo without it.
 fn read_copies(repo: str) -> Vec<ModuleCopy> needs { std.sys.Fs } fails { Trouble } {
-    let text = read_or_empty(std.path.join(repo, COPIES))?
-    if text.is_empty() && !exists_at(std.path.join(repo, COPIES)) { return [] }
+    let text = read_or_empty(join_path(repo, COPIES))?
+    if text.is_empty() && !exists_at(join_path(repo, COPIES)) { return [] }
     let top = try { read_json(text)? } catch { BadFile { why } => fail Trouble { why: "${COPIES} does not parse: ${why}" } }
     let .Some(.List { items }) = top.at(["modules"]) else { fail Trouble { why: "${COPIES} has no list of modules" } }
     let copies: Vec<ModuleCopy> = []
@@ -92,7 +92,7 @@ fn record_copy(repo: str, module: LibraryModule, path: str) needs { std.sys.Fs, 
         items.push(o.done())
     }
     let json = "{\"modules\":${json_list(items)}}"
-    replace_file(std.path.join(repo, COPIES), "${std.json.format_pretty(json) ?? json}\n", false)?
+    replace_file(join_path(repo, COPIES), "${std.json.format_pretty(json) ?? json}\n", false)?
 }
 
 /// What is wrong with the list of copies: a copy that is not there, and one that needs a newer aqt-rig
@@ -100,7 +100,7 @@ fn record_copy(repo: str, module: LibraryModule, path: str) needs { std.sys.Fs, 
 fn check_copies(repo: str, pin: str) -> Vec<Problem> needs { std.sys.Fs } {
     let copies = try { read_copies(repo)? } catch { e => return [Problem { path: COPIES, message: std.text.strip_prefix(e.why, "${COPIES} ") ?? e.why }] }
     let problems: Vec<Problem> = []
-    let listed = read_or_empty(std.path.join(repo, COPIES)) ?? ""
+    let listed = read_or_empty(join_path(repo, COPIES)) ?? ""
     let applies = lowest_release(pin) ?? pin.clone()
     for copy in copies {
         for why in copy.problems(repo, applies) { problems.push(Problem { path: COPIES, line: line_of(listed, "\"name\": ${json_text(copy.name)}"), message: "module ${copy.name}: ${why}" }) }
@@ -114,9 +114,9 @@ fn ModuleCopy.problems(c: ModuleCopy, repo: str, applies: str) -> Vec<str> needs
     let link = link_in_path(repo, c.path)
     if !link.is_empty() { return ["${c.path} is behind the link ${link}, and aqt-rig reads a copy only from folders of the repo"] }
     let problems: Vec<str> = []
-    if !is_folder(std.path.join(repo, c.path)) {
+    if !is_folder(join_path(repo, c.path)) {
         let usual = "lib/${c.name}"
-        problems.push("${c.path} is missing; ${if usual != c.path && exists_at(std.path.join(repo, usual)) { "put the copy back there, or set its path to ${usual} if that is the copy" } else { "aqt-rig module add ${c.name} copies it again" }}")
+        problems.push("${c.path} is missing; ${if usual != c.path && exists_at(join_path(repo, usual)) { "put the copy back there, or set its path to ${usual} if that is the copy" } else { "aqt-rig module add ${c.name} copies it again" }}")
     }
     if !is_release(c.least) { problems.push("requires ${quoted(c.least)} is not one release, such as 0.6.1") }
     else if !applies.is_empty() && compare_releases(applies, c.least) < 0 {
@@ -146,14 +146,14 @@ fn copied_files(repo: str, path: str) -> Vec<TextFile> needs { std.sys.Fs } {
     let files: Vec<TextFile> = []
     let names = path.split("/")
     if names.contains("") || names.contains(".") || names.contains("..") || !link_in_path(repo, path).is_empty() { return files }
-    push_files(mut files, std.path.join(repo, path), "")
+    push_files(mut files, join_path(repo, path), "")
     files.sort_by { (a: TextFile, b: TextFile) -> std.Ordering => a.path.cmp(b.path) }
     files
 }
 
 fn push_files(mut files: Vec<TextFile>, folder: str, below: str) needs { std.sys.Fs } {
     for name in names_in(folder) {
-        let path = std.path.join(folder, name)
+        let path = join_path(folder, name)
         match entry_at(path) {
             .Some(.Dir) => push_files(mut files, path, "${below}${name}/"),
             .Some(.File) => files.push(TextFile { path: "${below}${name}", text: plain_text(path) }),
@@ -168,8 +168,8 @@ fn push_files(mut files: Vec<TextFile>, folder: str, below: str) needs { std.sys
 fn link_in_path(repo: str, path: str) -> str needs { std.sys.Fs } {
     let part = ""
     for name in path.split("/") {
-        part = std.path.join(part, name)
-        match entry_at(std.path.join(repo, part)) { .Some(.Dir) | .Some(.File) => {}, .None => return "", _ => return part }
+        part = join_path(part, name)
+        match entry_at(join_path(repo, part)) { .Some(.Dir) | .Some(.File) => {}, .None => return "", _ => return part }
     }
     ""
 }
@@ -189,7 +189,7 @@ fn add_module(repo: str, name: str) -> ModuleAdded needs { std.sys.FsSys, Progra
         if !linked.is_empty() { fail Trouble { why: "${linked} is a link, and add writes only into folders of the repo" } }
     }
     let module = library_module(name)
-    let folder = std.path.join(repo, into)
+    let folder = join_path(repo, into)
     let is_there = exists_at(folder)
     if find_copy(copies, name).is_some() && is_there { fail Trouble { why: "${into} is there already; aqt-rig module update ${name} updates it" } }
     if is_there && hash_files(copied_files(repo, into)) != hash_files(module.files) { fail Trouble { why: "${into} is there already and ${COPIES} does not list it; move it away and add again" } }
@@ -201,7 +201,7 @@ fn add_module(repo: str, name: str) -> ModuleAdded needs { std.sys.FsSys, Progra
             for file in module.files { done.files.push("${into}/${file.path}") }
         }
         for file in changed {
-            replace_file(std.path.join(repo, file.path), file.text, true)?
+            replace_file(join_path(repo, file.path), file.text, true)?
             done.files.push(file.path.clone())
         }
         record_copy(repo, module, into)?
@@ -217,7 +217,7 @@ fn pointed_files(repo: str, module: LibraryModule, mut untouched: Vec<str>) -> V
     for file in repo_files(repo)? {
         if !is_code(file) || file.starts_with("${MODULES}/${module.name}/") { continue }
         // rig.ts cannot import a file that is not UTF-8, so such a file imports nothing.
-        let read: Result<str, Trouble> = try read_whole(std.path.join(repo, file))
+        let read: Result<str, Trouble> = try read_whole(join_path(repo, file))
         let .Ok(code) = read else { continue }
         let pointed = point_imports(file, code, module.name, module.files)
         let number: u64 = 0
@@ -243,7 +243,7 @@ fn repo_files(repo: str) -> Vec<str> needs { Programs } fails { Trouble } {
         return files
     }
     let listed = try { git.list(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])? } catch { e => fail Trouble { why: "list the files of the repo: ${e.said}" } }
-    [file.clone() for file in listed if !in_skipped_folder(file) && exists_at(std.path.join(repo, file))]
+    [file.clone() for file in listed if !in_skipped_folder(file) && exists_at(join_path(repo, file))]
 }
 
 fn in_skipped_folder(path: str) -> bool {
@@ -255,7 +255,7 @@ fn push_repo_files(mut files: Vec<str>, folder: str, below: str) needs { std.sys
     let names = names_in(folder)
     names.sort()
     for name in names {
-        let path = std.path.join(folder, name)
+        let path = join_path(folder, name)
         if entry_at(path) is .Some(.Dir) { if !in_skipped_folder(name) { push_repo_files(mut files, path, "${below}${name}/") } }
         else { files.push("${below}${name}") }
     }
@@ -269,7 +269,7 @@ fn update_copy(repo: str, copy: ModuleCopy) -> Vec<str> needs { std.sys.Fs, std.
     let module = library_module(copy.name)
     let old = copied_files(repo, copy.path)
     if hash_files(old) != copy.hash && hash_files(old) != hash_files(module.files) { fail Trouble { why: "${copy.path} is edited, so module update leaves it as it is" } }
-    let folder = std.path.join(repo, copy.path)
+    let folder = join_path(repo, copy.path)
     let fresh: Vec<TextFile> = []
     let kept: Vec<TextFile> = []
     for file in module.files { if holds_file(old, file) { kept.push(file.clone()) } else { fresh.push(file.clone()) } }
@@ -281,9 +281,9 @@ fn update_copy(repo: str, copy: ModuleCopy) -> Vec<str> needs { std.sys.Fs, std.
         errdefer remove_folder(stage)
         try {
             for file in kept {
-                let path = std.path.join(stage, file.path)
+                let path = join_path(stage, file.path)
                 make_folders(folder_of(path), mode)?
-                std.sys.Fs.link_os(std.path.OsPath.from_str(std.path.join(folder, file.path)), std.path.OsPath.from_str(path))?
+                std.sys.Fs.link_os(std.path.OsPath.from_str(join_path(folder, file.path)), std.path.OsPath.from_str(path))?
             }
             std.sys.Fs.exchange(stage, folder)?
         } catch { e => fail trouble(e) }

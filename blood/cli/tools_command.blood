@@ -14,7 +14,7 @@ fn tool_policy(flag: str) -> ToolPolicy fails { Stop } {
     }
 }
 
-fn tools_command(at: Here, install: str, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn tools_command(at: Here, install: str, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let policy = tool_policy(install)?
     let _ = chosen_repo(at, "tools")?
     let store = open_store(at.home)
@@ -27,7 +27,7 @@ fn tools_command(at: Here, install: str, mut out: Printer) -> Answer needs { OnM
     }
 }
 
-fn tools_here(at: Here, policy: ToolPolicy, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn tools_here(at: Here, policy: ToolPolicy, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let repo = chosen_repo(at, "tools")?.path
     let needed = needed_tools(at.home, repo, machine_here(at)?.extensions_off)?
     if needed.is_empty() {
@@ -43,8 +43,8 @@ fn needed_tools(home: str, repo: str, extensions_off: bool) -> Vec<Tool> needs {
     try {
         let needed: Vec<Tool> = []
         let varlock = Varlock { home: home.clone(), repo: repo.clone() }
-        if exists_at(std.path.join(repo, SCHEMA)) && !varlock.is_there()? { needed.push(.Varlock) }
-        if is_file(std.path.join(repo, TSCONFIG)) && find_tsc(home, repo)?.is_empty() { needed.push(.TypeScript) }
+        if exists_at(join_path(repo, SCHEMA)) && !varlock.is_there()? { needed.push(.Varlock) }
+        if is_file(join_path(repo, TSCONFIG)) && find_tsc(home, repo)?.is_empty() { needed.push(.TypeScript) }
         if !extensions_off && has_extension(repo)? && (try find_node(home, repo, false)) is .Err(e) {
             match e { .NoneRuns { .. } => needed.push(.Node), .NotLooked { why } => fail Trouble { why } }
         }

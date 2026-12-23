@@ -15,7 +15,7 @@ struct Validation {
     types_unchecked: str = "",
 }
 
-fn validate_command(at: Here, require_types: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner, Shipped } fails { Stop } {
+fn validate_command(at: Here, require_types: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let repo = repo_to_read(at.place())?
     let v = Validation { repo: repo.clone(), home: at.home.clone(), config: load_config(repo.path) }
     try { v.check()? } catch {
@@ -88,7 +88,7 @@ fn Validation.check_profile_files(mut v: Validation) needs { std.sys.Fs } fails 
     }
     for file in names_in(v.repo.path) {
         let lower = std.text.lower(file)
-        if lower == SCHEMA || lower == LOCAL || is_folder(std.path.join(v.repo.path, file)) { continue }
+        if lower == SCHEMA || lower == LOCAL || is_folder(join_path(v.repo.path, file)) { continue }
         for plan in v.config.plans {
             let name = std.text.lower(".env.${plan.profile}")
             if lower == name {
@@ -154,7 +154,7 @@ fn line_with_value(repo: str, name: str) -> (str, u64, str) needs { std.sys.Fs }
 fn last_assignment(repo: str, file: str, name: str) -> (u64, str) needs { std.sys.Fs } {
     let found: (u64, str) = (0, "")
     let number: u64 = 0
-    for line in (read_or_empty(std.path.join(repo, file)) ?? "").split("\n") {
+    for line in (read_or_empty(join_path(repo, file)) ?? "").split("\n") {
         number += 1
         if name_set_on(line) == name { found = (number, line.clone()) }
     }

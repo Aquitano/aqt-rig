@@ -16,7 +16,7 @@ fn file(line: u64, format: str, target: str, doc: str) -> str {
 }
 
 test "a target is linked or written once" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         assert problems("linux", "${link(1, "~/a", "b")},${link(2, "~//a/", "c")}")? == "rig.ts:2: link ~/a: is also linked at rig.ts:1; link a target once"
         assert problems("linux", "${link(1, "~/A", "b")},${link(2, "~/a", "c")}")? == ""
         assert problems("mac", "${link(1, "~/A", "b")},${link(2, "~/a", "c")}")?.contains("is also linked")
@@ -25,7 +25,7 @@ test "a target is linked or written once" {
 }
 
 test "a target never touches the repo, the home folder or aqt-rig's own files" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         assert problems("linux", link(1, "~/a", "../b"))? == "rig.ts:1: link ~/a: ../b is outside the repo"
         assert problems("linux", link(1, "~/..", "b"))?.contains("would move the home folder aside")
         assert problems("linux", link(1, "~/a/../b", "b"))?.contains("names .. after a name")
@@ -36,7 +36,7 @@ test "a target never touches the repo, the home folder or aqt-rig's own files" {
 }
 
 test "two parts of a file may not disagree" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         let one = file(1, "json", "~/a", "{\"x\":{\"y\":1}}")
         assert problems("linux", "${one},${file(2, "json", "~/a", "{\"x\":{\"y\":2}}")}")? == "rig.ts:2: file ~/a: sets x.y to 2, which rig.ts:1 sets to 1; set it once, or inside m.when"
         assert problems("linux", "${one},${file(2, "json", "~/a", "{\"x\":3}")}")?.contains("sets x to 3, which rig.ts:1 sets x.y to 1")
@@ -46,7 +46,7 @@ test "two parts of a file may not disagree" {
 }
 
 test "a file holds only what its format can" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         assert problems("linux", file(1, "toml", "~/a", "{\"x\":[1,null]}"))? == "rig.ts:1: file ~/a: x: TOML has no null"
         assert problems("linux", file(1, "ini", "~/a", "{\"x\":{\"y\":{\"z\":1}}}"))?.contains("nothing deeper")
         assert problems("linux", file(1, "gitconfig", "~/a", "{\"x\":{\"1z\":1}}"))?.contains("cannot be written in a gitconfig")
@@ -54,7 +54,7 @@ test "a file holds only what its format can" {
 }
 
 test "settings name the line of each problem" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         let folder = "blood/testdata/settings"
         let found: Vec<Problem> = []
         let rig = read_rig(folder, mut found)
@@ -64,9 +64,9 @@ test "settings name the line of each problem" {
 }
 
 test "the code around a problem is shown with its line marked" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         std.r#test.with_temp_dir("aqt-rig-") { path: str =>
-            std.sys.Fs.write(std.path.join(path, "a.ts"), std.bytes.of_str("one\n  two\nthree"))?
+            std.sys.Fs.write(join_path(path, "a.ts"), std.bytes.of_str("one\n  two\nthree"))?
             assert code_frame(path, "a.ts:2: wrong: here") == "    1 | one\n  > 2 |   two\n    3 | three\n"
             assert code_frame(path, "a.ts:1: wrong") == "  > 1 | one\n    2 |   two\n"
             assert code_frame(path, "a.ts:3: wrong") == "    2 |   two\n  > 3 | three\n"

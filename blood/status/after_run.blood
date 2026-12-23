@@ -8,13 +8,13 @@ const REPORT_LIMIT: u64 = 10 * SECOND
 
 /// Follows a run of `events`, such as `sync` and `upgrade`. A command on another repo says nothing about
 /// this machine, and one interrupted at a terminal starts no extension.
-fn after_run(at: Here, events: Vec<str>, scheduled: bool, interrupted: bool, mut out: Printer) needs { OnMachine, Engine, Owner, Shipped } {
+fn after_run(at: Here, events: Vec<str>, scheduled: bool, interrupted: bool, mut out: Printer) needs { OnMachine, Engine, Shipped } {
     let machine = machine_here(at) ?? return
     let .Some(repo) = followed_checkout(at, machine) else { return }
     // Held back until the end, so an interrupt stops an extension at a terminal and never the report.
     let signals = try { std.sys.Signals.open([.Int, .Term])? } catch { e => { out.say("fail", "report", "failed: ${e.kind.message()}"); return } }
     defer { let _ = try std.sys.Signals.close(move signals) }
-    if interrupted && !at.json && std.sys.Stdio.is_tty(0) || machine.extensions_off || !(std.sys.Env.var(EVENT_NAME) ?? "").is_empty() { report_run(at, repo, events[0], scheduled, mut out); return }
+    if interrupted && !at.json && has_person() || machine.extensions_off || !(std.sys.Env.var(EVENT_NAME) ?? "").is_empty() { report_run(at, repo, events[0], scheduled, mut out); return }
     let store = open_store(at.home)
     let held: Result<(), std.sys.IoError> = try {
         make_folders(store.folder, 0o700)?
@@ -31,7 +31,7 @@ fn after_run(at: Here, events: Vec<str>, scheduled: bool, interrupted: bool, mut
 
 /// Installs the extensions of the commit `repo` is on and runs what is installed, whatever state the
 /// config and the working tree are in.
-fn follow_with_extensions(at: Here, repo: str, events: Vec<str>, mut out: Printer) needs { OnMachine, Engine, Owner, Shipped } {
+fn follow_with_extensions(at: Here, repo: str, events: Vec<str>, mut out: Printer) needs { OnMachine, Engine, Shipped } {
     let store = open_store(at.home)
     try {
         let ignored: Vec<Problem> = []
@@ -40,7 +40,7 @@ fn follow_with_extensions(at: Here, repo: str, events: Vec<str>, mut out: Printe
         }
         if has_rig(repo) { try { install_extensions(store, repo)? } catch { e => out.say("fail", "extension", e.why) } }
         if store.load()?.at([EXTENSIONS]).is_none() { return }
-        let steady = at.json || !std.sys.Stdio.is_tty(0)
+        let steady = at.json || !has_person()
         for f in run_extensions(at, repo, events, status_document(at, repo)?, steady)? { out.say("fail", "extension", "${f.name} failed after ${f.event}: ${f.why}") }
     } catch {
         Trouble { why } => out.say("fail", "extension", why),
@@ -49,12 +49,12 @@ fn follow_with_extensions(at: Here, repo: str, events: Vec<str>, mut out: Printe
 }
 
 /// What `status --json` prints about the checkout this machine follows.
-fn status_document(at: Here, repo: str) -> str needs { OnMachine, Engine, Owner } fails { Stop } {
+fn status_document(at: Here, repo: str) -> str needs { OnMachine, Engine } fails { Stop } {
     "${collect_status(at, Repo { path: repo.clone(), chosen: true })?.json(std.sys.Clock.wall())}\n"
 }
 
 /// Sends the report of a run on this machine's checkout and saves how that went.
-fn report_run(at: Here, repo: str, event: str, scheduled: bool, mut out: Printer) needs { OnMachine, Engine, Owner } {
+fn report_run(at: Here, repo: str, event: str, scheduled: bool, mut out: Printer) needs { OnMachine, Engine } {
     let machine = machine_here(at) ?? return
     if machine.report_url.is_empty() { return }
     let sent: Result<(), Trouble> = try send_report(at, repo, machine, event, scheduled)
@@ -70,19 +70,19 @@ fn report_run(at: Here, repo: str, event: str, scheduled: bool, mut out: Printer
 fn followed_checkout(at: Here, machine: Machine) -> Option<str> needs { std.sys.Env, std.sys.Fs, Owner } {
     let checkout = machine.checkout(at.home)
     let named = if at.repo_flag.is_empty() { at.repo_env.clone() } else { at.repo_flag.clone() }
-    let target = if !named.is_empty() { std.path.normalize(std.path.join(at.folder, expand_home(named, at.home))) }
+    let target = if !named.is_empty() { clean_path(join_path(at.folder, expand_home(named, at.home))) }
         else if (try find_repo(at.place(), machine)) is .Ok(found) { found.path.clone() } else { return .Some(checkout) }
     if target == checkout || same_folder(target, checkout) { .Some(target) } else { .None }
 }
 
 /// Posts what `status --json` prints. When the status cannot be collected, the body says who sends it and
 /// why, so the hub still hears from the machine.
-fn send_report(at: Here, repo: str, machine: Machine, event: str, scheduled: bool) needs { OnMachine, Engine, Owner } fails { Trouble } {
+fn send_report(at: Here, repo: str, machine: Machine, event: str, scheduled: bool) needs { OnMachine, Engine } fails { Trouble } {
     let body = try { status_document(at, repo)? } catch { stop => no_status(machine.id, stop.message) }
     let token = read_or_empty(token_file(at.home))?.split("\n")[0].trim().clone()
     let folder = make_temp_folder("aqt-rig-report-")?
     defer remove_folder(folder)
-    let file = std.path.join(folder, "status.json")
+    let file = join_path(folder, "status.json")
     replace_file(file, std.bytes.of_str(body), false)?
     let headers = ["Content-Type: application/json", "User-Agent: aqt-rig/${release_in(VERSION)}", "X-Aqt-Rig-Event: ${event}", "X-Aqt-Rig-Source: ${if scheduled { "scheduled" } else { "manual" }}"]
     let config = "url = ${curl_text(machine.report_url)}\ndata-binary = ${curl_text("@${file}")}\n"

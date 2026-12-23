@@ -76,7 +76,7 @@ fn upgrade_data(at: str, managers: Vec<Upgraded>) -> Data {
 }
 
 /// Runs the manager and returns what it printed.
-fn UpgradeRun.ask(u: UpgradeRun, m: Manager, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } {
+fn UpgradeRun.ask(u: UpgradeRun, m: Manager, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
     let program = tool_program(m.program, args, u.home)?
     program.limit = u.limit
     std.text.from_utf8_lossy(start_program(program)?.stdout.view_of())

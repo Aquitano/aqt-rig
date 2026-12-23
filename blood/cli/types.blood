@@ -10,7 +10,7 @@ const TSC_LIMIT: u64 = 2 * MINUTE
 /// error is a problem too, so CI never passes a check that did not happen.
 fn Validation.check_types(mut v: Validation) needs { OnMachine } fails { Interrupted } {
     let repo = v.repo.path.clone()
-    if !is_file(std.path.join(repo, TSCONFIG)) { v.types_unchecked = "the types went unchecked, since the repo has no ${TSCONFIG}"; return }
+    if !is_file(join_path(repo, TSCONFIG)) { v.types_unchecked = "the types went unchecked, since the repo has no ${TSCONFIG}"; return }
     if !v.types_fell_back.is_empty() { v.types_unchecked = "the types went unchecked, since the value types fell back to text, against which a valid value can fail"; return }
     if !v.values_unchecked.is_empty() { v.types_unchecked = "the types went unchecked, since the mapper needs Varlock to read ${SCHEMA}"; return }
     let tsc = find_tsc(v.home, repo)?
@@ -46,7 +46,7 @@ fn type_errors(repo: str, said: str) -> Vec<Problem> needs { std.sys.Fs } {
     for raw in said.split("\n") {
         let line = raw.trim_end()
         if type_error(repo, line) is .Some(found) { errors.push(found.clone()) }
-        else if line.starts_with("/") { reads_old_library = reads_old_library || is_old_library(line, std.path.join(repo, ".rig/lib")) }
+        else if is_absolute(line) { reads_old_library = reads_old_library || is_old_library(line, join_path(repo, ".rig/lib")) }
         else if !errors.is_empty() && line.starts_with(" ") {
             let last = errors.len() - 1
             errors[last].message.push("\n${without_repo(repo, line)}")
@@ -76,16 +76,12 @@ fn type_error(repo: str, line: str) -> Option<Problem> {
 }
 
 /// Paths of the repo in a message of `tsc`, relative to it.
-fn without_repo(repo: str, text: str) -> str { text.replace("${repo}/", "") }
+fn without_repo(repo: str, text: str) -> str { text.replace("${repo}${SEPARATOR}", "").replace("${repo.replace(SEPARATOR, "/")}/", "") }
 
 /// Whether a file `tsc` read is in the library an older aqt-rig wrote. `tsc` can name it through another
 /// link to the checkout, and a folder above the checkout can have the same name, so the folders themselves
 /// are compared.
 fn is_old_library(file: str, library: str) -> bool needs { std.sys.Fs } {
-    let folder = folder_of(file)
-    while folder != "/" {
-        if folder.ends_with("/.rig/lib") && same_folder(folder, library) { return true }
-        folder = folder_of(folder)
-    }
+    for folder in folders_up(folder_of(file)) { if folder.replace(SEPARATOR, "/").ends_with("/.rig/lib") && same_folder(folder, library) { return true } }
     false
 }

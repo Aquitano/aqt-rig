@@ -27,7 +27,7 @@ pub struct NewRepo {
 fn make_repo(folder: str, wanted: NewRepo) -> str needs { OnMachine, Engine, Shipped } fails { Trouble, Problem } {
     // A new folder is renamed into place. An empty one stays and is filled, since a shell can stand in it.
     let fills = is_free(folder)?
-    let stage = if fills { std.path.join(folder, NEW_STAGE) } else { stage_of(folder) }
+    let stage = if fills { join_path(folder, NEW_STAGE) } else { stage_of(folder) }
     remove_folder(stage)
     errdefer remove_folder(stage)
     try {
@@ -69,14 +69,14 @@ fn move_out(stage: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
     let moved: Vec<str> = []
     let ended: Result<(), Trouble> = try {
         for name in names {
-            let target = std.path.join(folder, name)
+            let target = join_path(folder, name)
             if exists_at(target) { fail Trouble { why: "${target} appeared while the example was written" } }
-            rename_entry(std.path.join(stage, name), target)?
+            rename_entry(join_path(stage, name), target)?
             moved.push(name.clone())
         }
     }
     if ended is .Err(e) {
-        for name in moved { rename_entry(std.path.join(folder, name), std.path.join(stage, name))? }
+        for name in moved { rename_entry(join_path(folder, name), join_path(stage, name))? }
         fail e.clone()
     }
     remove_folder(stage)

@@ -8,6 +8,9 @@
 #ifdef __APPLE__
 #define PREFIX "_"
 #define RODATA "__TEXT,__const"
+#elif defined _WIN32
+#define PREFIX ""
+#define RODATA ".rdata,\"dr\""
 #else
 #define PREFIX ""
 #define RODATA ".rodata"

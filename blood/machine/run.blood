@@ -20,7 +20,7 @@ const TOKENS: [str; 2] = ["OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"]
 pub bundle Console = { std.sys.Stdio, std.sys.Fs, std.sys.Clock }
 
 /// What a command that changes this machine needs.
-pub bundle OnMachine = { std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Random, Prompter }
+pub bundle OnMachine = { std.sys.Fs, std.sys.FsSys, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Random, Prompter, Owner }
 
 /// Where the output of a program goes.
 @derive(Copy, Eq)
@@ -117,13 +117,13 @@ fn limit_text(ns: u64) -> str {
 }
 
 /// Runs a program to its end. A Ctrl-C ends it too, and is told apart from a failure.
-pub fn start_program(p: Program) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } { start_to_end(p, false, { _ => })? }
+pub fn start_program(p: Program) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } { start_to_end(p, false, { _ => })? }
 
 /// The same, and `hear` gets what the program writes to standard error as soon as it is there, and
 /// what it writes to standard output when that is kept. Standard error is kept in any case.
-pub fn start_heard(p: Program, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } { start_to_end(p, true, hear)? }
+pub fn start_heard(p: Program, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } { start_to_end(p, true, hear)? }
 
-fn start_to_end(p: Program, heard: bool, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { RunError } {
+fn start_to_end(p: Program, heard: bool, hear: [u8] -> ()) -> RanProgram needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
     let began = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -142,27 +142,29 @@ fn not_started(p: Program, e: std.sys.IoError) -> str needs { std.sys.Fs } {
 }
 
 /// Starts the program and stays with it. `None` is an exit with 0.
-fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> Option<ProgramEnd> needs { std.sys.Process, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> Option<ProgramEnd> needs { std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { let _ = try std.sys.Signals.close(move signals) }
     let stream: std.sys.Stream = match p.output { .Kept => .Capture, .Dropped => .Null, .Terminal | .Errors => .Inherit }
     let command = std.sys.command(p.path)
     command.args = p.args.clone()
+    command.env = .Some(p.env.clone())
+    if on_windows() && is_batch(p.path) { run_in_cmd(mut command, p)? }
     // The shell gives its place to the program, with standard output where standard error goes.
-    if p.output is .Errors {
+    if p.output is .Errors && !on_windows() {
         command.program = "/bin/sh"
         command.args = ["-c", "exec \"$$0\" \"$$@\" >&2", p.path.clone()]
         for arg in p.args { command.args.push(arg.clone()) }
     }
     command.cwd = p.folder.clone()
-    command.env = .Some(p.env.clone())
-    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+    let options = std.sys.SpawnOptions {
         stdin: if p.input.is_empty() { .Null } else { .Pipe }, stdout: stream.clone(), stderr: if heard { .Capture } else { stream },
         own_group: p.limit > 0, reset_sigpipe: true,
-    })?
+    }
+    let child = if p.output is .Errors { spawn_to_errors(command, options)? } else { std.sys.spawn_io(command, options)? }
     let stopped: Result<Option<ProgramEnd>, std.sys.IoError> = try stay_with(mut child, signals, p, heard, hear, mut out, mut err)
     match stopped {
-        .Ok(.None) => match std.sys.IoChild.close_exit(move child) ?? .Unknown {
+        .Ok(.None) => match exit_of(move child) {
             .Code { code } => if code == 0 { .None } else { .Some(.Exited { code }) },
             .Signal { number } => .Some(.Killed { signal: number }),
             .Unknown => .Some(.Lost { why: "nothing says how it ended" }),
@@ -178,10 +180,63 @@ fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, m
     }
 }
 
+/// How a program that is over ended. What it left running on purpose goes on.
+fn exit_of(move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } {
+    if !on_windows() { return std.sys.IoChild.close_exit(move child) ?? .Unknown }
+    let exit = child.wait_within(0) ?? .None
+    match std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(std.sys.IoDetachError { child: left, .. }) => std.sys.IoChild.abort(move left) }
+    exit ?? .Unknown
+}
+
+/// On Windows a program gets the standard output that aqt-rig has when it starts.
+fn spawn_to_errors(command: std.sys.Command, options: std.sys.SpawnOptions) -> std.sys.IoChild needs { std.sys.Process, Owner } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        Owner.output_to_errors(1)
+        defer Owner.output_to_errors(0)
+        std.sys.spawn_io(command, options)?
+    } else { std.sys.spawn_io(command, options)? }
+}
+
+const CMD_LINE: str = "AQT_RIG_CMD_LINE"
+
+fn is_batch(path: str) -> bool {
+    let name = std.text.ascii_lower_str(path)
+    name.ends_with(".cmd") || name.ends_with(".bat")
+}
+
+/// Only `cmd.exe` runs a batch file, such as the `.cmd` npm makes. It reads its own line by other
+/// rules than programs do, so the line comes from a variable, which it reads once and as it is.
+fn run_in_cmd(mut command: std.sys.Command, p: Program) fails { std.sys.IoError } {
+    let line = "\"${p.path}\""
+    for arg in p.args {
+        if arg.contains("\"") || arg.contains("%") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: p.path.clone() } }
+        line.push(" \"${arg}${if arg.ends_with("\\") { "\\" } else { "" }}\"")
+    }
+    let env = p.env.clone()
+    env.push("${CMD_LINE}=${line}")
+    command.env = .Some(env)
+    command.program = join_path(env_in(p.env, "SystemRoot") ?? "C:\\Windows", "System32/cmd.exe")
+    command.args = ["/d", "/v:off", "/s", "/c", "%${CMD_LINE}%"]
+}
+
+/// A program of Windows itself. Its `tar` reads a zip, which the one of git does not.
+fn windows_program(name: str) -> str needs { std.sys.Env } { join_path(std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows", "System32/${name}") }
+
+fn env_in(env: Vec<str>, name: str) -> Option<str> {
+    for entry in env {
+        let parts = entry.splitn("=", 2)
+        if parts.len() == 2 && is_same_name(parts[0], name) { return .Some(parts[1].clone()) }
+    }
+    .None
+}
+
+/// Whether two variables are one. Windows ignores the case of their names.
+fn is_same_name(a: str, b: str) -> bool { a == b || on_windows() && std.text.eq_fold(a, b) }
+
 /// Feeds the program and takes its output until it ended and closed it. Says why it has to be
 /// stopped before that, also while only a child of it still holds the output.
 fn stay_with(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher, p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> Option<ProgramEnd>
-    needs { std.sys.Process, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { std.sys.IoError } {
     let began = std.sys.Clock.now()
     let fed: u64 = 0
     let exited: Option<u64> = .None
@@ -247,7 +302,7 @@ fn has_more(read: Result<u64, std.sys.IoError>) -> bool fails { std.sys.IoError 
 /// A program of the tool path, or one given with its whole path, run from `home`.
 pub fn tool_program(name: str, args: Vec<str>, home: str) -> Program needs { std.sys.Env, std.sys.Fs } fails { RunError } {
     let search = tool_path(home)
-    let path = if name.starts_with("/") { name.clone() } else { find_program(name, search) ?? "" }
+    let path = if is_absolute(name) { name.clone() } else { find_program(name, search) ?? "" }
     if path.is_empty() { fail RunError { name: name.clone(), args: args.clone(), ended: .NotFound } }
     Program { name: name.clone(), path, args: args.clone(), folder: home.clone(), env: child_env(own_env(), [("PATH", search.clone())]) }
 }
@@ -257,30 +312,49 @@ pub fn tool_program(name: str, args: Vec<str>, home: str) -> Program needs { std
 pub fn tool_path(home: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let folders = tool_folders(home)
     folders.push(std.sys.Env.var("PATH") ?? "")
-    std.text.join(folders, ":")
+    std.text.join(folders, LIST_SEPARATOR)
 }
 
 /// The folders installers add to shell profiles that exist here. A relative one would run a program
 /// from the current folder.
-fn tool_folders(home: str) -> Vec<str> needs { std.sys.Fs } {
-    let own: Vec<str> = [std.path.join(home, ".local/bin"), std.path.join(home, ".local/share/mise/shims")]
+fn tool_folders(home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let own: Vec<str> = [join_path(home, ".local/bin"), join_path(home, ".local/share/mise/shims")]
+    if on_windows() {
+        let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? home.clone()
+        for folder in [join_path(local, "mise/shims"), join_path(local, "Microsoft/WinGet/Links"), "C:\\Program Files\\PowerShell\\7"] { own.push(folder.clone()) }
+        return [folder.clone() for folder in own if is_absolute(folder) && is_folder(folder)]
+    }
     let folders: Vec<str> = if std.os.macos() { ["/opt/homebrew/bin", own[0].clone(), own[1].clone(), "/usr/local/bin"] }
         else { [own[0].clone(), own[1].clone(), "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"] }
-    [folder.clone() for folder in folders if folder.starts_with("/") && is_folder(folder)]
+    [folder.clone() for folder in folders if is_absolute(folder) && is_folder(folder)]
 }
 
 /// The first program called `name` in the absolute folders of a list such as `PATH`.
 pub fn find_program(name: str, search: str) -> Option<str> needs { std.sys.Fs } {
-    for folder in search.split(":") {
-        let path = std.path.join(folder, name)
-        if folder.starts_with("/") && is_program(path) { return .Some(path) }
+    for folder in folders_of(search) {
+        if !is_absolute(folder) { continue }
+        for ending in endings_of(name) {
+            let path = join_path(folder, "${name}${ending}")
+            if is_program(path) { return .Some(path) }
+        }
     }
     .None
 }
 
+fn folders_of(search: str) -> Vec<str> { if on_windows() { std.path.split_paths_in(.Windows, search) } else { search.split(":") } }
+
+/// What a program's file can have after its name. Windows runs no file without an ending, so a bare
+/// `pwsh` must not hide a later `pwsh.exe`.
+fn endings_of(name: str) -> Vec<str> {
+    if !on_windows() { return [""] }
+    let endings: Vec<str> = if name.contains(".") { [""] } else { [] }
+    for ending in [".com", ".exe", ".bat", ".cmd"] { endings.push(ending.clone()) }
+    endings
+}
+
 fn is_program(path: str) -> bool needs { std.sys.Fs } {
     let .Some(info) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { return false }
-    info.kind is .File && info.mode & 0o111 != 0
+    info.kind is .File && (on_windows() || info.mode & 0o111 != 0)
 }
 
 fn is_token(name: str) -> bool {
@@ -297,7 +371,7 @@ pub fn child_env(vars: Vec<(str, str)>, set: Vec<(str, str)>) -> Vec<str> {
     let env: Vec<str> = []
     for (name, value) in vars {
         let replaced = false
-        for (other, _) in set { if other == name { replaced = true } }
+        for (other, _) in set { if is_same_name(other, name) { replaced = true } }
         if !replaced && !is_token(name) && !name.is_empty() { env.push("${name}=${value}") }
     }
     for (name, value) in set { env.push("${name}=${value}") }

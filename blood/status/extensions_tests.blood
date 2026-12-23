@@ -25,7 +25,7 @@ test "an extension that imports the bare name of the helper is a problem, unless
 }
 
 test "check_extensions names each file of code that Node would load, and how far up the helper is" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { repo: str =>
             assert check_extensions(repo).is_empty()
             for (path, text) in [("a/index.ts", "import { readEvent } from \"aqt-rig\";"), ("a/lib/b.mjs", "\nexport * from \"aqt-rig\";"), ("a/augment.d.ts", "import \"aqt-rig\";"),
@@ -41,7 +41,7 @@ test "check_extensions names each file of code that Node would load, and how far
 }
 
 test "an extension counts once it is committed, in the checkout itself" {
-    provide { std.sys.Host, std.sys.FsSys } {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let git = Git { folder: folder.clone() }
             let _ = git.text(["init", "-q", "-b", "main"])?
@@ -58,7 +58,7 @@ test "an extension counts once it is committed, in the checkout itself" {
 }
 
 test "no Node that fits is told apart from a look that failed" {
-    provide { std.sys.Host, std.sys.FsSys, Prompter.Terminal } {
+    provide { std.sys.Host, Owner, std.sys.FsSys, Prompter.Terminal } {
         std.r#test.with_temp_dir("aqt-rig-") { home: str =>
             make_script(own_tool(home, .Node), "exit 1")?
             make_script("${home}/.local/bin/node", "echo v20.11.0")?

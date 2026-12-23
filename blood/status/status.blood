@@ -56,7 +56,7 @@ pub struct AgentStatus { name: str, folder: str, linked: u64 = 0, not_linked: Ve
 /// `why` is `command-missing`, `in-the-way` or `not-linked-yet`.
 pub struct NotLinked { skill: str, why: str, command: str = "" }
 
-fn collect_status(at: Here, repo: Repo) -> Status needs { OnMachine, Engine, Owner } fails { Stop } {
+fn collect_status(at: Here, repo: Repo) -> Status needs { OnMachine, Engine } fails { Stop } {
     let machine = machine_here(at)?
     let store = open_store(at.home)
     let state = try { store.load()? } catch { e => fail Stop { code: FAILED, message: e.why } }
@@ -138,7 +138,7 @@ fn WaitingStatus.count(w: WaitingStatus, why: WaitReason, marked: bool) -> u64 {
     n
 }
 
-fn timer_status(at: Here, repo: str, rig: Rig, rig_loads: bool) -> Timer needs { OnMachine, Owner } {
+fn timer_status(at: Here, repo: str, rig: Rig, rig_loads: bool) -> Timer needs { OnMachine } {
     let job = try { at.job()? } catch { _ => return Timer { state: .Unknown } }
     let want: Option<JobSpec> = if rig_loads { (try wanted_job(at, repo, rig)).ok() } else { .None }
     job.look(want)
@@ -167,7 +167,7 @@ fn Status.look_at_skills(mut s: Status, at: Here, repo: str, plan: Plan) needs {
             match skill.fate {
                 .LeftOut => {},
                 .Lacks { command } => a.not_linked.push(NotLinked { skill: skill.name.clone(), why: "command-missing", command: command.clone() }),
-                .Linked => match steps.lookup(std.path.normalize(skill.path)) {
+                .Linked => match steps.lookup(clean_path(skill.path)) {
                     .Some(.InPlace) => a.linked += 1,
                     .Some(.InTheWay) => a.not_linked.push(NotLinked { skill: skill.name.clone(), why: "in-the-way" }),
                     .Some(_) => a.not_linked.push(NotLinked { skill: skill.name.clone(), why: "not-linked-yet" }),
@@ -200,7 +200,7 @@ fn Status.failed_upgrades(s: Status) -> Vec<str> { failed_managers(s.saved("upgr
 
 fn Status.failed_extensions(s: Status) -> Vec<Data> { if s.state.at(["extensions", "failed"]) is .Some(.List { items }) { items.clone() } else { [] } }
 
-fn status_command(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn status_command(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     let repo = repo_to_read(at.place())?
     let s = collect_status(at, repo)?
     let now = std.sys.Clock.wall()

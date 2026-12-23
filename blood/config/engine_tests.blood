@@ -8,15 +8,15 @@ fn ran_beside(code: str, files: Vec<(str, str)>) -> str needs { std.sys.Host, En
     let source = "import { profile, rig } from \"aqt-rig\"\n${code}\nexport default rig({ profiles: { p: profile(\"linux\", () => {}) } })"
     std.r#test.with_temp_dir("aqt-rig-") { path: str =>
         let repo = std.sys.Fs.resolve(path)?
-        std.sys.Fs.write(std.path.join(repo, ENTRY), std.bytes.of_str(source))?
-        for file in files { std.sys.Fs.write(std.path.join(repo, file.0), std.bytes.of_str(file.1))? }
+        std.sys.Fs.write(join_path(repo, ENTRY), std.bytes.of_str(source))?
+        for file in files { std.sys.Fs.write(join_path(repo, file.0), std.bytes.of_str(file.1))? }
         let done: Result<Evaluated, Problem> = try evaluate(repo)
         match done { .Ok(run) => run.printed.trim().clone(), .Err(problem) => problem.text() }
     }?
 }
 
 test "code runs as if its types were not there" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         assert ran("const f = <T,>(x: T, y?: number): T => x; console.log(f<string>(\"a\")! as string)")? == "a"
         assert ran("const a = 1 as number\n;[2].map((b: number) => console.log(a < b, b > a))")? == "true true"
         assert ran("const a = true ? (1) : (b: number): number => b; console.log(a)")? == "1"
@@ -27,7 +27,7 @@ test "code runs as if its types were not there" {
 }
 
 test "the body and the default values of a function share its parameters" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         assert ran("const f = (a: number, b = () => a) => { a++; return b() }; console.log(f(1))")? == "2"
         assert ran("function f({ a }: any, b = () => a) { a = 2; return b() } console.log(f({ a: 1 }))")? == "2"
         assert ran("function f(a: number, b = () => a) { var a = 5; return `$${a} $${b()}` } console.log(f(1))")? == "5 1"
@@ -35,7 +35,7 @@ test "the body and the default values of a function share its parameters" {
 }
 
 test "a mistake names its line and column" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         assert ran("const a: number = 1\nconst b: string = missing")?== "rig.ts:3: does not build: could not run rig.ts:\nReferenceError: missing is not defined at rig.ts:3:19"
         assert ran("enum A { B }")?.contains("an enum has code of its own")
         assert ran("class A { constructor(private b: number) {} }")?.contains("a parameter property has code of its own")
@@ -44,13 +44,13 @@ test "a mistake names its line and column" {
 }
 
 test "names sort as the Unicode collation orders them" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         assert ran("console.log([\"b\", \"B\", \"a1\", \"é\", \"_\", \"e\", \"f\", \"A\", \"a\", \"2\"].sort((a, b) => a.localeCompare(b)).join(\"\"))")? == "_2aAa1bBeéf"
     }
 }
 
 test "a module that fails to load fails again, and never half" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         let twice = "for (const n of [1, 2]) try { await import(\"./rig.ts\" + \"/../gone.ts\") } catch (e) { console.log(n, e.message) }"
         assert ran(twice)? == "1 cannot find gone.ts, which rig.ts imports\n2 cannot find gone.ts, which rig.ts imports"
         let a = ("a.ts", "import { lacks } from \"./b.ts\"; export const a = 1")
@@ -61,13 +61,13 @@ test "a module that fails to load fails again, and never half" {
 }
 
 test "a stack frame hands out no function of the engine" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         assert ran("Error.prepareStackTrace = (_, f) => f; const f = new Error().stack[0]; Error.prepareStackTrace = undefined; console.log(typeof f.getFileName, typeof f.getFunction)")? == "function undefined"
     }
 }
 
 test "a condition on a value only the machine knows is refused" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Owner, Engine } {
         for code in ["if (env.EDITOR) console.log(1)", "env.EDITOR && 1", "!env.EDITOR", "env.EDITOR ? 1 : 2", "while (!env.EDITOR.is(\"vi\")) {}"] {
             assert ran("import { env } from \"aqt-rig\"\n${code}")?.contains("only the machine knows this value")
         }

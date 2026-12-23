@@ -27,7 +27,7 @@ pub fn read_settings(mut s: Settings, file: str) -> Node needs { std.sys.Fs } {
         std.sys.IoError { .. } => { s.add(0, "", "cannot be read"); return nothing },
         std.Malformed { .. } => { s.add(0, "", "is not UTF-8 text"); return nothing },
     }
-    parse_settings(mut s, std.path.file_name(file) ?? "", text)
+    parse_settings(mut s, name_of(file), text)
 }
 
 /// The same for the text of a file called `name`.

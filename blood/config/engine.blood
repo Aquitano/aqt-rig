@@ -58,7 +58,7 @@ pub fn evaluate(repo: str) -> Evaluated needs { Engine, std.sys.Fs } fails { Pro
     if engine.is_null() { fail does_not_build(ENTRY, 0, "the JavaScript engine could not start") }
     defer Engine.close(engine)
     let g = Graph { repo: repo.clone(), engine, given: Set.new() }
-    if !(std.sys.Fs.exists(std.path.join(repo, ENTRY)) ?? false) {
+    if !(std.sys.Fs.exists(join_path(repo, ENTRY)) ?? false) {
         fail does_not_build(ENTRY, 0, "cannot find ${ENTRY} at the root of the repo")
     }
     try { resolve(repo, "", "./${ENTRY}")? } catch { Refused { why, .. } => fail does_not_build(ENTRY, 0, why) }
@@ -175,7 +175,7 @@ fn load(mut g: Graph, import: Import) -> str needs { Engine, std.sys.Fs } fails 
 }
 
 fn give(mut g: Graph, name: str) needs { Engine, std.sys.Fs } fails { Problem } {
-    let file = std.path.join(g.repo, name)
+    let file = join_path(g.repo, name)
     let source = if name == HELPER_FILE { text_of(g.engine, .Helper) } else {
         try { std.sys.Fs.read_text(file)? } catch {
             std.sys.IoError { .. } => fail does_not_build(name, 0, "cannot read ${name}"),
@@ -183,8 +183,8 @@ fn give(mut g: Graph, name: str) needs { Engine, std.sys.Fs } fails { Problem } 
         }
     }
     if is_data(name) { source = data_module(name, source)? }
-    let url = "file://"
-    std.enc.push_percent(mut url, file, .Path)
+    let url = if on_windows() { "file:///" } else { "file://" }
+    std.enc.push_percent(mut url, file.replace(SEPARATOR, "/"), .Path)
     Engine.module(g.engine, name, url, file, source, if name.ends_with("ts") { 1 } else { 0 })
     g.given.insert(name.clone())
     // `ahead` gives the last one first, and the first import of a missing module is the one to name.
@@ -206,7 +206,7 @@ fn is_code(name: str) -> bool {
 
 fn is_inside(name: str) -> bool {
     let path = "/${name}"
-    !name.starts_with("../") && !name.starts_with("/") && !path.contains("/node_modules/") && !path.contains("/.git/")
+    !leads_out(name) && !name.starts_with("/") && !path.contains("/node_modules/") && !path.contains("/.git/")
         && (is_code(name) || is_data(name))
 }
 
@@ -232,21 +232,23 @@ fn resolve(repo: str, from: str, specifier: str) -> str needs { std.sys.Fs } fai
     try { std.enc.push_percent_decode(mut written, if specifier.starts_with("file://") { specifier[7..] } else if is_url { specifier[5..] } else { specifier })? } catch {
         std.Malformed { .. } => fail Refused { why: "aqt-rig: ${specifier} is not a path" },
     }
-    let path = std.path.normalize(if written.starts_with("/") { written } else {
-        std.path.join(std.path.join(repo, std.path.parent(from) ?? ""), written)
+    // The path of a file URL of Windows is /C:/folder/file.
+    if on_windows() && written.starts_with("/") && is_absolute(written[1..]) { written = written[1..].clone() }
+    let path = clean_path(if written.starts_with("/") || is_absolute(written) { written } else {
+        join_path(join_path(repo, parent_path(from) ?? ""), written)
     })
-    let name = std.path.relative(repo, path)
+    let name = relative_path(repo, path)
     if name == HELPER_FILE { return name }
     if name.starts_with(".rig/lib/") {
         let module = name.split("/")[2].clone()
         fail Refused { why: "aqt-rig: ${from} imports ${name}, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from lib/${module}, which aqt-rig module add ${module} makes" }
     }
     if name.starts_with(".rig/") { fail Refused { why: "aqt-rig: ${name} is generated for the editor and cannot be imported by rig.ts" } }
-    if !is_inside(name) { fail outside(if name.starts_with("../") { path } else { name }) }
+    if !is_inside(name) { fail outside(if leads_out(name) { path } else { name }) }
     let on_disk = std.sys.Fs.resolve(path) ?? ""
     if !(std.sys.Fs.exists(on_disk) ?? false) { fail Refused { why: "cannot find ${name}, which ${from} imports" } }
-    if on_disk != path {
-        if !is_inside(std.path.relative(repo, on_disk)) { fail outside(on_disk) }
+    if !same_path(on_disk, path) {
+        if !is_inside(relative_path(repo, on_disk)) { fail outside(on_disk) }
         fail Refused { why: "aqt-rig: rig.ts may not import through a link, as ${name} does" }
     }
     name

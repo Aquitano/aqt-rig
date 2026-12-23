@@ -1,7 +1,7 @@
 namespace aqt_rig
 
 test "the binary holds every file of the folders it ships" {
-    provide { std.sys.Host, Shipped } {
+    provide { std.sys.Host, Owner, Shipped } {
         for folder in ["skills/aqt-rig", "internal/rigts/lib", "examples/config-repo"] {
             let on_disk: Vec<TextFile> = []
             push_files(mut on_disk, folder, "")

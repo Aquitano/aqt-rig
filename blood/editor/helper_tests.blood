@@ -2,21 +2,21 @@ namespace aqt_rig
 
 /// A repo with these files, in the order of their paths.
 fn repo_with(folder: str, files: Vec<(str, str)>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let repo = std.path.join(canonical(folder), "repo")
+    let repo = join_path(canonical(folder), "repo")
     std.sys.Fs.make_dir_all(repo)?
     for (path, text) in files {
-        std.sys.Fs.make_dir_all(folder_of(std.path.join(repo, path)))?
-        std.sys.Fs.write(std.path.join(repo, path), std.bytes.of_str(text))?
+        std.sys.Fs.make_dir_all(folder_of(join_path(repo, path)))?
+        std.sys.Fs.write(join_path(repo, path), std.bytes.of_str(text))?
     }
     repo
 }
 
 const MAPPED: str = "{\"contentMappers\":[{\"package\":\"./.rig/mapper\"}]}"
 
-fn read_in_repo(repo: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join(repo, name)) ?? "" }
+fn read_in_repo(repo: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(join_path(repo, name)) ?? "" }
 
 test "only a plain project whose one mapper is aqt-rig's may start it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Owner } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let mapper = "{\"package\":\"./.rig/mapper\"}"
             for (project, uses) in [
@@ -42,7 +42,7 @@ test "only a plain project whose one mapper is aqt-rig's may start it" {
 }
 
 test "the mapper is ready only as this binary wrote it, and nothing is written through a link out of the repo" {
-    provide { std.sys.Host, std.sys.FsSys, Shipped, Prompter.Terminal } {
+    provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let repo = repo_with(folder, [("tsconfig.json", MAPPED), (".env.schema", "A=\n")])?
             let varlock = Varlock { home: folder.clone(), repo: repo.clone() }
@@ -65,10 +65,10 @@ test "the mapper is ready only as this binary wrote it, and nothing is written t
 }
 
 test "without the mapper the helper holds the types Varlock wrote, or text and the reason" {
-    provide { std.sys.Host, std.sys.FsSys, Shipped, Prompter.Terminal } {
+    provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
         std.r#test.with_temp_dir("aqt-rig-") { folder: str =>
             let repo = repo_with(folder, [("a/b", "x"), ("s/one/SKILL.md", "x"), ("rig.ts", "")])?
-            let home = std.path.join(folder, "home")
+            let home = join_path(folder, "home")
             let varlock = Varlock { home: home.clone(), repo: repo.clone() }
             assert write_helper(repo, mut varlock)?.is_empty() && read_in_repo(repo, HELPER_FILE).contains("type Env = {};")
             assert read_in_repo(repo, HELPER_FILE).ends_with("\"skills\":{\"s\":[\"one\"]},\"limited\":false};\n")

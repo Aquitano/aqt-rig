@@ -206,7 +206,7 @@ fn Status.timer_says(s: Status, at: Here) -> str needs { std.sys.Env, std.sys.Fs
 }
 
 fn timer_advice(at: Here, repo: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    if !std.os.macos() && !at.is_own_home() { return "systemd runs no timer for a home that is not your own" }
+    if this_os() == "linux" && !at.is_own_home() { return "systemd runs no timer for a home that is not your own" }
     let home = if at.chose_home { " --home ${shell_arg(at.home)}" } else { "" }
     if repo.contains("\n") || repo.contains("\r") || at.home.contains("\n") || at.home.contains("\r") {
         return "aqt-rig timer on, typed by hand with --repo${if home.is_empty() { "" } else { " and --home" }}, since a path holds a line break"

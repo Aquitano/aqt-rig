@@ -317,7 +317,7 @@ fn SyncRun.move_to(r: SyncRun, head: str, target: str) needs { SyncHost } fails 
     if r.in.dry_run {
         for c in local {
             // git writes an incoming file over one that is only deleted.
-            let only_deleted = !c.staged && !exists_at(std.path.join(r.in.repo, c.path))
+            let only_deleted = !c.staged && !exists_at(join_path(r.in.repo, c.path))
             if only_deleted || r.planned.any({ p => c.path == p.path || is_inside_folder(c.path, p.path) }) { continue }
             if changed.any({ path => is_nested(c.path, path) }) { in_the_way.push(c.path.clone()) }
         }

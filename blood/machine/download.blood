@@ -9,7 +9,7 @@ const MOST_BYTES: u64 = 512 << 20
 
 /// Downloads into the file `into`, at most `most` bytes.
 fn download(url: str, into: str, most: u64, home: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble, Interrupted } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { Trouble, Interrupted } {
     if !url.starts_with("https://") { fail Trouble { why: "refusing to download ${url}, which is not an HTTPS URL" } }
     let args: Vec<str> = [
         "-q", "--silent", "--show-error", "--fail", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "10",

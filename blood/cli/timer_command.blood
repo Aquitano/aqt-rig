@@ -7,7 +7,7 @@ fn Here.job(h: Here) -> Job needs { std.sys.Env, std.sys.Fs, Owner } fails { Tro
 
 /// Refuses a timer that systemd would never load.
 fn check_timer_works(at: Here) needs { std.sys.Env, std.sys.Fs } fails { Stop } {
-    if std.os.macos() || at.is_own_home() { return }
+    if this_os() != "linux" || at.is_own_home() { return }
     fail Stop { code: USAGE, message: "systemd loads user timers only from your own home folder, so ${at.home} cannot have one; pass --no-timer to init", error_code: "usage" }
 }
 
@@ -26,7 +26,7 @@ fn rig_settings(repo: str) -> Rig needs { std.sys.Fs } fails { Stop } {
     rig
 }
 
-fn timer_on(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine, Owner } fails { Stop } {
+fn timer_on(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
     check_timer_works(at)?
     let repo = chosen_repo(at, "timer on")?
     try {
@@ -40,21 +40,21 @@ fn timer_on(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine, Own
 }
 
 /// Turns the timer on and says what it does from now on.
-fn schedule(at: Here, repo: str, mut out: Printer) -> (Job, JobSpec) needs { OnMachine, Owner } fails { Stop, Trouble, RunError } {
+fn schedule(at: Here, repo: str, mut out: Printer) -> (Job, JobSpec) needs { OnMachine } fails { Stop, Trouble, RunError } {
     let rig = rig_settings(repo)?
     let spec = wanted_job(at, repo, rig)?
     let job = at.job()?
     job.turn_on(spec)?
     out.say("ok", "timer", "${job.name} scheduled, every ${interval(spec.every_s)}")
     out.say("info", "timer", timer_does(rig))
-    if job.mac && !at.is_own_home() { out.say("warn", "timer", "launchd loads it only until you log out, since its agent is not in your own home") }
+    if job.by == .Launchd && !at.is_own_home() { out.say("warn", "timer", "launchd loads it only until you log out, since its agent is not in your own home") }
     if job.lingers() == .Some(false) { out.say("warn", "timer", linger_hint()) }
     (job, spec)
 }
 
 /// Moves the job to this release when it runs an older one, or a program that is gone, and nothing else in
 /// it differs from what `timer on` would schedule. A build that is no release moves nothing.
-fn follow_upgrade(at: Here, repo: str, dry: bool, mut out: Printer) needs { OnMachine, Owner } {
+fn follow_upgrade(at: Here, repo: str, dry: bool, mut out: Printer) needs { OnMachine } {
     let ignored: Vec<Problem> = []
     let rig = read_rig(repo, mut ignored)
     if !is_release(release_in(VERSION)) || !ignored.is_empty() || pin_holds(judge_pin(rig.pin, VERSION)) { return }
@@ -86,7 +86,7 @@ fn release_of(program: str, home: str) -> str needs { OnMachine } {
     if is_release(release) { release } else { "" }
 }
 
-fn timer_off(at: Here, mut out: Printer) -> Answer needs { OnMachine, Owner } fails { Stop } {
+fn timer_off(at: Here, mut out: Printer) -> Answer needs { OnMachine } fails { Stop } {
     try {
         let job = at.job()?
         let changed = job.turn_off()?

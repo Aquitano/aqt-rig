@@ -6,7 +6,7 @@ namespace aqt_rig
 fn write_new_files(folder: str, files: Vec<TextFile>, file_mode: u32, folder_mode: u32) needs { std.sys.Fs } fails { Trouble } {
     try {
         for file in files {
-            let path = std.path.join(folder, file.path)
+            let path = join_path(folder, file.path)
             make_folders(folder_of(path), folder_mode)?
             let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, file_mode)?
             let written: Result<(), std.sys.IoError> = try {
@@ -21,7 +21,7 @@ fn write_new_files(folder: str, files: Vec<TextFile>, file_mode: u32, folder_mod
 
 /// The name a folder has until it is whole. It is always the same, so the next run removes what one
 /// that was cut off left there.
-fn stage_of(path: str) -> str { std.path.join(folder_of(path), ".${name_of(path)}.aqt-rig-new") }
+fn stage_of(path: str) -> str { join_path(folder_of(path), ".${name_of(path)}.aqt-rig-new") }
 
 /// Fills the stage of `path`. The caller moves it into place.
 fn fill_stage(path: str, files: Vec<TextFile>, mode: u32) -> str needs { std.sys.Fs } fails { Trouble } {

@@ -207,7 +207,7 @@ fn links_to_save(done: Vec<LinkDone>, recorded: Vec<Link>) -> Vec<Link> needs { 
     let made = made_links(done, recorded)
     let reached: Set<str> = Set.new()
     for each in done { reached.insert(each.entry.path.clone()) }
-    for link in recorded { if !reached.contains(std.path.normalize(link.path)) { made.push(link.clone()) } }
+    for link in recorded { if !reached.contains(clean_path(link.path)) { made.push(link.clone()) } }
     made
 }
 
@@ -384,7 +384,7 @@ fn Run.plan_calls_links(mut r: Run) -> Vec<LinkEntry> needs { std.sys.Fs } {
         let path = expand_home(c.on, r.ask.home)
         match c.asks {
             .Link { source, .. } => match r.verdicts[i] {
-                .Holds => wants.push(WantedLink { target: c.on.clone(), path, source: std.path.normalize(std.path.join(canonical(r.ask.repo), source)) }),
+                .Holds => wants.push(WantedLink { target: c.on.clone(), path, source: clean_path(join_path(canonical(r.ask.repo), source)) }),
                 .Undecided { .. } | .Exposes { .. } => apart.insert(path),
                 .DoesNotHold { .. } => {},
             },
@@ -394,7 +394,7 @@ fn Run.plan_calls_links(mut r: Run) -> Vec<LinkEntry> needs { std.sys.Fs } {
         }
     }
     let records: Vec<Link> = []
-    for link in r.recorded { if !apart.contains(std.path.normalize(link.path)) { records.push(link.clone()) } }
+    for link in r.recorded { if !apart.contains(clean_path(link.path)) { records.push(link.clone()) } }
     let entries = plan_links(LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: wants, recorded: records })
     r.see_released(mut entries)
     entries
@@ -420,7 +420,7 @@ fn Run.settle_kinds(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails {
         if c.asks is .File { .. } | .Link { .. } { taken.insert(expand_home(c.on, r.ask.home)) }
     }
     let old: Vec<Link> = []
-    for link in r.recorded { if file_paths.contains(std.path.normalize(link.path)) { old.push(link.clone()) } }
+    for link in r.recorded { if file_paths.contains(clean_path(link.path)) { old.push(link.clone()) } }
     for e in plan_links(LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: [], recorded: old }) {
         r.link(e)
         let settled = false
@@ -577,7 +577,7 @@ fn Run.release_files(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails 
 }
 
 /// Carries out the plan of links, or in a dry run only says why one would be refused.
-fn Run.do_links(r: Run, entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs } {
+fn Run.do_links(r: Run, entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs, Owner } {
     if !r.ask.dry { return carry_out_links(entries, replace) }
     [LinkDone { entry: e.clone(), err: e.refused() } for e in entries]
 }
@@ -592,7 +592,7 @@ fn Run.claim_links(r: Run, kind: str, entries: Vec<LinkEntry>) needs { std.sys.F
             let moved = if e.found is .RealFile | .RealFolder { e.backup.clone() } else { "" }
             if find_link(records, e.path) is .Some(link) && !link.moved_to.is_empty() { moved = link.moved_to.clone() }
             let others: Vec<Link> = []
-            for link in records { if std.path.normalize(link.path) != e.path { others.push(link.clone()) } }
+            for link in records { if clean_path(link.path) != e.path { others.push(link.clone()) } }
             others.push(Link { path: e.path.clone(), source: e.source.clone(), moved_to: moved })
             records = others
         }
