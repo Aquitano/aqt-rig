@@ -67,6 +67,18 @@ class World:
         r = subprocess.run([self.program, *args, "--repo", self.repo], env=self.env(), cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         return r.returncode, self.clean(r.stdout.decode("utf-8", "replace")), self.clean(r.stderr.decode("utf-8", "replace"))
 
+    def editor(self):
+        """Opens the project as TypeScript does, and stays a moment before it ends the conversation."""
+        def framed(n, method, **params):
+            body = json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}).encode()
+            return b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+        p = subprocess.Popen([self.program, "__map-rig-data"], env=self.env(), cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdin.write(framed(1, "initialize") + framed(2, "openProject", projectHandle="h", configFileName=self.repo.replace("\\", "/") + "/tsconfig.json"))
+        p.stdin.flush(); time.sleep(3)
+        p.stdin.write(framed(3, "closeProject", projectHandle="h")); p.stdin.flush()
+        out, err = p.communicate(timeout=60)
+        return p.returncode, self.clean(re.sub(r"Content-Length: \d+\r\n\r\n", "\n", out.decode())), self.clean(err.decode())
+
     def push(self):
         """Pushes with git, so that the hook runs the program of this side."""
         shutil.copy(self.program, os.path.join(self.root, "bin", "aqt-rig.exe"))
@@ -75,7 +87,7 @@ class World:
 
     def clean(self, text):
         for path, name in ((self.root, "ROOT"), (self.program, "PROGRAM"), (os.path.join(self.root, "bin", "aqt-rig.exe"), "PROGRAM")):
-            for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/")): text = text.replace(spelled, name)
+            for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/"), "/" + path[0].lower() + path[2:].replace("\\", "/")): text = text.replace(spelled, name)
         text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)", "TIME", text)
         text = re.sub(r'"duration_ms": \d+', '"duration_ms": 0', text)
         text = re.sub(r"\b([0-9a-f]{40}|[0-9a-f]{7,12})\b(?!/)", "HASH", text)
@@ -117,7 +129,8 @@ def plain(value, key=""):
 
 # What the Blood program says in its own words, also on Linux.
 WORDS = [(r"(answered \d+)[ \w]*", r"\1"), (r"git rev-parse [^:]*: ", "git rev-parse: "), (r"\(or any of the parent directories\)[^'\"\n]*", "(..)"),
-         (r"(parse json: |invalid character )[^\n\"]*", "BAD JSON"), (r"; did you mean [^?\n]*\?", ""), (r": executable file not found in [$%]PATH%?", ""),
+         (r"(parse json: |invalid character )[^\n\"]*(\"[^\n\"]*\" after offset \d+)?", "BAD JSON"),
+         (r"rename \S+ (\S+): Access is denied\.", r"\1: Permission denied"), (r"; did you mean [^?\n]*\?", ""), (r": executable file not found in [$%]PATH%?", ""),
          (r"(rig\.ts:\d+):\d+", r"\1"), (r"TypeError: [^\n\"]*? at rig", "TypeError at rig")]
 
 
@@ -144,7 +157,7 @@ def story(name):
         if not isinstance(move, tuple):
             for w in worlds: move(w)
             continue
-        ran = [w.push() if move[0] == "push" else w.run(list(move[1:])) for w in worlds]
+        ran = [getattr(w, move[0])(*([list(move[1:])] if move[1:] else [])) for w in worlds]
         problems = compare(name, step, worlds, ran)
         if problems: return problems
     return []
@@ -277,7 +290,8 @@ STORIES = {
     "init": [("run", "init", "--no-timer"), st, ("run", "init", "--no-timer", "--json")],
     "init-timer": [("run", "init"), st, ("run", "timer", "off"), st],
     "pwsh": [cfg('m.step("p", { check: exists("~/.p"), run: { pwsh: "Set-Content -Path $env:HOME/.p -Value hi" } })'), dry, "apply", "apply"],
-    "plan": [cfg('m.text("~/.a", "x"); m.link("~/.b", "rig.yaml")'), ("run", "plan"), ("run", "plan", "--json"), ("run", "profiles"), ("run", "validate"), ("run", "validate", "--json")],
+    "editor": [src("s/one/SKILL.md", "x"), src("tsconfig.json", '{"contentMappers": [{"package": "./.rig/mapper"}]}'), cfg(SK), ("run", "apply"), ("editor",)],
+    "plan": [cfg('m.text("~/.a", "x"); m.link("~/.b", "rig.yaml")'), ("run", "plan", "main"), ("run", "plan", "main", "--json"), ("run", "profiles"), ("run", "validate"), ("run", "validate", "--json")],
     "errors": [cfg("m.nope()"), dry, ("run", "validate"), cfg('m.text("C:/x", "1")'), ("run", "validate"), cfg('m.text("~/a\\\\b", "1")'), ("run", "validate")],
 }
 

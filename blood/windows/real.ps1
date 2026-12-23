@@ -15,8 +15,11 @@ New-Item -ItemType Directory "$root\home", "$repo\folder" | Out-Null
 Copy-Item $program "$root\aqt-rig.exe"
 Set-Content "$repo\rig.yaml" ''; Set-Content "$repo\file" 'hi'; Set-Content "$repo\folder\in" 'hi'
 
+git -C $repo init -q -b main
 $env:AQT_RIG_TIMER_NAME = "aqt-rig-check-$PID"
 Rig 'm.text("~/.a", "x")'
+git -C $repo add -A
+git -C $repo -c user.name=me -c user.email=me@example.test commit -qm first
 $run = @('--home', "$root\home", '--repo', $repo)
 try {
     $said = & "$root\aqt-rig.exe" timer on --json @run 2>&1

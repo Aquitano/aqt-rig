@@ -19,6 +19,7 @@ env:
   BLOOD_LINUX_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
   # Change the end to build the compiler again.
   COMPILER: blood-windows-x64-0.0.19-1
+  GO_COMMIT: e210243c7ad1f377eadf0d996e7a5e668712c76d
   # Without it Blood compiles every C file again on each run.
   SOURCE_DATE_EPOCH: "1"
 
@@ -144,12 +145,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The Go code whose behaviour the Blood version has: sync --dry-run changed after this branch began.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GO_COMMIT }}
+          path: go-version
+          persist-credentials: false
       - name: Build both programs
         shell: pwsh
         run: |
           ./blood/windows/env.ps1
           New-Item -ItemType Directory out | Out-Null
-          go build -o out/go.exe ./cmd/aqt-rig
+          go -C go-version build -o ../out/go.exe ./cmd/aqt-rig
           if ($LASTEXITCODE) { throw 'go build failed' }
           ./blood/windows/packages.ps1
           ./compiler/blood.exe build aqt_rig.main -o out/blood-dll.exe
