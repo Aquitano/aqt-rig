@@ -232,10 +232,10 @@ fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs, Own
     let e = done.entry.clone()
     match e.step {
         // A run on Windows that was cut off after its last rename left the old link.
-        .InPlace => if on_windows() { let _ = try remove_staged(e.path) },
+        .InPlace => if on_windows() { let _ = try e.remove_staged() },
         .SourceMissing => fail Trouble { why: "${e.source}: source missing" },
         .Create => {
-            remove_staged(e.path)?
+            e.remove_staged()?
             make_link(e.path, e.source)?
         },
         .Relink => { swap_in(e)?; done.removed = true },
@@ -259,17 +259,19 @@ fn LinkDone.carry_out(mut done: LinkDone, replace: bool) needs { std.sys.Fs, Own
 
 fn staged_link(path: str) -> str { join_path(folder_of(path), ".${name_of(path)}.aqt-rig-new") }
 
-/// Removes the links that a run left which was cut off while it replaced the one at `path`.
-fn remove_staged(path: str) needs { std.sys.Fs } fails { Trouble } {
-    let staged = staged_link(path)
-    for left in [staged, aside_of(staged)] { if is_link(left) { remove_entry(left)? } }
+/// Removes the links that a run left which was cut off while it replaced this one. A link of the
+/// owner with such a name leads elsewhere and stays.
+fn LinkEntry.remove_staged(e: LinkEntry) needs { std.sys.Fs } fails { Trouble } {
+    let staged = staged_link(e.path)
+    if link_target(staged) is .Some(to) && same_path(to, e.source) { remove_entry(staged)? }
+    if on_windows() && is_link(aside_of(staged)) { remove_entry(aside_of(staged))? }
 }
 
 /// Puts the link where something else stands and says where a real file or folder went. The link is
 /// made beside it first, so one that cannot be made leaves all as it was. A link is replaced in one
 /// step, on Windows in two.
 fn swap_in(e: LinkEntry) -> str needs { std.sys.Fs, Owner } fails { Trouble } {
-    remove_staged(e.path)?
+    e.remove_staged()?
     let staged = free_backup(staged_link(e.path))
     make_link(staged, e.source)?
     let moved = ""
