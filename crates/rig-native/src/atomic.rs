@@ -28,6 +28,15 @@ pub fn make_private_folder(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// Creates a folder with a name of its own in `beside`, for this user alone. It goes with the value.
+pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDir> {
+    let mut draft = tempfile::Builder::new();
+    draft.prefix(prefix);
+    #[cfg(unix)]
+    draft.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    draft.tempdir_in(beside)
+}
+
 /// Replaces a file of aqt-rig's own. It is on disk when this returns, for this user alone.
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     let folder = folder_of(path);
@@ -267,7 +276,8 @@ fn folder_of(path: &Path) -> &Path {
     }
 }
 
-pub(crate) use system::{move_aside, rename_new};
+pub(crate) use system::move_aside;
+pub use system::rename_new;
 
 #[cfg(unix)]
 mod system {

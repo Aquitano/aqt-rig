@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, atomic};
 use std::time::Instant;
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
@@ -113,9 +114,10 @@ fn engine(
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(limits.memory);
     runtime.set_max_stack_size(call_stack(limits));
-    let late = Rc::clone(late);
+    let (late, stop) = (Rc::clone(late), Arc::clone(&limits.stop));
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        late.set(late.get() || Instant::now() >= deadline);
+        let is_over = || stop.load(atomic::Ordering::Relaxed) || Instant::now() >= deadline;
+        late.set(late.get() || is_over());
         late.get()
     })));
     runtime.set_loader(shared.clone(), shared.clone());

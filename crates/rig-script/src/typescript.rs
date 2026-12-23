@@ -35,7 +35,7 @@ pub enum Language {
 }
 
 impl Language {
-    fn source_type(self) -> SourceType {
+    pub fn source_type(self) -> SourceType {
         match self {
             Self::TypeScript => SourceType::ts(),
             Self::JavaScript => SourceType::mjs(),
@@ -188,13 +188,19 @@ pub fn strip(
     })
 }
 
+/// The language of a file, or `None` for one that is no TypeScript or JavaScript.
+pub fn language_of(name: &str) -> Option<Language> {
+    match Path::new(name).extension()?.to_str()? {
+        "js" | "mjs" => Some(Language::JavaScript),
+        "ts" | "mts" => Some(Language::TypeScript),
+        _ => None,
+    }
+}
+
 /// The line on which a file, once its types are gone, imports, requires or re-exports `specifier`. A
 /// file that is no TypeScript or JavaScript imports nothing.
 pub fn importing_line(name: &str, source: &str, specifier: &str) -> Option<u32> {
-    let language = match Path::new(name).extension()?.to_str()? {
-        "js" | "mjs" => Language::JavaScript,
-        _ => Language::TypeScript,
-    };
+    let language = language_of(name)?;
     let first_line = || {
         let script = strip_here(source, name, language, Purpose::Helper).ok()?;
         let imports = script.imports.iter().filter(|import| import.specifier == specifier);

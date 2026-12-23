@@ -55,6 +55,14 @@ fn a_thrown_null_is_no_lack_of_memory() {
 }
 
 #[test]
+fn a_raised_stop_ends_it() {
+    let limits = Limits::default();
+    limits.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let error = run("while (true) {}", "1", &limits).0.unwrap_err();
+    assert_eq!(error.reason, Reason::Time, "{error}");
+}
+
+#[test]
 fn time_has_a_limit() {
     let limits = Limits { time: Duration::from_millis(300), ..Limits::default() };
     for top in [

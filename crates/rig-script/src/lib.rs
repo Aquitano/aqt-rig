@@ -9,11 +9,14 @@ mod imports;
 mod location;
 mod mistakes;
 mod nesting;
+mod specifiers;
 mod typescript;
 
 use std::cell::Cell;
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -22,6 +25,7 @@ use serde_json::value::RawValue;
 pub use data::supported as is_data_file;
 use engine::Evaluated;
 use location::{absent, canonical, folder_url, real_path};
+pub use specifiers::{Specifier, specifiers};
 pub use typescript::importing_line;
 
 /// How long past its time a run may take to stop. The engine cannot stop inside one of its own
@@ -41,6 +45,8 @@ pub struct Limits {
     pub printed: usize,
     /// Bytes of the plan.
     pub result: usize,
+    /// Ends the run once someone sets it, as if its time were up.
+    pub stop: Arc<AtomicBool>,
 }
 
 impl Default for Limits {
@@ -51,6 +57,7 @@ impl Default for Limits {
             calls: 10_000,
             printed: 1 << 20,
             result: 16 << 20,
+            stop: Arc::default(),
         }
     }
 }
