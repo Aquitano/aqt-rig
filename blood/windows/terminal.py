@@ -67,6 +67,6 @@ values = [src(".env.schema", "# The address in commits\n# @required @sensitive=f
 check("init downloads after a yes, asks for values and shows no secret", "values", values, init, [("[y/N]:", "y\r\n"), ("MAIL:", "me@x é\r\n"), ("TOKEN:", "s3cret-word\r\n")],
       lambda w, code, screen, left: code == 0 and not left and "The address in commits" in screen and "s3cret" not in screen and text(w, "home/.a") == "me@x é" and text(w, "home/.t") == "s3cret-word")
 slow = lambda w: write(os.path.join(w.root, "bin", "mise.cmd"), MISE.replace("(echo progress 1>&2", "(echo progress 1>&2 & ping -n 30 127.0.0.1 >nul").replace("\n", "\r\n"))
-check("Ctrl-C in an upgrade ends it", "upgrade", [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), slow], ["upgrade"], [("progress", "\x03")],
+check("Ctrl-C in an upgrade ends it", "upgrade", [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), slow], ["upgrade"], [("upgrading", "\x03")],
       lambda w, code, screen, left: code not in (0, None) and not left and not os.path.exists(os.path.join(w.home, ".up")))
 sys.exit(bad > 0)
