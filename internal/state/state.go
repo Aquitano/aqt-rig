@@ -590,12 +590,15 @@ type StoreRecords struct {
 // found there, each in the typed form of internal/doc, or empty for nothing, and the profile that
 // last declared it.
 type Record struct {
-	Enforced bool            `json:"enforced,omitempty"`
-	Address  []string        `json:"address"`
-	Before   json.RawMessage `json:"before,omitempty"`
-	Base     json.RawMessage `json:"base,omitempty"`
-	Pending  json.RawMessage `json:"pending,omitempty"`
-	Profile  string          `json:"profile"`
+	Enforced bool     `json:"enforced,omitempty"`
+	Address  []string `json:"address"`
+	// Named is how many keys of Address rig.ts wrote itself. The keys below come from an object of
+	// this machine, so they may be secret. Records of a release before 0.12 have none.
+	Named   int             `json:"named,omitempty"`
+	Before  json.RawMessage `json:"before,omitempty"`
+	Base    json.RawMessage `json:"base,omitempty"`
+	Pending json.RawMessage `json:"pending,omitempty"`
+	Profile string          `json:"profile"`
 }
 
 // Records reads the records of the store at a target, and whether there are any. A file that

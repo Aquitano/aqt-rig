@@ -42,6 +42,7 @@ type Comparison struct {
 // Leaf is an address of a file that apply would write, give back or keep: a leaf of a file
 // written key by key, or the content of a text file, whose path is empty.
 type Leaf struct {
+	// Path is an Address's, without keys that may be secret.
 	Path doc.Path
 	// Want is what the parts want and Holds what the file holds, each nil for nothing. Hidden
 	// says that either may be sensitive, so neither may be shown.
@@ -124,13 +125,18 @@ func (d *decided) leaves(hidden []string) []Leaf {
 			continue
 		}
 		m := d.meta[x.Key]
-		l := Leaf{Path: m.path, Outcome: x.Outcome, Reset: x.Reset, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil, Hidden: d.marked}
+		l := Leaf{Path: m.shown, Outcome: x.Outcome, Reset: x.Reset, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil, Hidden: d.marked}
 		if want, ok := x.Want.Declared(); ok {
 			l.Want = want
 			if d.tree != nil {
 				l.Holds = doc.Lookup(d.tree, m.path)
 			}
 			l.Hidden = l.Hidden || d.fromSecret(m.path) || holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
+		}
+		if l.Hidden && slices.ContainsFunc(out, func(seen Leaf) bool {
+			return seen.Hidden && slices.Equal(seen.Path, l.Path) && seen.Outcome == l.Outcome && seen.Why == l.Why
+		}) {
+			continue
 		}
 		out = append(out, l)
 	}
