@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 const ROLE: &str = "RIG_NATIVE_TEST_ROLE";
 const LATE: Duration = Duration::from_secs(3);
+/// What a pipe holds on every system, and more than a watch gets at once.
+const PIECES: usize = 60_000;
 
 /// This test program in another role, so the tests need no shell.
 fn role(name: &str, folder: &Path) -> Command {
@@ -69,6 +71,15 @@ fn plays_a_role() {
             begin("leaves its output to its child").unwrap().wait().unwrap();
             assert!(began.elapsed() < OUTPUT_WAIT, "it waited for output that is not its own");
         }
+        "hands both outputs to its standard error" => {
+            let streams = Streams { output: Sink::OwnStderr, ..Streams::default() };
+            let running = start(role("takes turns", &here), limits(Some(60), MAY_OUTLIVE), streams);
+            assert_eq!(running.unwrap().wait().unwrap(), Output::default());
+        }
+        #[cfg(unix)]
+        "runs a program" => {
+            run(role("takes turns", &here), limits(Some(60), MAY_OUTLIVE)).unwrap();
+        }
         "waits for its child" => drop(quiet("writes late").wait()),
         "leaves its child" => {
             drop(quiet("writes late"));
@@ -95,6 +106,20 @@ fn plays_a_role() {
             use rustix::process::{getpgid, getpid, getsid};
             let stands = [getpid(), getpgid(None).unwrap(), getsid(None).unwrap()];
             fs::write("stands", stands.map(|id| id.to_string()).join(" ")).unwrap();
+        }
+        "writes more than a piece" => std::io::stdout().write_all(&[b'x'; PIECES]).unwrap(),
+        #[cfg(unix)]
+        "leaves its output to a daemon" => {
+            use std::os::unix::process::CommandExt;
+            drop(role("becomes a daemon", &here).process_group(0).spawn().unwrap());
+            while !Path::new("daemon").exists() {
+                sleep(Duration::from_millis(10));
+            }
+        }
+        #[cfg(unix)]
+        "becomes a daemon" => {
+            fs::write("daemon", "").unwrap();
+            sleep(OUTPUT_WAIT * 2);
         }
         "floods" => {
             std::io::stdout().write_all(&vec![b'x'; 1_000_000]).unwrap();
@@ -292,6 +317,80 @@ fn the_pipes_close_when_the_wait_for_output_ends() {
     assert_eq!(pieces.load(Ordering::SeqCst), before);
 }
 
+#[test]
+fn output_behind_a_slow_watch_is_kept_and_held_by_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    for terminal in [ENDS, MAY_OUTLIVE] {
+        let slow = |_: Stream, _: &[u8]| sleep(Duration::from_millis(2500));
+        let streams = Streams { watch: Some(Arc::new(slow)), ..Streams::default() };
+        let command = role("writes more than a piece", folder.path());
+        let output = start(command, limits(Some(60), terminal), streams).unwrap().wait().unwrap();
+        let kept = output.stdout.kept.iter().filter(|byte| **byte == b'x').count();
+        assert!(kept >= PIECES, "{terminal:?} kept {kept}");
+    }
+}
+
+#[test]
+fn a_watch_that_blocks_holds_neither_a_wait_nor_a_drop() {
+    let folder = tempfile::tempdir().unwrap();
+    for drops in [false, true] {
+        let (release, blocked) = mpsc::channel::<()>();
+        let (blocked, calls) = (std::sync::Mutex::new(blocked), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&calls);
+        let watch = move |_: Stream, _: &[u8]| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = blocked.lock().unwrap().recv();
+        };
+        let streams = Streams { watch: Some(Arc::new(watch)), ..Streams::default() };
+        let command = role("writes more than a piece", folder.path());
+        let running = start(command, limits(Some(60), MAY_OUTLIVE), streams).unwrap();
+        while calls.load(Ordering::SeqCst) == 0 {
+            sleep(Duration::from_millis(10));
+        }
+        let began = Instant::now();
+        if drops {
+            drop(running);
+        } else {
+            let kept = running.wait().unwrap().stdout.kept;
+            assert!(kept.len() >= PIECES, "kept {}", kept.len());
+        }
+        assert!(began.elapsed() < OUTPUT_WAIT + LATE, "it waited for the watch");
+        let before = calls.load(Ordering::SeqCst);
+        drop(release);
+        while Arc::strong_count(&calls) > 1 {
+            assert!(began.elapsed() < OUTPUT_WAIT * 4, "the thread of the watch never ended");
+            sleep(Duration::from_millis(10));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), before, "the watch was called again");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_contained_program_that_ended_in_time_succeeds_while_a_daemon_has_its_output() {
+    let folder = tempfile::tempdir().unwrap();
+    run(role("leaves its output to a daemon", folder.path()), limits(Some(3), ENDS)).unwrap();
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+#[test]
+fn a_program_succeeds_below_a_parent_that_ignores_its_children() {
+    use std::os::unix::process::CommandExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = role("runs a program", folder.path());
+    // SAFETY: between fork and exec this makes one system call and takes no memory or lock.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// Whether `text` has the lines of "takes turns" in the order they were written.
 fn in_turn(text: &[u8]) -> bool {
     let text = String::from_utf8_lossy(text);
@@ -317,6 +416,15 @@ fn both_outputs_through_one_pipe_keep_their_order() {
     assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
     assert!(in_turn(&error.output.stdout.kept), "{error:?}");
     assert_eq!(fs::read(folder.path().join("input")).unwrap(), b"given");
+}
+
+#[test]
+fn both_outputs_can_go_to_the_own_standard_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let command = role("hands both outputs to its standard error", folder.path());
+    let output = run(command, limits(Some(60), MAY_OUTLIVE)).unwrap();
+    assert!(in_turn(&output.stderr.kept), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout.kept).contains("out "), "{output:?}");
 }
 
 #[test]

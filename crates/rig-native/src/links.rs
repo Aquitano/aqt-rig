@@ -261,17 +261,15 @@ pub fn plan(input: &Input<'_>) -> Result<Plan, LinkError> {
     let wanted: HashSet<PathBuf> = input.want.iter().map(|want| clean(&want.path)).collect();
     let records: HashMap<PathBuf, &LinkRecord> =
         input.recorded.iter().map(|record| (clean(&record.path), record)).collect();
-    // Its record says what goes back to the path, so its record decides.
-    let gives_back = |path: &PathBuf| {
-        records.get(path).is_some_and(|record| {
-            record.moved_to.is_some() && still_made(path, record).unwrap_or(true)
-        })
+    // Its record says what goes back to the path, and must not go while the link stays.
+    let is_recorded = |path: &PathBuf| {
+        records.get(path).is_some_and(|record| still_made(path, record).unwrap_or(true))
     };
     let mut taken = HashSet::new();
     for folder in input.clean {
         match dead_links(folder, &plan.repo) {
             Ok(links) => {
-                let left = |path: &PathBuf| !wanted.contains(path) && !gives_back(path);
+                let left = |path: &PathBuf| !wanted.contains(path) && !is_recorded(path);
                 for path in links.into_iter().filter(left) {
                     plan.add(&mut taken, path, None, |_| Ok(Action::RemoveDead));
                 }
@@ -422,6 +420,18 @@ fn under(repo: &Path, source: &Path) -> PathBuf {
     clean(&path)
 }
 
+impl Entry {
+    /// Settles where what is in the way would move, for a record of it that is saved before the move.
+    pub fn choose_backup(&mut self) -> Result<(), LinkError> {
+        let is_free = |to: &Path| {
+            if occupied(to)? { Err(ErrorKind::AlreadyExists.into()) } else { Ok(()) }
+        };
+        self.backup =
+            free_path(&self.backup, is_free).map_err(LinkError::io("look at", &self.backup))?;
+        Ok(())
+    }
+}
+
 impl Plan {
     fn add(
         &mut self,
@@ -472,6 +482,21 @@ impl Plan {
             }
         }
         linkable(source)
+    }
+
+    /// The same plan for some of its entries.
+    pub fn with(&self, entries: Vec<Entry>) -> Self {
+        Self { entries, home: self.home.clone(), repo: self.repo.clone(), skills: self.skills }
+    }
+
+    /// What [`Plan::execute`] would find in its way, without a change to anything.
+    pub fn preview(mut self) -> Vec<Outcome> {
+        let entries = std::mem::take(&mut self.entries);
+        let look = |entry| {
+            let error = self.refusal(&entry).err();
+            Outcome { error, ..Outcome::of(entry) }
+        };
+        entries.into_iter().map(look).collect()
     }
 
     /// Carries out the plan. What is in the way is replaced only with `replace`, which someone at a

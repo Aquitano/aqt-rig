@@ -3,6 +3,14 @@
 
 pub use system::{Pipe, Raw, Stop, Stopped, merged, stop};
 
+/// What a pipe has without waiting for more.
+pub enum Now {
+    Read(usize),
+    Empty,
+    /// Nobody has the other end any more, and all of it was read.
+    Ended,
+}
+
 #[cfg(unix)]
 mod system {
     use std::io::{self, PipeReader, PipeWriter, pipe};
@@ -12,6 +20,8 @@ mod system {
 
     use rustix::event::{PollFd, PollFlags, poll};
     use rustix::io::{Errno, ioctl_fionbio, read, write};
+
+    use super::Now;
 
     pub type Raw = OwnedFd;
 
@@ -47,6 +57,18 @@ mod system {
         pub fn read(&self, buffer: &mut [u8], stopped: &Stopped) -> Option<usize> {
             let read = self.moved(PollFlags::IN, stopped, || read(&self.0, &mut *buffer))?;
             (read > 0).then_some(read)
+        }
+
+        pub fn read_now(&self, buffer: &mut [u8]) -> Now {
+            loop {
+                return match read(&self.0, &mut *buffer) {
+                    Ok(0) => Now::Ended,
+                    Ok(read) => Now::Read(read),
+                    Err(Errno::INTR) => continue,
+                    Err(Errno::AGAIN) => Now::Empty,
+                    Err(_) => Now::Ended,
+                };
+            }
         }
 
         /// How much was written, or `None` when nobody reads any more and once stopped.
@@ -93,7 +115,7 @@ mod system {
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::Stdio;
-    use std::ptr::null;
+    use std::ptr::{null, null_mut};
     use std::sync::Arc;
 
     use windows_sys::Win32::Foundation::{
@@ -105,11 +127,13 @@ mod system {
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PeekNamedPipe,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
     };
+
+    use super::Now;
 
     pub type Raw = OwnedHandle;
 
@@ -165,26 +189,45 @@ mod system {
         pub fn read(&self, buffer: &mut [u8], stopped: &Stopped) -> Option<usize> {
             let (at, room) = (buffer.as_mut_ptr(), length(buffer.len()));
             // SAFETY: the buffer has that much room, and moved returns only when the read is over.
-            self.moved(stopped, |pipe, state| unsafe {
-                ReadFile(pipe, at, room, std::ptr::null_mut(), state)
+            self.moved(Some(stopped), |pipe, state| unsafe {
+                ReadFile(pipe, at, room, null_mut(), state)
             })
+        }
+
+        pub fn read_now(&self, buffer: &mut [u8]) -> Now {
+            let pipe = self.pipe.as_raw_handle();
+            let mut present = 0;
+            // SAFETY: the pipe is open, and only the count of what it holds is asked for.
+            let peeked =
+                unsafe { PeekNamedPipe(pipe, null_mut(), 0, null_mut(), &mut present, null_mut()) };
+            if peeked == 0 {
+                return Now::Ended;
+            }
+            if present == 0 {
+                return Now::Empty;
+            }
+            let (at, room) = (buffer.as_mut_ptr(), length(buffer.len()));
+            // SAFETY: as in read. It does not wait, since the pipe holds something.
+            let read = self
+                .moved(None, |pipe, state| unsafe { ReadFile(pipe, at, room, null_mut(), state) });
+            read.map_or(Now::Ended, Now::Read)
         }
 
         /// How much was written, or `None` when nobody reads any more and once stopped.
         pub fn write(&self, bytes: &[u8], stopped: &Stopped) -> Option<usize> {
             let (at, count) = (bytes.as_ptr(), length(bytes.len()));
             // SAFETY: there are that many bytes, and moved returns only when the write is over.
-            self.moved(stopped, |pipe, state| unsafe {
-                WriteFile(pipe, at, count, std::ptr::null_mut(), state)
+            self.moved(Some(stopped), |pipe, state| unsafe {
+                WriteFile(pipe, at, count, null_mut(), state)
             })
         }
 
         fn moved(
             &self,
-            stopped: &Stopped,
+            stopped: Option<&Stopped>,
             begin: impl FnOnce(HANDLE, *mut OVERLAPPED) -> i32,
         ) -> Option<usize> {
-            if stopped.is_set() {
+            if stopped.is_some_and(Stopped::is_set) {
                 return None;
             }
             let pipe = self.pipe.as_raw_handle();
@@ -195,12 +238,15 @@ mod system {
                 if io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING as i32) {
                     return None;
                 }
-                let either = [stopped.0.as_raw_handle(), self.done.as_raw_handle()];
-                // SAFETY: both events are open, and the state lives until the operation is over.
-                unsafe {
-                    if WaitForMultipleObjects(2, either.as_ptr(), 0, INFINITE) != WAIT_OBJECT_0 + 1
-                    {
-                        CancelIoEx(pipe, state);
+                if let Some(stopped) = stopped {
+                    let either = [stopped.0.as_raw_handle(), self.done.as_raw_handle()];
+                    // SAFETY: both events are open, and the state lives until the operation is over.
+                    unsafe {
+                        if WaitForMultipleObjects(2, either.as_ptr(), 0, INFINITE)
+                            != WAIT_OBJECT_0 + 1
+                        {
+                            CancelIoEx(pipe, state);
+                        }
                     }
                 }
             }

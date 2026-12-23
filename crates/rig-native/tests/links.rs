@@ -177,19 +177,26 @@ fn paths_of(value: &Value) -> Vec<PathBuf> {
     value.as_array().unwrap().iter().map(path_of).collect()
 }
 
+/// An error as a value no answer of Go equals.
+fn said<T>(result: Result<T, LinkError>, value: impl Fn(T) -> Value) -> Value {
+    result.map_or_else(|error| json!(format!("Rust fails: {error}")), value)
+}
+
 /// `None` for a path behind a link that leads in a circle. Go takes it for a path that holds nothing.
 fn look(path: &Path, home: &Path, repo: &Path) -> Option<Value> {
     let missing =
         |error: &io::Error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
     if fs::symlink_metadata(path).is_err_and(|error| !missing(&error)) {
-        assert!(inspect(path, repo, false).is_err() && in_repo(path, repo).is_err());
-        return None;
+        let refused = inspect(path, repo, false).is_err() && in_repo(path, repo).is_err();
+        return (!refused).then(|| json!("Rust takes a path it cannot look at for something"));
     }
     Some(json!({
-        "Canonical": canonical(path).unwrap(), "Located": located(path).unwrap(),
-        "Target": target(path).unwrap().unwrap_or_default(),
-        "Found": inspect(path, repo, false).unwrap().to_string(), "Display": display(path, home),
-        "InHome": in_home(path, home).unwrap(), "InRepo": in_repo(path, repo).unwrap(),
+        "Canonical": said(canonical(path), |path| json!(path)),
+        "Located": said(located(path), |path| json!(path)),
+        "Target": said(target(path), |target| json!(target.unwrap_or_default())),
+        "Found": said(inspect(path, repo, false), |found| json!(found.to_string())),
+        "Display": display(path, home), "InHome": said(in_home(path, home), |is| json!(is)),
+        "InRepo": said(in_repo(path, repo), |is| json!(is)),
         "OnTheWay": matches!(on_the_way(path, home, home), Err(LinkError::OnTheWay(_))),
     }))
 }
@@ -225,7 +232,6 @@ fn carried_out(outcome: &Outcome) -> Value {
     let (action, found) = numbered(&outcome.entry.action);
     let failed = outcome.error().is_some();
     let relinked = matches!(outcome.entry.action, Action::Relink) && !failed;
-    assert!(outcome.leftover.is_none(), "{outcome:?}");
     json!({
         "Target": outcome.entry.target, "Action": action, "Found": found, "Refused": false,
         "Replaced": outcome.replaced, "Removed": outcome.removed || relinked,
@@ -235,7 +241,7 @@ fn carried_out(outcome: &Outcome) -> Value {
     })
 }
 
-fn answer(case: &Value) -> Value {
+fn answer(case: &Value) -> Result<Value, LinkError> {
     let (home, repo) = (path_of(&case["Home"]), path_of(&case["Repo"]));
     let looks: Vec<_> =
         paths_of(&case["Look"]).iter().map(|path| look(path, &home, &repo)).collect();
@@ -258,7 +264,7 @@ fn answer(case: &Value) -> Value {
     let clean = paths_of(&case["Clean"]);
     let input =
         Input { home: &home, repo: &repo, want: &want, clean: &clean, recorded: &recorded, skills };
-    let plan = plan(&input).unwrap();
+    let plan = plan(&input)?;
     let entries: Vec<_> = plan.entries.iter().map(|entry| planned(&plan, entry)).collect();
     if let Value::Object(swap) = &case["Swap"] {
         let to = path_of(&swap["To"]);
@@ -268,10 +274,13 @@ fn answer(case: &Value) -> Value {
         }
     }
     let outcomes = plan.execute(case["Replace"].as_bool().unwrap());
-    json!({
+    let errors = outcomes.iter().flat_map(|outcome| [outcome.error(), outcome.leftover.as_ref()]);
+    Ok(json!({
         "Looks": looks, "Plan": entries, "Results": outcomes.iter().map(carried_out).collect::<Vec<_>>(),
         "Records": records(skills, &outcomes, &recorded),
-    })
+        "Leftovers": outcomes.iter().filter(|outcome| outcome.leftover.is_some()).count(),
+        "Errors": errors.flatten().map(ToString::to_string).collect::<Vec<_>>(),
+    }))
 }
 
 /// Everything below `root`, with where each link points as it is written.
@@ -337,6 +346,41 @@ fn go_does_otherwise(got: &Value, wanted: &Value) -> bool {
     })
 }
 
+/// The first thing in which two answers differ.
+fn difference(at: &str, got: &Value, wanted: &Value) -> Option<String> {
+    match (got, wanted) {
+        (Value::Object(ours), Value::Object(theirs)) if ours.keys().eq(theirs.keys()) => ours
+            .iter()
+            .find_map(|(name, got)| difference(&format!("{at}.{name}"), got, &theirs[name])),
+        (Value::Array(ours), Value::Array(theirs)) if ours.len() == theirs.len() => {
+            let mut pairs = ours.iter().zip(theirs).enumerate();
+            pairs.find_map(|(n, (got, wanted))| difference(&format!("{at}[{n}]"), got, wanted))
+        }
+        _ => (got != wanted).then(|| format!("{at}: {got}, in Go {wanted}")),
+    }
+}
+
+fn looks_differ(case: &Value, got: &Value, wanted: &Value) -> Option<String> {
+    let mut looks = case["Look"].as_array().unwrap().iter().enumerate();
+    looks.find_map(|(at, look)| {
+        let got = Some(&got["Looks"][at]).filter(|got| !got.is_null())?;
+        difference(&format!("look at {look}"), got, &wanted["Looks"][at])
+    })
+}
+
+fn changes_differ(got: &Value, wanted: &Value, roots: [&Path; 2]) -> Option<String> {
+    let parts = ["Plan", "Results", "Records"];
+    parts.iter().find_map(|part| difference(part, &got[part], &wanted[part])).or_else(|| {
+        let trees = roots.map(|root| {
+            let entries = tree(root).into_iter();
+            let entries = entries
+                .map(|(path, what)| (path.display().to_string(), json!(rootless(&what, root))));
+            Value::Object(entries.collect())
+        });
+        difference("the tree", &trees[0], &trees[1])
+    })
+}
+
 #[test]
 fn every_tree_is_planned_and_changed_as_in_go() {
     const CASES: u64 = 500;
@@ -358,35 +402,38 @@ fn every_tree_is_planned_and_changed_as_in_go() {
         &serde_json::to_vec(&questions).unwrap(),
     );
     let answers: Vec<Value> = serde_json::from_slice(&answers).unwrap();
-    let (mut seen, mut otherwise) = ([0; 10], 0);
-    for (((root, case), (go_root, _)), mut wanted) in ours.iter().zip(&theirs).zip(answers) {
-        let mut got = answer(case);
+    let (mut seen, mut otherwise, mut wrong) = ([0; 10], 0, Vec::new());
+    for (number, (((root, case), (go_root, _)), mut wanted)) in
+        ours.iter().zip(&theirs).zip(answers).enumerate()
+    {
+        let mut got = match answer(case) {
+            Ok(got) => got,
+            Err(error) => {
+                wrong.push(format!("case {number}: Rust has no plan: {error}"));
+                continue;
+            }
+        };
         for result in got["Results"].as_array().unwrap() {
             seen[usize::try_from(result["Action"].as_u64().unwrap()).unwrap()] += 1;
         }
         without_root(&mut got, root);
         without_root(&mut wanted, go_root);
-        for (at, look) in case["Look"].as_array().unwrap().iter().enumerate() {
-            if got["Looks"][at] != Value::Null {
-                assert_eq!(got["Looks"][at], wanted["Looks"][at], "{look}");
-            }
+        let results = got["Results"].as_array().unwrap();
+        let unreadable = results.iter().any(|result| result["Action"] == UNREADABLE);
+        let intended = !unreadable && go_does_otherwise(&got, &wanted);
+        otherwise += u64::from(intended);
+        let what = looks_differ(case, &got, &wanted)
+            .or_else(|| (got["Leftovers"] != 0).then(|| "an old link was left".into()))
+            .or_else(|| {
+                let compared = !unreadable && !intended;
+                compared.then(|| changes_differ(&got, &wanted, [root, go_root]))?
+            });
+        if let Some(what) = what {
+            wrong.push(format!("case {number}: {what}; errors in Rust: {}", got["Errors"]));
         }
-        if got["Results"].as_array().unwrap().iter().any(|result| result["Action"] == UNREADABLE) {
-            continue;
-        }
-        if go_does_otherwise(&got, &wanted) {
-            otherwise += 1;
-            continue;
-        }
-        for part in ["Plan", "Results", "Records"] {
-            assert_eq!(got[part], wanted[part], "{part} of {case:#}");
-        }
-        let trees = [root, go_root].map(|root| {
-            let entries = tree(root).into_iter();
-            entries.map(|(path, what)| (path, rootless(&what, root))).collect::<BTreeMap<_, _>>()
-        });
-        assert_eq!(trees[0], trees[1], "the tree of {case:#}");
     }
+    let first: Vec<_> = wrong.iter().take(10).map(String::as_str).collect();
+    assert!(wrong.is_empty(), "{} of {CASES} cases differ:\n{}", wrong.len(), first.join("\n"));
     assert!(
         seen[..usize::from(UNREADABLE)].iter().all(|times| *times > 15),
         "an action hardly came up: {seen:?}"
@@ -577,6 +624,20 @@ fn a_dead_link_that_leads_somewhere_again_is_not_cleaned_up() {
     fs::write(homes.repo.join("gone"), "back").unwrap();
     assert!(plan.execute(true).is_empty());
     assert_eq!(fs::read_to_string(&path).unwrap(), "back");
+}
+
+#[test]
+fn a_recorded_dead_link_that_leads_somewhere_again_goes_with_its_record() {
+    let homes = homes();
+    let (path, source) = (homes.home.join("link"), homes.repo.join("gone"));
+    symlink(&source, &path).unwrap();
+    let recorded = [LinkRecord { path: path.clone(), source: source.clone(), moved_to: None }];
+    let plan = plan_removal(&homes, std::slice::from_ref(&homes.home), &recorded);
+    fs::write(&source, "back").unwrap();
+    let outcomes = plan.execute(false);
+    assert!(outcomes.len() == 1 && outcomes[0].removed, "{outcomes:?}");
+    assert!(fs::symlink_metadata(&path).is_err(), "the link stayed without a record");
+    assert_eq!(records(false, &outcomes, &recorded), []);
 }
 
 #[test]

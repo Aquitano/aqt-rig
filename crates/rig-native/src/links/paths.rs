@@ -110,7 +110,7 @@ fn below_home(path: &Path, home: &Path) -> Result<bool, LinkError> {
     let above: PathBuf = path.components().take(depth).collect();
     // A link spelled like home in another case is not home.
     let follow = path.components().count() > depth;
-    let found = identity(&above, follow)?;
+    let found = if follow { reached(&above) } else { identity(&above, false) }?;
     Ok(found.is_some() && found == identity(home, true)?)
 }
 
@@ -132,7 +132,7 @@ pub fn in_repo(path: &Path, repo: &Path) -> Result<bool, LinkError> {
         }
     }
     for above in follow(&parent(&absolute(path)?))?.at.ancestors() {
-        if identity(above, true)?.as_ref() == Some(&repo_itself) {
+        if reached(above)?.as_ref() == Some(&repo_itself) {
             return Ok(true);
         }
     }
@@ -212,6 +212,16 @@ pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, Li
     match system::identity(path, follow) {
         Ok(identity) => Ok(Some(identity)),
         Err(error) if missing(&error) => Ok(None),
+        Err(error) => Err(LinkError::io("look at", path)(error)),
+    }
+}
+
+/// The identity of what `path` leads to, or `None` when it leads to nothing, also because it is a
+/// link that nothing can be opened or made through, such as one that leads to itself.
+fn reached(path: &Path) -> Result<Option<Identity>, LinkError> {
+    match system::identity(path, true) {
+        Ok(identity) => Ok(Some(identity)),
+        Err(error) if missing(&error) || system::leads_nowhere(&error) => Ok(None),
         Err(error) => Err(LinkError::io("look at", path)(error)),
     }
 }
@@ -413,6 +423,10 @@ mod system {
         Ok(false)
     }
 
+    pub fn leads_nowhere(error: &io::Error) -> bool {
+        error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    }
+
     pub fn identity(path: &Path, follow: bool) -> io::Result<Identity> {
         let info = if follow { fs::metadata(path) } else { fs::symlink_metadata(path) }?;
         Ok(Identity(info.dev(), info.ino()))
@@ -431,7 +445,10 @@ mod system {
     use std::path::{Component, Path, Prefix};
     use std::ptr::{from_mut, null_mut};
 
-    use windows_sys::Win32::Foundation::{ERROR_PRIVILEGE_NOT_HELD, GENERIC_WRITE};
+    use windows_sys::Win32::Foundation::{
+        ERROR_BAD_PATHNAME, ERROR_CANT_ACCESS_FILE, ERROR_CANT_RESOLVE_FILENAME,
+        ERROR_INVALID_NAME, ERROR_INVALID_REPARSE_DATA, ERROR_PRIVILEGE_NOT_HELD, GENERIC_WRITE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_TAG_INFO,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FileAttributeTagInfo,
@@ -562,6 +579,18 @@ mod system {
         Ok(info.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
     }
 
+    /// Not those that another program or a missing right causes for a while.
+    pub fn leads_nowhere(error: &io::Error) -> bool {
+        const CODES: [u32; 5] = [
+            ERROR_CANT_RESOLVE_FILENAME,
+            ERROR_CANT_ACCESS_FILE,
+            ERROR_INVALID_REPARSE_DATA,
+            ERROR_INVALID_NAME,
+            ERROR_BAD_PATHNAME,
+        ];
+        error.raw_os_error().is_some_and(|code| CODES.contains(&code.cast_unsigned()))
+    }
+
     pub fn identity(path: &Path, follow: bool) -> io::Result<Identity> {
         let file = open(path, follow)?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -576,5 +605,21 @@ mod system {
     fn open(path: &Path, follow: bool) -> io::Result<File> {
         let link = if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT };
         OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link).open(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_link_that_leads_to_itself_reaches_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let link = folder.path().join("link");
+        system::link_file(&link, Path::new("link")).unwrap();
+        assert_eq!(reached(&link).unwrap(), None);
+        assert!(identity(&link, false).unwrap().is_some());
     }
 }

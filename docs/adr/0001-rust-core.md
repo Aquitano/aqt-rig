@@ -104,6 +104,6 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A link found already in place gets no record when its path or its source is not UTF-8, since the state file holds text.
 - A program that succeeded while something it started keeps its output open counts as a success when that something was to end with it. Go reports a failure after five seconds.
 - A link found already in place is looked at once more before it gets a record. Go records it without looking.
-- A dead link that aqt-rig recorded gives back what it replaced, also when a profile cleans its folder. Go removes the link and forgets the copy.
+- A dead link that aqt-rig recorded is released, also when a profile cleans its folder, so what it replaced comes back. Go removes the link and forgets the copy.
 - A dead link is left alone when what it leads to is back by the time it would be removed.
 - On Windows, a copy whose folder is missing is reported and its record stays. Go forgets the record.

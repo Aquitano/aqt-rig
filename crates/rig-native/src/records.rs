@@ -83,6 +83,21 @@ pub struct State {
     pub other: Map<String, Value>,
 }
 
+/// The order in which the Go program writes what `state.json` holds.
+const ORDER: [&str; 11] = [
+    "links",
+    "apply",
+    "sync",
+    "upgrade",
+    "self_upgrade",
+    "skills",
+    "skill_links",
+    "report",
+    "extensions",
+    "unchanged",
+    "installed",
+];
+
 /// The records that were read, and why each of the others was not.
 #[derive(Default)]
 pub struct Listing {
@@ -188,27 +203,44 @@ impl StateFolder {
 
     /// Changes the state while no other update, in this process or another, can do the same.
     pub fn update(&self, change: impl FnOnce(&mut State)) -> Result<(), StateError> {
+        self.try_update(|state| {
+            change(state);
+            Ok(())
+        })
+    }
+
+    /// [`Self::update`] with a change that can fail. Then nothing is saved.
+    pub fn try_update(
+        &self,
+        change: impl FnOnce(&mut State) -> Result<(), StateError>,
+    ) -> Result<(), StateError> {
         let _held = Lock::wait(&self.0.join("state.lock"))?;
         let mut state = self.load()?;
-        change(&mut state);
+        change(&mut state)?;
         self.save(&state)
     }
 
     /// Replaces the state. Only a caller that no other run can meet may use this over `update`.
     pub fn save(&self, state: &State) -> Result<(), StateError> {
-        #[derive(Serialize)]
-        struct File<'a> {
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
-            links: &'a [LinkRecord],
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
-            skill_links: &'a [LinkRecord],
-            #[serde(flatten)]
-            other: &'a Map<String, Value>,
+        let path = self.state_path();
+        let links = |links: &[LinkRecord]| match links {
+            [] => Ok(None),
+            links => serde_json::to_value(links).map(Some),
+        };
+        let encode = |source| StateError::Encode { path: path.clone(), source };
+        let own = [
+            ("links", links(&state.links).map_err(encode)?),
+            ("skill_links", links(&state.skill_links).map_err(encode)?),
+        ];
+        let mut rest = state.other.clone();
+        rest.extend(own.into_iter().filter_map(|(name, links)| Some((name.into(), links?))));
+        let mut file = Map::new();
+        for name in ORDER {
+            file.extend(rest.shift_remove_entry(name));
         }
-        let file =
-            File { links: &state.links, skill_links: &state.skill_links, other: &state.other };
+        file.append(&mut rest);
         let text = serde_json::to_string_pretty(&file).map(|text| text + "\n");
-        save(self.state_path(), text)
+        save(path, text)
     }
 
     fn state_path(&self) -> PathBuf {
@@ -291,4 +323,27 @@ fn list_or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok,
 /// Keeps a recorded null apart from no value.
 fn raw<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Box<RawValue>>, D::Error> {
     Box::<RawValue>::deserialize(from).map(Some)
+}
+
+/// Writes paths that are only shown as text, so a name that is not text never keeps the state from
+/// being saved.
+pub mod path_text {
+    use std::path::{Path, PathBuf};
+
+    use serde::Serializer;
+
+    pub fn one<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&path.to_string_lossy())
+    }
+
+    pub fn optional<S: Serializer>(path: &Option<PathBuf>, to: S) -> Result<S::Ok, S::Error> {
+        match path {
+            Some(path) => one(path, to),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn list<S: Serializer>(paths: &[PathBuf], to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(paths.iter().map(|path| path.to_string_lossy()))
+    }
 }

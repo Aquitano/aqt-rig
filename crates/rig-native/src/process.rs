@@ -14,10 +14,13 @@ use std::time::{Duration, Instant};
 
 mod pipes;
 
-use pipes::{Pipe, Raw, Stop, Stopped};
+use pipes::{Now, Pipe, Raw, Stop, Stopped};
 
 /// How long output may stay open after its program ended, since a child such as ssh can keep it.
 pub const OUTPUT_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a [`Watch`] may still take once everything else about its program is over.
+const WATCH_WAIT: Duration = Duration::from_secs(1);
 
 /// What becomes of the processes a program started when it exits on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +71,9 @@ pub enum Stream {
 }
 
 /// Gets every piece of captured output, also what is over the limit, each pipe from a thread of its
-/// own. The program waits while this is slow. It is never called once [`Running::wait`] returned.
+/// own. The program waits while this is slow. No call begins once [`Running::wait`] returned or the
+/// program was dropped. A watch so slow that it is still busy when the wait for output ends may miss
+/// the last pieces, which [`Output`] has, and a call that does not return is left behind.
 pub type Watch = Arc<dyn Fn(Stream, &[u8]) + Send + Sync>;
 
 /// What a program reads from its standard input.
@@ -93,6 +98,9 @@ pub enum Sink {
     /// Straight to the standard output and error of this process. Nothing is kept or watched, and
     /// the program is over when it exits, whoever still holds its output.
     Own,
+    /// As [`Sink::Own`], but both outputs go to the standard error of this process, whose standard
+    /// output is for something else, such as JSON.
+    OwnStderr,
 }
 
 /// What a program reads, where its output goes, and who sees it while the program runs.
@@ -213,10 +221,18 @@ pub fn start(mut command: Command, limits: Limits, streams: Streams) -> Result<R
     let open = match streams.output {
         Sink::Captured => 2,
         Sink::Merged => 1,
-        Sink::Own => 0,
+        Sink::Own | Sink::OwnStderr => 0,
     };
-    let supervisor =
-        Supervisor { limits, started, cancel: cancel.clone(), events: received, open, stop };
+    let [stdout, stderr] = [(); 2].map(|()| Arc::new(Tap::new(limits.output)));
+    let supervisor = Supervisor {
+        limits,
+        started,
+        cancel: cancel.clone(),
+        events: received,
+        open,
+        stop,
+        taps: [Arc::clone(&stdout), Arc::clone(&stderr)],
+    };
     let mut running = Running {
         program: program.clone(),
         args: args.clone(),
@@ -224,8 +240,9 @@ pub fn start(mut command: Command, limits: Limits, streams: Streams) -> Result<R
         cancel,
         supervisor: None,
         threads: Vec::new(),
-        stdout: Arc::default(),
-        stderr: Arc::default(),
+        readers: Vec::new(),
+        stdout,
+        stderr,
         reaped: false,
     };
     let supervised = running.supervise(supervisor, exit, merged, streams, &stopped);
@@ -251,6 +268,9 @@ fn connect(command: &mut Command, streams: &Streams) -> io::Result<Option<Raw>> 
         }
         Sink::Own => {
             command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        }
+        Sink::OwnStderr => {
+            command.stdout(io::stderr()).stderr(Stdio::inherit());
         }
     }
     Ok(None)
@@ -322,10 +342,11 @@ pub struct Running {
     child: Child,
     cancel: Cancel,
     supervisor: Option<JoinHandle<Ended>>,
-    /// Those that wait for the exit and move the bytes of the pipes.
+    /// Those that wait for the exit and write the input.
     threads: Vec<JoinHandle<()>>,
-    stdout: Arc<Mutex<Captured>>,
-    stderr: Arc<Mutex<Captured>>,
+    readers: Vec<Reader>,
+    stdout: Arc<Tap>,
+    stderr: Arc<Tap>,
     reaped: bool,
 }
 
@@ -348,7 +369,7 @@ impl Running {
     /// time succeeds, however late this is called.
     pub fn wait(mut self) -> Result<Output, RunError> {
         let (ended, status) = self.finish();
-        let output = Output { stdout: taken(&self.stdout), stderr: taken(&self.stderr) };
+        let output = Output { stdout: self.stdout.taken(), stderr: self.stderr.taken() };
         let failure = match (ended, status) {
             (Some(Ended::Stopped(after)), _) => Failure::Deadline(after),
             (Some(Ended::Cancelled), _) => Failure::Cancelled,
@@ -372,7 +393,6 @@ impl Running {
         streams: Streams,
         stopped: &Stopped,
     ) -> io::Result<()> {
-        let kept = supervisor.limits.output;
         self.supervisor = Some(thread(move || supervisor.run())?);
         let events = &self.cancel.events;
         let exited = events.clone();
@@ -382,21 +402,24 @@ impl Running {
         })?);
         let stdout = self.child.stdout.take().map(Raw::from).or(merged);
         let stderr = self.child.stderr.take().map(Raw::from);
-        for (pipe, stream, into) in
+        for (pipe, stream, tap) in
             [(stdout, Stream::Stdout, &self.stdout), (stderr, Stream::Stderr, &self.stderr)]
         {
             let Some(pipe) = pipe else { continue };
-            let pipe = Pipe::of(pipe)?;
-            let (into, watch) = (Arc::clone(into), streams.watch.clone());
+            tap.flow().pipe = Some(Pipe::of(pipe)?);
+            let (from, watch) = (Arc::clone(tap), streams.watch.clone());
             let (stopped, closed) = (stopped.clone(), events.clone());
-            self.threads.push(thread(move || {
-                capture(&pipe, &stopped, kept, &into, |piece| {
+            let (busy, over) = channel();
+            let thread = thread(move || {
+                let _busy = busy;
+                from.hand_on(&stopped, |piece| {
                     if let Some(watch) = &watch {
                         watch(stream, piece);
                     }
                 });
                 let _ = closed.send(Event::Closed);
-            })?);
+            })?;
+            self.readers.push(Reader { thread, over, tap: Arc::clone(tap) });
         }
         if let (Some(stdin), Input::Bytes(bytes)) = (self.child.stdin.take(), streams.input) {
             let stopped = stopped.clone();
@@ -424,6 +447,10 @@ impl Running {
         }
         for thread in self.threads.drain(..) {
             let _ = thread.join();
+        }
+        let until = Instant::now() + WATCH_WAIT;
+        for reader in self.readers.drain(..) {
+            reader.end(until);
         }
         self.cancel.over();
         self.reaped = true;
@@ -465,6 +492,7 @@ struct Supervisor {
     /// How many pipes still bring output.
     open: usize,
     stop: Stop,
+    taps: [Arc<Tap>; 2],
 }
 
 impl Supervisor {
@@ -472,7 +500,12 @@ impl Supervisor {
         let ended = self.watch();
         self.cancel.over();
         drop(self.stop);
-        ended
+        self.taps.iter().for_each(|tap| tap.close());
+        match ended {
+            // The pipe was still open only because the watch had not come to its end.
+            Ended::OutputHeld if !self.taps.iter().any(|tap| tap.flow().held) => Ended::Alone,
+            Ended::Alone | Ended::OutputHeld | Ended::Stopped(_) | Ended::Cancelled => ended,
+        }
     }
 
     fn watch(&mut self) -> Ended {
@@ -496,6 +529,7 @@ impl Supervisor {
                     exited = true;
                     if contained {
                         self.cancel.end();
+                        deadline = None;
                     }
                     if !patient || forced.is_some() {
                         let_go = Some(Instant::now() + OUTPUT_WAIT);
@@ -524,27 +558,111 @@ impl Supervisor {
     }
 }
 
-fn taken(captured: &Mutex<Captured>) -> Captured {
-    std::mem::take(&mut captured.lock().unwrap_or_else(PoisonError::into_inner))
+/// One output of a program. The thread that reads it can be stuck in a [`Watch`], so another one can
+/// take what the pipe still has and close it.
+struct Tap {
+    limit: usize,
+    flow: Mutex<Flow>,
 }
 
-/// Reads to the end of `pipe`, also what is over the limit, since a program stops at a full pipe.
-fn capture(
-    pipe: &Pipe,
-    stopped: &Stopped,
-    limit: usize,
-    into: &Mutex<Captured>,
-    watch: impl Fn(&[u8]),
-) {
-    let mut buffer = [0; 16 * 1024];
-    while let Some(read) = pipe.read(&mut buffer, stopped) {
-        let piece = buffer.get(..read).unwrap_or_default();
-        let mut captured = into.lock().unwrap_or_else(PoisonError::into_inner);
-        let room = limit.saturating_sub(captured.kept.len()).min(read);
-        captured.kept.extend(piece.iter().take(room));
-        captured.dropped += (read - room) as u64;
-        drop(captured);
-        watch(piece);
+#[derive(Default)]
+struct Flow {
+    /// `None` once it is closed.
+    pipe: Option<Pipe>,
+    captured: Captured,
+    /// What was taken from the pipe as it was closed, for the watch.
+    rest: Vec<u8>,
+    /// Someone still had the other end when the pipe was closed.
+    held: bool,
+}
+
+const PIECE: usize = 16 * 1024;
+
+impl Tap {
+    fn new(limit: usize) -> Self {
+        Self { limit, flow: Mutex::default() }
+    }
+
+    fn flow(&self) -> MutexGuard<'_, Flow> {
+        self.flow.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn taken(&self) -> Captured {
+        std::mem::take(&mut self.flow().captured)
+    }
+
+    /// Reads to the end of the pipe, also what is over the limit, since a program stops at a full
+    /// pipe.
+    fn hand_on(&self, stopped: &Stopped, watch: impl Fn(&[u8])) {
+        let mut buffer = [0; PIECE];
+        while let Some(read) = self.next(&mut buffer, stopped) {
+            watch(buffer.get(..read).unwrap_or_default());
+        }
+        self.close();
+        let rest = std::mem::take(&mut self.flow().rest);
+        if !rest.is_empty() {
+            watch(&rest);
+        }
+    }
+
+    fn next(&self, buffer: &mut [u8], stopped: &Stopped) -> Option<usize> {
+        let mut flow = self.flow();
+        let read = flow.pipe.as_ref()?.read(buffer, stopped)?;
+        flow.captured.add(buffer.get(..read).unwrap_or_default(), self.limit);
+        Some(read)
+    }
+
+    /// Takes what the pipe holds now and closes it. While the pipe is read and not stopped, this
+    /// waits.
+    fn close(&self) {
+        // More than a pipe holds, so only someone who goes on writing gets this far.
+        const MOST_PIECES: usize = 64;
+        let mut flow = self.flow();
+        let Some(pipe) = flow.pipe.take() else { return };
+        flow.held = true;
+        let mut buffer = [0; PIECE];
+        for _ in 0..MOST_PIECES {
+            match pipe.read_now(&mut buffer) {
+                Now::Read(read) => {
+                    let piece = buffer.get(..read).unwrap_or_default();
+                    flow.captured.add(piece, self.limit);
+                    flow.rest.extend(piece);
+                }
+                Now::Empty => break,
+                Now::Ended => {
+                    flow.held = false;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+impl Captured {
+    fn add(&mut self, piece: &[u8], limit: usize) {
+        let room = limit.saturating_sub(self.kept.len()).min(piece.len());
+        self.kept.extend(piece.iter().take(room));
+        self.dropped += (piece.len() - room) as u64;
+    }
+}
+
+struct Reader {
+    thread: JoinHandle<()>,
+    /// Gets nothing. Its other end goes with the thread.
+    over: Receiver<()>,
+    tap: Arc<Tap>,
+}
+
+impl Reader {
+    /// Waits for the thread, and leaves it behind when its watch does not return in time. That call
+    /// is its last then, since the pipe is closed.
+    fn end(self, until: Instant) {
+        match self.over.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                let _ = self.thread.join();
+            }
+            Err(RecvTimeoutError::Timeout) => self.tap.flow().rest.clear(),
+        }
     }
 }
 
@@ -646,6 +764,7 @@ mod tree {
     use std::io;
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
+    use std::sync::Once;
 
     use rustix::io::Errno;
     use rustix::process::{
@@ -662,6 +781,8 @@ mod tree {
     }
 
     pub fn prepare(command: &mut Command, terminal: Terminal) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(keep_exit_statuses);
         match terminal {
             Terminal::Shared => {}
             Terminal::OwnGroup(_) => {
@@ -669,6 +790,14 @@ mod tree {
             }
             Terminal::Detached(_) => own_session(command),
         }
+    }
+
+    /// A parent that ignores SIGCHLD passes that on, and then the system throws away how a child
+    /// ended and frees its number at once.
+    #[allow(unsafe_code)]
+    fn keep_exit_statuses() {
+        // SAFETY: this sets no handler, and the default action for SIGCHLD does nothing.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
     }
 
     #[allow(unsafe_code)]
