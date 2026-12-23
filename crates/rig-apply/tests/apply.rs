@@ -1,0 +1,349 @@
+//! What a run promises where the Rust program does more than Go, or where Go has no test. The rest is
+//! compared with Go in matches_go.rs.
+#![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use rig_apply::{
+    Attendance, Attended, Env, Extent, Level, Options, Questions, Report, Source, SourceError,
+    Stopped, is_held_by_pin, run,
+};
+use rig_config::{Config, Machine, NamedBy, Os, Pin, PinCheck, Release, Repo, Secret, Tree};
+use rig_script::Built;
+use rig_state::Moment;
+use rig_sync::{Departed, Departure, RepoPath, Revision, TreeFile};
+use rig_tools::{Environment, Http, Interrupt, Place, Prompter, Writers};
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    root: TempDir,
+    calls: Value,
+    /// The agents that get the skills of the repo.
+    agents: &'static [&'static str],
+}
+
+/// A checkout without a commit.
+enum NoCommit {
+    AsHead,
+    Departed,
+    /// Its files cannot be compared.
+    Broken,
+}
+
+impl Source for NoCommit {
+    fn head(&self) -> Option<Revision> {
+        None
+    }
+
+    fn departures(&self, _: &[RepoPath]) -> Result<Vec<Departed>, SourceError> {
+        match self {
+            Self::AsHead => Ok(Vec::new()),
+            Self::Departed => Ok(vec![Departed { path: "rig.ts".into(), how: Departure::Differs }]),
+            Self::Broken => Err("git is gone".into()),
+        }
+    }
+
+    fn changed(&self) -> Result<Vec<RepoPath>, SourceError> {
+        Ok(Vec::new())
+    }
+
+    fn files(&self, _: &Revision, _: &[RepoPath]) -> Result<Vec<TreeFile>, SourceError> {
+        Ok(Vec::new())
+    }
+}
+
+/// Says yes and keeps what it was asked.
+#[derive(Default)]
+struct Yes(Vec<String>);
+
+impl Prompter for Yes {
+    fn line(&mut self, _: &str) -> io::Result<String> {
+        Err(io::ErrorKind::UnexpectedEof.into())
+    }
+
+    fn secret(&mut self, _: &str) -> io::Result<Secret<String>> {
+        Err(io::ErrorKind::UnexpectedEof.into())
+    }
+}
+
+impl Questions for Yes {
+    fn confirm(&mut self, question: &str) -> io::Result<bool> {
+        self.0.push(question.into());
+        Ok(true)
+    }
+}
+
+impl Home {
+    fn new(calls: Value) -> Self {
+        let home = Self { root: tempfile::tempdir().unwrap(), calls, agents: &[] };
+        home.write("repo/rig.yaml", "");
+        home.write("repo/tool.conf", "tool\n");
+        fs::create_dir(home.path("home")).unwrap();
+        home
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.root.path().join(path)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.path(path)).unwrap()
+    }
+
+    fn apply(
+        &self,
+        source: &NoCommit,
+        attendance: Attendance<'_>,
+        dry_run: bool,
+    ) -> (Report, String) {
+        let path = format!("{}:/usr/bin:/bin", self.path("bin").display());
+        let environment: Environment = [("PATH".into(), path.into())].into_iter().collect();
+        let repo = Repo { path: self.path("repo"), named_by: NamedBy::Flag, skipped: None };
+        let place = Place {
+            home: self.path("home"),
+            repo,
+            environment: environment.clone(),
+            interrupt: Interrupt::default(),
+        };
+        let skills = self.agents.iter().map(|agent| {
+            json!({"at": "rig.ts:1:1", "dir": format!("~/.{agent}/skills"), "from": "skills"})
+        });
+        let skills: Vec<_> = skills.collect();
+        let plan = json!({"profiles": {
+            "main": {"os": Os::current(), "calls": self.calls, "skills": skills},
+        }});
+        let mut config = || {
+            Config::read(Tree::on_disk(&place.repo.path), || {
+                let plan = RawValue::from_string(plan.to_string()).unwrap();
+                Ok(Built { plan, files: Vec::new() })
+            })
+        };
+        let mut lines = String::new();
+        let mut print = |_: Level, label: &'static str, text: &str| {
+            lines.push_str(&format!("{label} {text}\n"));
+        };
+        let report = run(
+            Env {
+                place: &place,
+                http: &Http::new(&environment),
+                os: Os::current(),
+                machine: &Machine::default(),
+                profile: Some("main".into()),
+                writers: Writers::Own,
+                source,
+                config: &mut config,
+                now: &Moment::default,
+                print: &mut print,
+                passed: &mut |_| {},
+            },
+            Options { attendance, extent: Extent::Everything, dry_run },
+        );
+        (report, lines)
+    }
+
+    fn apply_with(&self, terminal: Option<&mut dyn Questions>, dry_run: bool) -> (Report, String) {
+        let attended = Attended { terminal, ..Attended::default() };
+        self.apply(&NoCommit::AsHead, Attendance::Attended(attended), dry_run)
+    }
+}
+
+/// A home folder with two agents that get the skill alpha.
+fn two_agents(calls: Value) -> Home {
+    let home = Home { agents: &["agents", "claude"], ..Home::new(calls) };
+    home.write("repo/skills/alpha/SKILL.md", "---\nname: alpha\n---\n");
+    home
+}
+
+/// A folder nobody can look into until this is dropped.
+struct Locked(PathBuf);
+
+impl Locked {
+    fn new(folder: PathBuf) -> Self {
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, Permissions::from_mode(0o000)).unwrap();
+        Self(folder)
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        fs::set_permissions(&self.0, Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn link(target: &str) -> Value {
+    let id = format!("link:{target}");
+    json!({"id": id, "kind": "link", "target": target, "source": "tool.conf"})
+}
+
+/// Names of keys beside a secret told what the secret was for.
+#[test]
+fn no_output_names_a_key_of_a_file_that_holds_a_secret() {
+    let content = json!({
+        "zq-token": {"$rig": {"env": "TOKEN"}}, "zq-other": "wanted", "zq-more": "wanted",
+    });
+    let home = Home::new(json!([{
+        "id": "file:~/.app.json", "kind": "file", "target": "~/.app.json", "format": "json", "doc": content,
+    }]));
+    home.write("repo/.env.schema", "TOKEN=\n");
+    let value = json!({"config": {"TOKEN": {"value": "hunter2", "isSensitive": true}}});
+    let varlock = format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 1 && exit\necho '{value}'\n");
+    home.write("bin/varlock", &varlock);
+    fs::set_permissions(home.path("bin/varlock"), Permissions::from_mode(0o755)).unwrap();
+    home.write("home/.app.json", r#"{"zq-other": "mine", "zq-more": "mine", "zq-app": 1}"#);
+
+    let mut told = String::new();
+    let mut tell = |(report, lines): (Report, String)| {
+        assert!(report.stopped.is_none() && report.result.failed.is_empty(), "{report:?} {lines}");
+        assert!(report.items[0].keys.iter().all(|key| key.withheld), "{:?}", report.items);
+        told.push_str(&format!("{lines}{}", serde_json::to_string(&report.items).unwrap()));
+        lines
+    };
+    let planned = tell(home.apply_with(None, true));
+    assert!(planned.contains("keeps the file's own 2 keys; apply in a terminal"), "{planned}");
+    let mut yes = Yes::default();
+    tell(home.apply_with(Some(&mut yes), false));
+    let written: Value = serde_json::from_str(&home.read("home/.app.json")).unwrap();
+    assert_eq!(
+        written,
+        json!({"zq-other": "wanted", "zq-more": "wanted", "zq-app": 1, "zq-token": "hunter2"})
+    );
+    let asked = yes.0.concat();
+    assert!(asked.starts_with("2 values are in the way: ~/.app.json (2 keys). "), "{asked}");
+    home.write("home/.app.json", &home.read("home/.app.json").replace("wanted", "changed"));
+    tell(home.apply_with(None, false));
+    told.push_str(&asked);
+    assert!(!told.contains("zq-") && !told.contains("hunter2"), "{told}");
+}
+
+#[test]
+fn an_unattended_run_changes_nothing_while_it_cannot_compare_its_inputs() {
+    let home = Home::new(json!([link("~/.tool.conf")]));
+    let (report, _) = home.apply(&NoCommit::Broken, Attendance::Unattended, false);
+    assert!(matches!(report.stopped, Some(Stopped::Source(_))), "{:?}", report.stopped);
+    assert_eq!(report.result.error.as_deref(), Some("git is gone"));
+    assert!(report.saved && fs::symlink_metadata(home.path("home/.tool.conf")).is_err());
+    let (report, _) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    assert!(report.stopped.is_none() && home.read("home/.tool.conf") == "tool\n");
+}
+
+/// Nothing was printed and nothing was done before, so the damage could go unseen.
+#[test]
+fn a_state_that_cannot_be_read_stops_the_run_and_stays() {
+    let home = Home::new(json!([link("~/.tool.conf")]));
+    let state = "home/.local/state/aqt-rig/state.json";
+    home.write(state, "{\"links\": [");
+    let (report, lines) = home.apply_with(None, false);
+    let stopped = report.stopped.as_ref().map(ToString::to_string).unwrap_or_default();
+    assert!(stopped.starts_with("read the state: ") && stopped.contains("state.json"), "{stopped}");
+    assert!(!report.saved && lines.is_empty() && home.read(state) == "{\"links\": [");
+    assert!(fs::symlink_metadata(home.path("home/.tool.conf")).is_err());
+}
+
+#[test]
+fn a_pin_that_another_release_meets_holds_the_run_and_says_how_to_get_that() {
+    let mut lines = Vec::new();
+    let mut print =
+        |level: Level, label: &'static str, text: &str| lines.push((level, label, text.to_owned()));
+    let pin = Pin::parse("9.0.0").unwrap();
+    let install = pin.how_to_install().unwrap();
+    let old = PinCheck::new(Some(pin), Release::new("0.10.0"));
+    assert!(is_held_by_pin(&mut print, &old));
+    let development = PinCheck::new(old.want.clone(), None);
+    assert!(!is_held_by_pin(&mut print, &development));
+    assert!(!is_held_by_pin(&mut print, &PinCheck::new(None, Release::new("0.10.0"))));
+    assert_eq!(
+        lines,
+        [
+            (Level::Fail, "pin", old.why_held().unwrap()),
+            (Level::Info, "", install),
+            (Level::Warn, "pin", development.dev_warning().unwrap()),
+        ]
+    );
+}
+
+#[test]
+fn a_skills_folder_that_cannot_be_looked_at_stops_no_other_agent() {
+    let home = two_agents(json!([]));
+    drop(home.apply_with(None, false));
+    home.write("repo/skills/beta/SKILL.md", "---\nname: beta\n---\n");
+    let locked = Locked::new(home.path("home/.agents"));
+    let (report, lines) = home.apply_with(None, false);
+    assert_eq!(report.result.failed, ["skills"], "{lines}");
+    assert!(lines.contains("skills ~/.agents/skills: cannot be looked at, so nothing"), "{lines}");
+    assert!(lines.contains("skills ~/.claude/skills: 1 linked, 1 newly linked"), "{lines}");
+    assert!(home.path("home/.claude/skills/beta/SKILL.md").exists());
+    drop(locked);
+    home.write("repo/skills/gamma/SKILL.md", "---\nname: gamma\n---\n");
+    fs::remove_dir_all(home.path("repo/skills/alpha")).unwrap();
+    let (report, lines) = home.apply_with(None, false);
+    assert!(report.result.failed.is_empty(), "{lines}");
+    assert!(
+        lines.contains("skills ~/.agents/skills: 0 linked, 2 newly linked, 1 unlinked"),
+        "{lines}"
+    );
+}
+
+#[test]
+fn a_run_that_holds_back_makes_the_links_of_every_folder_it_can_look_at() {
+    let home = two_agents(json!([]));
+    drop(home.apply_with(None, false));
+    fs::remove_dir_all(home.path("home/.claude")).unwrap();
+    let _locked = Locked::new(home.path("home/.agents"));
+    let (report, lines) = home.apply(&NoCommit::Departed, Attendance::Unattended, false);
+    assert!(report.stopped.is_none(), "{:?} {lines}", report.stopped);
+    assert_eq!(report.result.failed, ["skills"], "{lines}");
+    assert!(home.path("home/.claude/skills/alpha/SKILL.md").exists(), "{lines}");
+}
+
+#[test]
+fn the_layout_before_0_8_stays_until_each_of_its_folders_was_read() {
+    let home = two_agents(json!([link("~/.tool.conf")]));
+    drop(home.apply_with(None, false));
+    let state = "home/.local/state/aqt-rig/state.json";
+    let mut saved: Value = serde_json::from_str(&home.read(state)).unwrap();
+    let folders = [".agents/skills", ".claude/skills"].map(|dir| home.path("home").join(dir));
+    saved.as_object_mut().unwrap().remove("skill_links");
+    saved["skills"] = json!({"source": home.path("repo/skills"), "dirs": folders});
+    home.write(state, &saved.to_string());
+    fs::remove_file(home.path("home/.tool.conf")).unwrap();
+
+    let locked = Locked::new(home.path("home/.agents"));
+    let (report, lines) = home.apply_with(None, false);
+    assert!(report.stopped.is_none(), "{:?} {lines}", report.stopped);
+    assert_eq!(report.result.failed, ["skills"], "{lines}");
+    assert_eq!(home.read("home/.tool.conf"), "tool\n");
+    let kept: Value = serde_json::from_str(&home.read(state)).unwrap();
+    assert_eq!(kept["skills"], saved["skills"]);
+
+    drop(locked);
+    drop(home.apply_with(None, false));
+    let adopted: Value = serde_json::from_str(&home.read(state)).unwrap();
+    assert!(adopted.get("skills").is_none(), "{adopted}");
+    assert_eq!(adopted["skill_links"].as_array().map(Vec::len), Some(2), "{adopted}");
+}
+
+#[test]
+fn a_skill_whose_backup_has_no_place_stops_no_other_skill() {
+    let home = two_agents(json!([]));
+    home.write("home/.claude/skills/alpha/mine", "mine");
+    let _locked = Locked::new(home.path("home/.claude/skills.pre-aqt-rig"));
+    let (report, lines) = home.apply_with(Some(&mut Yes::default()), false);
+    assert_eq!(report.result.failed, ["~/.claude/skills/alpha"], "{lines}");
+    assert!(lines.contains("~/.claude/skills/alpha: nothing replaced, "), "{lines}");
+    assert!(!lines.contains("could not be saved"), "{lines}");
+    assert!(home.path("home/.agents/skills/alpha/SKILL.md").exists(), "{lines}");
+    assert_eq!(home.read("home/.claude/skills/alpha/mine"), "mine");
+}

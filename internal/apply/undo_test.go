@@ -35,7 +35,7 @@ func (m *machine) applyAtTerminal(profile string) *transcript {
 	env := m.env(profile)
 	yes := &transcript{}
 	env.Prompter = yes
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 		m.t.Fatal(err)
 	}
 	return yes
@@ -53,7 +53,7 @@ func (m *machine) applyCutAt(point engine.Point) {
 			m.t.Fatalf("the run was not cut off: %v", r)
 		}
 	}()
-	_, _ = apply.Run(context.Background(), env, apply.Options{})
+	_, _ = m.run(context.Background(), env, apply.Options{})
 }
 
 func TestAYesAdoptsTheKeyAndRemovingTheLineLeavesItAlone(t *testing.T) {
@@ -862,7 +862,7 @@ func TestTheQuestionNamesOnlyWhatAYesDecides(t *testing.T) {
 	env := m.env("main")
 	yes := &transcript{}
 	env.Prompter = yes
-	if _, err := apply.Run(context.Background(), env, apply.Options{Overwrite: []string{"~/notes.txt"}}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{Overwrite: []string{"~/notes.txt"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(yes.asked) > 0 {

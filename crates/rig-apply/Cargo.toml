@@ -1,0 +1,32 @@
+[package]
+name = "rig-apply"
+description = "Makes a machine match its config repo, for the apply command, init and sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rig-config = { path = "../rig-config" }
+rig-domain = { path = "../rig-domain" }
+rig-files = { path = "../rig-files" }
+rig-native = { path = "../rig-native" }
+rig-state = { path = "../rig-state" }
+rig-sync = { path = "../rig-sync" }
+rig-tools = { path = "../rig-tools" }
+serde.workspace = true
+thiserror = "2.0.24"
+
+[dev-dependencies]
+rig-oracle.workspace = true
+rig-script = { path = "../rig-script" }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "matches_go"
+harness = false

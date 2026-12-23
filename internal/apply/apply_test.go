@@ -41,6 +41,8 @@ type machine struct {
 	lines []string
 	// config is what the repo's rig.ts declares.
 	config rigtest.Config
+	// built is what rig.ts gives, in a test that makes it up.
+	built *config.Built
 }
 
 const (
@@ -192,7 +194,7 @@ func (m *machine) env(profile string) apply.Env {
 
 func (m *machine) apply(opts apply.Options) apply.Report {
 	m.t.Helper()
-	report, err := apply.Run(context.Background(), m.env("main"), opts)
+	report, err := m.run(context.Background(), m.env("main"), opts)
 	if err != nil {
 		m.t.Fatalf("apply: %v", err)
 	}
@@ -202,7 +204,7 @@ func (m *machine) apply(opts apply.Options) apply.Report {
 // applyOther applies the profile other, which adds the module extra.
 func (m *machine) applyOther() {
 	m.t.Helper()
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), m.env("other"), apply.Options{}); err != nil {
 		m.t.Fatal(err)
 	}
 }
@@ -341,7 +343,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	env := m.env("main")
 	yes := &transcript{}
 	env.Prompter = yes
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v, failed %v:\n%s", err, report.Failed, strings.Join(m.lines, "\n"))
 	}
@@ -401,7 +403,7 @@ func TestAProblemInAModuleNamesItsFileRelativeToTheRepo(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~", "extra.conf"}}})
-	_, err := apply.Run(context.Background(), m.env("other"), apply.Options{})
+	_, err := m.run(context.Background(), m.env("other"), apply.Options{})
 	if err == nil || !strings.HasPrefix(err.Error(), "extra/rig.ts:") || !strings.Contains(err.Error(), "link ~: is the home folder") {
 		t.Errorf("apply = %v, want the problem on extra/rig.ts", err)
 	}
@@ -429,7 +431,7 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	env := m.env("main")
 	asked := &transcript{}
 	env.Prompter = asked
-	report, err := apply.Run(context.Background(), env, apply.Options{Unattended: true})
+	report, err := m.run(context.Background(), env, apply.Options{Unattended: true})
 	if err != nil || len(asked.asked) > 0 {
 		t.Fatalf("%v, asked %q", err, asked.asked)
 	}
@@ -465,7 +467,7 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 	env := m.env("main")
 	yes := &transcript{}
 	env.Prompter = yes
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "Replacing moves 2 real files and folders aside to a .pre-aqt-rig path: ~/.tool.conf (a real file), ~/.claude/skills/alpha (a real folder).") {
@@ -534,7 +536,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	env := m.env("main")
 	yes := &transcript{}
 	env.Prompter = yes
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(yes.asked) != 1 || !strings.HasPrefix(yes.asked[0], "9 paths are in the way: ~/.agents/skills/delta (a real folder), ") || !strings.Contains(yes.asked[0], "Replacing moves 1 real file or folder aside to a .pre-aqt-rig path: ~/.agents/skills/delta (a real folder).") {
@@ -621,7 +623,7 @@ func TestApplyRecordsTheCommitItRead(t *testing.T) {
 			m.git("switch", "-q", "main")
 		}
 	}
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}, env.Print); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := state.Open(m.home).Load(); st.Apply == nil || st.Apply.Head != read {
@@ -635,7 +637,7 @@ func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 	m.apply(apply.Options{})
 	m.config.Profiles = map[string]rigtest.Profile{"main": {OS: "bsd", Use: []string{"common"}}}
 	rigtest.Write(t, m.repo, m.config)
-	if _, err := apply.Run(context.Background(), m.env("main"), apply.Options{}); err == nil {
+	if _, err := m.run(context.Background(), m.env("main"), apply.Options{}); err == nil {
 		t.Fatal("a broken profile applied")
 	}
 	st, _ := state.Open(m.home).Load()
@@ -655,7 +657,7 @@ func TestAnInterruptedApplyStopsBeforeTheNextCallAndKeepsTheLinksItMade(t *testi
 			cancel()
 		}
 	}
-	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+	if _, err := m.run(ctx, env, apply.Options{}); err == nil {
 		t.Error("an interrupted apply succeeded")
 	}
 	st, _ := state.Open(m.home).Load()
@@ -687,7 +689,7 @@ func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
 			cancel()
 		}
 	}
-	report, err := apply.Run(ctx, env, apply.Options{Unattended: true})
+	report, err := m.run(ctx, env, apply.Options{Unattended: true})
 	if err == nil || len(report.HeldBack) == 0 {
 		t.Errorf("held back %v, error %v", report.HeldBack, err)
 	}
@@ -711,7 +713,7 @@ func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 			cancel()
 		}
 	}
-	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+	if _, err := m.run(ctx, env, apply.Options{}, env.Print); err == nil {
 		t.Fatal("an interrupted apply succeeded")
 	}
 	if st, _ := state.Open(m.home).Load(); len(st.Links) == 0 {
@@ -839,7 +841,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 			}
 			env := m.env("main")
 			env.Prompter = &transcript{}
-			if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+			if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 				t.Fatal(err)
 			}
 			var got, want any
@@ -881,7 +883,7 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		opts apply.Options
 	}{{"after a yes", yes, apply.Options{}}, {"unattended", unattended, apply.Options{Unattended: true}}} {
 		m.lines = nil
-		report, err := apply.Run(context.Background(), run.env, run.opts)
+		report, err := m.run(context.Background(), run.env, run.opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -991,6 +993,7 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			}
 			built.Files = append(built.Files, c.file)
 			t.Cleanup(config.UsePlan(m.repo, built))
+			m.built = &built
 			c.prepare(m, c.file)
 			report := m.apply(apply.Options{Unattended: true})
 			if c.held == "" {
@@ -1034,6 +1037,7 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 			}
 			built.Plan = bytes.Replace(built.Plan, []byte(`"check":{"shell":"false"}`), []byte(`"check":{"unchanged":"common/conf"}`), 1)
 			t.Cleanup(config.UsePlan(m.repo, built))
+			m.built = &built
 			m.write("common/conf/a", "a\n")
 			m.write("common/conf/deep/b", "b\n")
 			m.write("common/conf/.gitignore", "/out\n")
@@ -1094,7 +1098,7 @@ func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
 	m.apply(apply.Options{})
 	m.config.Skills = &rigtest.Skills{From: "elsewhere", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
-	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
+	_, _ = m.run(context.Background(), m.env("main"), apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
 		t.Errorf("a refused skills phase retired a folder: %v", err)
 	}
@@ -1123,7 +1127,7 @@ func TestOverwriteRefusesAPathWithDotDot(t *testing.T) {
 	m.apply(apply.Options{})
 	m.setFile(gitconfigOf("new\n"))
 	m.writeHome(".gitconfig", "app\n")
-	_, err := apply.Run(context.Background(), m.env("main"), apply.Options{Overwrite: []string{m.home + "/jump/../.gitconfig"}})
+	_, err := m.run(context.Background(), m.env("main"), apply.Options{Overwrite: []string{m.home + "/jump/../.gitconfig"}})
 	if !errors.Is(err, apply.ErrUnknownFile) || !strings.Contains(err.Error(), "name the file by its target") || m.read(".gitconfig") != "app\n" {
 		t.Errorf("--overwrite with .. took the file: %v, %q", err, m.read(".gitconfig"))
 	}
@@ -1274,7 +1278,7 @@ func TestAnInterruptedApplyRecordsOnlyWhatRanBeforeIt(t *testing.T) {
 			cancel()
 		}
 	}
-	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+	if _, err := m.run(ctx, env, apply.Options{}); err == nil {
 		t.Fatal("an interrupted apply succeeded")
 	}
 	want := []string{
@@ -1303,7 +1307,7 @@ func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnA
 	symlink(t, other.repo, alias, t.Fatal)
 	env := other.env("main")
 	env.Repo = alias
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := other.run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if lines := m.describe(other.applied().Changes); !slices.Contains(lines, "step elsewhere installed") {

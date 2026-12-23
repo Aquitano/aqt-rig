@@ -658,7 +658,7 @@ func (z *fz) apply(yes bool) string {
 			records[target] = found
 		}
 	}
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := runBoth(context.Background(), z.t, env, apply.Options{}, nil)
 	output := strings.Join(z.lines, "\n")
 	switch {
 	case err != nil:

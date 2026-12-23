@@ -245,7 +245,7 @@ func TestASkillLinkWhoseRecordCannotBeSavedIsNotMade(t *testing.T) {
 	common := m.config.Modules[0]
 	common.AfterLink = []rigtest.Step{{Name: "break-the-state", Check: "false", Run: `rm "$HOME/.local/state/aqt-rig/state.json" && mkdir "$HOME/.local/state/aqt-rig/state.json"`}}
 	m.setModule(common)
-	report, err := apply.Run(context.Background(), m.env("main"), apply.Options{})
+	report, err := m.run(context.Background(), m.env("main"), apply.Options{})
 	beta := filepath.Join(m.home, ".claude", "skills", "beta")
 	if err == nil || fileExists(beta) || !slices.Contains(report.Failed, "~/.claude/skills/beta") {
 		t.Errorf("err %v, beta linked %v, failed %v\n%s", err, fileExists(beta), report.Failed, strings.Join(m.lines, "\n"))
