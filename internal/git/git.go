@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,7 +119,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
 	err := cmd.Run()
-	if err == nil {
+	if succeeded(err) {
 		return stdout.Bytes(), nil
 	}
 	if ctx.Err() != nil {
@@ -126,6 +127,10 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	}
 	return stdout.Bytes(), command.NewError("git", args, stderr.String(), err)
 }
+
+// succeeded says whether git did. A program git started, such as one a hook leaves running, may hold
+// its output after git exits, which says nothing about git.
+func succeeded(err error) bool { return err == nil || errors.Is(err, exec.ErrWaitDelay) }
 
 func (r Repo) text(ctx context.Context, args ...string) (string, error) {
 	out, err := r.run(ctx, args...)
@@ -909,7 +914,8 @@ func Init(ctx context.Context, dir, branch string) error {
 // Clone clones from into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone. Its error shows the URL
 // as ShownURL does. git clones into a folder beside dir, which takes its place once it is whole, so a
-// clone that is cut off leaves nothing at dir, and the next one starts over.
+// clone that is cut off leaves nothing at dir, and the next one starts over. One whose hook failed is
+// whole, so it stays next to the error.
 func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress io.Writer) error {
 	env := inherited()
 	if terminal == nil {
@@ -927,11 +933,17 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 	cmd.Env = env
 	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
-	out := &lockedWriter{w: progress}
+	shown := func(text string) string { return command.WithoutLogins(strings.ReplaceAll(text, from, ShownURL(from))) }
+	out := &shownWriter{w: progress, shown: shown}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
-	if err := cmd.Run(); err != nil {
-		failed := command.NewError("git", []string{"clone", ShownURL(from), dir}, strings.ReplaceAll(stderr.String(), from, ShownURL(from)), err)
-		return errors.Join(failed, os.RemoveAll(partial))
+	err := errors.Join(cmd.Run(), out.finish())
+	if !succeeded(err) {
+		failed := command.NewError("git", []string{"clone", ShownURL(from), dir}, shown(stderr.String()), err)
+		// git writes the index once every file is checked out, and only the hook runs after that.
+		if _, err := os.Stat(filepath.Join(partial, ".git", "index")); err != nil {
+			return errors.Join(failed, os.RemoveAll(partial))
+		}
+		return errors.Join(failed, os.Rename(partial, dir))
 	}
 	return os.Rename(partial, dir)
 }
@@ -944,8 +956,8 @@ func ShownURL(raw string) string {
 		return raw
 	}
 	host, _, _ := strings.Cut(rest, "/")
-	if _, err := url.Parse(raw); err != nil {
-		// A password with a slash in it ends the host too early.
+	if _, err := url.Parse(raw); err != nil || strings.Contains(host, ":") && !strings.Contains(host, "@") {
+		// A password with a slash in it ends the host too early, and its start may look like a port.
 		host = rest
 	}
 	at := strings.LastIndex(host, "@")
@@ -959,16 +971,41 @@ func ShownURL(raw string) string {
 	return scheme + "://" + name + rest[at:]
 }
 
-// lockedWriter lets the two goroutines that copy a command's output and errors write to one writer.
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+// shownWriter passes on what git prints as shown gives it, and lets the two goroutines that copy a
+// command's output and errors write to one writer. It holds the last word back while that may be the
+// start of a URL, and nothing else, since a hook may ask a question and wait.
+type shownWriter struct {
+	mu    sync.Mutex
+	w     io.Writer
+	shown func(string) string
+	rest  []byte
 }
 
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
+func (s *shownWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rest = append(s.rest, p...)
+	end := bytes.LastIndexAny(s.rest, " \t\r\n") + 1
+	if !startsURL.Match(s.rest[end:]) {
+		end = len(s.rest)
+	}
+	line := string(s.rest[:end])
+	s.rest = s.rest[end:]
+	if _, err := io.WriteString(s.w, s.shown(line)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// startsURL finds a URL in a word, or the start of a scheme of git's at its end.
+var startsURL = regexp.MustCompile(`(?i)://|(h|ht|htt|https?|s|ss|ssh|f|ft|ftps?|g|gi|git)$|(https?|ssh|ftps?|git):/?$`)
+
+// finish passes on what is left.
+func (s *shownWriter) finish() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := io.WriteString(s.w, s.shown(string(s.rest)))
+	return err
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a

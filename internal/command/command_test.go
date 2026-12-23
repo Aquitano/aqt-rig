@@ -223,3 +223,15 @@ func TestToolDirsOfferAFolderOnlyOnItsSystemAndOnlyWhenAbsolute(t *testing.T) {
 		}
 	}
 }
+
+func TestAnErrorHoldsNoLoginOfAURL(t *testing.T) {
+	err := command.NewError("git", []string{"remote", "add", "origin", "https://s3cret@h.example/x.git"},
+		"fatal: could not read Password for 'https://s3cret@h.example': no\nssh://me:s3cret@h.example/x", errors.New("exit status 128")).Error()
+	if strings.Contains(err, "s3cret") || !strings.Contains(err, "'https://h.example'") || !strings.Contains(err, "ssh://me@h.example/x") {
+		t.Error(err)
+	}
+	const plain = "git@h.example:me/x.git https://h.example/@me/x mail me@h.example"
+	if got := command.WithoutLogins(plain); got != plain {
+		t.Errorf("%q became %q", plain, got)
+	}
+}

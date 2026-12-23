@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -41,14 +42,30 @@ type Error struct {
 	Err    error
 }
 
-// NewError is the Error of name run with args, which ended in err after writing stderr.
+// NewError is the Error of name run with args, which ended in err after writing stderr. It holds no
+// login of a URL, since an Error reaches output, the state and the report.
 func NewError(name string, args []string, stderr string, err error) *Error {
 	code := -1
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
 	}
-	return &Error{Name: name, Args: args, Code: code, Stderr: strings.TrimSpace(stderr), Err: err}
+	shown := make([]string, len(args))
+	for i, arg := range args {
+		shown[i] = WithoutLogins(arg)
+	}
+	return &Error{Name: name, Args: shown, Code: code, Stderr: strings.TrimSpace(WithoutLogins(stderr)), Err: err}
+}
+
+var (
+	httpLogin   = regexp.MustCompile(`(?i)(https?://)[^\s'"/]*@`)
+	urlPassword = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s'"/:@]*):[^\s'"/]*@`)
+)
+
+// WithoutLogins is text without the login of each http or https URL in it, where the name alone can
+// be a token, and without the password of any other.
+func WithoutLogins(text string) string {
+	return urlPassword.ReplaceAllString(httpLogin.ReplaceAllString(text, "$1"), "$1@")
 }
 
 func (e *Error) Error() string {
