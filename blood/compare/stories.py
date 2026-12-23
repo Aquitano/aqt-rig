@@ -199,7 +199,7 @@ def compare(name, step, worlds, ran):
     for path in sorted(set(a) | set(b)): say(path, a.get(path), b.get(path))
     if worlds[0].git:
         for where in ("repo", "remote.git"):
-            for ask in (["log", "--format=%s|%an|%b"], ["ls-tree", "-r", "HEAD"]): say(f"git {ask[0]} in {where}", *(g(os.path.join(w.root, where), *ask) for w in worlds))
+            for ask in (["log", "--topo-order", "--format=%s|%an|%b"], ["ls-tree", "-r", "HEAD"]): say(f"git {ask[0]} in {where}", *(g(os.path.join(w.root, where), *ask) for w in worlds))
     return problems
 
 
@@ -253,6 +253,14 @@ def clone(w):
     for key, value in (("user.name", "me"), ("user.email", "me@example.test")): g(w.repo, "config", key, value)
     g(w.repo, "add", "-A"); g(w.repo, "commit", "-qm", "first"); g(w.repo, "remote", "add", "origin", os.path.join(w.root, "remote.git"))
     g(w.repo, "push", "-qu", "origin", "main"); g(w.root, "clone", "-q", "remote.git", "other"); w.git = True
+
+
+def has(path, text):
+    """What the home must hold here, so that two programs that fail alike do not pass."""
+    def move(w):
+        at = os.path.join(w.home, path); found = open(at, encoding="utf-8").read() if os.path.isfile(at) else None
+        if found != text: raise AssertionError(f"{w.who}: {path} holds {found!r} and not {text!r}")
+    return move
 
 
 def swap(w):
@@ -430,12 +438,12 @@ STORIES = {
     "relink-folder": [src("a/x", "1"), src("b/x", "2"), cfg('m.link("~/.d", "a")'), "apply", cfg('m.link("~/.d", "b")'), dry, "apply", "apply", cfg(""), "apply"],
     "locked": [cfg('m.text("~/.a", "x")'), locked, "apply", aj, sy, let_go, "apply"],
     "link-named-alike": [src("a/b","hi"),src("other/b","hi"),src("c/b","hi"),ln("..d.aqt-rig-new","REPO/other"),cfg('m.link("~/.d", "a")'),"apply",cfg('m.link("~/.d", "c")'),"apply"],
-    "handover": [src("a/b","hi"),src("c/b","hi"),put(".c","mine"),put(".s.json",'{"mine": 1, "a": 5}'),put(".t.toml","# mine\nz = 1\n"),put(".l","mine"),
+    "handover": [src("a/b","hi"),src("c/b","hi"),put(".c","mine"),put(".s.json",'{"mine": 1, "a": 5}'),put(".t.toml","# mine\nz = 1\n"),
         cfg('m.text("~/.c", "x"); m.json("~/.s.json", { a: 1, b: [1] }); m.toml("~/.t.toml", { a: 1 }); m.gitconfig("~/.g", { user: { name: "a" } }); m.link("~/.l", "a"); m.step("s", { check: exists("~/.up"), run: shell`touch ~/.up`, undo: shell`rm ~/.up` })'),
-        ("run","apply","--overwrite","~/.c","--overwrite","~/.l"),swap,dry,"apply",st,
+        over("~/.c"),has(".c","x"),has(".l/b","hi"),has(".up",""),swap,dry,"apply",st,
         cfg('m.text("~/.c", "y"); m.json("~/.s.json", { a: 2 }); m.toml("~/.t.toml", { a: 2, b: 1 }); m.gitconfig("~/.g", { user: { name: "b" } }); m.link("~/.l", "c"); m.step("s", { check: exists("~/.up"), run: shell`touch ~/.up`, undo: shell`rm ~/.up` })'),
-        dry,"apply",put(".s.json",'{"mine": 2, "a": 3}'),swap,dry,"apply",st,swap,cfg(""),dry,"apply",swap,"apply",st],
-    "handover-sync": [cfg('m.text("~/.c", "x")'),clone,("run","sync"),swap,other("a","1"),("run","sync"),st,src("b","2"),commit(),swap,("run","sync"),other("rig.ts",rig('m.text("~/.c", "y")')),swap,("run","sync"),swap,("run","sync"),st],
+        dry,"apply",has(".c","y"),put(".s.json",'{"mine": 2, "a": 3}'),swap,dry,"apply",st,swap,cfg(""),dry,"apply",has(".c","mine"),has(".l/b",None),has(".up",None),swap,"apply",st],
+    "handover-sync": [cfg('m.text("~/.c", "x")'),clone,("run","sync"),swap,other("a","1"),("run","sync"),st,src("b","2"),commit(),swap,("run","sync"),other("rig.ts",rig('m.text("~/.c", "y")')),swap,("run","sync"),has(".c","y"),swap,("run","sync"),st],
     "meets-go": [meets_go, "apply"],
     "linked-repo": [src("a/b", "hi"), cfg('m.link("~/.d", "a"); m.text("~/.a", "x")'), repo_link,
                     ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "status", "--repo", "ROOT\\link"), "apply"],
