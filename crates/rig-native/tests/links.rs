@@ -90,6 +90,29 @@ const LOOKS: [&str; 14] = [
     "home/a/..",
 ];
 
+/// Gives what is at `path` a time of its own. Go on Windows looks up which file it saw only when it
+/// compares, by the path, so after a swap nothing but the time tells it that another one is there, and
+/// two that are made right after each other can have the same.
+#[cfg(windows)]
+fn date_back(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+    };
+
+    // What cannot be opened, as behind a link that leads in a circle, is not swapped either.
+    let Ok(file) = fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return;
+    };
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    file.set_modified(std::time::SystemTime::now() - day).unwrap();
+}
+
 /// `path` below `root` in the system's spelling, which the text of a link on Windows needs.
 fn at(root: &Path, path: &str) -> PathBuf {
     root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
@@ -161,6 +184,10 @@ fn case(root: &Path, dice: &mut Dice) -> Value {
     let clean: Vec<_> = (0..dice.roll(3)).map(|_| at(root, dice.one(&folders))).collect();
     let swap = (dice.roll(3) == 0)
         .then(|| json!({"From": at(root, dice.one(&PLACES)), "To": at(root, dice.one(&PLACES))}));
+    #[cfg(windows)]
+    if let Some(swap) = &swap {
+        date_back(&path_of(&swap["From"]));
+    }
     json!({
         "Home": at(root, "home"), "Repo": at(root, dice.one(&["repo", "alias"])),
         "Look": PLACES.iter().chain(&LOOKS).map(|look| at(root, look)).collect::<Vec<_>>(),
