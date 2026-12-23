@@ -2,7 +2,7 @@
 
 The whole of aqt-rig in [Blood](https://blood-lang.org), with every command of the Go program in the rest of this repository. `docs/spec.md` holds for both. Both read and write the same state, so a machine can go from one to the other and back.
 
-It runs on Linux and Apple silicon Macs. Only Linux is tested so far. Windows, Intel Macs and Alpine Linux still need the Go program.
+It runs on Linux, Windows and Apple silicon Macs. Linux and Windows on x64 are tested. Intel Macs and Alpine Linux still need the Go program.
 
 ## Build and test
 
@@ -15,6 +15,16 @@ blood build aqt_rig.main -o aqt-rig
 ```
 
 `blood/release.sh 0.27.0 aqt-rig` builds a release. A build without a version calls itself `dev` and passes every pin.
+
+### Windows
+
+Blood 0.0.19 has no download for Windows. The workflow `blood-windows.yml` builds its compiler from the tag, keeps it, and then builds and tests aqt-rig with it. The files it uses are in `windows/`:
+
+- `env.ps1` finds Visual Studio and LLVM, and `packages.ps1` fetches the packages of `package.lock`.
+- `link.ps1` makes one `.exe` without other files from what `blood build aqt_rig.main --emit ir --target x86_64-pc-windows-msvc` writes, which Linux can write too.
+- `stories.py` runs the Go and the Blood program on twin homes and compares all they leave. `terminal.py` answers their questions at a console. `real.ps1` uses the real Task Scheduler and an account without rights, so run it only on a machine that is thrown away.
+
+A path from the file system has `\` on Windows, as in the Go program, and a path of the repo or below `~` has `/` everywhere. `paths.blood` is the only place that knows the difference. What Blood cannot do there is C in `engine/host.c`.
 
 ## Where things are
 
@@ -30,7 +40,8 @@ status/    status, the report to a hub, and the extensions that run after a comm
 library/   modules, the example repo and the agent skill that ship inside the binary
 editor/    .rig/aqt-rig.ts and the program TypeScript asks for the types of data files
 machine/   programs, files, downloads, the timer and package upgrades
-engine/    the C between Blood and QuickJS, and the files the binary holds
+engine/    the C between Blood and QuickJS, what Blood lacks on each system, and the files the binary holds
+windows/   the build and the comparison with the Go program on Windows
 vendor/    QuickJS-ng 0.18.0 with the changes of aqt-rig.patch
 ```
 
