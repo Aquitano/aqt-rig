@@ -204,16 +204,25 @@ func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash st
 	case config.Shell, config.Pwsh, config.Script, config.Installer:
 	}
 	_, err = r.command(ctx, r.Limits.Check, c, io.Discard, io.Discard)
+	passed, why, err = answer(err)
+	return passed, why, "", err
+}
+
+// answer is what a check's command that ended in err said. An error is one that did not answer: it
+// was stopped at its limit, or by a signal, such as the system's when memory runs out.
+func answer(err error) (passed bool, why string, failed error) {
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-		return true, "", "", nil
+		return true, "", nil
+	case errors.As(err, &exit) && exit.ExitCode() < 0:
+		return false, "", fmt.Errorf("it did not run to its end: %w", err)
 	case errors.As(err, &exit):
-		return false, fmt.Sprintf("the check exited %d", exit.ExitCode()), "", nil
+		return false, fmt.Sprintf("the check exited %d", exit.ExitCode()), nil
 	case errors.Is(err, context.DeadlineExceeded):
-		return false, "", "", err
+		return false, "", err
 	}
-	return false, "the check failed: " + err.Error(), "", nil
+	return false, "the check failed: " + err.Error(), nil
 }
 
 // command runs a command, in the repo's root folder.
@@ -226,6 +235,13 @@ func (r Runner) command(ctx context.Context, limit time.Duration, a Action, stdo
 	case config.Download:
 		return true, r.download(ctx, a.File)
 	case config.Installer:
+		// The limit is one for the download and the run, or a server that stalls would hold up an
+		// unattended run, and every one after it, for good.
+		if limit > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, limit)
+			defer cancel()
+		}
 		file, err := r.fetch(ctx, a.Arg)
 		if err != nil {
 			return false, err
