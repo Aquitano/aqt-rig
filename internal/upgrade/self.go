@@ -115,8 +115,8 @@ func (s Self) Install(ctx context.Context, release string) (path string, err err
 	return path, err
 }
 
-// Follow installs release as Install does, unless mise already runs a newer one that pin allows,
-// which the owner chose: it then leaves that choice and returns it.
+// Follow installs release as Install does, unless mise already runs it or a newer one that pin allows,
+// which the owner chose: it then leaves mise as it is and returns that one.
 func (s Self) Follow(ctx context.Context, release string, pin config.Pin) (path, followed string, err error) {
 	return s.install(ctx, release, pin)
 }
@@ -158,7 +158,8 @@ func (s Self) install(ctx context.Context, release string, pin config.Pin) (path
 	if err := s.confirm(ctx, path, chosen); err != nil {
 		return "", "", err
 	}
-	if chosen != release {
+	// A macOS job comes here on every run, since it cannot move itself to the new binary.
+	if chosen != release || pin != "" && selected(installs) == release {
 		return path, chosen, nil
 	}
 	return path, chosen, s.use(ctx, release)

@@ -326,7 +326,7 @@ func TestTheTimersSyncInstallsTheReleaseAnIncomingPinNeedsAndHandsOver(t *testin
 		t.Error("the old release took in the commit it held for")
 	}
 	f.expect(1, "--repo", f.repo, "sync", "--scheduled")
-	if len(*handed) != 2 || strings.Count(strings.Join(f.machine.ran, "\n"), "mise install") != 1 {
+	if len(*handed) != 2 || len(f.machine.ranOfRig()) != 2 {
 		t.Errorf("a job that still runs the old release handed over %d times and ran %q", len(*handed), f.machine.ranOfRig())
 	}
 }
