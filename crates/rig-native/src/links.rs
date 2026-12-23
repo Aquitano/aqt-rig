@@ -183,6 +183,8 @@ pub struct Entry {
     /// that plan saw, so its entry's value belongs here.
     pub seen: Seen,
     from: PathBuf,
+    /// A record may name `backup` by now, so what is in the way goes there or stays.
+    backup_is_chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -301,6 +303,7 @@ pub fn plan(input: &Input<'_>) -> Result<Plan, LinkError> {
             restore: None,
             seen,
             from: want.from.clone().unwrap_or_else(|| plan.home.clone()),
+            backup_is_chosen: false,
         });
     }
     Ok(plan)
@@ -428,6 +431,7 @@ impl Entry {
         };
         self.backup =
             free_path(&self.backup, is_free).map_err(LinkError::io("look at", &self.backup))?;
+        self.backup_is_chosen = true;
         Ok(())
     }
 }
@@ -459,6 +463,7 @@ impl Plan {
             restore,
             seen,
             from,
+            backup_is_chosen: false,
         });
     }
 
@@ -795,8 +800,12 @@ fn swap(
     let aside = if real {
         let folder = parent(&entry.backup);
         make_folder(&folder).map_err(LinkError::io("create", &folder))?;
-        free_path(&entry.backup, |to| move_aside(path, to))
-            .map_err(LinkError::io("move aside", path))?
+        let aside = if entry.backup_is_chosen {
+            move_aside(path, &entry.backup).map(|()| entry.backup.clone())
+        } else {
+            free_path(&entry.backup, |to| move_aside(path, to))
+        };
+        is_what_was_seen(entry, aside.map_err(LinkError::io("move aside", path))?)?
     } else {
         take_aside(entry)?
     };
@@ -820,11 +829,17 @@ fn remove_seen(entry: &Entry) -> Result<(), LinkError> {
         .map_err(|error| returned(&aside, &entry.path, LinkError::io("remove", &entry.path)(error)))
 }
 
-/// Moves the link the plan saw out of the way. Anything else that is there by now goes back.
+/// Moves the link the plan saw out of the way.
 fn take_aside(entry: &Entry) -> Result<PathBuf, LinkError> {
+    let aside = beside(&entry.path, "old");
+    move_aside(&entry.path, &aside).map_err(LinkError::io("move aside", &entry.path))?;
+    is_what_was_seen(entry, aside)
+}
+
+/// Gives back `aside`, which was just moved there, when it is what the plan saw. Anything else came to
+/// the path since and goes back.
+fn is_what_was_seen(entry: &Entry, aside: PathBuf) -> Result<PathBuf, LinkError> {
     let path = &entry.path;
-    let aside = beside(path, "old");
-    move_aside(path, &aside).map_err(LinkError::io("move aside", path))?;
     match Seen::at(&aside) {
         Ok(seen) if seen == entry.seen => Ok(aside),
         Ok(_) => Err(returned(&aside, path, LinkError::Raced(path.clone()))),
@@ -846,4 +861,33 @@ fn beside(path: &Path, what: &str) -> PathBuf {
     name.push(path.file_name().unwrap_or_default());
     name.push(format!(".aqt-rig-{what}-{now}"));
     path.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_file_saved_right_before_it_is_moved_aside_goes_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let (repo, home) = (folder.path().join("repo"), folder.path().join("home"));
+        let path = home.join("file");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(repo.join("a"), "a").unwrap();
+        fs::write(&path, "agreed").unwrap();
+        let want = [Want { path: path.clone(), source: "a".into(), ..Want::default() }];
+        let (clean, recorded) = (&[], &[]);
+        let input = Input { home: &home, repo: &repo, want: &want, clean, recorded, skills: false };
+        let plan = plan(&input).unwrap();
+        fs::write(home.join("new"), "saved since").unwrap();
+        fs::rename(home.join("new"), &path).unwrap();
+
+        let error = put_in_place(&plan.entries[0], true).unwrap_err();
+        assert!(matches!(error, LinkError::Raced(_)), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "saved since");
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+    }
 }

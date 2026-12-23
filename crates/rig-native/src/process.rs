@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -71,8 +72,8 @@ pub enum Stream {
 }
 
 /// Gets every piece of captured output, also what is over the limit, each pipe from a thread of its
-/// own. The program waits while this is slow. No call begins once [`Running::wait`] returned or the
-/// program was dropped. A watch so slow that it is still busy when the wait for output ends may miss
+/// own. The program waits while this is slow. Once [`Running::wait`] returned or the program was
+/// dropped, no call begins but one that was already on its way. A watch so slow that it is still busy when the wait for output ends may miss
 /// the last pieces, which [`Output`] has, and a call that does not return is left behind.
 pub type Watch = Arc<dyn Fn(Stream, &[u8]) + Send + Sync>;
 
@@ -562,6 +563,8 @@ impl Supervisor {
 /// take what the pipe still has and close it.
 struct Tap {
     limit: usize,
+    /// Nobody waits for the watch any more.
+    given_up: AtomicBool,
     flow: Mutex<Flow>,
 }
 
@@ -580,7 +583,7 @@ const PIECE: usize = 16 * 1024;
 
 impl Tap {
     fn new(limit: usize) -> Self {
-        Self { limit, flow: Mutex::default() }
+        Self { limit, given_up: AtomicBool::default(), flow: Mutex::default() }
     }
 
     fn flow(&self) -> MutexGuard<'_, Flow> {
@@ -594,6 +597,11 @@ impl Tap {
     /// Reads to the end of the pipe, also what is over the limit, since a program stops at a full
     /// pipe.
     fn hand_on(&self, stopped: &Stopped, watch: impl Fn(&[u8])) {
+        let watch = |piece: &[u8]| {
+            if !self.given_up.load(Ordering::SeqCst) {
+                watch(piece);
+            }
+        };
         let mut buffer = [0; PIECE];
         while let Some(read) = self.next(&mut buffer, stopped) {
             watch(buffer.get(..read).unwrap_or_default());
@@ -661,7 +669,7 @@ impl Reader {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => {
                 let _ = self.thread.join();
             }
-            Err(RecvTimeoutError::Timeout) => self.tap.flow().rest.clear(),
+            Err(RecvTimeoutError::Timeout) => self.tap.given_up.store(true, Ordering::SeqCst),
         }
     }
 }

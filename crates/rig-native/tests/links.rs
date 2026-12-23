@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -241,6 +241,35 @@ fn carried_out(outcome: &Outcome) -> Value {
     })
 }
 
+/// Go renames nothing over a folder, and on Windows over no link to a folder either, which
+/// `fs::rename` replaces.
+fn swap(from: &Path, to: &Path) -> String {
+    let refused = fs::symlink_metadata(to).is_ok_and(|info| {
+        #[cfg(windows)]
+        if std::os::windows::fs::FileTypeExt::is_symlink_dir(&info.file_type()) {
+            return true;
+        }
+        info.is_dir()
+    });
+    if refused {
+        return "refused".into();
+    }
+    fs::rename(from, to).map_or_else(|error| error.to_string(), |()| "done".into())
+}
+
+/// The path of a copy that is gone, or stays because the folder it goes back to is missing.
+fn not_given_back(outcome: &Outcome) -> Option<&Path> {
+    let path = &outcome.entry.path;
+    let stays = match outcome.error() {
+        Some(LinkError::Io { doing: "move back", source, .. }) => {
+            source.kind() == ErrorKind::NotFound
+        }
+        Some(LinkError::WayChanged(_)) => !path.parent().unwrap().exists(),
+        Some(_) | None => false,
+    };
+    (stays || outcome.copy == Some(GivenBack::Gone)).then_some(path)
+}
+
 fn answer(case: &Value) -> Result<Value, LinkError> {
     let (home, repo) = (path_of(&case["Home"]), path_of(&case["Repo"]));
     let looks: Vec<_> =
@@ -266,20 +295,20 @@ fn answer(case: &Value) -> Result<Value, LinkError> {
         Input { home: &home, repo: &repo, want: &want, clean: &clean, recorded: &recorded, skills };
     let plan = plan(&input)?;
     let entries: Vec<_> = plan.entries.iter().map(|entry| planned(&plan, entry)).collect();
-    if let Value::Object(swap) = &case["Swap"] {
-        let to = path_of(&swap["To"]);
-        // Go renames nothing over a folder.
-        if !fs::symlink_metadata(&to).is_ok_and(|info| info.is_dir()) {
-            let _ = fs::rename(path_of(&swap["From"]), to);
-        }
-    }
+    let swapped = case["Swap"]
+        .as_object()
+        .map(|paths| swap(&path_of(&paths["From"]), &path_of(&paths["To"])));
     let outcomes = plan.execute(case["Replace"].as_bool().unwrap());
-    let errors = outcomes.iter().flat_map(|outcome| [outcome.error(), outcome.leftover.as_ref()]);
+    let errors = outcomes.iter().flat_map(|outcome| {
+        let errors = [outcome.error(), outcome.leftover.as_ref()].into_iter().flatten();
+        errors.map(|error| format!("{}: {error}", outcome.entry.target))
+    });
     Ok(json!({
         "Looks": looks, "Plan": entries, "Results": outcomes.iter().map(carried_out).collect::<Vec<_>>(),
         "Records": records(skills, &outcomes, &recorded),
         "Leftovers": outcomes.iter().filter(|outcome| outcome.leftover.is_some()).count(),
-        "Errors": errors.flatten().map(ToString::to_string).collect::<Vec<_>>(),
+        "Errors": errors.collect::<Vec<_>>(), "Swapped": swapped,
+        "NotGivenBack": outcomes.iter().map(not_given_back).collect::<Vec<_>>(),
     }))
 }
 
@@ -292,7 +321,15 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, String> {
             let path = entry.unwrap().path();
             let info = fs::symlink_metadata(&path).unwrap();
             let what = if info.is_symlink() {
-                format!("link to {}", fs::read_link(&path).unwrap().display())
+                #[cfg(windows)]
+                let kind = if std::os::windows::fs::FileTypeExt::is_symlink_dir(&info.file_type()) {
+                    "folder link"
+                } else {
+                    "link"
+                };
+                #[cfg(unix)]
+                let kind = "link";
+                format!("{kind} to {}", fs::read_link(&path).unwrap().display())
             } else if info.is_dir() {
                 folders.push(path.clone());
                 "folder".into()
@@ -320,24 +357,42 @@ fn without_root(value: &mut Value, root: &Path) {
     }
 }
 
+/// On Windows Go takes a folder that is missing for one that is a file, so it drops the record of a
+/// copy that cannot go back there and does not notice that a copy is gone. Its answer becomes the one
+/// it gives elsewhere.
+fn as_with_a_missing_folder(got: &Value, wanted: &mut Value) {
+    for (at, path) in got["NotGivenBack"].as_array().unwrap().iter().enumerate() {
+        let ours = &got["Results"][at];
+        let Some(theirs) = wanted["Results"].get_mut(at).filter(|_| !path.is_null()) else {
+            continue;
+        };
+        let released = [Action::MoveBack, Action::Forget].map(|action| json!(numbered(&action).0));
+        if !released.contains(&ours["Action"])
+            || theirs["Restored"] == true
+            || theirs["Gone"] == true
+            || theirs["Fail"] == true
+        {
+            continue;
+        }
+        theirs["Gone"] = ours["Gone"].clone();
+        theirs["Fail"] = ours["Fail"].clone();
+        let kept = got["Records"].as_array().unwrap().iter().position(|link| link["path"] == *path);
+        let records = wanted["Records"].as_array_mut().unwrap();
+        if let Some(kept) = kept.filter(|kept| *kept <= records.len()) {
+            records.insert(kept, got["Records"][kept].clone());
+        }
+    }
+}
+
 /// Whether the case meets an intended difference. Go keeps to a link it found in place whatever became
-/// of it since. It removes a dead link it recorded as any other when a folder to clean holds it, so
-/// what the link had replaced does not come back. And on Windows it takes a folder that is missing for
-/// one that is a file, so a copy that cannot go back there loses its record.
+/// of it since. And it removes a dead link it recorded as any other when a folder to clean holds it,
+/// so what the link had replaced does not come back.
 fn go_does_otherwise(got: &Value, wanted: &Value) -> bool {
     let acts = |of: &Value, target: &Value, action: &Action| {
         let action = numbered(action).0;
         let entries = of.as_array().unwrap();
         entries.iter().any(|entry| entry["Target"] == *target && entry["Action"] == action)
     };
-    let results = |of: &Value| of["Results"].as_array().unwrap().clone();
-    let forgotten = results(got).iter().zip(results(wanted)).any(|(got, wanted)| {
-        let left = |of: &Value| of["Gone"] == false && of["Fail"] == false;
-        got["Action"] == numbered(&Action::MoveBack).0 && !left(got) && left(&wanted)
-    });
-    if cfg!(windows) && forgotten {
-        return true;
-    }
     got["Plan"].as_array().unwrap().iter().any(|entry| {
         let target = &entry["Target"];
         let was = |of, action| acts(of, target, &action);
@@ -368,17 +423,50 @@ fn looks_differ(case: &Value, got: &Value, wanted: &Value) -> Option<String> {
     })
 }
 
+fn rootless_tree(root: &Path) -> BTreeMap<PathBuf, String> {
+    tree(root).into_iter().map(|(path, what)| (path, rootless(&what, root))).collect()
+}
+
 fn changes_differ(got: &Value, wanted: &Value, roots: [&Path; 2]) -> Option<String> {
     let parts = ["Plan", "Results", "Records"];
     parts.iter().find_map(|part| difference(part, &got[part], &wanted[part])).or_else(|| {
-        let trees = roots.map(|root| {
-            let entries = tree(root).into_iter();
-            let entries = entries
-                .map(|(path, what)| (path.display().to_string(), json!(rootless(&what, root))));
-            Value::Object(entries.collect())
-        });
-        difference("the tree", &trees[0], &trees[1])
+        let [ours, theirs] = roots.map(rootless_tree);
+        (ours != theirs).then(|| "the trees differ".into())
     })
+}
+
+/// What a case was and what became of it, for a run on a machine nobody can look at.
+fn told(case: &Value, got: &Value, wanted: &Value, roots: [&Path; 2]) -> String {
+    let mut lines = Vec::new();
+    for part in ["Want", "Recorded", "Clean", "Swap", "Replace", "Skills", "Repo"] {
+        let mut asked = case[part].clone();
+        without_root(&mut asked, roots[0]);
+        lines.push(format!("{part}: {asked}"));
+    }
+    for part in ["Swapped", "Errors"] {
+        lines.push(format!("{part}: {}, in Go {}", got[part], wanted[part]));
+    }
+    for part in ["Plan", "Results", "Records"] {
+        let (ours, theirs) = (got[part].as_array().unwrap(), wanted[part].as_array().unwrap());
+        for at in 0..ours.len().max(theirs.len()) {
+            let [ours, theirs] = [ours, theirs].map(|list| list.get(at).unwrap_or(&Value::Null));
+            if ours != theirs {
+                lines.push(format!("{part}[{at}]: {ours}, in Go {theirs}"));
+            }
+        }
+    }
+    let [ours, theirs] = roots.map(rootless_tree);
+    let paths: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
+    for path in paths {
+        let [ours, theirs] =
+            [&ours, &theirs].map(|tree| tree.get(path).map_or("nothing", String::as_str));
+        if ours != theirs {
+            lines.push(format!("{}: {ours}, in Go {theirs}", path.display()));
+        } else if path.starts_with("home") {
+            lines.push(format!("{}: {ours}", path.display()));
+        }
+    }
+    lines.join("\n    ")
 }
 
 #[test]
@@ -418,6 +506,9 @@ fn every_tree_is_planned_and_changed_as_in_go() {
         }
         without_root(&mut got, root);
         without_root(&mut wanted, go_root);
+        if cfg!(windows) {
+            as_with_a_missing_folder(&got, &mut wanted);
+        }
         let results = got["Results"].as_array().unwrap();
         let unreadable = results.iter().any(|result| result["Action"] == UNREADABLE);
         let intended = !unreadable && go_does_otherwise(&got, &wanted);
@@ -429,10 +520,11 @@ fn every_tree_is_planned_and_changed_as_in_go() {
                 compared.then(|| changes_differ(&got, &wanted, [root, go_root]))?
             });
         if let Some(what) = what {
-            wrong.push(format!("case {number}: {what}; errors in Rust: {}", got["Errors"]));
+            let told = told(case, &got, &wanted, [root, go_root]);
+            wrong.push(format!("case {number}: {what}\n    {told}"));
         }
     }
-    let first: Vec<_> = wrong.iter().take(10).map(String::as_str).collect();
+    let first: Vec<_> = wrong.iter().take(20).map(String::as_str).collect();
     assert!(wrong.is_empty(), "{} of {CASES} cases differ:\n{}", wrong.len(), first.join("\n"));
     assert!(
         seen[..usize::from(UNREADABLE)].iter().all(|times| *times > 15),
@@ -583,6 +675,22 @@ fn a_yes_covers_only_what_the_question_was_about() {
     let outcomes = plan_one(&homes, &path, &[]).execute(true);
     assert_eq!(fs::read_to_string(outcomes[0].moved.as_ref().unwrap()).unwrap(), "came later");
     assert_eq!(fs::read_to_string(&path).unwrap(), "a");
+}
+
+#[test]
+fn what_is_in_the_way_moves_to_the_place_that_was_chosen_or_stays() {
+    let homes = homes();
+    let path = homes.home.join("file");
+    fs::write(&path, "agreed").unwrap();
+    let mut plan = plan_one(&homes, &path, &[]);
+    plan.entries[0].choose_backup().unwrap();
+    let backup = plan.entries[0].backup.clone();
+    fs::write(&backup, "came later").unwrap();
+    let outcomes = plan.execute(true);
+    assert!(outcomes[0].error().is_some(), "{outcomes:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "agreed");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "came later");
+    assert_eq!(fs::read_dir(&homes.home).unwrap().count(), 2);
 }
 
 fn plan_removal(homes: &Homes, clean: &[PathBuf], recorded: &[LinkRecord]) -> Plan {

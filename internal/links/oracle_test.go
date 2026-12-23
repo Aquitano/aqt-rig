@@ -3,8 +3,10 @@ package links_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -42,11 +44,23 @@ type oracleAnswer struct {
 	Plan    []oracleEntry
 	Results []oracleEntry
 	Records []state.Link
+	// Errors and Swapped only explain a case that differs.
+	Errors  []string
+	Swapped string
+}
+
+// said is err with the number the system gave it.
+func said(err error) string {
+	var code syscall.Errno
+	if errors.As(err, &code) {
+		return fmt.Sprintf("%v (os error %d)", err, uint(code))
+	}
+	return err.Error()
 }
 
 func (c oracleCase) answer(t *testing.T) oracleAnswer {
 	t.Helper()
-	out := oracleAnswer{Looks: []oracleLook{}, Plan: []oracleEntry{}, Results: []oracleEntry{}, Records: []state.Link{}}
+	out := oracleAnswer{Looks: []oracleLook{}, Plan: []oracleEntry{}, Results: []oracleEntry{}, Records: []state.Link{}, Errors: []string{}}
 	for _, path := range c.Look {
 		target, _ := links.Target(path)
 		var way *links.LinkOnTheWayError
@@ -62,12 +76,18 @@ func (c oracleCase) answer(t *testing.T) oracleAnswer {
 		out.Plan = append(out.Plan, oracleEntry{Target: e.Target, Action: e.Action, Found: found(e), Refused: links.Refused(e) != nil})
 	}
 	if c.Swap != nil {
+		out.Swapped = "done"
 		if err := os.Rename(c.Swap.From, c.Swap.To); err != nil {
-			t.Logf("swap: %v", err)
+			out.Swapped = said(err)
 		}
 	}
 	results := links.Execute(entries, c.Replace)
 	for _, r := range results {
+		for _, err := range []error{r.Err, r.Cleanup} {
+			if err != nil {
+				out.Errors = append(out.Errors, r.Target+": "+said(err))
+			}
+		}
 		out.Results = append(out.Results, oracleEntry{
 			Target: r.Target, Action: r.Action, Found: found(r.Entry), Replaced: r.Replaced && r.Err == nil,
 			Removed: r.Removed, Restored: r.Restored, Gone: r.CopyGone, Fail: r.Failed(), Moved: r.Moved,

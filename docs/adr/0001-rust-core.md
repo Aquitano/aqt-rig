@@ -106,4 +106,5 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A link found already in place is looked at once more before it gets a record. Go records it without looking.
 - A dead link that aqt-rig recorded is released, also when a profile cleans its folder, so what it replaced comes back. Go removes the link and forgets the copy.
 - A dead link is left alone when what it leads to is back by the time it would be removed.
-- On Windows, a copy whose folder is missing is reported and its record stays. Go forgets the record.
+- On Windows, a copy that cannot go back because its folder is missing is reported and its record stays. Go drops the record.
+- A file in the way moves to the place its record names, or stays when that place is taken by then. A file that was saved right before the move goes back.
