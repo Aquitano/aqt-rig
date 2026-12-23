@@ -13,6 +13,8 @@ export type Alignment = {
   files: boolean | null;
   skills: boolean | null;
   observations: Array<string>;
+  /** The skills Rig left out because the machine lacks a command they need. */
+  skipped: Array<string>;
 };
 
 /** What /api/agents says about one machine. */
@@ -40,7 +42,10 @@ function check(agent: string, held?: AgentHost, catalog?: Catalog): Alignment {
   if (rule?.blocked) {
     observations.push("The skills directory is blocked.");
   }
-  for (const gap of rule?.not_linked ?? []) {
+  const { skipped = [], gaps = [] } = Object.groupBy(rule?.not_linked ?? [], ({ why }) =>
+    why === "command-missing" ? "skipped" : "gaps",
+  );
+  for (const gap of gaps) {
     observations.push(`${gap.skill} · ${gap.why}${gap.command ? ` · ${gap.command}` : ""}`);
   }
   const expected = catalog?.files.filter((f) => f.path.startsWith(skillFolder)) ?? [];
@@ -58,12 +63,18 @@ function check(agent: string, held?: AgentHost, catalog?: Catalog): Alignment {
       `${a.skills.length} local skills. ${compared.length} of ${expected.length} repository skills compared.`,
     );
   }
-  const problems = rule?.blocked || rule?.not_linked?.length || different.length;
-  const covered = rule
-    ? !a || !catalog || compared.length >= rule.linked
-    : compared.length > 0 && compared.length === expected.length;
+  const problems = rule?.blocked || gaps.length || different.length;
+  const covered =
+    !!catalog &&
+    (rule ? !a || compared.length >= rule.linked : compared.length > 0 && compared.length === expected.length);
   const skills = problems ? false : covered ? true : null;
-  return { agent, files, skills, observations };
+  return {
+    agent,
+    files,
+    skills,
+    observations,
+    skipped: skipped.map(({ skill, command }) => (command ? `${skill} (${command})` : skill)),
+  };
 }
 
 export function inspect(machine: Device, held?: AgentHost, catalog?: Catalog) {

@@ -33,6 +33,9 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           <Detail name="Instructions">{alignments[alignment(p.files)].label}</Detail>
           <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
+          {p.skipped.length > 0 && (
+            <small className="tw:block">Skipped, because a command is missing: {p.skipped.join(", ")}</small>
+          )}
         </div>
       ))}
       <div className="actions">
@@ -114,7 +117,9 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         </h2>
         {profiles.length > 0 && (
           <small>
-            Instructions aligned {aligned("files")} · Skills aligned {aligned("skills")}
+            {compared
+              ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
+              : "Not compared with a config repository"}
           </small>
         )}
       </div>
