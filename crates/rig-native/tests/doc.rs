@@ -516,6 +516,15 @@ fn known_files(r: &mut Random) -> Vec<File> {
     out
 }
 
+#[test]
+fn an_edit_takes_one_byte_order_mark_and_leaves_a_second_to_the_parser() {
+    for (format, text) in [(Format::Toml, "a = 1\n"), (Format::Json, "{\n  \"a\": 1\n}\n")] {
+        let marked = |marks: usize| ("\u{feff}".repeat(marks) + text).into_bytes();
+        assert_eq!(edit(format, &marked(1), &[]).unwrap(), marked(1));
+        assert!(edit(format, &marked(2), &[]).is_err(), "{format}");
+    }
+}
+
 /// Reads and edits files as Go does, down to each byte.
 #[test]
 fn files_match_go() {

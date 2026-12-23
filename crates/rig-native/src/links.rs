@@ -259,11 +259,20 @@ pub fn plan(input: &Input<'_>) -> Result<Plan, LinkError> {
     let mut plan =
         Plan { entries: Vec::new(), home: input.home.into(), repo, skills: input.skills };
     let wanted: HashSet<PathBuf> = input.want.iter().map(|want| clean(&want.path)).collect();
+    let records: HashMap<PathBuf, &LinkRecord> =
+        input.recorded.iter().map(|record| (clean(&record.path), record)).collect();
+    // Its record says what goes back to the path, so its record decides.
+    let gives_back = |path: &PathBuf| {
+        records.get(path).is_some_and(|record| {
+            record.moved_to.is_some() && still_made(path, record).unwrap_or(true)
+        })
+    };
     let mut taken = HashSet::new();
     for folder in input.clean {
         match dead_links(folder, &plan.repo) {
             Ok(links) => {
-                for path in links.into_iter().filter(|path| !wanted.contains(path)) {
+                let left = |path: &PathBuf| !wanted.contains(path) && !gives_back(path);
+                for path in links.into_iter().filter(left) {
                     plan.add(&mut taken, path, None, |_| Ok(Action::RemoveDead));
                 }
             }
@@ -276,8 +285,6 @@ pub fn plan(input: &Input<'_>) -> Result<Plan, LinkError> {
             plan.add(&mut taken, path, record.moved_to.clone(), |path| released(path, record));
         }
     }
-    let records: HashMap<PathBuf, &LinkRecord> =
-        input.recorded.iter().map(|record| (clean(&record.path), record)).collect();
     for want in input.want {
         let path = clean(&want.path);
         if !taken.insert(path.clone()) {
@@ -392,12 +399,16 @@ fn dead_links(folder: &Path, repo: &Path) -> Result<Vec<PathBuf>, LinkError> {
     let mut dead = Vec::new();
     for entry in entries {
         let path = clean(&folder.join(entry.map_err(&failed)?.file_name()));
-        if target(&path)?.is_some_and(|target| within(&target, repo)) && is_dead(&path) {
+        if is_dead_into(&path, repo)? {
             dead.push(path);
         }
     }
     dead.sort();
     Ok(dead)
+}
+
+fn is_dead_into(path: &Path, repo: &Path) -> Result<bool, LinkError> {
+    Ok(target(path)?.is_some_and(|target| within(&target, repo)) && is_dead(path))
 }
 
 /// A path of the repo, which a leading slash does not lead out of.
@@ -488,19 +499,19 @@ impl Plan {
     }
 
     /// Decides the entry again for what its path and its source hold now, since a step or an earlier
-    /// entry may have changed them. `None` is a dead link that is gone, and `false` a path that holds
+    /// entry may have changed them. `None` is a dead link that is gone or leads somewhere by now, and `false` a path that holds
     /// something no yes covers.
     fn look_again(&self, entry: &mut Entry) -> Result<Option<bool>, LinkError> {
         if matches!(entry.action, Action::Create | Action::Relink) && !source_exists(entry)? {
             entry.action = Action::SourceMissing;
         }
         let settled = match entry.action {
-            Action::InPlace
-            | Action::SourceMissing
-            | Action::Forget
-            | Action::MoveBack
-            | Action::Unreadable(_) => true,
+            Action::SourceMissing | Action::Forget | Action::MoveBack | Action::Unreadable(_) => {
+                true
+            }
+            Action::RemoveDead if !is_dead_into(&entry.path, &self.repo)? => return Ok(None),
             Action::Create
+            | Action::InPlace
             | Action::Relink
             | Action::InTheWay(_)
             | Action::RemoveDead
@@ -544,7 +555,8 @@ impl Plan {
         let entry = &outcome.entry;
         match &entry.action {
             Action::InPlace | Action::Unreadable(_) => {}
-            Action::SourceMissing => existing_source(entry).map(drop)?,
+            // Also when the source is there by now, since nothing was planned for the path.
+            Action::SourceMissing => return Err(source_missing(entry)),
             Action::Create => make(&entry.path, existing_source(entry)?)?,
             Action::Relink => (_, outcome.leftover) = put_in_place(entry, false)?,
             Action::InTheWay(found) if replace => {
@@ -660,9 +672,8 @@ fn give_back_from(
     way_unchanged(copy, path, home, from, repo)?;
     match fs::symlink_metadata(path) {
         Ok(_) => return Ok(GivenBack::Kept),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        // A folder above the path is a file of the owner.
-        Err(error) if missing(&error) => return Ok(GivenBack::Kept),
+        Err(error) if missing(&error) && below_a_file(path) => return Ok(GivenBack::Kept),
+        Err(error) if missing(&error) => {}
         Err(error) => return Err(LinkError::io("look at", path)(error)),
     }
     if !occupied(copy).map_err(LinkError::io("look at", copy))? {
@@ -674,6 +685,13 @@ fn give_back_from(
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(GivenBack::Kept),
         Err(error) => Err(LinkError::io("move back", copy)(error)),
     }
+}
+
+/// Whether a folder above `path` is a file of the owner. Windows gives the same error for that as for
+/// a folder that does not exist.
+fn below_a_file(path: &Path) -> bool {
+    let above = path.ancestors().skip(1).find_map(|folder| fs::metadata(folder).ok());
+    above.is_some_and(|info| !info.is_dir())
 }
 
 fn may_move_back(
@@ -719,9 +737,12 @@ fn source_exists(entry: &Entry) -> Result<bool, LinkError> {
 fn existing_source(entry: &Entry) -> Result<&Path, LinkError> {
     match &entry.source {
         Some(source) if source_exists(entry)? => Ok(source),
-        Some(source) => Err(LinkError::SourceMissing(source.clone())),
-        None => Err(LinkError::SourceMissing(entry.path.clone())),
+        Some(_) | None => Err(source_missing(entry)),
     }
+}
+
+fn source_missing(entry: &Entry) -> LinkError {
+    LinkError::SourceMissing(entry.source.as_ref().unwrap_or(&entry.path).clone())
 }
 
 /// Makes the new link beside what is there before that is set aside, so a link that cannot be made

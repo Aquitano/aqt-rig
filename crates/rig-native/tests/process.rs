@@ -6,13 +6,14 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio, exit};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rig_native::process::{
-    Containment, Failure, Limits, OUTPUT_WAIT, Stream, Streams, Terminal, environment, find, run,
-    start, tool_path,
+    Captured, Containment, Failure, Input, Limits, OUTPUT_WAIT, Output, Sink, Stream, Streams,
+    Terminal, environment, find, run, start, tool_path,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +42,33 @@ fn plays_a_role() {
             fs::write("late", "").unwrap();
         }
         "holds the output" => sleep(OUTPUT_WAIT * 2),
+        "holds the streams and uses them late" => {
+            sleep(OUTPUT_WAIT + LATE);
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).unwrap();
+            let heard = writeln!(std::io::stdout(), "late").is_ok();
+            fs::write("late", format!("{heard} {}", input.len())).unwrap();
+        }
+        "leaves its streams to its child" => {
+            drop(role("holds the streams and uses them late", &here).spawn().unwrap());
+        }
+        "takes turns" => {
+            println!();
+            for turn in 0..200 {
+                println!("out {turn}");
+                eprintln!("err {turn}");
+            }
+        }
+        "hands its own streams on" => {
+            let own = || Streams { input: Input::Own, output: Sink::Own, watch: None };
+            let begin = |name| start(role(name, &here), limits(Some(60), MAY_OUTLIVE), own());
+            begin("repeats its input").unwrap().wait().unwrap();
+            let output = begin("takes turns").unwrap().wait().unwrap();
+            assert_eq!(output, Output::default());
+            let began = Instant::now();
+            begin("leaves its output to its child").unwrap().wait().unwrap();
+            assert!(began.elapsed() < OUTPUT_WAIT, "it waited for output that is not its own");
+        }
         "waits for its child" => drop(quiet("writes late").wait()),
         "leaves its child" => {
             drop(quiet("writes late"));
@@ -140,7 +168,7 @@ fn another_thread_cancels_a_program_once_its_output_says_it_runs() {
 fn input_reaches_the_program_and_one_that_ignores_it_ends_as_usual() {
     let folder = tempfile::tempdir().unwrap();
     let input = b"0123456789".repeat(100_000);
-    let streams = || Streams { input: input.clone(), watch: None };
+    let streams = || Streams { input: Input::Bytes(input.clone()), ..Streams::default() };
     let begin =
         |name| start(role(name, folder.path()), limits(Some(60), MAY_OUTLIVE), streams()).unwrap();
     begin("repeats its input").wait().unwrap();
@@ -211,6 +239,84 @@ fn output_a_child_holds_is_waited_for_only_so_long() {
     assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
 
     run(leaves(), limits(None, Terminal::Shared)).unwrap();
+}
+
+#[test]
+fn limits_hold_while_nobody_waits_and_a_late_wait_finds_what_happened() {
+    let folders = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let begin = |name, at: usize, deadline, terminal| {
+        let command = role(name, folders[at].path());
+        start(command, limits(deadline, terminal), Streams::default()).unwrap()
+    };
+    let slow = begin("waits for its child", 0, Some(1), MAY_OUTLIVE);
+    let contained = begin("leaves its child", 1, None, ENDS);
+    let quick = begin("takes turns", 2, Some(2), MAY_OUTLIVE);
+    assert!(!wrote_late(folders[0].path()), "the deadline waited for a caller");
+    assert!(folders[1].path().join("started").exists(), "the child was never started");
+    assert!(!folders[1].path().join("late").exists(), "a child outlived its program");
+    let error = slow.wait().unwrap_err();
+    assert!(matches!(error.failure, Failure::Deadline(_)), "{error}");
+    contained.wait().unwrap();
+    quick.wait().unwrap();
+}
+
+#[test]
+fn the_pipes_close_when_the_wait_for_output_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let pieces = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&pieces);
+    let watch = move |_: Stream, _: &[u8]| {
+        count.fetch_add(1, Ordering::SeqCst);
+    };
+    let given = 10_000_000;
+    let streams = Streams {
+        input: Input::Bytes(vec![b'x'; given]),
+        watch: Some(Arc::new(watch)),
+        ..Streams::default()
+    };
+    let command = role("leaves its streams to its child", folder.path());
+    let error = start(command, limits(Some(60), MAY_OUTLIVE), streams).unwrap().wait().unwrap_err();
+    assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
+    assert_eq!(Arc::strong_count(&pieces), 1, "a reader is left");
+    let before = pieces.load(Ordering::SeqCst);
+    let late = folder.path().join("late");
+    let began = Instant::now();
+    while fs::read(&late).map_or(0, |text| text.len()) == 0 {
+        assert!(began.elapsed() < LATE * 5, "the child still waits for its input");
+        sleep(Duration::from_millis(50));
+    }
+    let late = fs::read_to_string(late).unwrap();
+    let (heard, read) = late.split_once(' ').unwrap();
+    assert_eq!(heard, "false", "someone still took output");
+    assert!(read.parse::<usize>().unwrap() < given, "someone still gave input");
+    assert_eq!(pieces.load(Ordering::SeqCst), before);
+}
+
+/// Whether `text` has the lines of "takes turns" in the order they were written.
+fn in_turn(text: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(text);
+    let turns = |line: &&str| line.starts_with("out ") || line.starts_with("err ");
+    let wanted = (0..200).flat_map(|turn| [format!("out {turn}"), format!("err {turn}")]);
+    text.lines().filter(turns).eq(wanted)
+}
+
+#[test]
+fn both_outputs_through_one_pipe_keep_their_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let begin = |name, input: &[u8]| {
+        let input = Input::Bytes(input.to_vec());
+        let streams = Streams { input, output: Sink::Merged, watch: None };
+        start(role(name, folder.path()), limits(Some(60), MAY_OUTLIVE), streams).unwrap()
+    };
+    let output = begin("takes turns", b"").wait().unwrap();
+    assert!(in_turn(&output.stdout.kept), "{}", String::from_utf8_lossy(&output.stdout.kept));
+    assert_eq!(output.stderr, Captured::default());
+
+    // The program in between hands its streams on. Its last child still holds the output.
+    let error = begin("hands its own streams on", b"given").wait().unwrap_err();
+    assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
+    assert!(in_turn(&error.output.stdout.kept), "{error:?}");
+    assert_eq!(fs::read(folder.path().join("input")).unwrap(), b"given");
 }
 
 #[test]

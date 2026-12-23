@@ -2,14 +2,19 @@
 //! found.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+mod pipes;
+
+use pipes::{Pipe, Raw, Stop, Stopped};
 
 /// How long output may stay open after its program ended, since a child such as ssh can keep it.
 pub const OUTPUT_WAIT: Duration = Duration::from_secs(5);
@@ -62,15 +67,39 @@ pub enum Stream {
     Stderr,
 }
 
-/// Gets every piece of output, also what is over the limit, each stream from a thread of its own.
-/// The program waits while this is slow.
+/// Gets every piece of captured output, also what is over the limit, each pipe from a thread of its
+/// own. The program waits while this is slow. It is never called once [`Running::wait`] returned.
 pub type Watch = Arc<dyn Fn(Stream, &[u8]) + Send + Sync>;
 
-/// What a program reads, and who sees its output while it runs.
+/// What a program reads from its standard input.
+#[derive(Clone, Default)]
+pub enum Input {
+    #[default]
+    Nothing,
+    /// The program need not read all of it.
+    Bytes(Vec<u8>),
+    /// The standard input of this process.
+    Own,
+}
+
+/// Where a program's output goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sink {
+    #[default]
+    Captured,
+    /// Captured through one pipe, so both outputs keep the order they were written in. All of it
+    /// counts as [`Stream::Stdout`].
+    Merged,
+    /// Straight to the standard output and error of this process. Nothing is kept or watched, and
+    /// the program is over when it exits, whoever still holds its output.
+    Own,
+}
+
+/// What a program reads, where its output goes, and who sees it while the program runs.
 #[derive(Clone, Default)]
 pub struct Streams {
-    /// Its standard input. It need not read all of it.
-    pub input: Vec<u8>,
+    pub input: Input,
+    pub output: Sink,
     pub watch: Option<Watch>,
 }
 
@@ -89,6 +118,7 @@ pub struct Output {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Failure {
+    /// It did not start, or it was ended at once because this process could not get a thread for it.
     #[error("start it: {0}")]
     Start(#[source] io::Error),
     /// The program was started where its children could not be held, and ended before it ran.
@@ -144,14 +174,14 @@ fn after_colon(output: &Output) -> String {
     if text.is_empty() { String::new() } else { format!(": {text}") }
 }
 
-/// Runs a program without input to its end. See [`start`].
+/// Runs a program without input to its end and captures its output. See [`start`].
 pub fn run(command: Command, limits: Limits) -> Result<Output, RunError> {
     start(command, limits, Streams::default())?.wait()
 }
 
-/// Starts a program and captures its output. When this returns, the system holds the program where
-/// its process tree can be ended, unless it shares the terminal. On Unix a process that leaves the
-/// group on purpose, as setsid does, is not held.
+/// Starts a program. When this returns, the system holds the program where its process tree can be
+/// ended, unless it shares the terminal, and its limits hold whether or not someone waits for it. On
+/// Unix a process that leaves the group on purpose, as setsid does, is not held.
 pub fn start(mut command: Command, limits: Limits, streams: Streams) -> Result<Running, RunError> {
     let program = command.get_program().to_owned();
     let args: Vec<_> = command.get_args().map(OsStr::to_owned).collect();
@@ -159,17 +189,18 @@ pub fn start(mut command: Command, limits: Limits, streams: Streams) -> Result<R
         let (program, args) = (program.clone(), args.clone());
         RunError { program, args, failure, output: Box::default() }
     };
-    let Streams { input, watch } = streams;
-    command.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let connected = connect(&mut command, &streams).and_then(|merged| Ok((merged, pipes::stop()?)));
+    let (merged, (stop, stopped)) = connected.map_err(|error| fail(Failure::Start(error)))?;
     let started = Instant::now();
     tree::prepare(&mut command, limits.terminal);
-    let mut child = match spawn(&mut command) {
-        Ok(child) => child,
-        Err(error) => return Err(fail(Failure::Start(error))),
-    };
-    let tree = match tree::Tree::hold(&child, limits.terminal) {
-        Ok(tree) => tree,
+    let spawned = spawn(&mut command);
+    // It has the program's end of a merged pipe, which stays open for as long as anyone has it.
+    drop(command);
+    let mut child = spawned.map_err(|error| fail(Failure::Start(error)))?;
+    let held = tree::exit_of(&child)
+        .and_then(|exit| Ok((exit, tree::Tree::hold(&child, limits.terminal)?)));
+    let (exit, tree) = match held {
+        Ok(held) => held,
         Err(error) => {
             // The failure to hold it is the one to report. A failed kill means it is gone.
             let _ = child.kill();
@@ -177,35 +208,52 @@ pub fn start(mut command: Command, limits: Limits, streams: Streams) -> Result<R
             return Err(fail(Failure::Contain(error)));
         }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        // A program that stops reading closes the pipe. Its exit code says whether that was wrong.
-        thread::spawn(move || drop(stdin.write_all(&input)));
-    }
     let (events, received) = channel();
-    let watched = |stream| watch.clone().map(|watch| (stream, watch));
-    let (out, err) = (watched(Stream::Stdout), watched(Stream::Stderr));
-    let stdout = capture(child.stdout.take(), limits.output, events.clone(), out);
-    let stderr = capture(child.stderr.take(), limits.output, events.clone(), err);
-    let exit = tree::exit_of(&child);
-    let waiter = thread::spawn({
-        let events = events.clone();
-        move || {
-            exit.wait();
-            let _ = events.send(Event::Exited);
-        }
-    });
-    Ok(Running {
-        program,
-        args,
-        limits,
-        started,
+    let cancel = Cancel { tree: Arc::new(Mutex::new(Some(tree))), events };
+    let open = match streams.output {
+        Sink::Captured => 2,
+        Sink::Merged => 1,
+        Sink::Own => 0,
+    };
+    let supervisor =
+        Supervisor { limits, started, cancel: cancel.clone(), events: received, open, stop };
+    let mut running = Running {
+        program: program.clone(),
+        args: args.clone(),
         child,
-        cancel: Cancel { tree: Arc::new(Mutex::new(Some(tree))), events },
-        events: received,
-        stdout,
-        stderr,
-        waiter: Some(waiter),
-    })
+        cancel,
+        supervisor: None,
+        threads: Vec::new(),
+        stdout: Arc::default(),
+        stderr: Arc::default(),
+        reaped: false,
+    };
+    let supervised = running.supervise(supervisor, exit, merged, streams, &stopped);
+    // Dropping the program ends it.
+    supervised.map(|()| running).map_err(|error| fail(Failure::Start(error)))
+}
+
+/// Gives the program its streams, and returns this process's end of a merged pipe.
+fn connect(command: &mut Command, streams: &Streams) -> io::Result<Option<Raw>> {
+    command.stdin(match streams.input {
+        Input::Nothing => Stdio::null(),
+        Input::Bytes(_) => Stdio::piped(),
+        Input::Own => Stdio::inherit(),
+    });
+    match streams.output {
+        Sink::Captured => {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
+        Sink::Merged => {
+            let (ours, stdout, stderr) = pipes::merged()?;
+            command.stdout(stdout).stderr(stderr);
+            return Ok(Some(ours));
+        }
+        Sink::Own => {
+            command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        }
+    }
+    Ok(None)
 }
 
 /// Linux does not start a program that is open for writing, which one just written still is for a
@@ -227,12 +275,15 @@ enum Event {
     Exited,
     Closed,
     Cancelled,
+    /// Nobody wants to know how the program ends.
+    Dropped,
 }
 
 /// Ends a [`Running`] program from anywhere. Its wait then gives [`Failure::Cancelled`].
 #[derive(Clone)]
 pub struct Cancel {
-    /// `None` once the program is reaped, since its number may be another program's by then.
+    /// `None` once the program is over. What it left running stays then, and its number may soon be
+    /// another program's.
     tree: Arc<Mutex<Option<tree::Tree>>>,
     events: Sender<Event>,
 }
@@ -253,25 +304,35 @@ impl Cancel {
         }
     }
 
+    fn over(&self) {
+        *self.tree() = None;
+    }
+
     fn tree(&self) -> MutexGuard<'_, Option<tree::Tree>> {
         self.tree.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// A started program. Dropping it ends the program, and its process tree when that is held.
+/// A started program. Dropping it ends a program that still runs, and its process tree when that is
+/// held.
 #[must_use]
 pub struct Running {
     program: OsString,
     args: Vec<OsString>,
-    limits: Limits,
-    started: Instant,
     child: Child,
     cancel: Cancel,
-    events: Receiver<Event>,
+    supervisor: Option<JoinHandle<Ended>>,
+    /// Those that wait for the exit and move the bytes of the pipes.
+    threads: Vec<JoinHandle<()>>,
     stdout: Arc<Mutex<Captured>>,
     stderr: Arc<Mutex<Captured>>,
-    /// Taken once the program is reaped.
-    waiter: Option<JoinHandle<()>>,
+    reaped: bool,
+}
+
+impl fmt::Debug for Running {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running").field("program", &self.program).finish_non_exhaustive()
+    }
 }
 
 impl Running {
@@ -283,48 +344,157 @@ impl Running {
         self.cancel.clone()
     }
 
-    /// Waits until the program and its output end, or its deadline passes.
+    /// Waits until the program and its output end, or its deadline passes. A program that ended in
+    /// time succeeds, however late this is called.
     pub fn wait(mut self) -> Result<Output, RunError> {
-        let ended = self.watch();
-        let status = self.reap();
+        let (ended, status) = self.finish();
         let output = Output { stdout: taken(&self.stdout), stderr: taken(&self.stderr) };
         let failure = match (ended, status) {
-            (Ended::Stopped(after), _) => Failure::Deadline(after),
-            (Ended::Cancelled, _) => Failure::Cancelled,
-            (Ended::Alone | Ended::OutputHeld, Err(error)) => Failure::Wait(error),
-            (Ended::Alone | Ended::OutputHeld, Ok(status)) if !status.success() => {
+            (Some(Ended::Stopped(after)), _) => Failure::Deadline(after),
+            (Some(Ended::Cancelled), _) => Failure::Cancelled,
+            (None, _) => Failure::Wait(io::Error::other("the thread that watched it is gone")),
+            (Some(Ended::Alone | Ended::OutputHeld), Err(error)) => Failure::Wait(error),
+            (Some(Ended::Alone | Ended::OutputHeld), Ok(status)) if !status.success() => {
                 Failure::Exit(status)
             }
-            (Ended::OutputHeld, Ok(_))
-                if self.limits.terminal.containment() == Containment::MayOutlive =>
-            {
-                Failure::OutputHeld
-            }
-            (Ended::Alone | Ended::OutputHeld, Ok(_)) => return Ok(output),
+            (Some(Ended::OutputHeld), Ok(_)) => Failure::OutputHeld,
+            (Some(Ended::Alone), Ok(_)) => return Ok(output),
         };
         let (program, args) = (std::mem::take(&mut self.program), std::mem::take(&mut self.args));
         Err(RunError { program, args, failure, output: output.into() })
     }
 
-    fn watch(&self) -> Ended {
+    fn supervise(
+        &mut self,
+        supervisor: Supervisor,
+        exit: tree::Exit,
+        merged: Option<Raw>,
+        streams: Streams,
+        stopped: &Stopped,
+    ) -> io::Result<()> {
+        let kept = supervisor.limits.output;
+        self.supervisor = Some(thread(move || supervisor.run())?);
+        let events = &self.cancel.events;
+        let exited = events.clone();
+        self.threads.push(thread(move || {
+            exit.wait();
+            let _ = exited.send(Event::Exited);
+        })?);
+        let stdout = self.child.stdout.take().map(Raw::from).or(merged);
+        let stderr = self.child.stderr.take().map(Raw::from);
+        for (pipe, stream, into) in
+            [(stdout, Stream::Stdout, &self.stdout), (stderr, Stream::Stderr, &self.stderr)]
+        {
+            let Some(pipe) = pipe else { continue };
+            let pipe = Pipe::of(pipe)?;
+            let (into, watch) = (Arc::clone(into), streams.watch.clone());
+            let (stopped, closed) = (stopped.clone(), events.clone());
+            self.threads.push(thread(move || {
+                capture(&pipe, &stopped, kept, &into, |piece| {
+                    if let Some(watch) = &watch {
+                        watch(stream, piece);
+                    }
+                });
+                let _ = closed.send(Event::Closed);
+            })?);
+        }
+        if let (Some(stdin), Input::Bytes(bytes)) = (self.child.stdin.take(), streams.input) {
+            let stopped = stopped.clone();
+            let pipe = Pipe::of(stdin.into())?;
+            self.threads.push(thread(move || {
+                // A program that stops reading closes the pipe. Its exit code says whether that was
+                // wrong.
+                let mut left = &*bytes;
+                while !left.is_empty()
+                    && let Some(written) = pipe.write(left, &stopped)
+                {
+                    left = left.get(written..).unwrap_or_default();
+                }
+            })?);
+        }
+        Ok(())
+    }
+
+    /// Collects the exit status once nothing of this process deals with the program any more. The
+    /// program keeps its number until then, so ending the tree before this cannot reach another one.
+    fn finish(&mut self) -> (Option<Ended>, io::Result<ExitStatus>) {
+        let ended = self.supervisor.take().and_then(|supervisor| supervisor.join().ok());
+        if ended.is_none() {
+            self.cancel.end();
+        }
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        self.cancel.over();
+        self.reaped = true;
+        (ended, self.child.wait())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !self.reaped {
+            self.cancel.end();
+            let _ = self.cancel.events.send(Event::Dropped);
+            let _ = self.finish();
+        }
+    }
+}
+
+fn thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<JoinHandle<T>> {
+    #[cfg(all(test, unix))]
+    tests::may_start_a_thread()?;
+    thread::Builder::new().spawn(work)
+}
+
+enum Ended {
+    Alone,
+    OutputHeld,
+    Stopped(Duration),
+    Cancelled,
+}
+
+/// Holds a program to its limits from its start until it and its output are over.
+struct Supervisor {
+    limits: Limits,
+    started: Instant,
+    cancel: Cancel,
+    events: Receiver<Event>,
+    /// How many pipes still bring output.
+    open: usize,
+    stop: Stop,
+}
+
+impl Supervisor {
+    fn run(mut self) -> Ended {
+        let ended = self.watch();
+        self.cancel.over();
+        drop(self.stop);
+        ended
+    }
+
+    fn watch(&mut self) -> Ended {
+        let contained = self.limits.terminal.containment() == Containment::EndsWithProgram;
         let mut deadline =
             self.limits.deadline.and_then(|after| Some((self.started.checked_add(after)?, after)));
         // At a terminal, output that goes on is someone's to watch and to stop.
         let patient = self.limits.deadline.is_none() && self.limits.terminal == Terminal::Shared;
         let mut forced = None;
         let mut let_go = None;
-        let (mut exited, mut open) = (false, 2);
-        while !exited || open > 0 {
+        let mut exited = false;
+        while !exited || self.open > 0 {
             let next = [deadline.map(|(at, _)| at), let_go].into_iter().flatten().min();
             let event = match next {
                 Some(at) => self.events.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => self.events.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match event {
-                Ok(Event::Closed) => open -= 1,
+                Ok(Event::Closed) => self.open -= 1,
                 Ok(Event::Exited) => {
                     exited = true;
-                    if self.limits.terminal.containment() == Containment::EndsWithProgram {
+                    if contained {
                         self.cancel.end();
                     }
                     if !patient || forced.is_some() {
@@ -335,83 +505,47 @@ impl Running {
                     forced.get_or_insert(Ended::Cancelled);
                     let_go.get_or_insert(Instant::now() + OUTPUT_WAIT);
                 }
+                Ok(Event::Dropped) => return Ended::Cancelled,
                 Err(RecvTimeoutError::Timeout) => match deadline {
                     Some((at, after)) if at <= Instant::now() => {
                         self.cancel.end();
                         deadline = None;
                         forced.get_or_insert(Ended::Stopped(after));
                     }
-                    Some(_) | None => return forced.unwrap_or(Ended::OutputHeld),
+                    Some(_) | None => {
+                        let held = if contained { Ended::Alone } else { Ended::OutputHeld };
+                        return forced.unwrap_or(held);
+                    }
                 },
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         forced.unwrap_or(Ended::Alone)
     }
-
-    /// Collects the exit status. The process keeps its number until then, so ending the tree before
-    /// this cannot reach another program.
-    fn reap(&mut self) -> io::Result<ExitStatus> {
-        if let Some(waiter) = self.waiter.take() {
-            let _ = waiter.join();
-        }
-        *self.cancel.tree() = None;
-        self.child.wait()
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.waiter.is_some() {
-            self.cancel.end();
-            let _ = self.reap();
-        }
-    }
-}
-
-enum Ended {
-    Alone,
-    OutputHeld,
-    Stopped(Duration),
-    Cancelled,
 }
 
 fn taken(captured: &Mutex<Captured>) -> Captured {
     std::mem::take(&mut captured.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Reads to the end of `from`, also what is over the limit, since a program stops at a full pipe.
+/// Reads to the end of `pipe`, also what is over the limit, since a program stops at a full pipe.
 fn capture(
-    from: Option<impl Read + Send + 'static>,
+    pipe: &Pipe,
+    stopped: &Stopped,
     limit: usize,
-    events: Sender<Event>,
-    watch: Option<(Stream, Watch)>,
-) -> Arc<Mutex<Captured>> {
-    let captured = Arc::new(Mutex::new(Captured::default()));
-    let into = Arc::clone(&captured);
-    thread::spawn(move || {
-        if let Some(mut from) = from {
-            let mut buffer = [0; 16 * 1024];
-            loop {
-                let read = match from.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(read) => read,
-                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                };
-                let mut kept = into.lock().unwrap_or_else(PoisonError::into_inner);
-                let room = limit.saturating_sub(kept.kept.len()).min(read);
-                kept.kept.extend(buffer.iter().take(room));
-                kept.dropped += (read - room) as u64;
-                drop(kept);
-                if let Some((stream, watch)) = &watch {
-                    watch(*stream, buffer.get(..read).unwrap_or_default());
-                }
-            }
-        }
-        let _ = events.send(Event::Closed);
-    });
-    captured
+    into: &Mutex<Captured>,
+    watch: impl Fn(&[u8]),
+) {
+    let mut buffer = [0; 16 * 1024];
+    while let Some(read) = pipe.read(&mut buffer, stopped) {
+        let piece = buffer.get(..read).unwrap_or_default();
+        let mut captured = into.lock().unwrap_or_else(PoisonError::into_inner);
+        let room = limit.saturating_sub(captured.kept.len()).min(read);
+        captured.kept.extend(piece.iter().take(room));
+        captured.dropped += (read - room) as u64;
+        drop(captured);
+        watch(piece);
+    }
 }
 
 /// `PATH` with the folders installers add to shell profiles in front, so a timer finds the tools a
@@ -564,8 +698,9 @@ mod tree {
 
     pub struct Exit(Pid);
 
-    pub fn exit_of(child: &Child) -> Exit {
-        Exit(Pid::from_child(child))
+    #[allow(clippy::unnecessary_wraps, reason = "Windows needs a handle, and that can fail")]
+    pub fn exit_of(child: &Child) -> io::Result<Exit> {
+        Ok(Exit(Pid::from_child(child)))
     }
 
     impl Exit {
@@ -671,18 +806,54 @@ mod tree {
         }
     }
 
-    pub struct Exit(io::Result<OwnedHandle>);
+    pub struct Exit(OwnedHandle);
 
-    pub fn exit_of(child: &Child) -> Exit {
-        Exit(child.as_handle().try_clone_to_owned())
+    pub fn exit_of(child: &Child) -> io::Result<Exit> {
+        child.as_handle().try_clone_to_owned().map(Exit)
     }
 
     impl Exit {
         pub fn wait(self) {
-            if let Ok(process) = self.0 {
-                // SAFETY: the handle is open until this returns.
-                unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
-            }
+            // SAFETY: the handle is open until this returns.
+            unsafe { WaitForSingleObject(self.0.as_raw_handle(), INFINITE) };
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::cell::Cell;
+
+    use super::*;
+
+    thread_local! {
+        /// How many threads this one may still start.
+        static THREADS: Cell<usize> = const { Cell::new(usize::MAX) };
+    }
+
+    pub fn may_start_a_thread() -> io::Result<()> {
+        let left = THREADS.get().checked_sub(1).ok_or(ErrorKind::WouldBlock)?;
+        THREADS.set(left);
+        Ok(())
+    }
+
+    #[test]
+    fn a_program_ends_when_a_thread_for_it_cannot_start() {
+        let folder = tempfile::tempdir().unwrap();
+        for threads in 0..5 {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 1; echo > late"]).current_dir(folder.path());
+            let terminal = Terminal::OwnGroup(Containment::MayOutlive);
+            let limits = Limits { deadline: None, terminal, output: 0 };
+            let input = Input::Bytes(b"unread".to_vec());
+            THREADS.set(threads);
+            let error =
+                start(command, limits, Streams { input, ..Streams::default() }).unwrap_err();
+            assert!(matches!(error.failure, Failure::Start(_)), "{error}");
+        }
+        thread::sleep(Duration::from_millis(1500));
+        assert!(!folder.path().join("late").exists(), "a program went on");
     }
 }

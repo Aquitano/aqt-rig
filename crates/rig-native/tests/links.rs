@@ -311,6 +311,32 @@ fn without_root(value: &mut Value, root: &Path) {
     }
 }
 
+/// Whether the case meets an intended difference. Go keeps to a link it found in place whatever became
+/// of it since. It removes a dead link it recorded as any other when a folder to clean holds it, so
+/// what the link had replaced does not come back. And on Windows it takes a folder that is missing for
+/// one that is a file, so a copy that cannot go back there loses its record.
+fn go_does_otherwise(got: &Value, wanted: &Value) -> bool {
+    let acts = |of: &Value, target: &Value, action: &Action| {
+        let action = numbered(action).0;
+        let entries = of.as_array().unwrap();
+        entries.iter().any(|entry| entry["Target"] == *target && entry["Action"] == action)
+    };
+    let results = |of: &Value| of["Results"].as_array().unwrap().clone();
+    let forgotten = results(got).iter().zip(results(wanted)).any(|(got, wanted)| {
+        let left = |of: &Value| of["Gone"] == false && of["Fail"] == false;
+        got["Action"] == numbered(&Action::MoveBack).0 && !left(got) && left(&wanted)
+    });
+    if cfg!(windows) && forgotten {
+        return true;
+    }
+    got["Plan"].as_array().unwrap().iter().any(|entry| {
+        let target = &entry["Target"];
+        let was = |of, action| acts(of, target, &action);
+        was(&got["Plan"], Action::InPlace) && !was(&got["Results"], Action::InPlace)
+            || was(&got["Plan"], Action::RemoveStale) && was(&wanted["Plan"], Action::RemoveDead)
+    })
+}
+
 #[test]
 fn every_tree_is_planned_and_changed_as_in_go() {
     const CASES: u64 = 500;
@@ -332,7 +358,7 @@ fn every_tree_is_planned_and_changed_as_in_go() {
         &serde_json::to_vec(&questions).unwrap(),
     );
     let answers: Vec<Value> = serde_json::from_slice(&answers).unwrap();
-    let mut seen = [0; 10];
+    let (mut seen, mut otherwise) = ([0; 10], 0);
     for (((root, case), (go_root, _)), mut wanted) in ours.iter().zip(&theirs).zip(answers) {
         let mut got = answer(case);
         for result in got["Results"].as_array().unwrap() {
@@ -348,6 +374,10 @@ fn every_tree_is_planned_and_changed_as_in_go() {
         if got["Results"].as_array().unwrap().iter().any(|result| result["Action"] == UNREADABLE) {
             continue;
         }
+        if go_does_otherwise(&got, &wanted) {
+            otherwise += 1;
+            continue;
+        }
         for part in ["Plan", "Results", "Records"] {
             assert_eq!(got[part], wanted[part], "{part} of {case:#}");
         }
@@ -361,6 +391,7 @@ fn every_tree_is_planned_and_changed_as_in_go() {
         seen[..usize::from(UNREADABLE)].iter().all(|times| *times > 15),
         "an action hardly came up: {seen:?}"
     );
+    assert!(otherwise < CASES / 20, "{otherwise} cases were not compared");
 }
 
 struct Homes {
@@ -505,6 +536,84 @@ fn a_yes_covers_only_what_the_question_was_about() {
     let outcomes = plan_one(&homes, &path, &[]).execute(true);
     assert_eq!(fs::read_to_string(outcomes[0].moved.as_ref().unwrap()).unwrap(), "came later");
     assert_eq!(fs::read_to_string(&path).unwrap(), "a");
+}
+
+fn plan_removal(homes: &Homes, clean: &[PathBuf], recorded: &[LinkRecord]) -> Plan {
+    let (home, repo) = (&homes.home, &homes.repo);
+    plan(&Input { home, repo, want: &[], clean, recorded, skills: false }).unwrap()
+}
+
+#[test]
+fn a_link_that_changed_after_it_was_found_in_place_is_not_recorded() {
+    let homes = homes();
+    let path = homes.home.join("link");
+    rig_native::links::make(&path, &homes.repo.join("a")).unwrap();
+    let plan = plan_one(&homes, &path, &[]);
+    fs::remove_file(&path).unwrap();
+    rig_native::links::make(&path, &homes.repo.join("b")).unwrap();
+    let outcomes = plan.execute(true);
+    assert_eq!(records(false, &outcomes, &[]), []);
+    assert_eq!(target(&path).unwrap(), Some(homes.repo.join("b")));
+}
+
+#[test]
+fn a_source_that_appears_after_the_plan_is_still_reported_as_missing() {
+    let homes = homes();
+    let path = homes.home.join("link");
+    fs::remove_file(homes.repo.join("a")).unwrap();
+    let plan = plan_one(&homes, &path, &[]);
+    fs::write(homes.repo.join("a"), "back").unwrap();
+    let outcomes = plan.execute(true);
+    assert!(matches!(outcomes[0].error(), Some(LinkError::SourceMissing(_))), "{outcomes:?}");
+}
+
+#[test]
+fn a_dead_link_that_leads_somewhere_again_is_not_cleaned_up() {
+    let homes = homes();
+    let path = homes.home.join("link");
+    symlink(&homes.repo.join("gone"), &path).unwrap();
+    let plan = plan_removal(&homes, std::slice::from_ref(&homes.home), &[]);
+    assert!(matches!(plan.entries[0].action, Action::RemoveDead));
+    fs::write(homes.repo.join("gone"), "back").unwrap();
+    assert!(plan.execute(true).is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "back");
+}
+
+#[test]
+fn a_recorded_dead_link_in_a_folder_to_clean_gives_back_what_it_replaced() {
+    let homes = homes();
+    let (path, copy) = (homes.home.join("link"), homes.home.join("copy"));
+    let source = homes.repo.join("gone");
+    symlink(&source, &path).unwrap();
+    fs::write(&copy, "the owner's").unwrap();
+    let record = LinkRecord { path: path.clone(), source, moved_to: Some(copy) };
+    let outcomes =
+        plan_removal(&homes, std::slice::from_ref(&homes.home), &[record]).execute(false);
+    assert_eq!(outcomes[0].copy, Some(GivenBack::Restored), "{outcomes:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "the owner's");
+}
+
+#[test]
+fn a_copy_stays_below_a_file_and_keeps_its_record_while_its_folder_is_missing() {
+    let homes = homes();
+    let (folder, copy) = (homes.home.join("dir"), homes.home.join("copy"));
+    fs::write(&copy, "the owner's").unwrap();
+    let recorded = [LinkRecord {
+        path: folder.join("sub"),
+        source: homes.repo.join("a"),
+        moved_to: Some(copy.clone()),
+    }];
+    let outcomes = plan_removal(&homes, &[], &recorded).execute(false);
+    assert!(outcomes[0].error().is_some(), "{outcomes:?}");
+    assert_eq!(records(false, &outcomes, &recorded), recorded);
+
+    fs::write(&folder, "a file").unwrap();
+    let plan = plan_removal(&homes, &[], &recorded);
+    assert!(matches!(plan.entries[0].action, Action::MoveBack));
+    let outcomes = plan.execute(false);
+    assert!(outcomes[0].error().is_none(), "{outcomes:?}");
+    assert_eq!(outcomes[0].copy, Some(GivenBack::Kept));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "the owner's");
 }
 
 #[cfg(windows)]

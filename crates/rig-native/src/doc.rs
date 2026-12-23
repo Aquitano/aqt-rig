@@ -343,14 +343,16 @@ impl Change {
 /// Applies the changes in order and leaves every other byte of a TOML file as it was. A JSON file
 /// is written again with an indent of two spaces. Changes that make no difference write nothing.
 pub fn edit(format: Format, data: &[u8], changes: &[Change]) -> Result<Vec<u8>, DocError> {
-    if let Some(rest) = data.strip_prefix(BYTE_ORDER_MARK) {
-        return Ok([BYTE_ORDER_MARK, &edit(format, rest, changes)?].concat());
-    }
-    match format {
-        Format::Json => json::edit(data, changes),
-        Format::Toml => toml::edit(data, changes),
+    let (mark, text) = match data.strip_prefix(BYTE_ORDER_MARK) {
+        Some(text) => (BYTE_ORDER_MARK, text),
+        None => (&[][..], data),
+    };
+    let edited = match format {
+        Format::Json => json::edit(text, changes),
+        Format::Toml => toml::edit(text, changes),
         Format::Ini | Format::Gitconfig => Err(DocError::WrittenWhole(format)),
-    }
+    };
+    Ok([mark, &edited?].concat())
 }
 
 fn utf8(format: Format, data: &[u8]) -> Result<&str, ParseError> {
