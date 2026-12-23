@@ -209,7 +209,7 @@ fn is_batch(path: str) -> bool {
 fn run_in_cmd(mut command: std.sys.Command, p: Program) fails { std.sys.IoError } {
     let line = "\"${p.path}\""
     for arg in p.args {
-        if arg.contains("\"") || arg.contains("%") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: p.path.clone() } }
+        if arg.contains("\"") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: p.path.clone() } }
         line.push(" \"${arg}${if arg.ends_with("\\") { "\\" } else { "" }}\"")
     }
     let env = p.env.clone()

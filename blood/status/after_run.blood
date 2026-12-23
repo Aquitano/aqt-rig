@@ -90,7 +90,7 @@ fn send_report(at: Here, repo: str, machine: Machine, event: str, scheduled: boo
     if !token.is_empty() { config.push("header = ${curl_text("Authorization: Bearer ${token}")}\n") }
     // A redirect counts as a failure, so the token never follows one.
     let answered = try {
-        let curl = tool_program("curl", ["-q", "--silent", "--show-error", "--globoff", "--proto", "=http,https", "--output", "/dev/null", "--write-out", "%{http_code}", "--config", "-"], at.home)?
+        let curl = tool_program("curl", ["-q", "--silent", "--show-error", "--globoff", "--proto", "=http,https", "--output", NOWHERE.clone(), "--write-out", "%{http_code}", "--config", "-"], at.home)?
         // The settings go through standard input, where no other user of the machine can read the token.
         curl.input = std.bytes.of_str(config)
         curl.limit = REPORT_LIMIT

@@ -8,6 +8,9 @@ const SEPARATOR: str = if std.os.target() is .Windows { "\\" } else { "/" }
 /// What stands between the folders of `PATH`.
 const LIST_SEPARATOR: str = if std.os.target() is .Windows { ";" } else { ":" }
 
+/// Where a program writes what nobody reads.
+const NOWHERE: str = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
+
 const HOME_VARIABLE: str = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
 
 fn on_windows() -> bool { std.os.target() is .Windows }

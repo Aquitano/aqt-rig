@@ -331,7 +331,7 @@ fn hash_entry(mut sum: std.crypto.Sha256, path: std.path.OsPath, rel: std.path.O
     let names = [std.bytes.of_str(entry.name) for entry in listing.entries]
     for name in listing.invalid { names.push(name.clone()) }
     names.sort_by { (a: Vec<u8>, b: Vec<u8>) -> std.Ordering => std.bytes.cmp(a, b) }
-    for name in names { hash_entry(mut sum, path.join(name), if rel.is_empty() { std.path.OsPath.from_bytes(name) } else { rel.join(name) })? }
+    for name in names { hash_entry(mut sum, path.join(name), if rel.is_empty() { std.path.OsPath.from_bytes(name) } else { rel.join_in(.Posix, name) })? }
 }
 
 fn written_path(path: std.path.OsPath) -> str fails { std.sys.IoError } { path.to_str() ?? fail std.sys.IoError { kind: .Invalid, path: path.to_str_lossy() } }

@@ -114,6 +114,17 @@ uint32_t rig_link_folder(const char *path, size_t len, const char *target, size_
   return error;
 }
 
+int32_t rig_input_waits(uint32_t limit) {
+  HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  ULONGLONG end = GetTickCount64() + limit;
+  DWORD waiting;
+  while (PeekNamedPipe(input, NULL, 0, NULL, &waiting, NULL) && !waiting) {
+    if (GetTickCount64() >= end) return 0;
+    Sleep(20);
+  }
+  return 1;
+}
+
 // Swaps where a program that starts next writes its standard output: to standard error, and back.
 void rig_output_to_errors(int32_t on) {
   static HANDLE output;

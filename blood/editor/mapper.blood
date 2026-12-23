@@ -74,7 +74,8 @@ fn poll_input() -> Vec<std.sys.Poller> needs { std.sys.Poll } {
 }
 
 /// Whether there is something to read, its end included, within `ns`.
-fn Requests.is_waiting(mut r: Requests, ns: u64) -> bool needs { std.sys.Poll } {
+fn Requests.is_waiting(mut r: Requests, ns: u64) -> bool needs { std.sys.Poll, Owner } {
+    if std.os.target() is .Windows { return Owner.input_waits((ns / 1_000_000).to_u32()) != 0 }
     r.queue.is_empty() || (std.sys.Poll.wait(mut r.queue[0], mut r.events, .Some(ns)) ?? 1) > 0
 }
 

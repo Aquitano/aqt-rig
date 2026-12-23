@@ -49,7 +49,7 @@ fn AgentSchema.checked(s: AgentSchema, bytes: [u8]) -> str {
 
 /// Asks for a newer schema when it is time, and keeps the old one unless a whole new one came.
 /// TypeScript watches the file. Someone typing ends the download, which starts again later.
-fn SchemaCopy.refresh(mut c: SchemaCopy, home: str, mut input: Requests) needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Poll } {
+fn SchemaCopy.refresh(mut c: SchemaCopy, home: str, mut input: Requests) needs { std.sys.Env, std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Poll, Owner } {
     if std.sys.Clock.now() < c.due { return }
     let got = try { download_schema(c.schema.url, home, mut input)? } catch { _ => .None }
     let .Some(bytes) = got else { c.due = std.sys.Clock.now() + if input.is_waiting(0) { SCHEMA_DELAY } else { SCHEMA_RETRY }; return }
@@ -60,7 +60,7 @@ fn SchemaCopy.refresh(mut c: SchemaCopy, home: str, mut input: Requests) needs {
 
 /// What the address answers with 200, or `None`. Blood's own TLS is not audited yet, so curl asks, and
 /// follows no redirect.
-fn download_schema(url: str, home: str, mut input: Requests) -> Option<std.bytes.Bytes> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll } fails { RunError, std.sys.IoError } {
+fn download_schema(url: str, home: str, mut input: Requests) -> Option<std.bytes.Bytes> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll, Owner } fails { RunError, std.sys.IoError } {
     let curl = tool_program("curl", ["-q", "--silent", "--globoff", "--proto", "=https", "--max-time", "${SCHEMA_LIMIT / SECOND}", "--max-filesize", "${MOST_SCHEMA}", "--write-out", "%{http_code}", url.clone()], home)?
     let command = std.sys.command(curl.path)
     command.args = curl.args.clone()

@@ -96,7 +96,7 @@ fn rig_data(text: str) -> Data fails { Trouble } {
 fn check_release(release: str, home: str) needs { OnMachine } fails { Trouble } {
     let url = "${RELEASES}/download/v${release}/checksums.txt"
     let answered = try {
-        let curl = tool_program("curl", ["-q", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "10", "-o", "/dev/null", "-w", "%{http_code}", url.clone()], home)?
+        let curl = tool_program("curl", ["-q", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "10", "-o", NOWHERE.clone(), "-w", "%{http_code}", url.clone()], home)?
         curl.limit = MINUTE
         let ran = start_program(curl)?
         std.text.from_utf8_lossy(ran.stdout.view_of())

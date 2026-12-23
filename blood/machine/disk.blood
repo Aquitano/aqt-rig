@@ -191,7 +191,8 @@ fn write_soon(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoErro
 
 /// Waits until the disk has a file that `write_soon` wrote.
 fn flush_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Read)?
+    // Windows flushes only a file that may be written.
+    let fd = std.sys.Fs.open(path, if on_windows() { .ReadWriteNoFollow } else { .Read })?
     let flushed: Result<(), std.sys.IoError> = try std.sys.Fs.sync(fd, .Ordered)
     std.sys.Fs.close(move fd)?
     if flushed is .Err(e) { fail e.clone() }
@@ -287,6 +288,16 @@ fn is_network_folder(path: str) -> bool needs { std.sys.Fs, Owner } {
         for each in [path.clone(), canonical(path)] { if each.starts_with("\\\\") || Owner.on_network(each) != 0 { return true } }
     }
     false
+}
+
+/// Gives two folders each other's place, on Windows in more than one step.
+fn exchange_folders(a: str, b: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !on_windows() { std.sys.Fs.exchange(a, b)?; return }
+    let aside = free_backup("${a}-old")
+    std.sys.Fs.rename(b, aside)?
+    errdefer { let _ = try std.sys.Fs.rename(aside, b) }
+    std.sys.Fs.rename(a, b)?
+    std.sys.Fs.rename(aside, a)?
 }
 
 /// Where something in the way moves: `backup`, or with `-2`, `-3` and so on when that is taken.

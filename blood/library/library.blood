@@ -285,7 +285,7 @@ fn update_copy(repo: str, copy: ModuleCopy) -> Vec<str> needs { std.sys.Fs, std.
                 make_folders(folder_of(path), mode)?
                 std.sys.Fs.link_os(std.path.OsPath.from_str(join_path(folder, file.path)), std.path.OsPath.from_str(path))?
             }
-            std.sys.Fs.exchange(stage, folder)?
+            exchange_folders(stage, folder)?
         } catch { e => fail trouble(e) }
     }
     remove_folder(stage_of(folder))

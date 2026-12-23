@@ -7,6 +7,8 @@ pub extern service Owner {
     /// The path of the running program.
     fn program(mut out: [u8]) -> u64 = "rig_program";
     fn host_name(mut out: [u8]) -> u64 = "rig_host_name";
+    /// Whether the pipe of standard input has something to read or is closed, within so many milliseconds.
+    @target(os = "windows") fn input_waits(limit: u32) -> i32 = "rig_input_waits";
     @target(os = "windows") fn has_window() -> i32 = "rig_has_window";
     @target(os = "windows") fn on_network(path: [u8]) -> i32 = "rig_on_network";
     /// A link to a file and one to a folder. Both return 0 or the error of Windows.

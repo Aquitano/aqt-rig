@@ -61,10 +61,10 @@ fn Tool.archive(t: Tool, system: str) -> Option<Archive> {
 
 /// This machine as `ARCHIVES` names it.
 fn this_system() -> str needs { std.sys.Env, std.sys.Fs } {
-    let arch = match std.os.uname_arch() { .Some(.X86_64) => "amd64", .Some(.Aarch64) => "arm64", _ => "unknown" }
-    if on_windows() { return "windows/${match std.os.host_arch_raw() { .Some(.X86_64) => "amd64", .Some(.Aarch64) => "arm64", .None => "unknown" }}" }
-    "${if std.os.macos() { "darwin" } else if runs_on_musl() { "linux-musl" } else { "linux" }}/${arch}"
+    "${if on_windows() { "windows" } else if std.os.macos() { "darwin" } else if runs_on_musl() { "linux-musl" } else { "linux" }}/${this_arch() ?? "unknown"}"
 }
+
+fn this_arch() -> Option<str> { match std.os.host_arch_raw() { .Some(.X86_64) => .Some("amd64"), .Some(.Aarch64) => .Some("arm64"), .None => .None } }
 
 /// Whether the programs of the system load musl, as on Alpine. The loader files alone mislead: a glibc
 /// system can have musl beside it, and Alpine can have loaders with the names of glibc. A static shell
