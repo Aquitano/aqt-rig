@@ -43,6 +43,30 @@ fn id_at(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) { .Ok(info) => info.file_id(), .Err(_) => .None }
 }
 
+/// What a run does while another one holds the lock it needs.
+@derive(Copy, Eq)
+enum WhileHeld { Wait, GiveUp }
+
+/// How soon a held lock is tried again.
+const TRY_AGAIN: std.time.Duration = std.time.millis(20)
+
+/// Does `work` while no other run, also one of the Go program, holds the lock at `path`.
+fn hold_lock<R>(path: str, held: WhileHeld, work: || -> R from { work } fails E) -> R needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, E } {
+    if !on_windows() { return std.sys.Fs.with_lock(path, if held == .Wait { .Exclusive } else { .ExclusiveNonBlocking }, work)? }
+    // Blood locks another byte of the file there than the Go program, so neither would see the other.
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    loop {
+        let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(file, .RangeExclusive { start: 0, len: 1 })
+        match taken {
+            .Ok(_) => break,
+            .Err(e) => if held == .GiveUp || !(e.kind is .WouldBlock) { fail std.sys.IoError { kind: e.kind.clone(), path: path.clone() } },
+        }
+        std.sys.Clock.sleep(TRY_AGAIN)
+    }
+    work()?
+}
+
 const MOST_LINKS: u64 = 64
 
 /// `path` with every link on it followed as the system does, `..` after a link included, and what

@@ -43,10 +43,10 @@ fn misshapen(state: Data) -> str {
 fn is_text(d: Data) -> bool { d is .Scalar { kind: .Text, .. } }
 
 /// Loads the state, changes it and saves it while no other run can do the same.
-fn Store.update(s: Store, change: (mut Data) -> ()) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+fn Store.update(s: Store, change: (mut Data) -> ()) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Trouble } {
     try {
         make_folders(s.folder, 0o700)?
-        std.sys.Fs.with_lock(s.file("state.lock"), .Exclusive) { =>
+        hold_lock(s.file("state.lock"), .Wait) { =>
             let state = s.load()?
             change(mut state)
             replace_file(s.file("state.json"), "${state.json(true)}\n", false)?

@@ -44,7 +44,7 @@ fn UpgradeRun.run(u: UpgradeRun, mut out: Printer) -> (Data, bool) needs { OnMac
     let interrupted = false
     try {
         make_folders(store.folder, 0o700)?
-        std.sys.Fs.with_lock(store.file("upgrade.lock"), .ExclusiveNonBlocking) { =>
+        hold_lock(store.file("upgrade.lock"), .GiveUp) { =>
             let all: Vec<Upgraded> = []
             for name in u.managers {
                 let m = manager_called(name)

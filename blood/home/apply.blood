@@ -185,7 +185,7 @@ fn Run.result(r: Run, started: str, head: str, why: str) -> Data needs { std.sys
     result
 }
 
-fn Run.save(r: Run, result: Data) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+fn Run.save(r: Run, result: Data) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Trouble } {
     let links = links_to_save(r.links_done, r.recorded)
     r.store.update({ mut state =>
         state.edit(Edit { path: ["apply"], to: .Some(result.clone()) })
@@ -585,7 +585,7 @@ fn Run.do_links(r: Run, entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone>
 /// Saves the records of links about to be made, with where a real file or folder in the way goes, so
 /// a run cut off after the move still knows where to move it back from. A record that names a copy
 /// already keeps it: that is what the link replaced first.
-fn Run.claim_links(r: Run, kind: str, entries: Vec<LinkEntry>) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+fn Run.claim_links(r: Run, kind: str, entries: Vec<LinkEntry>) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Trouble } {
     r.store.update({ mut state =>
         let records = links_in(state, kind)
         for e in entries {

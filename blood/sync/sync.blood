@@ -88,7 +88,7 @@ pub fn run_sync(in: SyncInput) -> SyncDone needs { SyncHost } fails { NoSync } {
             return r.done
         }
         make_folders(store.folder, 0o700)?
-        std.sys.Fs.with_lock(store.file("sync.lock"), .ExclusiveNonBlocking) { =>
+        hold_lock(store.file("sync.lock"), .GiveUp) { =>
             r.done.result.wanted_release = wanted_release(store.load()?)
             store.update({ mut state => start_sync(mut state, at, local_time(now, false)) })?
             r.finish()

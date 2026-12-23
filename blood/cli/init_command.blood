@@ -26,7 +26,7 @@ fn init_repo(at: Here, repo: str, flags: InitFlags, policy: ToolPolicy, mut save
     let store = open_store(at.home)
     let done = try {
         make_folders(store.folder, 0o700)?
-        std.sys.Fs.with_lock(store.file("sync.lock"), .ExclusiveNonBlocking) { =>
+        hold_lock(store.file("sync.lock"), .GiveUp) { =>
             let machine = flags.save(at, mut out)?
             saved = true
             set_up(at, repo, flags, machine, policy, mut out)?

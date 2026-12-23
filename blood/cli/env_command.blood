@@ -17,7 +17,7 @@ fn env_add(at: Here, names: Vec<str>, public: bool, mut out: Printer) -> Answer 
     let store = open_store(at.home)
     try {
         make_folders(store.folder, 0o700)?
-        std.sys.Fs.with_lock(store.file("sync.lock"), .ExclusiveNonBlocking) { => declare_name(at, repo, name, public, mut out)? }?
+        hold_lock(store.file("sync.lock"), .GiveUp) { => declare_name(at, repo, name, public, mut out)? }?
     } catch {
         std.sys.IoError { kind, path } => fail lock_failed(std.sys.IoError { kind, path }),
         _ => ?,

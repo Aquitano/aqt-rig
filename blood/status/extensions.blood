@@ -72,7 +72,7 @@ fn installed_extensions(store: Store) -> Option<Data> needs { std.sys.Fs } fails
 
 /// Makes the installed extensions those of the commit `repo` is on, or removes them when it has none. A
 /// commit without `rig.yaml`, and one that cannot be installed, leaves the last install as it was.
-fn install_extensions(store: Store, repo: str) needs { Programs, std.sys.FsSys, Shipped } fails { Trouble } {
+fn install_extensions(store: Store, repo: str) needs { Programs, std.sys.FsSys, std.sys.Clock, Shipped } fails { Trouble } {
     let .Some((git, head)) = own_commit(repo)? else { return }
     let root = store.file(EXTENSIONS)
     let installed = installed_extensions(store)?

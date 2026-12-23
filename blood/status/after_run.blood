@@ -19,7 +19,7 @@ fn after_run(at: Here, events: Vec<str>, scheduled: bool, interrupted: bool, mut
     let held: Result<(), std.sys.IoError> = try {
         make_folders(store.folder, 0o700)?
         // Held until the report is sent, so the extensions of no other run land in it.
-        std.sys.Fs.with_lock(store.file("extensions.lock"), .ExclusiveNonBlocking) { =>
+        hold_lock(store.file("extensions.lock"), .GiveUp) { =>
             follow_with_extensions(at, repo, events, mut out)
             report_run(at, repo, events[0], scheduled, mut out)
         }?

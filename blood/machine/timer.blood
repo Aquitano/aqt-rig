@@ -313,7 +313,7 @@ pub fn Job.turn_on(mut j: Job, spec: JobSpec) needs { OnMachine } fails { RunErr
 fn Job.take_id(mut j: Job) needs { OnMachine } fails { Trouble } {
     let id = try {
         make_folders(folder_of(j.id_file), 0o700)?
-        std.sys.Fs.with_lock("${j.id_file}.lock", .Exclusive) { =>
+        hold_lock("${j.id_file}.lock", .Wait) { =>
             let id = read_job_id(j.id_file)?
             if id.is_empty() {
                 let random = try { std.sys.Random.bytes(8)? } catch { _ => fail Trouble { why: "the system gives no random number for the id of the job" } }
