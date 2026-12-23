@@ -275,7 +275,7 @@ fn FileDone.kept_says(done: FileDone, dry: bool) -> (str, str) {
 /// The line for an error: `text` with the error after it, or only the error when it says it all.
 fn with_error(text: str, err: str) -> str {
     if err.starts_with("env.") { return err.clone() }
-    for own in [IN_REPO, BEHIND_LINK] { if err.contains(own) { return err[err.find(own) ?? 0..].clone() } }
+    for own in [IN_REPO, BEHIND_LINK, NETWORK_FOLDER] { if err.contains(own) { return err[err.find(own) ?? 0..].clone() } }
     "${text}: ${err}"
 }
 
