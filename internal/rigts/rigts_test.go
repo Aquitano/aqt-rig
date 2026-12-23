@@ -581,6 +581,7 @@ func TestBuildRefusesData(t *testing.T) {
 		{"./base/many.yml", "RIG1", []string{"base/many.yml", "---\na: 1\n---\na: 2\n"}},
 		{"./base/prefs.json", "base/prefs.json:2", []string{"base/prefs.json", "{\ninvalid}"}},
 		{"./base/large.yaml", "base/large.yaml:2", []string{"base/large.yaml", "a: \"1e400\"\nb: -1e400\n"}},
+		{"./base/latin.ts", "base/latin.ts: is not UTF-8", []string{"base/latin.ts", "export const a = \"caf\xe9\"\n"}},
 		{"./base/large.json", "safe range", []string{"base/large.json", "9007199254740993"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/evanw/esbuild/pkg/api"
 	"github.com/grafana/sobek"
@@ -468,6 +469,9 @@ func (g *graph) source(wanted, name string) (string, error) {
 	}
 	g.loaded[wanted] = data
 	g.own[name] = true
+	if !utf8.Valid(data) {
+		return "", &config.Error{Path: name, Message: "is not UTF-8, so its text would reach the machine changed; save it as UTF-8"}
+	}
 	if rigdata.Supported(name) {
 		literal, err := rigdata.Parse(name, data)
 		if err != nil {

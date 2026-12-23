@@ -181,7 +181,7 @@ func checkProfiles(module, content string, top *yaml.Node) (string, [][6]int) {
 	text.WriteString(`
 type Name = import("aqt-rig").ProfileNames<typeof import("./rig.ts").default>;
 [`)
-	var mappings [][6]int
+	mappings := [][6]int{}
 	start, line := 0, 1
 	for number, profile := range config.AssignedProfiles(top) {
 		offset, length := sourceLine(content[start:], number-line+1)
