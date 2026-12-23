@@ -125,4 +125,4 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - `via` in a plan holds at most the 64 innermost calls.
 - YAML with a character from U+007F to U+009F other than U+0085 is refused, also in a comment. U+0085, U+2028 and U+2029 are text and end no line. A few odd forms are read by only one of the two, such as a tab after a dash or a lone `|`.
 - An error in YAML or TOML can name another line: an open quote or bracket is reported where it opens.
-- Calls inside each other are limited by the size of their stack, not by their number: about 10,000 fit on Linux and macOS, and between 5,000 and 9,000 on Windows. Go allows 10,000 everywhere.
+- Calls inside each other are limited by the size of their stack, not by their number: over 9,000 plain ones fit on Linux and macOS, and fewer than 5,000 on Windows. Go allows 10,000 everywhere.
