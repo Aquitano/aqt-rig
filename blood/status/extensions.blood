@@ -131,7 +131,7 @@ fn unpack_extensions(git: Git, head: str, files: Vec<TreeEntry>, root: str) -> s
         for file in files {
             if !file.is_file() { fail Trouble { why: "${file.path} is ${if file.mode == LINK_MODE { "a link" } else { "a submodule" }}, not a file" } }
             if holds_any(file.path, "\n\r") { fail Trouble { why: "${quoted(file.path)} has a line break in its name" } }
-            if !is_within(file.path, EXTENSIONS) { fail Trouble { why: "${quoted(file.path)} is not a path inside the repo" } }
+            if !is_within(file.path, EXTENSIONS) || !stays_inside(file.path) { fail Trouble { why: "${quoted(file.path)} is not a path inside the repo" } }
         }
         let contents = git.read_objects([file.object.clone() for file in files])?
         for i in 0..files.len() {

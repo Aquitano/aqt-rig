@@ -92,6 +92,7 @@ struct CopyUpdate { status: CopyStatus, files: Vec<str> = [], diff: str = "" }
 /// says how the plan of each profile changes. It runs `rig.ts` before and after, and no step.
 fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let repo = repo_to_read(at.place())?.path
+    try { restore_copies(repo)? } catch { e => fail failed(e.why) }
     let updates = [CopyUpdate { status: status.clone() } for status in statuses_of(repo)? if names.is_empty() || names.contains(status.copy.name)]
     for name in names {
         let listed = false

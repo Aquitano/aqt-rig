@@ -18,10 +18,22 @@ static wchar_t *wide(const char *text, size_t len) {
   return out;
 }
 
+// The same for the path of a file. One of 260 units or more needs a prefix that lets it be long.
+static wchar_t *wide_path(const char *text, size_t len) {
+  int share = len > 2 && text[0] == '\\' && text[1] == '\\', drive = len > 2 && text[1] == ':' && text[2] == '\\';
+  wchar_t *plain = wide(text, len);
+  if (!plain || wcslen(plain) < 248 || !(drive || share) || (share && text[2] == '?')) return plain;
+  const wchar_t *start = share ? L"\\\\?\\UNC\\" : L"\\\\?\\", *rest = share ? plain + 2 : plain;
+  wchar_t *out = calloc(wcslen(start) + wcslen(rest) + 1, sizeof *out);
+  if (out) wcscpy(out, start), wcscat(out, rest);
+  free(plain);
+  return out;
+}
+
 // Whether the user owns path, as git's safe.directory check asks it: the owner is the user, or the
 // Administrators group while the user is one of them, which owns what an elevated process makes.
 int32_t rig_owns(const char *path, size_t len) {
-  wchar_t *name = wide(path, len);
+  wchar_t *name = wide_path(path, len);
   PSID owner = NULL;
   PSECURITY_DESCRIPTOR security = NULL;
   HANDLE token = NULL;
@@ -76,7 +88,7 @@ int32_t rig_on_network(const char *path, size_t len) {
 // Makes a symbolic link to a file and returns 0 or the error of Windows. An account may make one
 // when Developer Mode is on.
 uint32_t rig_link_file(const char *path, size_t len, const char *target, size_t target_len) {
-  wchar_t *from = wide(path, len), *to = wide(target, target_len);
+  wchar_t *from = wide_path(path, len), *to = wide(target, target_len);
   DWORD error = !from || !to ? ERROR_INVALID_NAME
     : CreateSymbolicLinkW(from, to, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) ? 0 : GetLastError();
   free(from);
@@ -92,7 +104,7 @@ uint32_t rig_link_folder(const char *path, size_t len, const char *target, size_
     WORD size, reserved, name_at, name_size, shown_at, shown_size;
     wchar_t text[(MAXIMUM_REPARSE_DATA_BUFFER_SIZE - 16) / sizeof(wchar_t)];
   } *data = calloc(1, sizeof *data);
-  wchar_t *at = wide(path, len), *to = wide(target, target_len);
+  wchar_t *at = wide_path(path, len), *to = wide(target, target_len);
   DWORD error = ERROR_INVALID_NAME, got;
   size_t shown = to ? wcslen(to) : 0, name = shown + 4;
   if (data && at && shown && name + shown + 2 <= sizeof data->text / sizeof *data->text) {

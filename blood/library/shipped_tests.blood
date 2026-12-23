@@ -21,3 +21,20 @@ test "what an owner chooses for a new repo finds its place in the example" {
         assert !text_in(chosen, "modules/base.ts").contains("env.") && !text_in(chosen, "modules/base.ts").contains("{ env,") && !has_file(chosen, SCHEMA)
     }
 }
+
+test "a copy that a cut off update left aside comes back, and goes once the new one is there" {
+    provide { std.sys.Host, Owner, std.sys.FsSys, Shipped } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let _ = add_module(made, "git")?
+            let folder = join_path(made, "${MODULES}/git")
+            let aside = aside_of(stage_of(folder))
+            let whole = hash_files(copied_files(made, "${MODULES}/git"))
+            rename_entry(folder, aside)?
+            restore_copies(made)?
+            assert hash_files(copied_files(made, "${MODULES}/git")) == whole && !exists_at(aside)
+            make_folders(aside, 0o700)?
+            restore_copies(made)?
+            assert hash_files(copied_files(made, "${MODULES}/git")) == whole && !exists_at(aside)
+        }?
+    }
+}

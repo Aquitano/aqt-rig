@@ -125,12 +125,15 @@ const BEHIND_LINK: str = "in the way: "
 /// Whether making or replacing `path` would change the repo: its folder lies in the repo, or it is
 /// the repo or a folder above it. Folders are compared as files, whatever leads to them.
 fn touches_repo(path: str, repo: str) -> bool needs { std.sys.Fs } {
-    let .Some(root) = id_at(repo) else { return false }
-    if entry_at(path) is .Some(.Dir) {
-        let here = id_at(path)
-        for folder in folders_up(canonical(repo)) { if id_at(folder) == here { return true } }
+    let root = canonical(repo)
+    let at = canonical(folder_of(path))
+    // Some drives give a file no id, which leaves its name.
+    if is_within(at, root) || is_within(root, join_path(at, name_of(path))) { return true }
+    let .Some(root_id) = id_at(repo) else { return false }
+    if entry_at(path) is .Some(.Dir) && id_at(path) is .Some(here) {
+        for folder in folders_up(root) { if id_at(folder) == .Some(here) { return true } }
     }
-    for folder in folders_up(canonical(folder_of(path))) { if id_at(folder) == .Some(root) { return true } }
+    for folder in folders_up(at) { if id_at(folder) == .Some(root_id) { return true } }
     false
 }
 
@@ -314,10 +317,14 @@ fn is_network_folder(path: str) -> bool needs { std.sys.Fs, Owner } {
     false
 }
 
-/// Gives two folders each other's place, on Windows in more than one step.
+/// Where an entry waits while another one takes its place in more than one step.
+fn aside_of(path: str) -> str { "${path}-old" }
+
+/// Gives two folders each other's place. On Windows that takes three steps, and a run that is cut off
+/// between them leaves the second folder at `aside_of(a)`.
 fn exchange_folders(a: str, b: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !on_windows() { std.sys.Fs.exchange(a, b)?; return }
-    let aside = free_backup("${a}-old")
+    let aside = aside_of(a)
     std.sys.Fs.rename(b, aside)?
     errdefer { let _ = try std.sys.Fs.rename(aside, b) }
     std.sys.Fs.rename(a, b)?

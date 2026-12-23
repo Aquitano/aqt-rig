@@ -141,11 +141,16 @@ fn copy_statuses(repo: str) -> Vec<CopyStatus> needs { std.sys.Fs, Shipped } fai
     all
 }
 
+/// Whether the path of a copy does not name a folder of the repo by its own names.
+fn leads_elsewhere(repo: str, path: str) -> bool needs { std.sys.Fs } {
+    let names = path.split("/")
+    names.contains("") || names.contains(".") || names.contains("..") || !link_in_path(repo, path).is_empty()
+}
+
 /// The files of a copy, none when it is not a folder of the repo.
 fn copied_files(repo: str, path: str) -> Vec<TextFile> needs { std.sys.Fs } {
     let files: Vec<TextFile> = []
-    let names = path.split("/")
-    if names.contains("") || names.contains(".") || names.contains("..") || !link_in_path(repo, path).is_empty() { return files }
+    if leads_elsewhere(repo, path) { return files }
     push_files(mut files, join_path(repo, path), "")
     files.sort_by { (a: TextFile, b: TextFile) -> std.Ordering => a.path.cmp(b.path) }
     files
@@ -261,8 +266,21 @@ fn push_repo_files(mut files: Vec<str>, folder: str, below: str) needs { std.sys
     }
 }
 
+/// Ends what an update that was cut off began while two folders changed places: the copy it had moved
+/// aside comes back, or goes once the new one is in its place.
+fn restore_copies(repo: str) needs { std.sys.Fs } fails { Trouble } {
+    for copy in read_copies(repo)? {
+        if leads_elsewhere(repo, copy.path) { continue }
+        let folder = join_path(repo, copy.path)
+        let aside = aside_of(stage_of(folder))
+        if !(entry_at(aside) is .Some(.Dir)) { continue }
+        if exists_at(folder) { remove_folder(aside) } else { rename_entry(aside, folder)? }
+    }
+}
+
 /// Replaces a copy the repo has not edited with the module this aqt-rig ships, and says which files
-/// that changed. The folders change places in one step, so the copy is whole at any time.
+/// that changed. The folders change places, so the copy is whole at any time, and one that a cut off run
+/// left aside comes back with `restore_copies`.
 fn update_copy(repo: str, copy: ModuleCopy) -> Vec<str> needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
     let linked = link_in_path(repo, COPIES)
     if !linked.is_empty() { fail Trouble { why: "${linked} is a link, and update writes only into folders of the repo" } }

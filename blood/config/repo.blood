@@ -194,7 +194,7 @@ fn named_repo(at: Where, path: str, by: str) -> Repo needs { std.sys.Fs } fails 
 }
 
 fn same_folder(a: str, b: str) -> bool needs { std.sys.Fs } {
-    is_folder(a) && canonical(a) == canonical(b)
+    is_folder(a) && (same_entry(a, b) || same_path(canonical(a), canonical(b)))
 }
 
 fn to_choose(path: str) -> str { "To choose ${path}, pass --repo ${shell_arg(path)}" }

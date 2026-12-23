@@ -49,6 +49,22 @@ fn relative_path(folder: str, path: str) -> str {
     if is_absolute(way) { way } else { way.replace("\\", "/") }
 }
 
+const DEVICES: [str; 6] = ["con", "prn", "aux", "nul", "conin$$", "conout$$"]
+
+/// Whether Windows reads a slash path as the names in it: `\` and `:` start other ones, a device is no
+/// file, and a dot or a space at the end of a name counts for nothing.
+fn is_plain_on_windows(path: str) -> bool {
+    if holds_any(path, "\\:") { return false }
+    for name in path.split("/") {
+        if name.is_empty() || name.ends_with(".") || name.ends_with(" ") { return false }
+        let device = std.text.ascii_lower_str((name.split(".")[0]).trim())
+        let numbered = device.len() == 4 && (device.starts_with("com") || device.starts_with("lpt")) && holds_any(device[3..], "0123456789")
+        if numbered { return false }
+        for known in DEVICES { if device == known { return false } }
+    }
+    true
+}
+
 /// Whether a way that `relative_path` gave stays in the folder it starts from.
 fn leads_out(way: str) -> bool { way == ".." || way.starts_with("../") || is_absolute(way) }
 

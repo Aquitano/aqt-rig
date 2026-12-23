@@ -213,5 +213,5 @@ fn stays_inside(path: str) -> bool {
         if name == ".." { depth -= 1 } else if name != "." && !name.is_empty() { depth += 1 }
         if depth < 0 { return false }
     }
-    !path.starts_with("/")
+    !path.starts_with("/") && (!on_windows() || is_plain_on_windows(path))
 }

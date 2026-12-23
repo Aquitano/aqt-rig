@@ -4,7 +4,7 @@ A story is a list of moves. A move changes the repo or the home, or runs a comma
 command the output, the exit code, the home, the repo, the records and the history must be the same.
 
 python stories.py <go.exe> <blood.exe> [names...]"""
-import _winapi, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+import _winapi, hashlib, json, msvcrt, os, re, shutil, stat, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 GO, BLOOD = (os.path.abspath(p) for p in sys.argv[1:3])
@@ -243,6 +243,22 @@ def held_open(path):
 def let_go(w): w.held.close()
 
 
+def locked(w):
+    """Holds the lock of a run as the Go program does, on the first byte of the file."""
+    path = os.path.join(w.home, ".local", "state", "aqt-rig", "sync.lock"); os.makedirs(os.path.dirname(path), exist_ok=True)
+    w.held = open(path, "a+b"); w.held.seek(0); msvcrt.locking(w.held.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def meets_go(w):
+    """A step that starts the Go program on the same home while this one runs."""
+    go = os.path.join(w.root, "bin", "go-rig.exe"); shutil.copy(GO, go)
+    line = " ".join(json.dumps(p.replace("\\", "/")) for p in (go, "apply", "--repo", w.repo))
+    write(os.path.join(w.repo, "rig.ts"), rig('m.step("s", { check: exists("~/.said"), run: shell`%s > ~/.said 2>&1; echo $? >> ~/.said` })' % line))
+
+
+def git_shim(w): write(os.path.join(w.root, "bin", "git.cmd"), '@"%s" %%*\r\n' % shutil.which("git"))
+
+
 dry = ("run", "apply", "--dry-run"); dj = ("run", "apply", "--dry-run", "--json"); aj = ("run", "apply", "--json")
 sy = ("run", "sync"); sj = ("run", "sync", "--json"); sd = ("run", "sync", "--dry-run")
 st = ("run", "status"); sjs = ("run", "status", "--json")
@@ -309,6 +325,11 @@ STORIES = {
     "crlf": [put(".x.json", '{\r\n  "a": 1\r\n}\r\n'), cfg('m.json("~/.x.json", { b: 1 })'), "apply", cfg(""), "apply"],
     "relink-folder": [src("a/x", "1"), src("b/x", "2"), cfg('m.link("~/.d", "a")'), "apply", cfg('m.link("~/.d", "b")'), dry, "apply", "apply", cfg(""), "apply"],
     "open-file": [cfg('m.text("~/.a", "x")'), "apply", held_open(".a"), cfg('m.text("~/.a", "y")'), "apply", let_go, "apply"],
+    "locked": [cfg('m.text("~/.a", "x")'), locked, "apply", aj, sy, let_go, "apply"],
+    "meets-go": [meets_go, "apply"],
+    "other-case": [src("rig.yaml", "sync:\n  every: 90m\n"), ("bare", "timer", "on", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO"), ("bare", "timer", "off", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO")],
+    "git-shim": [src("s/one/SKILL.md", "x"), cfg(SK), clone, git_shim, src("s/one/SKILL.md", "y"), old, sy, st],
+    "long-link": [src("a/b", "hi"), cfg('m.link("~/%s/d", "a"); m.link("~/%s/f", "a/b")' % (("/".join(["n" * 60] * 5),) * 2)), "apply", "apply", cfg(""), "apply"],
     "init": [("run", "init", "--no-timer"), st, ("run", "init", "--no-timer", "--json")],
     "init-timer": [("run", "init"), st, ("run", "timer", "off"), st],
     "pwsh": [cfg('m.step("p", { check: exists("~/.p"), run: { pwsh: "Set-Content -Path $env:HOME/.p -Value hi" } })'), dry, "apply", "apply"],
