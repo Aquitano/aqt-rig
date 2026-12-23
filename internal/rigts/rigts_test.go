@@ -591,4 +591,24 @@ func TestTheMapperIsNeverWrittenThroughALink(t *testing.T) {
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("wrote outside the repo: %v", entries)
 	}
+	if helper, err := os.ReadFile(filepath.Join(repo, rigts.HelperFile)); err != nil || len(helper) != 0 {
+		t.Errorf("the helper names a mapper that was not written: %d bytes, %v", len(helper), err)
+	}
+}
+
+// aqt-rig keeps a .env.schema of its own in .rig/varlock. A link there would have it replace the
+// owner's.
+func TestTheSchemaOfTheRepoIsNeverWrittenThroughALinkInRig(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, ".env.schema", "EDITOR=vi\n")
+	write(t, repo, ".rig/aqt-rig.ts", "")
+	if err := os.Symlink("..", filepath.Join(repo, ".rig", "varlock")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	schema, err := os.ReadFile(filepath.Join(repo, ".env.schema"))
+	if err != nil || string(schema) != "EDITOR=vi\n" || types.Loose == nil || !strings.Contains(types.Loose.Error(), ".rig/varlock is no folder") {
+		t.Errorf(".env.schema holds %q (%v), and the types say %v", schema, err, types.Loose)
+	}
 }
