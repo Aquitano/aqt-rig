@@ -3,7 +3,7 @@ import { Check, ChevronRight, Minus } from "lucide-react";
 import { age, agentsIn } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
-import { Detail, Modal } from "../../ui";
+import { Detail, Sheet } from "../../ui";
 import { Records } from "../records";
 import { MachineName } from "../shared";
 import { alignments } from "../words";
@@ -16,7 +16,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
   const { open } = useHub();
   const { machine, profiles } = row;
   return (
-    <Modal title={machine.name + " · Agents"} close={close}>
+    <Sheet title={machine.name + " · Agents"} close={close}>
       <Detail name="Profile">{machine.profile}</Detail>
       <Detail name="Applied revision">
         <code>{machine.revision}</code>
@@ -50,7 +50,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           Machine details <ChevronRight size={14} />
         </button>
       </div>
-    </Modal>
+    </Sheet>
   );
 }
 

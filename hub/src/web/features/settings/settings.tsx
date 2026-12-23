@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Download } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { paths, useHub, type Page } from "../../hub";
 import { Code, download } from "../../ui";
-import { Plus } from "../../ui/icons";
+import { Download, Plus } from "../../ui/icons";
 import { Credentials } from "../quick-view/credentials";
 import { ago } from "../shared";
 import skill from "../../../../skills/rig-hub/SKILL.md?raw";

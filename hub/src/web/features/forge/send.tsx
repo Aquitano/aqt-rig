@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Send } from "lucide-react";
 import { osName, percent } from "../../../domain/fleet";
 import { blocked } from "../../../domain/work";
 import { message, useHub } from "../../hub";
 import { blocks } from "../words";
+import { Send } from "../../ui/icons";
 import { Badge, CopyButton, Modal } from "../../ui";
 
 export function SendTask({ project, close }: { project?: string; close: () => void }) {

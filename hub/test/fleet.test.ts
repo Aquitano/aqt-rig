@@ -75,6 +75,24 @@ function hub(t: TestContext, start = 100 * minute + 30_000) {
   return { time, store, app, get, post, enroll };
 }
 
+await test("the fleet averages CPU and memory per minute and leaves a gap where neither was read", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("build");
+  const send = (cpu: number | null, ram: number) => {
+    const heartbeat = beat(commit);
+    store.heartbeat("build", { ...heartbeat, sample: { ...heartbeat.sample, cpu, ram } });
+  };
+  send(20, 40);
+  send(null, 50);
+  send(40, 60);
+  time.now += 2 * minute;
+  send(null, 30);
+
+  const [{ readings }] = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json()).hosts;
+  assert.deepEqual(readings.cpu, [30, null, null]);
+  assert.deepEqual(readings.ram, [50, null, 30]);
+});
+
 await test("the fleet lists every busy job, the 30 newest queued and finished ones, and counts for the rest", async (t) => {
   const { time, store, get, enroll } = hub(t);
   enroll("build", ["demo", "site"]);
@@ -85,7 +103,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     for (const project of ["demo", "demo", "site"]) {
       const { id } = store.submit(input(project));
       assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
-      store.finish("build", id, succeeded);
+      store.finish("build", id, ended.length ? succeeded : { state: "failed", exitCode: 1, error: null });
       ended.push(id);
     }
     time.now += 1000;
@@ -108,6 +126,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     { project: "demo", count: 24 },
     { project: "site", count: 12 },
   ]);
+  assert.equal(fleet.jobStats?.failed, 1);
   assert.equal(fleet.jobStats?.running.length, 60);
   assert.deepEqual(fleet.jobStats?.running.slice(-4), [0, 1, 1, 1]);
   assert.deepEqual(fleet.jobStats?.queued.slice(-4), [0, 0, 0, 1]);
@@ -119,7 +138,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
       const response = await get(`/api/jobs?${query}${cursor && `&cursor=${cursor}`}`);
       const page = Schema.decodeUnknownSync(jobPage)(await response.json());
       assert.ok(page.jobs.length <= 30);
-      assert.ok(!("log" in page.jobs[0]) && !("patch" in page.jobs[0]));
+      assert.ok(page.jobs.every((job) => !("log" in job) && !("patch" in job)));
       seen.push(...page.jobs);
       cursor = page.nextCursor;
     }
@@ -127,6 +146,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
   };
   assert.deepEqual(await pages("section=All"), newest);
   assert.deepEqual(await pages("section=Finished"), ended.toReversed());
+  assert.deepEqual(await pages("section=Failed"), [ended[0]]);
   assert.deepEqual(await pages("section=Running"), [running.id]);
   assert.deepEqual(await pages("section=Queued&project=site"), [waiting.id]);
   assert.deepEqual(

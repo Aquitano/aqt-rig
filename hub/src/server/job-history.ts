@@ -11,6 +11,7 @@ const sections = {
   Queued: "state='queued'",
   Publishing: "state='publishing'",
   Finished: "finished IS NOT NULL",
+  Failed: "state IN ('failed','timed-out','lost')",
 } satisfies Record<JobQuery["section"], string>;
 
 const decode = Schema.decodeUnknownSync(job);
@@ -81,6 +82,7 @@ export function jobHistory(sql: Statements, clock: Clock) {
           pinned: Number(row.pinned),
           pins: decodePins(row.pins),
         })),
+      failed: Number(sql(`SELECT count(*) AS n FROM jobs WHERE ${sections.Failed} AND finished>?`).get(now - 60 * minute)?.n),
       ...occupancy(spans(open), now),
     };
   }

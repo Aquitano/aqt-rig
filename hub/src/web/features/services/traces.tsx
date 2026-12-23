@@ -1,8 +1,8 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
 import { useHub, usePreference } from "../../hub";
-import { Detail, Metric, Modal } from "../../ui";
-import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
+import { Detail, Metric, Sheet } from "../../ui";
 import { Records } from "../records";
 import { ago, Search } from "../shared";
 import { stamp } from "../time";
@@ -108,7 +108,7 @@ export function Traces() {
       />
       {!sessions.length && <p className="empty">No matching sessions.</p>}
       {selected && (
-        <Modal wide title={selected.projectKey || "Session trace"} close={() => setTraceId(null)}>
+        <Sheet wide title={selected.projectKey || "Session trace"} close={() => setTraceId(null)}>
           <p>{selected.id}</p>
           <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">
             <section>
@@ -140,7 +140,7 @@ export function Traces() {
               <Timeline key={selected.id} session={selected} />
             </section>
           </div>
-        </Modal>
+        </Sheet>
       )}
     </>
   );
