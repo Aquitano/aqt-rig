@@ -273,6 +273,12 @@ def from_mise(w):
     write(os.path.join(w.root, "bin", "mise.cmd"), RIGS.replace("ROOT", w.root).replace("\n", "\r\n"))
 
 
+def repo_link(w):
+    """A junction to the repo, or a symbolic link for the Go program, which follows no junction."""
+    at = os.path.join(w.root, "link")
+    _winapi.CreateJunction(w.repo, at) if w.who == "blood" else os.symlink(w.repo, at, target_is_directory=True)
+
+
 def git_shim(w):
     """Leaves only a git.cmd on the PATH for the Blood program. The Go one reads no result of git through it."""
     if w.who == "blood": write(os.path.join(w.root, "bin", "git.cmd"), '@"%s" %%*\r\n' % shutil.which("git"))
@@ -347,7 +353,7 @@ STORIES = {
     "locked": [cfg('m.text("~/.a", "x")'), locked, "apply", aj, sy, let_go, "apply"],
     "meets-go": [meets_go, "apply"],
     "other-case": [src("rig.yaml", "sync:\n  every: 90m\n"), ("bare", "timer", "on", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO"), ("bare", "timer", "off", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO")],
-    "linked-repo": [src("a/b", "hi"), cfg('m.link("~/.d", "a"); m.text("~/.a", "x")'), lambda w: _winapi.CreateJunction(w.repo, os.path.join(w.root, "link")),
+    "linked-repo": [src("a/b", "hi"), cfg('m.link("~/.d", "a"); m.text("~/.a", "x")'), repo_link,
                     ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "status", "--repo", "ROOT\\link"), "apply"],
     "git-shim": [src("s/one/SKILL.md", "x"), cfg(SK), clone, git_shim, src("s/one/SKILL.md", "y"), old, sy, st],
     "long-link": [src("a/b", "hi"), cfg('m.link("~/%s/d", "a"); m.link("~/%s/f", "a/b")' % (("/".join(["n" * 60] * 5),) * 2)), "apply", "apply", cfg(""), "apply"],
