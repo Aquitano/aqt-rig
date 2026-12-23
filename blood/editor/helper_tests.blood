@@ -71,7 +71,7 @@ test "without the mapper the helper holds the types Varlock wrote, or text and t
         std.r#test.with_temp_dir("aqt-rig-") { made: str =>
             let folder = test_path(made)
             let repo = repo_with(folder, [("a/b", "x"), ("s/one/SKILL.md", "x"), ("rig.ts", "")])?
-            let home = join_path(folder, "home")
+            let home = "${folder}/home"
             let varlock = Varlock { home: home.clone(), repo: repo.clone() }
             assert write_helper(repo, mut varlock)?.is_empty() && read_in_repo(repo, HELPER_FILE).contains("type Env = {};")
             assert read_in_repo(repo, HELPER_FILE).ends_with("\"skills\":{\"s\":[\"one\"]},\"limited\":false};\n")

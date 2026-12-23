@@ -111,12 +111,11 @@ test "a command sees the repo, the tool path and each value as its text, and no 
                 let folder = test_path(made)
                 let r = stepper(folder)?
                 make_script("${r.home}/.local/bin/aqt-rig-test-tool", "true")?
-                let step = shell_step("test \"$$VALUE\" != 'a b it'\"'\"'s \"q\" $$(echo x)'", "printf '%s' \"$$VALUE\" > value; echo $$DOTFILES $$HOME > places; command -v aqt-rig-test-tool > tool; env > env")
+                let step = shell_step("test \"$$VALUE\" != 'a b it'\"'\"'s \"q\" $$(echo x)'", "printf '%s' \"$$VALUE\" > value; echo $$DOTFILES > place; [ \"$$HOME\" -ef '${r.home}' ] && [ \"$$(command -v aqt-rig-test-tool)\" -ef '${r.home}/.local/bin/aqt-rig-test-tool' ] && touch same; env > env")
                 step.env = [("VALUE", "a b it's \"q\" $$(echo x)")]
                 assert told(r.run(step, false)) == "installed; the check exited 1"
                 assert std.sys.Fs.read_text("${r.repo}/value")? == "a b it's \"q\" $$(echo x)"
-                assert std.sys.Fs.read_text("${r.repo}/places")? == "${r.repo} ${r.home}\n"
-                assert std.sys.Fs.read_text("${r.repo}/tool")? == "${r.home}/.local/bin/aqt-rig-test-tool\n"
+                assert std.sys.Fs.read_text("${r.repo}/place")? == "${r.repo}\n" && exists_at("${r.repo}/same")
                 assert !std.sys.Fs.read_text("${r.repo}/env")?.contains("ops_sentinel")
             }?
         }

@@ -3,7 +3,7 @@ namespace aqt_rig
 /// The problems of a profile for `os` that makes `calls`, as `rig.ts` records them.
 fn problems(os: str, calls: str) -> str needs { std.sys.Fs } fails { std.json.Bad } {
     let found = Problems {}
-    check_plan("/repo", read_profile("p", std.json.Cursor.new("{\"os\":\"${os}\",\"calls\":[${calls}]}"))?, mut found)
+    check_plan(join_path(TOP, "repo"), read_profile("p", std.json.Cursor.new("{\"os\":\"${os}\",\"calls\":[${calls}]}"))?, mut found)
     std.text.join([problem.text() for problem in found.list], "\n")
 }
 

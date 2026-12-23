@@ -39,7 +39,7 @@ test "a project is open until its handle is closed" {
     provide { std.sys.Host, Owner, std.sys.FsSys, Shipped, Prompter.Terminal } {
         std.r#test.with_temp_dir("aqt-rig-") { made: str =>
             let folder = test_path(made)
-            let repo = repo_with(folder, [("tsconfig.json", MAPPED), ("rig.ts", ""), ("s/one/SKILL.md", "")])?
+            let repo = test_path(repo_with(folder, [("tsconfig.json", MAPPED), ("rig.ts", ""), ("s/one/SKILL.md", "")])?)
             let projects: Vec<EditorProject> = []
             let open = "{\"projectHandle\":\"h\",\"configFileName\":\"${repo}/tsconfig.json\"}"
             let index = "{\"projectHandle\":\"h\",\"fileName\":\"${repo}/${MAPPER_INDEX}\",\"content\":\"//\"}"
@@ -76,6 +76,7 @@ test "only a whole schema is taken for one" {
 }
 
 test "a newer schema replaces the kept one only when all of it came" {
+    if on_windows() { return } // The standard input of a test counts as a request there, which ends a download.
     provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { made: str =>
             let folder = test_path(made)

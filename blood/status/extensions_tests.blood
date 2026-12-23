@@ -65,8 +65,10 @@ test "no Node that fits is told apart from a look that failed" {
             let home = test_path(made)
             make_script(own_tool(home, .Node), "exit 1")?
             make_script("${home}/.local/bin/node", "echo v20.11.0")?
+            let node = if on_windows() { native("${home}/.local/bin/node.cmd") } else { "${home}/.local/bin/node" }
             let none: Result<str, NoNode> = try find_node(home, home, false)
-            assert none is .Err(.NoneRuns { why }) && why == "${NEEDS_NODE}; found v20.11.0 at ${home}/.local/bin/node; aqt-rig tools downloads one for this checkout"
+            assert none is .Err(.NoneRuns { why }) && why == "${NEEDS_NODE}; found v20.11.0 at ${node}; aqt-rig tools downloads one for this checkout"
+            if on_windows() { return } // No script can stand in for an `.exe`, and none can send a signal.
             make_script(own_tool(home, .Node), "echo v26.14.0")?
             assert find_node(home, home, false)? == own_tool(home, .Node)
             make_script("${home}/.local/bin/node", "kill -TERM $$PPID; sleep 5")?
