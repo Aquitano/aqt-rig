@@ -34,6 +34,13 @@ function NoOffers() {
             Review {waiting.name}
           </button>
         </>
+      ) : devices.every((m) => m.host.seen === null) ? (
+        <>
+          <p className="tw:max-w-[430px]">No machine runs a worker yet. A worker takes Forge jobs and sends telemetry.</p>
+          <button type="button" className="action" onClick={() => open("Connect")}>
+            Connect machine
+          </button>
+        </>
       ) : (
         <p className="tw:max-w-[430px]">
           The connected machines send telemetry and reports only. To take Forge jobs, a machine needs a project and a
