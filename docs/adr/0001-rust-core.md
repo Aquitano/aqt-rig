@@ -90,6 +90,7 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 
 ## Gates for the switch
 
+- Every rule that `rig-sync` holds is in a release of the Go line before any machine switches. Machines run Go until then, and one that goes back must not lose a check. The Go code goes only after the Rust release has passed these gates.
 - Every numbered sync and apply scenario passes against the Rust program on Linux, macOS and Windows.
 - The cases of the Go tests in `internal/rigts`, those for text comparison, dates and the time zone among them, build the same plan or give the same error in the Rust program. The intended differences are listed by name. `verify.mjs --rust` does not show this: it runs an early prototype, which matched six of nine such cases.
 - Go and Rust take turns on one home folder, also ending with Go, and [going back](#going-back) holds.
@@ -127,3 +128,9 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - YAML with a character from U+007F to U+009F other than U+0085 is refused, also in a comment. U+0085, U+2028 and U+2029 are text and end no line. A few odd forms are read by only one of the two, such as a tab after a dash or a lone `|`.
 - An error in YAML or TOML can name another line: an open quote or bracket is reported where it opens.
 - Calls inside each other are limited by the size of their stack, not by their number: over 9,000 plain ones fit on Linux and macOS, and fewer than 5,000 on Windows. Go allows 10,000 everywhere.
+
+`rig-sync`:
+
+- Git that aqt-rig runs on its own gets a process group of its own, so Ctrl-C ends the sync between two git calls and never git while it holds a lock. A commit that may ask for a passphrase keeps the terminal.
+- At its deadline git ends together with everything it started. Go ends only git.
+- An error of git leaves out everything before the host of a URL up to the last @ of the text without spaces, so a password with a slash in it goes too.

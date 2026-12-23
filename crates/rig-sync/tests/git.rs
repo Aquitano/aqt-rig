@@ -1,0 +1,779 @@
+//! What Git makes of a checkout that no scenario of the Go package has.
+
+#![allow(clippy::unwrap_used)]
+#![cfg(target_os = "linux")]
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use rig_sync::{
+    Attendance, Checkout, Code, Git, GitError, History, Host, Options, Published, Report, Revision,
+    Scope, ShareCommit, SharedChange, State, Stopped, SyncSource, Update, Why, plan, run,
+};
+use tempfile::TempDir;
+
+const SKILL: &str = "skills/own/SKILL.md";
+
+fn command(folder: &Path, args: &[&str]) -> Command {
+    let identity = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(identity).args(args);
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
+        git.env_remove(name);
+    }
+    git
+}
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let output = command(folder, args).output().unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).trim_end().to_owned()
+}
+
+fn write(path: &Path, content: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn script(path: &Path, lines: &str) -> String {
+    write(path, format!("#!/bin/sh\n{lines}\n"));
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_str().unwrap().into()
+}
+
+/// A folder with a clone that has one skill and one config file, and the bare remote it follows.
+struct World {
+    folder: TempDir,
+    root: PathBuf,
+    remote: PathBuf,
+}
+
+impl World {
+    fn new() -> Self {
+        Self::named(OsStr::new("repo"))
+    }
+
+    fn named(name: &OsStr) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let (root, remote) = (folder.path().join(name), folder.path().join("remote.git"));
+        git(folder.path(), &["init", "-q", "--bare", "--initial-branch=main", "remote.git"]);
+        fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-q", "--initial-branch=main"]);
+        for (key, value) in [
+            ("user.name", "test"),
+            ("user.email", "test@example.org"),
+            ("commit.gpgSign", "false"),
+            // The config of whoever runs this could start a daemon here.
+            ("core.fsmonitor", "false"),
+            ("remote.origin.url", "../remote.git"),
+            ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+        ] {
+            git(&root, &["config", key, value]);
+        }
+        write(&root.join(SKILL), "v1");
+        write(&root.join("rig.yaml"), "");
+        let world = Self { folder, root, remote };
+        world.commit("base");
+        git(&world.root, &["push", "-q", "-u", "origin", "main"]);
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    fn commit(&self, message: &str) -> Revision {
+        git(&self.root, &["add", "-A"]);
+        git(&self.root, &["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", message]);
+        self.head()
+    }
+
+    fn head(&self) -> Revision {
+        Revision::new(git(&self.root, &["rev-parse", "HEAD"]))
+    }
+
+    fn config(&self, key: &str, value: &str) {
+        git(&self.root, &["config", key, value]);
+    }
+
+    /// Gives the remote a commit, whose objects the clone does not have either.
+    fn incoming(&self, path: &str, content: &str) {
+        let other = tempfile::tempdir().unwrap();
+        git(other.path(), &["clone", "-q", self.remote.to_str().unwrap(), "."]);
+        write(&other.path().join(path), content);
+        git(other.path(), &["add", "-A"]);
+        git(other.path(), &["commit", "-q", "--no-gpg-sign", "-m", "incoming"]);
+        git(other.path(), &["push", "-q", "origin", "main"]);
+    }
+
+    fn source(&self) -> Git {
+        Git::new(self.root.clone(), "main".into(), Some("/usr/bin/ssh-keygen".into()))
+    }
+
+    fn sync(&self) -> Report {
+        let stop = AtomicBool::new(false);
+        run(&self.source(), &mut Skills::of(&self.root), &options(&self.root, &stop))
+    }
+
+    fn plan(&self, host: &mut Skills<'_>) -> Report {
+        let stop = AtomicBool::new(false);
+        plan(&self.source(), host, &options(&self.root, &stop))
+    }
+
+    fn record(&self, attendance: Attendance) -> Result<Revision, GitError> {
+        self.source().record(&self.head(), &SKILL.into(), "record", attendance)
+    }
+
+    fn share(&self, attendance: Attendance) -> ShareCommit {
+        let files = BTreeMap::from([("preferences/a.json".into(), b"{}".to_vec())]);
+        self.source().share(&self.head(), &files, "share", attendance).unwrap()
+    }
+
+    /// What the owner has staged, changed or not added.
+    fn status(&self) -> String {
+        git(&self.root, &["status", "--porcelain", "-uall"])
+    }
+}
+
+fn options<'a>(root: &'a Path, stop: &'a AtomicBool) -> Options<'a> {
+    Options {
+        root,
+        machine: "pc",
+        signers: None,
+        now: SystemTime::now() + Duration::from_hours(1),
+        publish: true,
+        attendance: Attendance::Unattended,
+        stop,
+    }
+}
+
+struct Skills<'a> {
+    root: &'a Path,
+    activated: usize,
+    changes: Vec<SharedChange>,
+}
+
+impl<'a> Skills<'a> {
+    fn of(root: &'a Path) -> Self {
+        Self { root, activated: 0, changes: Vec::new() }
+    }
+}
+
+impl Host for Skills<'_> {
+    fn scope(&mut self) -> Result<Scope, Stopped> {
+        Ok(Scope::read(self.root, vec!["skills".into()], Vec::new()).unwrap())
+    }
+
+    fn accepts(&mut self, _: Option<&[u8]>) -> Result<(), Stopped> {
+        Ok(())
+    }
+
+    fn activate(&mut self, at: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+        self.activated += 1;
+        self.preview(at)
+    }
+
+    fn preview(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+        Ok(std::mem::take(&mut self.changes))
+    }
+}
+
+const CHILD: &str = "AQT_RIG_TEST_CHILD";
+
+/// Runs `test` once more in a process of its own with these variables, since a test cannot change
+/// its own environment safely. It is true in that process.
+fn with_env(test: &str, env: &[(&str, &OsStr)]) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", test, "--nocapture"]).env(CHILD, "1");
+    child.env_remove("GIT_SSH_COMMAND").env_remove("GIT_SSH").envs(env.iter().copied());
+    let output = child.stdin(Stdio::null()).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "no test {test}");
+    false
+}
+
+/// A PATH where git is a script that runs `lines` with the arguments of git first.
+fn wrapped_git(folder: &Path, lines: &str) -> OsString {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path).map(|dir| dir.join("git")).find(|git| git.exists());
+    let real = real.unwrap();
+    script(&folder.join("git"), &format!("{lines}\nexec '{}' \"$@\"", real.display()));
+    let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path));
+    std::env::join_paths(folders).unwrap()
+}
+
+/// Git would commit the inner repository as an entry without its files.
+#[test]
+fn a_skill_with_a_repository_in_a_folder_that_is_no_utf8_waits() {
+    let world = World::new();
+    let skill = world.root.join("skills/cloned");
+    let inner = skill.join(OsStr::from_bytes(b"caf\xe9"));
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(skill.join("SKILL.md"), "a skill").unwrap();
+    git(&inner, &["init", "-q"]);
+    fs::write(inner.join("notes.md"), "only here").unwrap();
+    let report = world.sync();
+    assert_eq!((report.state, report.committed.len()), (State::Ok, 0), "{report:?}");
+    assert!(!report.waiting.is_empty());
+    assert!(report.waiting.iter().all(|waiting| waiting.why == Why::NestedRepo), "{report:?}");
+}
+
+#[test]
+fn a_checkout_in_a_folder_with_an_odd_name_is_seen_as_it_is() {
+    let names = [&b"caf\xe9"[..], b" leading", b"trailing ", b"trailing\r", b"line\nbreak", b"a:b"];
+    for name in names.map(OsStr::from_bytes) {
+        let world = World::named(name);
+        write(&world.root.join(SKILL), "v2");
+        assert_eq!(world.plan(&mut Skills::of(&world.root)).committed.len(), 1, "{name:?}");
+        let git_dir = world.root.join(".git");
+        for marker in
+            ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+        {
+            fs::write(git_dir.join(marker), "").unwrap();
+            let found = world.source().checkout().unwrap();
+            let in_progress =
+                matches!(&found, Checkout::NotReady { code: Code::OperationInProgress, .. });
+            assert!(in_progress, "{name:?} with {marker}: {found:?}");
+            fs::remove_file(git_dir.join(marker)).unwrap();
+        }
+        git(&world.root, &["checkout", "-q", "--", "."]);
+        world.incoming("rig.ts", "v2");
+        fs::write(git_dir.join("index.lock"), "").unwrap();
+        let report = world.sync();
+        assert_eq!(report.state, State::Error, "{name:?}: {report:?}");
+        assert!(report.reason.unwrap().message.contains("another git command"));
+    }
+}
+
+/// The process group and the session in a stat file of /proc.
+fn stands(stat: &Path) -> (String, String) {
+    let text = fs::read_to_string(stat).unwrap();
+    let (_, fields) = text.rsplit_once(") ").unwrap();
+    let mut fields = fields.split(' ').skip(2).map(String::from);
+    (fields.next().unwrap(), fields.next().unwrap())
+}
+
+/// A hook and a signing program ask in the session of the terminal. A session of its own has none.
+#[test]
+fn only_what_the_owner_may_answer_stays_with_the_terminal() {
+    let world = World::new();
+    let (stat, input) = (world.path("stat"), world.path("input"));
+    let notes = format!(
+        "cat /proc/$$/stat > '{}'\nreadlink /proc/$PPID/fd/0 > '{}'",
+        stat.display(),
+        input.display()
+    );
+    script(&world.root.join(".git/hooks/pre-commit"), &notes);
+    script(&world.root.join(".git/hooks/pre-push"), &notes);
+    script(&world.root.join(".git/hooks/post-merge"), &notes);
+    let signs = script(&world.path("gpg"), &notes);
+    let own_input = fs::read_link("/proc/self/fd/0").unwrap();
+    let own = stands(Path::new("/proc/self/stat"));
+    let check = |what: &str, shared: bool| {
+        let found = stands(&stat);
+        if shared {
+            assert_eq!(found, own, "{what}");
+            let input = fs::read_to_string(&input).unwrap();
+            assert_eq!(Path::new(input.trim_end()), own_input, "{what}");
+        } else {
+            assert_ne!(found.1, own.1, "{what}");
+        }
+        fs::remove_file(&stat).unwrap();
+    };
+    let Checkout::Ready { remote: Some(remote), .. } = world.source().checkout().unwrap() else {
+        panic!("no remote");
+    };
+    for attendance in [Attendance::Terminal, Attendance::Unattended, Attendance::Scheduled] {
+        let shared = attendance == Attendance::Terminal;
+        write(&world.root.join(SKILL), format!("{attendance:?}"));
+        let head = world.record(attendance).unwrap();
+        check("commit", shared);
+        world.source().publish(&remote, &head, attendance).unwrap();
+        check("push", shared);
+    }
+    world.config("commit.gpgSign", "true");
+    world.config("gpg.format", "openpgp");
+    world.config("gpg.program", &signs);
+    for attendance in [Attendance::Terminal, Attendance::Unattended] {
+        world.share(attendance);
+        check("sign", attendance == Attendance::Terminal);
+    }
+    world.config("commit.gpgSign", "false");
+    world.incoming("rig.ts", "v2");
+    let stop = AtomicBool::new(false);
+    let at_terminal = Options { attendance: Attendance::Terminal, ..options(&world.root, &stop) };
+    let report = run(&world.source(), &mut Skills::of(&world.root), &at_terminal);
+    assert_eq!(report.update, Some(Update::FastForward), "{report:?}");
+    check("merge", false);
+}
+
+#[test]
+fn a_commit_that_fails_leaves_nothing_staged_or_says_that_it_does() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    let hook = world.root.join(".git/hooks/pre-commit");
+    script(&hook, "echo no >&2; exit 1");
+    let error = world.record(Attendance::Unattended).unwrap_err();
+    assert!(matches!(&error, GitError::Failed { message, .. } if message == "no"), "{error:?}");
+    assert_eq!(world.status(), format!(" M {SKILL}"));
+    // Git that is killed leaves index.lock behind.
+    script(&hook, "kill -9 $PPID");
+    let error = world.record(Attendance::Unattended).unwrap_err();
+    let GitError::LeftStaged { commit, reset } = &error else { panic!("{error:?}") };
+    assert!(matches!(**commit, GitError::Killed { .. }), "{commit:?}");
+    assert!(reset.to_string().contains("index.lock"), "{reset}");
+}
+
+#[test]
+fn a_git_that_was_killed_did_not_refuse() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = wrapped_git(
+        folder.path(),
+        "for arg in \"$@\"; do [ \"$arg\" = \"$(cat \"$KILLED\")\" ] && kill -9 $$; done",
+    );
+    let killed = folder.path().join("killed");
+    fs::write(&killed, "").unwrap();
+    let env = [("PATH", path.as_os_str()), ("KILLED", killed.as_os_str())];
+    if !with_env("a_git_that_was_killed_did_not_refuse", &env) {
+        return;
+    }
+    let killed = std::env::var_os("KILLED").unwrap();
+    for (command, state) in [
+        ("fetch", State::Offline),
+        ("merge-tree", State::Error),
+        ("merge", State::Error),
+        ("push", State::PushFailed),
+    ] {
+        let world = World::new();
+        world.incoming("rig.ts", "v2");
+        write(&world.root.join(SKILL), "v2");
+        fs::write(&killed, command).unwrap();
+        let report = world.sync();
+        fs::write(&killed, "").unwrap();
+        assert_eq!(report.state, state, "{command}: {report:?}");
+        assert!(report.reason.unwrap().message.contains("SIGKILL"), "{command}");
+    }
+}
+
+/// Answers each request with 401 until one logs in as me with the password token, and returns
+/// whether one did.
+fn asks_for_a_password() -> (u16, Arc<Mutex<bool>>) {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let sent = Arc::new(Mutex::new(false));
+    let seen = Arc::clone(&sent);
+    thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(&stream).lines().map(Result::unwrap);
+            let head: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+            let authorized = head.iter().any(|line| line.ends_with(" bWU6dG9rZW4="));
+            *seen.lock().unwrap() |= authorized;
+            let status = if authorized {
+                "404 Not Found"
+            } else {
+                "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\""
+            };
+            let rest = "Content-Length: 0\r\nConnection: close";
+            write!(stream, "HTTP/1.1 {status}\r\n{rest}\r\n\r\n").unwrap();
+        }
+    });
+    (port, sent)
+}
+
+#[test]
+fn a_fetch_never_asks_and_keeps_a_token_in_the_url_to_itself() {
+    let world = World::new();
+    let (port, sent) = asks_for_a_password();
+    world.config("remote.origin.url", &format!("http://ghp_SECRET@127.0.0.1:{port}/repo.git"));
+    let asked = world.path("asked");
+    let askpass = script(&world.path("askpass"), &format!("touch '{}'", asked.display()));
+    world.config("core.askPass", &askpass);
+    world.config("credential.helper", "");
+    let report = world.sync();
+    let message = report.reason.unwrap().message;
+    assert_eq!(report.state, State::Offline);
+    assert!(message.contains("terminal prompts disabled"), "{message}");
+    assert!(message.contains(&format!("'http://127.0.0.1:{port}")), "{message}");
+    assert!(!asked.exists() && !*sent.lock().unwrap());
+
+    let helper = script(&world.path("helper"), "echo username=me; echo password=token");
+    git(&world.root, &["config", "--add", "credential.helper", &helper]);
+    assert_eq!(world.sync().state, State::Offline);
+    assert!(*sent.lock().unwrap() && !asked.exists());
+}
+
+#[test]
+fn ssh_runs_in_batch_mode_with_the_owners_command() {
+    if !with_env("ssh_runs_in_batch_mode_with_the_owners_command", &[]) {
+        return;
+    }
+    for (name, batch) in [("ssh", true), ("plink", false)] {
+        let world = World::new();
+        let log = world.path("log");
+        let program =
+            script(&world.path(name), &format!("echo \"$@\" >> '{}'; exit 1", log.display()));
+        world.config("remote.origin.url", "ssh://example.invalid/repo.git");
+        world.config("core.sshCommand", &format!("'{program}' -i owner-key"));
+        assert_eq!(world.sync().state, State::Offline);
+        let args = fs::read_to_string(log).unwrap();
+        assert!(args.contains("-i owner-key"), "{args}");
+        assert_eq!(args.contains("BatchMode=yes"), batch, "{name}: {args}");
+    }
+}
+
+#[test]
+fn a_push_sends_no_tags() {
+    let world = World::new();
+    world.config("push.followTags", "true");
+    world.config("fetch.pruneTags", "false");
+    write(&world.root.join(SKILL), "v2");
+    world.commit("edit");
+    git(&world.root, &["tag", "-a", "-m", "mine", "v1"]);
+    assert_eq!(world.sync().pushed, 1);
+    assert_eq!(git(&world.remote, &["tag"]), "");
+}
+
+#[test]
+fn git_works_on_its_own_checkout_and_gets_no_token() {
+    let other = World::new();
+    let git_dir = other.root.join(".git");
+    let (index, objects) = (git_dir.join("index"), git_dir.join("objects"));
+    let env = [
+        ("GIT_DIR", git_dir.as_os_str()),
+        ("GIT_WORK_TREE", other.root.as_os_str()),
+        ("GIT_INDEX_FILE", index.as_os_str()),
+        ("GIT_OBJECT_DIRECTORY", objects.as_os_str()),
+        ("OP_TOKEN", OsStr::new("op-secret")),
+        ("OP_SERVICE_ACCOUNT_TOKEN", OsStr::new("op-secret")),
+        ("GIT_LITERAL_PATHSPECS", OsStr::new("1")),
+        // These carry settings, on some machines the credential helper.
+        ("GIT_CONFIG_COUNT", OsStr::new("1")),
+        ("GIT_CONFIG_KEY_0", OsStr::new("user.name")),
+        ("GIT_CONFIG_VALUE_0", OsStr::new("from the environment")),
+    ];
+    let before = (other.head(), files(&other.root));
+    if !with_env("git_works_on_its_own_checkout_and_gets_no_token", &env) {
+        assert!(before == (other.head(), files(&other.root)), "git wrote to the other repository");
+        return;
+    }
+    let world = World::new();
+    let seen = world.path("env");
+    script(&world.root.join(".git/hooks/pre-commit"), &format!("env > '{}'", seen.display()));
+    write(&world.root.join(SKILL), "v2");
+    let report = world.sync();
+    assert_eq!((report.state, report.pushed), (State::Ok, 1), "{report:?}");
+    let author = git(&world.root, &["log", "-1", "--format=%an"]);
+    assert_eq!(author, "from the environment");
+    let seen = fs::read_to_string(seen).unwrap();
+    assert!(!seen.contains("op-secret"), "{seen}");
+}
+
+/// Every file below a folder with its content.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().map(Result::unwrap) {
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else {
+                found.insert(entry.path(), fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_dry_run_says_what_a_run_does_and_changes_nothing() {
+    let world = World::new();
+    world.incoming("rig.ts", "v2");
+    git(&world.root, &["fetch", "-q"]);
+    write(&world.root.join(SKILL), "v2");
+    world.config("core.splitIndex", "true");
+    let theme = SharedChange::Share {
+        file: "~/app.json".into(),
+        key: "theme".into(),
+        path: "preferences/theme.json".into(),
+        content: b"\"light\"".into(),
+    };
+    let state = || {
+        let mut files = files(world.folder.path());
+        files.remove(&world.root.join(".git/FETCH_HEAD"));
+        files
+    };
+    let before = state();
+    let mut host = Skills { changes: vec![theme], ..Skills::of(&world.root) };
+    let mut planned = world.plan(&mut host);
+    assert_eq!(host.activated, 0);
+    assert!(before == state(), "the dry run changed a file");
+    assert_eq!((planned.committed.len(), planned.settings.len()), (1, 1), "{planned:?}");
+    assert_eq!(planned.committed[0].hash, None);
+
+    let mut done = world.sync();
+    assert_eq!((done.update, done.pushed), (Some(Update::Merge), 2), "{done:?}");
+    done.committed[0].hash = None;
+    planned.settings.clear();
+    assert_eq!(planned, done);
+}
+
+/// The clone's refs follow the remote, so what they name must not go with the plan.
+#[test]
+fn a_dry_run_that_fetches_leaves_a_sound_clone() {
+    let world = World::new();
+    world.incoming("rig.ts", "v2");
+    let index = || fs::read(world.root.join(".git/index")).unwrap();
+    let before = (world.head(), world.status(), index(), files(&world.remote));
+    let planned = world.plan(&mut Skills::of(&world.root));
+    assert_eq!((planned.state, planned.incoming), (State::Ok, 1), "{planned:?}");
+    git(&world.root, &["fsck"]);
+    assert!(before == (world.head(), world.status(), index(), files(&world.remote)));
+}
+
+#[test]
+fn a_dry_run_predicts_whether_git_takes_the_update() {
+    const LINES: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    type Local = fn(&World);
+    let cases: [(&str, (&str, &str), Local, State); 6] = [
+        (
+            "both edit a skill",
+            (SKILL, &LINES.replace('1', "one")),
+            |world| {
+                write(&world.root.join(SKILL), LINES.replace('9', "nine"));
+            },
+            State::Ok,
+        ),
+        (
+            "both edit a skill alike",
+            (SKILL, "v2"),
+            |world| {
+                write(&world.root.join(SKILL), "v2");
+            },
+            State::Ok,
+        ),
+        (
+            "a file where a folder comes",
+            ("tools/run.sh", "v2"),
+            |world| {
+                write(&world.root.join("tools"), "mine");
+            },
+            State::Blocked,
+        ),
+        (
+            "a folder where a file comes",
+            ("tools", "v2"),
+            |world| {
+                write(&world.root.join("tools/run.sh"), "mine");
+            },
+            State::Blocked,
+        ),
+        (
+            "a staged file that is gone from disk",
+            ("new.md", "v2"),
+            |world| {
+                write(&world.root.join("new.md"), "mine");
+                git(&world.root, &["add", "new.md"]);
+                fs::remove_file(world.root.join("new.md")).unwrap();
+            },
+            State::Blocked,
+        ),
+        (
+            "a file that is gone from disk",
+            ("rig.yaml", "v2"),
+            |world| {
+                fs::remove_file(world.root.join("rig.yaml")).unwrap();
+            },
+            State::Ok,
+        ),
+    ];
+    for (name, (path, content), local, state) in cases {
+        let world = World::new();
+        write(&world.root.join(SKILL), LINES);
+        world.commit("lines");
+        git(&world.root, &["push", "-q", "origin", "main"]);
+        world.incoming(path, content);
+        local(&world);
+        let planned = world.plan(&mut Skills::of(&world.root));
+        let done = world.sync();
+        assert_eq!(done.state, state, "{name}: {done:?}");
+        let outcome = |report: &Report| {
+            let code = report.reason.as_ref().map(|reason| reason.code);
+            (report.state, code, report.update, report.incoming, report.pushed)
+        };
+        assert_eq!(outcome(&planned), outcome(&done), "{name}: {planned:?}");
+    }
+}
+
+const OLD: &str = "a_git_that_cannot_check_ssh_signatures_lets_nothing_in";
+
+#[test]
+fn a_git_that_cannot_check_ssh_signatures_lets_nothing_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let says = "for arg in \"$@\"; do \
+        [ \"$arg\" = version ] && echo 'git version 2.33.8' && exit; done";
+    let path = wrapped_git(folder.path(), says);
+    if !with_env(OLD, &[("PATH", path.as_os_str())]) {
+        return;
+    }
+    let world = World::new();
+    let signers = world.path("signers");
+    fs::write(&signers, "").unwrap();
+    let head = world.head();
+    let history = world.source().history(&head, &head, &signers).unwrap();
+    let History::CannotCheck(why) = history else { panic!("{history:?}") };
+    assert!(why.contains("2.33.8"), "{why}");
+}
+
+fn keygen(key: &Path, passphrase: &str) {
+    let args = ["-q", "-t", "ed25519", "-C", "test", "-N", passphrase, "-f"];
+    assert!(Command::new("ssh-keygen").args(args).arg(key).status().unwrap().success());
+}
+
+/// The owner's config cannot replace the program that checks or revoke a key, and the signers file
+/// alone says which key counts.
+#[test]
+fn a_signature_counts_by_the_signers_file_alone() {
+    let world = World::new();
+    let base = world.head();
+    let (key, signers) = (world.path("key"), world.path("signers"));
+    keygen(&key, "");
+    let public = fs::read_to_string(world.path("key.pub")).unwrap();
+    fs::write(&signers, format!("test@example.org {public}")).unwrap();
+    world.config("gpg.format", "ssh");
+    world.config("user.signingKey", key.to_str().unwrap());
+    git(&world.root, &["commit", "-q", "-S", "--allow-empty", "-m", "signed"]);
+    world.config("gpg.ssh.program", "false");
+    world.config("gpg.ssh.revocationFile", world.path("key.pub").to_str().unwrap());
+    world.config("gpg.ssh.allowedSignersFile", "/dev/null");
+    let trusted = |to: &Revision| {
+        let history = world.source().history(&base, to, &signers).unwrap();
+        let History::Checked(incoming) = history else { panic!("{history:?}") };
+        incoming[0].trusted
+    };
+    assert!(trusted(&world.head()));
+
+    // Git shows a good OpenPGP signature as G too, and never looks at the other header.
+    let good = "[GNUPG:] GOODSIG 0123456789ABCDEF test";
+    let says = format!("cat > /dev/null; printf '\\n{good}\\n[GNUPG:] TRUST_ULTIMATE\\n'");
+    world.config("gpg.program", &script(&world.path("gpg"), &says));
+    let pgp = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n";
+    let ssh = "gpgsig-sha256 -----BEGIN SSH SIGNATURE-----\n x\n -----END SSH SIGNATURE-----\n";
+    let unsigned = git(&world.root, &["cat-file", "commit", base.as_str()]);
+    let (header, message) = unsigned.split_once("\n\n").unwrap();
+    for signatures in [pgp.to_owned(), format!("{ssh}{pgp}"), format!("{pgp}{ssh}")] {
+        let object = world.path("object");
+        let commit = format!("{header}\nparent {base}\n{signatures}\n{message}\n");
+        // A parent stands before the author.
+        let commit = commit.replacen(&format!("\nparent {base}"), "", 1);
+        let commit = commit.replacen("\nauthor", &format!("\nparent {base}\nauthor"), 1);
+        fs::write(&object, commit).unwrap();
+        let args = ["hash-object", "-t", "commit", "-w", object.to_str().unwrap()];
+        let forged = Revision::new(git(&world.root, &args));
+        let shown = git(&world.root, &["log", "-1", "--format=%G?", forged.as_str()]);
+        assert_eq!(shown, "G");
+        assert!(!trusted(&forged), "{signatures}");
+    }
+}
+
+#[test]
+fn a_share_commit_is_signed_as_the_config_says_or_not_made() {
+    let world = World::new();
+    let made = |attendance| matches!(world.share(attendance), ShareCommit::Made(_));
+    world.config("gpg.format", "openpgp");
+    world.config("gpg.program", "false");
+    assert!(made(Attendance::Unattended));
+    world.config("commit.gpgSign", "yes");
+    assert!(matches!(world.share(Attendance::Unattended), ShareCommit::SignFailed(_)));
+    assert_eq!(world.share(Attendance::Scheduled), ShareCommit::SignByHand);
+
+    let key = world.path("key");
+    keygen(&key, "");
+    world.config("gpg.format", "ssh");
+    world.config("user.signingKey", key.to_str().unwrap());
+    assert!(made(Attendance::Scheduled));
+    // Either could be a program with a window of its own.
+    for (setting, value) in
+        [("gpg.ssh.program", "ssh-keygen"), ("gpg.ssh.defaultKeyCommand", "ssh-add -L")]
+    {
+        world.config(setting, value);
+        assert!(made(Attendance::Unattended));
+        assert_eq!(world.share(Attendance::Scheduled), ShareCommit::SignByHand, "{setting}");
+        git(&world.root, &["config", "--unset", setting]);
+    }
+}
+
+struct Agent(String);
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").arg(&self.0).status();
+    }
+}
+
+#[test]
+fn only_a_run_at_the_terminal_reaches_a_passphrase_or_the_agent() {
+    let folder = tempfile::tempdir().unwrap();
+    let askpass = script(&folder.path().join("askpass"), "echo secret");
+    let socket = folder.path().join("agent");
+    let env = [
+        ("SSH_ASKPASS", OsStr::new(&askpass)),
+        ("SSH_ASKPASS_REQUIRE", OsStr::new("force")),
+        ("SSH_AUTH_SOCK", socket.as_os_str()),
+    ];
+    if !with_env("only_a_run_at_the_terminal_reaches_a_passphrase_or_the_agent", &env) {
+        return;
+    }
+    let socket = std::env::var_os("SSH_AUTH_SOCK").unwrap();
+    let started = Command::new("ssh-agent").arg("-s").arg("-a").arg(socket).output().unwrap();
+    let started = String::from_utf8(started.stdout).unwrap();
+    let pid = started.split("SSH_AGENT_PID=").nth(1).and_then(|rest| rest.split(';').next());
+    let _agent = Agent(pid.unwrap().into());
+
+    let world = World::new();
+    let (locked, held) = (world.path("locked"), world.path("held"));
+    keygen(&locked, "secret");
+    keygen(&held, "secret");
+    assert!(Command::new("ssh-add").arg("-q").arg(&held).status().unwrap().success());
+    fs::remove_file(&held).unwrap();
+    world.config("commit.gpgSign", "true");
+    world.config("gpg.format", "ssh");
+    for key in [locked, held.with_extension("pub")] {
+        world.config("user.signingKey", key.to_str().unwrap());
+        let quiet = world.share(Attendance::Unattended);
+        assert!(matches!(quiet, ShareCommit::SignFailed(_)), "{key:?}: {quiet:?}");
+        assert_eq!(world.share(Attendance::Scheduled), ShareCommit::SignByHand);
+        let made = world.share(Attendance::Terminal);
+        assert!(matches!(made, ShareCommit::Made(_)), "{key:?}: {made:?}");
+    }
+}
+
+#[test]
+fn a_push_that_the_remote_refuses_says_why() {
+    let world = World::new();
+    script(
+        &world.remote.join("hooks/pre-receive"),
+        "echo 'see https://me:pw@example.org' >&2; exit 1",
+    );
+    let Checkout::Ready { remote: Some(remote), .. } = world.source().checkout().unwrap() else {
+        panic!("no remote");
+    };
+    let head = world.commit("more");
+    let published = world.source().publish(&remote, &head, Attendance::Unattended).unwrap();
+    let Published::Refused(why) = published else { panic!("{published:?}") };
+    assert!(why.contains("see https://example.org"), "{why}");
+}

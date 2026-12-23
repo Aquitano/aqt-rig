@@ -1133,6 +1133,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rig-sync"
+version = "0.0.0"
+dependencies = [
+ "rig-native",
+ "rig-oracle",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "trybuild",
+]
+
+[[package]]
 name = "rig-worker"
 version = "0.0.0"
 dependencies = [
