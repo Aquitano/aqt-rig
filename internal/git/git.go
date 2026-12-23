@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,7 +124,15 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	if ctx.Err() != nil {
 		err = fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
 	}
-	return stdout.Bytes(), command.NewError("git", args, stderr.String(), err)
+	return stdout.Bytes(), failed(args, stderr.String(), err)
+}
+
+var urlUser = regexp.MustCompile(`://[^/\s]*@`)
+
+// failed is the error of git run with args. git names a remote with the user part of its URL,
+// which can be a token, and the message goes into the state and the report.
+func failed(args []string, stderr string, err error) *command.Error {
+	return command.NewError("git", args, urlUser.ReplaceAllString(stderr, "://"), err)
 }
 
 func (r Repo) text(ctx context.Context, args ...string) (string, error) {
@@ -928,7 +937,7 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	out := &lockedWriter{w: progress}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
 	if err := cmd.Run(); err != nil {
-		return command.NewError("git", args, stderr.String(), err)
+		return failed(args, stderr.String(), err)
 	}
 	return nil
 }

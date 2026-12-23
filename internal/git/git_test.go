@@ -592,3 +592,26 @@ func TestIncomingCountsNoOpenPGPSignatureBesideAnSSHHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestAnErrorLeavesOutTheUserOfARemoteURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "http://")
+	repo := newRepo(t, "http://made-up-token@"+host+"/repo.git")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "file"), []byte("text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, repo.Dir, "base")
+	for name, err := range map[string]error{
+		"fetch": repo.Fetch(context.Background(), "origin"),
+		"push":  repo.Push(context.Background(), "origin", "HEAD", "refs/heads/main"),
+		"clone": git.Clone(context.Background(), "http://made-up-token@"+host+"/repo.git", filepath.Join(t.TempDir(), "clone"), nil, io.Discard),
+	} {
+		if message := git.Message(err); strings.Contains(message, "made-up-token") || !strings.Contains(message, "http://"+host) {
+			t.Errorf("%s: %s", name, message)
+		}
+	}
+}
