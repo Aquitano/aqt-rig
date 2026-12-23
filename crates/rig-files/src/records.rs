@@ -73,11 +73,12 @@ impl Files<'_> {
             };
             let file = TargetFile { target: records.target, format, parts: Vec::new() };
             let only_marked = records.records.is_empty() && records.moved_to.is_empty();
-            let declared = files.iter().any(|declared| {
-                declared.format == format
-                    && (declared.target == file.target
-                        || same_file(&declared.path(self.home), &file.path(self.home)))
-            });
+            let of_its_format = || files.iter().filter(|declared| declared.format == format);
+            // Most have the same name, and the disk is slow to ask about every pair.
+            let declared = of_its_format().any(|declared| declared.target == file.target) || {
+                let path = file.path(self.home);
+                of_its_format().any(|declared| same_file(&declared.path(self.home), &path))
+            };
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
             }
