@@ -39,11 +39,19 @@ fn memory_has_a_limit() {
         "const kept = []; while (true) kept.push(new Uint8Array(4 << 20));",
         "new Float64Array(90 << 20).fill(1);",
         "const kept = []; while (true) kept.push({ a: 1 });",
+        "let kept = null; while (true) kept = { kept };",
+        "let kept = null; try { while (true) kept = { kept }; } finally { while (true) kept = { kept }; }",
     ] {
         let error = run(top, "1", &Limits { memory: 64 << 20, ..Limits::default() }).0.unwrap_err();
         assert_eq!(error.reason, Reason::Memory, "{top}: {error}");
         assert!(error.to_string().contains("rig.ts used more than 64 MiB of memory"), "{error}");
     }
+}
+
+#[test]
+fn a_thrown_null_is_no_lack_of_memory() {
+    let error = run("throw null;", "1", &Limits::default()).0.unwrap_err();
+    assert_eq!(error.reason, Reason::Config, "{error}");
 }
 
 #[test]

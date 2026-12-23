@@ -386,7 +386,8 @@ impl<'js> Run<'js> {
         }
         let said = Coerced::<String>::from_js(&self.ctx, value.clone())
             .map_or_else(|_| "an object without a text".into(), |text| text.0);
-        if said == "InternalError: out of memory" {
+        // The engine throws null when nothing is left for an error either.
+        if said == "InternalError: out of memory" || value.is_null() && self.is_full() {
             return BuildError::new(
                 Reason::Memory,
                 format!(
@@ -421,6 +422,14 @@ impl<'js> Run<'js> {
             }
             _ => BuildError::config(said),
         }
+    }
+
+    fn is_full(&self) -> bool {
+        let full = rquickjs::String::from_str(self.ctx.clone(), &"x".repeat(1 << 20)).is_err();
+        if full {
+            self.ctx.catch();
+        }
+        full
     }
 
     fn stack(&self, value: &Value<'js>) -> Option<String> {

@@ -153,6 +153,9 @@ fn duration(time: Duration) -> String {
 
 /// Runs the `rig.ts` of the folder `repo`. `print` gets each line it prints. `home` is the home folder,
 /// whose path no plan and no message may hold.
+///
+/// A run that hits its memory, time or calls keeps that memory until the process ends, so this is for a
+/// program that reads a config and exits, and not for a server.
 pub fn evaluate(
     repo: &Path,
     home: Option<&Path>,
