@@ -5,9 +5,6 @@ fn self_upgrader(at: Here) -> SelfUpgrade needs { std.sys.Fs, std.sys.Stdio, Own
     SelfUpgrade { home: at.home.clone(), program: this_program()?, limit: if has_person() { 0 } else { SELF_LIMIT } }
 }
 
-/// What messages call the running aqt-rig.
-fn this_release() -> str { if is_release(release_in(VERSION)) { release_in(VERSION) } else { "this dev build" } }
-
 /// Installs the release named, or the latest one, when the pin allows it and mise installed this one.
 fn self_upgrade_command(at: Here, version: Option<str>, dry: bool, mut out: Printer) -> Answer needs { OnMachine } fails { Stop } {
     let named = version ?? ""
@@ -30,14 +27,14 @@ fn self_upgrade_command(at: Here, version: Option<str>, dry: bool, mut out: Prin
         }
         if dry {
             let file = upgrader.find(wanted)?
-            out.say("info", "release", "would install ${wanted} through mise in place of ${this_release()}")
+            out.say("info", "release", "would install ${wanted} through mise in place of ${release_in(VERSION)}")
             move_job_to(at, repo, file.path, wanted, true, back, mut out)
             out.say("ok", "done", "dry run, nothing changed")
             return Answer { result: self_upgrade_json(true, running, wanted, false) }
         }
         out.say("info", "release", "installing ${wanted} through mise")
-        let file = try { upgrader.install(wanted, "")? } catch { why => fail Stop { result: self_upgrade_json(false, running, wanted, false), ..why.stop("could not install ${wanted}, and ${this_release()} stays in use: ") } }
-        out.say("ok", "release", "installed ${wanted} in place of ${this_release()}")
+        let file = try { upgrader.install(wanted, "")? } catch { why => fail Stop { result: self_upgrade_json(false, running, wanted, false), ..why.stop("could not install ${wanted}, and ${release_in(VERSION)} stays in use: ") } }
+        out.say("ok", "release", "installed ${wanted} in place of ${release_in(VERSION)}")
         move_job_to(at, repo, file.path, wanted, false, back, mut out)
         out.say("ok", "done", "the next aqt-rig command runs ${wanted}; aqt-rig sync takes in and applies the config with it")
         Answer { result: self_upgrade_json(false, running, wanted, true) }
@@ -166,7 +163,7 @@ fn install_pinned(at: Here, repo: str, wanted: str, pin: str, mut interrupted: b
         .Err(why) => {
             let failure = words([("release", wanted.clone()), ("at", now_text()), ("error", why.why())])
             save_self_upgrade(store, .Some(failure), mut out)
-            out.say("fail", "release", "could not install ${wanted}, and ${this_release()} stays in use: ${why.why()}")
+            out.say("fail", "release", "could not install ${wanted}, and ${release_in(VERSION)} stays in use: ${why.why()}")
             ""
         },
         .Ok(file) => {
