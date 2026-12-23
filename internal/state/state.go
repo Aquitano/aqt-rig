@@ -107,7 +107,7 @@ type Link struct {
 	MovedTo string `json:"moved_to,omitempty"`
 }
 
-// LinkPaths are the home folder paths of the links apply made.
+// LinkPaths are the home folder paths of the links apply made, also of one that now points elsewhere.
 func (s State) LinkPaths() map[string]bool {
 	paths := make(map[string]bool, len(s.Links))
 	for _, link := range s.Links {
@@ -688,7 +688,7 @@ func recordsName(target string) string {
 // into place, so the file is never cut short. Missing folders are created with mode 0700, and
 // the file has mode 0600.
 func WriteFile(path string, data []byte) error {
-	return write(path, data, false, nil)
+	return write(path, data, func(string) os.FileMode { return 0o600 }, nil)
 }
 
 // ReplaceFile is WriteFile for a file that is the owner's: one that is replaced keeps its mode,
@@ -696,30 +696,52 @@ func WriteFile(path string, data []byte) error {
 // script. ready runs once the new content is on the disk, right before it takes the file's place,
 // and an error of it leaves path as it is.
 func ReplaceFile(path string, data []byte, ready func() error) error {
-	return write(path, data, true, ready)
+	return write(path, data, replacedMode, ready)
 }
 
-// replacedMode is the mode a new file at path takes from the file it replaces, and false when
+// EditFile is ReplaceFile for a file the owner may keep behind a link: the file it leads to is
+// replaced, and the link stays.
+func EditFile(path string, data []byte, ready func() error) error {
+	return ReplaceFile(followed(path), data, ready)
+}
+
+// WritePrivate is WriteFile that keeps a link as EditFile does.
+func WritePrivate(path string, data []byte) error {
+	return WriteFile(followed(path), data)
+}
+
+// WriteScript is ReplaceFile for a program: the file gets mode 0755, also over one that could not run.
+func WriteScript(path string, data []byte, ready func() error) error {
+	return write(path, data, func(string) os.FileMode { return 0o755 }, ready)
+}
+
+func followed(path string) string {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		return target
+	}
+	return path
+}
+
+// replacedMode is the mode a new file at path takes from the file it replaces, and 0600 when
 // nothing is there to take it from. A link it replaces gives 0600 and the owner's execute bit of
 // the file it reached: a value the new file holds must not take a readable repo file's mode, and
 // a script must still run.
-func replacedMode(path string) (os.FileMode, bool) {
+func replacedMode(path string) os.FileMode {
 	info, err := os.Lstat(path)
 	switch {
 	case err != nil:
-		return 0, false
 	case info.Mode().IsRegular():
-		return info.Mode().Perm(), true
+		return info.Mode().Perm()
 	case info.Mode()&os.ModeSymlink != 0:
 		reached, err := os.Stat(path)
 		if err == nil && reached.Mode().IsRegular() {
-			return 0o600 | reached.Mode().Perm()&0o100, true
+			return 0o600 | reached.Mode().Perm()&0o100
 		}
 	}
-	return 0, false
+	return 0o600
 }
 
-func write(path string, data []byte, keepMode bool, ready func() error) error {
+func write(path string, data []byte, mode func(path string) os.FileMode, ready func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -728,8 +750,8 @@ func write(path string, data []byte, keepMode bool, ready func() error) error {
 		return err
 	}
 	_, writeErr := temp.Write(data)
-	if mode, ok := replacedMode(path); keepMode && writeErr == nil && ok {
-		writeErr = temp.Chmod(mode)
+	if writeErr == nil {
+		writeErr = temp.Chmod(mode(path))
 	}
 	if writeErr == nil {
 		writeErr = temp.Sync()

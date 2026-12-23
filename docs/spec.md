@@ -16,7 +16,7 @@ git always works on that repo, also when a hook or `git rebase --exec` set `GIT_
 
 The first of these that applies: `init --profile`, the entry for the machine's `id` in `machines.yaml`, the profile `machine.yaml` remembers, the `default` for the OS.
 
-An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
+An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse or is empty. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
 
 ## The config
 
