@@ -62,6 +62,8 @@ crates/rig-files   Rust: generated files, what is written into them and given ba
 crates/rig-state   Rust: state.json and what is known of each skill
 crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-apply   Rust: the apply run that the commands and sync share
+crates/rig-status  Rust: collecting and rendering the status, and the problems of a config
+crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report and upgrades
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
