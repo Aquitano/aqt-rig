@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -581,4 +582,42 @@ func TestAFailedCloneShowsNoLogin(t *testing.T) {
 			t.Errorf("%s is shown as %s", plain, got)
 		}
 	}
+}
+
+// A clone that is cut off leaves nothing where the repo goes, so the next one starts over.
+func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
+	origin, parent := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	dir := filepath.Join(parent, "repo")
+	ctx, cancel := context.WithCancel(t.Context())
+	var seen error
+	err := git.Clone(ctx, origin, dir, nil, onWrite(func() {
+		_, seen = os.Lstat(dir)
+		cancel()
+	}))
+	if _, after := os.Lstat(dir); err == nil || !errors.Is(seen, fs.ErrNotExist) || !errors.Is(after, fs.ErrNotExist) {
+		t.Fatalf("clone: %v; the repo was there during it: %v, after it: %v", err, seen, after)
+	}
+	if err := os.MkdirAll(filepath.Join(parent, ".repo.aqt-rig-clone", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := os.ReadDir(parent)
+	if _, err := os.Stat(filepath.Join(dir, "rig.yaml")); err != nil || len(left) != 1 {
+		t.Errorf("the second clone: %v, and %v beside it", err, left)
+	}
+}
+
+// onWrite runs once git prints something.
+type onWrite func()
+
+func (f onWrite) Write(p []byte) (int, error) {
+	f()
+	return len(p), nil
 }
