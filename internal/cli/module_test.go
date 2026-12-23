@@ -146,8 +146,10 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; aqt-rig module update agents") {
 		t.Errorf("a second add: exit %d, stderr:\n%s", code, f.err.String())
 	}
-	if code := f.run("--repo", f.repo, "module", "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
-		t.Errorf("add of a module aqt-rig lacks: exit %d, stderr:\n%s", code, f.err.String())
+	for _, name := range []string{"nothing", "git/", "./git", "argus/skills"} {
+		if code := f.run("--repo", f.repo, "module", "add", name); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module "+name+";") {
+			t.Errorf("add of %s, which aqt-rig lacks: exit %d, stderr:\n%s", name, code, f.err.String())
+		}
 	}
 	if err := os.Remove(filepath.Join(f.repo, "lib", "modules.json")); err != nil {
 		t.Fatal(err)

@@ -444,6 +444,8 @@ pub fn difference(repo: &Path, copy: &Copy) -> io::Result<String> {
 
 /// The files of a module that ships, by slash path below its folder.
 pub fn shipped(name: &str) -> Option<Files> {
+    // A folder is also found by `git/` or `./git`, which is no name.
+    library().iter().find(|module| module.name == name)?;
     // The example works as a checkout, so its module is the copy that ships.
     let folder = MODULES.get_dir(name).or_else(|| EXAMPLE.get_dir(format!("{FOLDER}/{name}")))?;
     let mut files = Files::new();
