@@ -10,14 +10,15 @@ use oxc::ast::ast::{
     IdentifierName, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression,
     ImportOrExportKind, MethodDefinitionKind, NewExpression, Program, Statement,
     StaticMemberExpression, StringLiteral, TSEnumDeclaration, TSEnumMember,
-    TaggedTemplateExpression, TemplateElement, TemplateElementValue, VariableDeclaration,
+    TSImportEqualsDeclaration, TSModuleReference, TaggedTemplateExpression, TemplateElement,
+    TemplateElementValue, VariableDeclaration,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc::codegen::{Codegen, CodegenOptions, CommentOptions};
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::parser::Parser;
-use oxc::semantic::SemanticBuilder;
+use oxc::semantic::{IsGlobalReference, Scoping, SemanticBuilder};
 use oxc::span::{GetSpan, SPAN, SourceType, Span};
 use oxc::transformer::{EnvOptions, Module, TransformOptions, Transformer, TypeScriptOptions};
 
@@ -31,6 +32,15 @@ pub const IMPORT_LINE: char = '\u{10ffff}';
 pub enum Language {
     TypeScript,
     JavaScript,
+}
+
+impl Language {
+    fn source_type(self) -> SourceType {
+        match self {
+            Self::TypeScript => SourceType::ts(),
+            Self::JavaScript => SourceType::mjs(),
+        }
+    }
 }
 
 /// What a script is for.
@@ -177,24 +187,87 @@ pub fn strip(
     })
 }
 
-/// The line on which a file, once its types are gone, imports or re-exports `specifier`. A file that is
-/// no TypeScript or JavaScript imports nothing.
+/// The line on which a file, once its types are gone, imports, requires or re-exports `specifier`. A
+/// file that is no TypeScript or JavaScript imports nothing.
 pub fn importing_line(name: &str, source: &str, specifier: &str) -> Option<u32> {
     let language = match Path::new(name).extension()?.to_str()? {
         "js" | "mjs" => Language::JavaScript,
         _ => Language::TypeScript,
     };
-    let script = std::thread::scope(|scope| {
+    let first_line = || {
+        let script = strip_here(source, name, language, Purpose::Helper).ok()?;
+        let imports = script.imports.iter().filter(|import| import.specifier == specifier);
+        imports.map(|import| import.line).chain(calling_line(source, language, specifier)).min()
+    };
+    std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(nesting::stack_for(source).max(STACK))
-            .spawn_scoped(scope, || strip_here(source, name, language, Purpose::Helper))
+            .spawn_scoped(scope, first_line)
             .ok()?
             .join()
             .ok()?
-            .ok()
-    })?;
-    let mut lines = script.imports.iter().filter(|import| import.specifier == specifier);
-    lines.next().map(|import| import.line)
+    })
+}
+
+/// The line of the first require of `specifier`, or import() of it as a template. The engine that runs
+/// `rig.ts` has neither, but Node does.
+fn calling_line(source: &str, language: Language, specifier: &str) -> Option<u32> {
+    let allocator = Allocator::default();
+    let program = Parser::new(&allocator, source, language.source_type()).parse().program;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
+    let mut calls = Calls { scoping: semantic.scoping(), specifier, first: None };
+    calls.visit_program(&program);
+    calls.first.map(|at| Lines::of_source(source).position(at).line)
+}
+
+struct Calls<'s> {
+    scoping: &'s Scoping,
+    specifier: &'s str,
+    first: Option<u32>,
+}
+
+impl Calls<'_> {
+    fn add(&mut self, specifier: Option<&str>, at: Span) {
+        if specifier == Some(self.specifier) {
+            self.first = Some(self.first.map_or(at.start, |first| first.min(at.start)));
+        }
+    }
+
+    fn add_expression(&mut self, expression: &Expression<'_>) {
+        if let Expression::StringLiteral(text) = expression {
+            self.add(text.value.as_str(), text.span);
+        } else if let Expression::TemplateLiteral(text) = expression {
+            self.add(text.single_quasi().and_then(|text| text.as_str()), text.span);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Calls<'_> {
+    fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
+        self.add_expression(&import.source);
+        walk::walk_import_expression(self, import);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        // A require that the file declares can be anything.
+        if let Expression::Identifier(callee) = &call.callee
+            && callee.name == "require"
+            && callee.is_global_reference(self.scoping)
+            && let [argument] = &call.arguments[..]
+            && let Some(argument) = argument.as_expression()
+        {
+            self.add_expression(argument);
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_ts_import_equals_declaration(&mut self, import: &TSImportEqualsDeclaration<'a>) {
+        if !import.import_kind.is_type()
+            && let TSModuleReference::ExternalModuleReference(module) = &import.module_reference
+        {
+            self.add(module.expression.value.as_str(), module.expression.span);
+        }
+    }
 }
 
 fn strip_here(
@@ -205,10 +278,6 @@ fn strip_here(
 ) -> Result<Script, Unreadable> {
     let allocator = Allocator::default();
     let lines = Lines::of_source(source);
-    let source_type = match language {
-        Language::TypeScript => SourceType::ts(),
-        Language::JavaScript => SourceType::mjs(),
-    };
     let unreadable = |diagnostics: Vec<OxcDiagnostic>| {
         let places: Vec<_> = diagnostics
             .iter()
@@ -244,7 +313,7 @@ fn strip_here(
 
     // The last character is the place of code that nobody wrote. See `Placer::construct`.
     let ended = allocator.alloc_str(&format!("{source}\n"));
-    let parsed = Parser::new(&allocator, ended, source_type).parse();
+    let parsed = Parser::new(&allocator, ended, language.source_type()).parse();
     if parsed.fatal_error || parsed.diagnostics.has_errors() {
         return Err(unreadable(parsed.diagnostics.into_vec()));
     }

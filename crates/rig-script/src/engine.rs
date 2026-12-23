@@ -24,7 +24,7 @@ use crate::{BuildError, Limits, Reason, date};
 
 /// The largest stack rquickjs limits. It takes the limit away for a larger one.
 const LARGEST_STACK: usize = 16 << 20;
-/// What a plain call takes of it in a build without optimizations. An optimized one takes half.
+/// What a plain call takes of it at most on Linux and macOS.
 const CALL_STACK: usize = LARGEST_STACK / 10_000;
 /// What the parser and the engine's own functions need beyond the calls of JavaScript.
 const SPARE_STACK: usize = typescript::STACK + (2 << 20);

@@ -34,8 +34,8 @@ pub struct Limits {
     /// Bytes the engine holds, a hundred times what a config needs.
     pub memory: usize,
     pub time: Duration,
-    /// Calls inside each other, at most 10,000. The engine counts their stack and not the calls, so
-    /// about twice as many fit in a release build.
+    /// Calls inside each other, at most 10,000. The engine counts their stack and not the calls, and a
+    /// call takes more of it on Windows, where fewer fit.
     pub calls: u32,
     /// Bytes `rig.ts` may print. The rest is dropped, and one more line says how much that was.
     pub printed: usize,

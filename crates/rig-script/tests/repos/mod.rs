@@ -744,9 +744,9 @@ fn errors(repos: &mut Repos) {
         &[],
     );
     repos.run(
-        "nine thousand calls",
+        "five thousand calls",
         "const deep = (n: number): number => (n === 0 ? 0 : deep(n - 1) + 1);",
-        "  m.text(\"~/a\", String(deep(9000)));",
+        "  m.text(\"~/a\", String(deep(5000)));",
         &[],
     );
 }
