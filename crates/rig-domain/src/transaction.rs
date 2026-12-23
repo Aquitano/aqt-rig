@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::decision::{
-    Authority, Content, Decision, Intent, Kept, Mode, Observation, Record, decide,
+    Authority, Content, Decision, Intent, Kept, Mode, Observation, Record, Release, decide,
 };
 
 /// One file or link as a run read it.
@@ -12,6 +12,9 @@ pub trait Store {
 
     /// What the address holds once the writes staged so far are made.
     fn look(&self, key: &Self::Key) -> Observation<Self::Value>;
+    /// Whether the shape of the store would still keep a value out of the address with `removed`
+    /// gone too.
+    fn blocked_without(&self, key: &Self::Key, removed: &[Self::Key]) -> bool;
     fn stage(&mut self, key: &Self::Key, to: Option<&Self::Value>);
     /// Makes the staged writes in one write. It writes nothing and returns [`WriteError::Raced`]
     /// when an address it writes no longer holds what was read there.
@@ -39,7 +42,7 @@ pub trait Journal<K, V> {
 #[derive(Clone, Debug)]
 pub struct Address<K, V> {
     pub key: K,
-    pub intent: Intent<V>,
+    pub intent: Intent<K, V>,
     pub record: Option<Record<V>>,
     /// The value the owner said yes to replacing, `Some(None)` for a yes to an empty address.
     pub agreed: Option<Option<V>>,
@@ -49,7 +52,7 @@ pub struct Address<K, V> {
 #[derive(Clone, Debug)]
 pub struct Decided<K, V> {
     pub key: K,
-    pub intent: Intent<V>,
+    pub intent: Intent<K, V>,
     pub seen: Observation<V>,
     pub decision: Decision<V>,
     held: Option<Record<V>>,
@@ -97,6 +100,64 @@ pub enum Failure<W, J> {
     Settle(J),
 }
 
+impl<K: Clone + Ord, V: Content> Decided<K, V> {
+    fn new<S>(store: &S, address: Address<K, V>, authority: Authority) -> Self
+    where
+        S: Store<Key = K, Value = V>,
+    {
+        let Address { key, intent, record, agreed } = address;
+        let seen = store.look(&key);
+        if matches!((&intent, &seen), (Intent::Declare { .. }, Observation::Blocked(_))) {
+            return Self::blocked(key, intent, seen, record);
+        }
+        let recovered = record.as_ref().is_some_and(|r| r.pending.is_some());
+        let held = record.map(|r| r.settled(seen.live()));
+        let decision = decide(&intent, held.as_ref(), &seen, agreed.as_ref(), authority);
+        Self { key, intent, seen, decision, held, recovered }
+    }
+
+    /// Nothing is learned about a blocked address, so its record stays as it was read.
+    fn blocked(
+        key: K,
+        intent: Intent<K, V>,
+        seen: Observation<V>,
+        held: Option<Record<V>>,
+    ) -> Self {
+        Self { key, intent, seen, decision: Decision::Keep(Kept::Blocked), held, recovered: false }
+    }
+
+    fn makes_room_for(&self) -> Option<&K> {
+        match (&self.intent, &self.decision) {
+            (Intent::Release(Release::MakeRoom { needed_by }), Decision::GiveBack(_)) => {
+                Some(needed_by)
+            }
+            _ => None,
+        }
+    }
+
+    fn stage<S: Store<Key = K, Value = V>>(&self, store: &mut S) {
+        if let Some(to) = self.decision.staged() {
+            store.stage(&self.key, to);
+        }
+    }
+}
+
+/// Keeps what would be removed for an address that stays blocked by something else.
+fn hold_useless_room<S: Store>(store: &S, decided: &mut [Decided<S::Key, S::Value>]) {
+    let mut room: BTreeMap<S::Key, Vec<S::Key>> = BTreeMap::new();
+    for d in &*decided {
+        if let Some(needed_by) = d.makes_room_for() {
+            room.entry(needed_by.clone()).or_default().push(d.key.clone());
+        }
+    }
+    room.retain(|needed_by, removed| store.blocked_without(needed_by, removed));
+    for d in decided {
+        if d.makes_room_for().is_some_and(|needed_by| room.contains_key(needed_by)) {
+            d.decision = Decision::Keep(Kept::Blocked);
+        }
+    }
+}
+
 impl<S: Store> Plan<S> {
     /// Decides the released addresses first, so a value given back makes room for a declared one.
     pub fn new(
@@ -106,20 +167,16 @@ impl<S: Store> Plan<S> {
     ) -> Self {
         let (declared, released): (Vec<_>, Vec<_>) =
             addresses.into_iter().partition(|a| matches!(a.intent, Intent::Declare { .. }));
-        let mut decided = Vec::with_capacity(declared.len() + released.len());
-        for address in released.into_iter().chain(declared) {
-            let seen = store.look(&address.key);
-            let Address { key, intent, record, agreed } = address;
-            // A blocked address is not inspected any further, so its record stays as it was read.
-            let blocked =
-                matches!(intent, Intent::Declare { .. }) && matches!(seen, Observation::Blocked(_));
-            let recovered = !blocked && record.as_ref().is_some_and(|r| r.pending.is_some());
-            let held = if blocked { record } else { record.map(|r| r.settled(seen.live())) };
-            let decision = decide(&intent, held.as_ref(), &seen, agreed.as_ref(), authority);
-            if let Some(to) = decision.staged() {
-                store.stage(&key, to);
-            }
-            decided.push(Decided { key, intent, seen, decision, held, recovered });
+        let mut decided: Vec<_> =
+            released.into_iter().map(|address| Decided::new(&store, address, authority)).collect();
+        hold_useless_room(&store, &mut decided);
+        for d in &decided {
+            d.stage(&mut store);
+        }
+        for address in declared {
+            let d = Decided::new(&store, address, authority);
+            d.stage(&mut store);
+            decided.push(d);
         }
         Self { store, decided }
     }

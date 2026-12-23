@@ -18,13 +18,13 @@ fn original() -> Disk {
     Disk { live: [(0, OWNER)].into(), ..Disk::default() }
 }
 
-fn declared() -> Vec<(Key, Intent<Value>)> {
+fn declared() -> Vec<(Key, Intent<Key, Value>)> {
     [(0, Value(2)), (1, Value(3))]
         .map(|(key, value)| (key, Intent::Declare { value, mode: Mode::Local }))
         .into()
 }
 
-fn released() -> Vec<(Key, Intent<Value>)> {
+fn released() -> Vec<(Key, Intent<Key, Value>)> {
     vec![(0, Intent::Release(Release::GiveBack)), (1, Intent::Release(Release::GiveBack))]
 }
 
@@ -37,7 +37,7 @@ impl Machine {
         Self { disk: Rc::new(RefCell::new(original())) }
     }
 
-    fn plan(&self, intents: Vec<(Key, Intent<Value>)>, faults: Faults) -> Plan<File> {
+    fn plan(&self, intents: Vec<(Key, Intent<Key, Value>)>, faults: Faults) -> Plan<File> {
         let addresses = intents
             .into_iter()
             .map(|(key, intent)| Address {
@@ -57,7 +57,7 @@ impl Machine {
 
     fn run(
         &self,
-        intents: Vec<(Key, Intent<Value>)>,
+        intents: Vec<(Key, Intent<Key, Value>)>,
         faults: Faults,
     ) -> Result<(), Failure<Broken, Broken>> {
         self.plan(intents, faults).run(self.journal(faults)).map(drop)

@@ -70,6 +70,10 @@ impl Store for File {
         }
     }
 
+    fn blocked_without(&self, _: &Key, _: &[Key]) -> bool {
+        self.blocked
+    }
+
     fn stage(&mut self, key: &Key, to: Option<&Value>) {
         self.staged.insert(*key, to.copied());
     }

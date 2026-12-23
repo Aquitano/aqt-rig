@@ -1,13 +1,15 @@
 error[E0308]: mismatched types
- --> tests/ui/enforce_a_release.rs:4:41
+ --> tests/ui/enforce_a_release.rs:4:45
   |
-4 |     let _: Intent<u8> = Intent::Release(Mode::Enforce);
-  |                         --------------- ^^^^^^^^^^^^^ expected `Release`, found `Mode`
-  |                         |
-  |                         arguments to this enum variant are incorrect
+4 |     let _: Intent<u8, u8> = Intent::Release(Mode::Enforce);
+  |                             --------------- ^^^^^^^^^^^^^ expected `Release<u8>`, found `Mode`
+  |                             |
+  |                             arguments to this enum variant are incorrect
   |
+  = note: expected enum `rig_domain::Release<u8>`
+             found enum `Mode`
 note: tuple variant defined here
  --> src/decision.rs
   |
-  |     Release(Release),
+  |     Release(Release<K>),
   |     ^^^^^^^

@@ -58,6 +58,7 @@ Each needs a test in the crate that could break it.
 Tests compare every other case with the Go code while they run, not with a saved table.
 
 - A key that the shape of a file keeps out is left alone, and so is its record. Go settled the record and forgot that the key was enforced.
+- A key aqt-rig created is removed to make room for a declared one only when the declared one can then be written. Go removed it also while an app's key next to it still kept the declared one out.
 - A value found already as declared is saved once with its mode. Go saves it twice.
 - When the records cannot be put back after a failed write, the failure says that the claim is still there. Go reports it as an ordinary failure.
 

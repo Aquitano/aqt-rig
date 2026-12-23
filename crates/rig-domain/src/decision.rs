@@ -74,19 +74,20 @@ pub enum Mode {
 
 /// What becomes of an address once it is no longer declared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Release {
+pub enum Release<K> {
     /// Restore what was there before, while the address still holds what was written.
     GiveBack,
     /// Leave the value and forget the record.
     Keep,
-    /// Remove a value the run created, because a declared address needs its place.
-    MakeRoom,
+    /// Remove a value the run created, because a declared address needs its place. It stays, with
+    /// its record, while something else keeps that address blocked.
+    MakeRoom { needed_by: K },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent<V> {
+pub enum Intent<K, V> {
     Declare { value: V, mode: Mode },
-    Release(Release),
+    Release(Release<K>),
 }
 
 /// What the owner allows for a whole store.
@@ -154,15 +155,15 @@ impl<V> Decision<V> {
 
 /// Decides one address. `record` is already settled, and `agreed` is the value the owner said yes
 /// to replacing, which covers the address only while it still holds that value.
-pub(crate) fn decide<V: Content>(
-    intent: &Intent<V>,
+pub(crate) fn decide<K, V: Content>(
+    intent: &Intent<K, V>,
     record: Option<&Record<V>>,
     seen: &Observation<V>,
     agreed: Option<&Option<V>>,
     authority: Authority,
 ) -> Decision<V> {
     match intent {
-        Intent::Release(how) => release(*how, record, seen.live()),
+        Intent::Release(how) => release(how, record, seen.live()),
         Intent::Declare { value, mode } => match seen {
             Observation::Blocked(_) => Decision::Keep(Kept::Blocked),
             Observation::Vacant | Observation::Present(_) => {
@@ -174,12 +175,16 @@ pub(crate) fn decide<V: Content>(
     }
 }
 
-fn release<V: Content>(how: Release, record: Option<&Record<V>>, live: Option<&V>) -> Decision<V> {
+fn release<K, V: Content>(
+    how: &Release<K>,
+    record: Option<&Record<V>>,
+    live: Option<&V>,
+) -> Decision<V> {
     let created = |r: &Record<V>| r.before.is_none() && same(live, r.base.as_ref());
     match how {
         Release::Keep => return Decision::Release,
-        Release::MakeRoom if !record.is_some_and(created) => return Decision::Release,
-        Release::MakeRoom | Release::GiveBack => {}
+        Release::MakeRoom { .. } if !record.is_some_and(created) => return Decision::Release,
+        Release::MakeRoom { .. } | Release::GiveBack => {}
     }
     let Some(record) = record else {
         return Decision::Nothing;

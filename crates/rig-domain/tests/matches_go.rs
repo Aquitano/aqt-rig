@@ -101,7 +101,7 @@ fn address(question: &Question) -> Address<u8, Value> {
             Policy::Local | Policy::Blocked => declare(Mode::Local),
             Policy::GiveBack => Intent::Release(Release::GiveBack),
             Policy::Keep => Intent::Release(Release::Keep),
-            Policy::MakeRoom => Intent::Release(Release::MakeRoom),
+            Policy::MakeRoom => Intent::Release(Release::MakeRoom { needed_by: 1 }),
         },
         record: question.record.map(record),
         agreed: question.yes.map(value),
