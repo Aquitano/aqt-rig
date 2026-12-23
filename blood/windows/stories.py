@@ -347,6 +347,8 @@ STORIES = {
     "locked": [cfg('m.text("~/.a", "x")'), locked, "apply", aj, sy, let_go, "apply"],
     "meets-go": [meets_go, "apply"],
     "other-case": [src("rig.yaml", "sync:\n  every: 90m\n"), ("bare", "timer", "on", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO"), ("bare", "timer", "off", "--home", "ROOT\\HOME", "--repo", "ROOT\\REPO")],
+    "linked-repo": [src("a/b", "hi"), cfg('m.link("~/.d", "a"); m.text("~/.a", "x")'), lambda w: _winapi.CreateJunction(w.repo, os.path.join(w.root, "link")),
+                    ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "apply", "--repo", "ROOT\\link"), ("bare", "status", "--repo", "ROOT\\link"), "apply"],
     "git-shim": [src("s/one/SKILL.md", "x"), cfg(SK), clone, git_shim, src("s/one/SKILL.md", "y"), old, sy, st],
     "long-link": [src("a/b", "hi"), cfg('m.link("~/%s/d", "a"); m.link("~/%s/f", "a/b")' % (("/".join(["n" * 60] * 5),) * 2)), "apply", "apply", cfg(""), "apply"],
     "init": [("run", "init", "--no-timer"), st, ("run", "init", "--no-timer", "--json")],

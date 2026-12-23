@@ -22,10 +22,12 @@ pub fn load_config(repo: str, home: str) -> Config needs { std.sys.Fs, std.sys.S
         return config
     }
     try {
-        let built = evaluate(repo)?
-        let place = machine_path(built.plan, [repo.clone(), home.clone()])
-        if !place.is_empty() { fail Problem { path: ENTRY, message: "does not build: rig.ts put ${quoted(place)}, a path of this machine, into its result; write paths relative to the module, or under ~/" } }
+        // An import through a link is one whose real path differs, so the repo goes by its own.
+        let real = canonical(repo)
+        let built = evaluate(real)?
         if !built.printed.is_empty() { std.sys.Stdio.eprintln(built.printed.trim()) }
+        let place = machine_path(built.plan, [real, home.clone()])
+        if !place.is_empty() { fail Problem { path: ENTRY, message: "does not build: rig.ts put ${quoted(place)}, a path of this machine, into its result; write paths relative to the module, or under ~/" } }
         let found = Problems {}
         config = read_config(built.plan, mut found)?
         for plan in config.plans { check_skills(repo, plan, mut found) }

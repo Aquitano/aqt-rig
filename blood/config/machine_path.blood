@@ -13,8 +13,6 @@ fn machine_path(built: str, folders: Vec<str>) -> str {
         std.enc.push_percent(mut in_url, path, .Path)
         for spelled in [path, in_url] { add_new(mut paths, [std.text.lower(if on_windows() { spelled.clone() } else { "/${spelled}" })]) }
     }
-    // Most configs hold none, and the document as it is written shows that.
-    if !names_place(built.replace("\\\\", "/"), paths) { return "" }
     first_place(read_json(built) ?? nothing(), paths)
 }
 
@@ -40,12 +38,13 @@ fn names_place(text: str, paths: Vec<str>) -> bool {
     let low = std.text.lower(text)
     for path in paths {
         let after = low.split(path)
-        for i in 1..after.len() {
-            if after[i].is_empty() || !goes_on(after[i].byte(0)) { return true }
-        }
+        for i in 1..after.len() { if !goes_on(after[i]) { return true } }
     }
     false
 }
 
-/// Whether a name goes on with this byte. Every letter outside ASCII counts.
-fn goes_on(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c >= 0x80 }
+/// Whether a name goes on at the start of `text`.
+fn goes_on(text: str) -> bool {
+    for c in text.chars() { return std.text.is_alphanumeric(c) || c == '-' || c == '_' || c == '.' }
+    false
+}

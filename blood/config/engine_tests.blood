@@ -75,3 +75,18 @@ test "a condition on a value only the machine knows is refused" {
         assert ran("import { env } from \"aqt-rig\"\nconst e = env.EDITOR ?? 1; console.log(typeof e, [env.EDITOR].length)")? == "object 1"
     }
 }
+
+test "a repo behind a link builds, and its real path is one of this machine" {
+    provide { std.sys.Host, Owner, Engine } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let link = join_path(made, "link")
+            make_folders(join_path(made, "real"), 0o700)?
+            make_link(link, join_path(made, "real"))?
+            std.sys.Fs.write(join_path(link, RIG_FILE), [])?
+            for (text, builds) in [("\"x\"", true), ("import.meta.dirname", false)] {
+                std.sys.Fs.write(join_path(link, ENTRY), std.bytes.of_str("import { profile, rig } from \"aqt-rig\"\nexport default rig({ profiles: { p: profile(\"linux\", (m) => m.text(\"~/.a\", ${text})) } })"))?
+                assert load_config(link, "").problems.is_empty() == builds
+            }
+        }?
+    }
+}
