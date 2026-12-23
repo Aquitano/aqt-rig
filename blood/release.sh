@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds the release <version>, such as 0.27.0, into the file <out>. BLOOD names the compiler.
 set -eu
+# Blood builds for processors with AVX2 unless it is told otherwise.
+export BLOOD_CPU="${BLOOD_CPU:-generic}"
 [ $# = 2 ] || { echo "usage: blood/release.sh <version> <out>" >&2; exit 2; }
 echo "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "$1 is no version, such as 0.27.0" >&2; exit 2; }
 case $2 in /*) out=$2 ;; *) out=$PWD/$2 ;; esac
