@@ -171,7 +171,7 @@ fn run_extensions(at: Here, repo: str, events: Vec<str>, status: str, steady: bo
     let names = installed_names(folder)?
     let node = ""
     let why_none = ""
-    if !names.is_empty() { try { node = find_node(at.home, repo, steady)? } catch { NoNode.NoneRuns { why } => why_none = why, NoNode.NotLooked { why } => why_none = why } }
+    if !names.is_empty() { try { node = find_node(at.home, repo, tool_path(at.home), steady)? } catch { NoNode.NoneRuns { why } => why_none = why, NoNode.NotLooked { why } => why_none = why } }
     for event in events {
         for name in names {
             let why = why_none.clone()
@@ -215,11 +215,11 @@ fn extension_env(home: str, repo: str, more: Vec<(str, str)>) -> Vec<str> needs 
 
 /// The Node that runs the extensions of `repo`: the first on the tool path when it runs `.ts` files,
 /// and otherwise aqt-rig's own copy.
-fn find_node(home: str, repo: str, steady: bool) -> str needs { OnMachine } fails { NoNode } {
+fn find_node(home: str, repo: str, search: str, steady: bool) -> str needs { OnMachine } fails { NoNode } {
     // A version manager answers here as it does for the extensions installed below.
     try { make_folders(open_store(home).file(EXTENSIONS), 0o700)? } catch { e => fail NoNode.NotLooked { why: trouble(e).why } }
     let why = "; found none"
-    if find_program("node", tool_path(home)) is .Some(path) {
+    if find_program("node", search) is .Some(path) {
         why = why_not_node(path, home, repo, steady)?
         if why.is_empty() { return path }
     }

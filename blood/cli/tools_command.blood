@@ -45,7 +45,7 @@ fn needed_tools(home: str, repo: str, extensions_off: bool) -> Vec<Tool> needs {
         let varlock = Varlock { home: home.clone(), repo: repo.clone() }
         if exists_at(join_path(repo, SCHEMA)) && !varlock.is_there()? { needed.push(.Varlock) }
         if is_file(join_path(repo, TSCONFIG)) && find_tsc(home, repo)?.is_empty() { needed.push(.TypeScript) }
-        if !extensions_off && has_extension(repo)? && (try find_node(home, repo, false)) is .Err(e) {
+        if !extensions_off && has_extension(repo)? && (try find_node(home, repo, tool_path(home), false)) is .Err(e) {
             match e { .NoneRuns { .. } => needed.push(.Node), .NotLooked { why } => fail Trouble { why } }
         }
         needed
