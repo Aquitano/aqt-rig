@@ -273,3 +273,23 @@ await test("a machine that links the folder Codex and OpenCode share shows both 
   );
   assert.equal(label, "Skills differ");
 });
+
+await test("a skill Rig skipped for a missing command is listed apart and is no difference", () => {
+  const machine = device(liveHost({ agents: ["Claude"] }), now);
+  const missing = { skill: "deploy", why: "command-missing", command: "kubectl" };
+  const inspected = (...not_linked: Array<{ skill: string; why: string; command?: string }>) => {
+    const skills = [{ name: "~/.claude/skills", linked: 3, blocked: false, not_linked }];
+    const { label, profiles } = inspect(machine, { id: "atlas", inventory: null, skills });
+    const [{ skills: aligned, skipped, observations }] = profiles;
+    return { label, aligned, skipped, observations };
+  };
+  assert.deepEqual(inspected(missing), {
+    label: "Partial data",
+    aligned: null,
+    skipped: ["deploy (kubectl)"],
+    observations: ["3 linked by rig."],
+  });
+  const blocked = inspected(missing, { skill: "review", why: "in-the-way" });
+  assert.equal(blocked.label, "Skills differ");
+  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by rig."]);
+});

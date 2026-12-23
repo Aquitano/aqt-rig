@@ -145,7 +145,7 @@ export const toolStates = {
 export const alignments = {
   aligned: word("Aligned", "green"),
   differs: word("Differs", "amber"),
-  unknown: word("No data", "muted"),
+  unknown: word("Not compared", "muted"),
   absent: word("Not configured", "muted"),
 } as const satisfies Record<string, Word>;
 
