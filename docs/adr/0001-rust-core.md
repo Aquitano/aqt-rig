@@ -108,3 +108,10 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A dead link is left alone when what it leads to is back by the time it would be removed.
 - On Windows, a copy that cannot go back because its folder is missing is reported and its record stays. Go drops the record.
 - A file in the way moves to the place its record names, or stays when that place is taken by then. A file that was saved right before the move goes back.
+
+`rig-worker`:
+
+- The policy and the messages take each key once and only by its exact name, and only valid UTF-8. Go takes the last of two equal keys, ignores case and replaces bad bytes.
+- A job is refused when the policy or the token changed between the offer and the start.
+- A policy change first marks the active policy as withdrawn on disk. When the power goes right after the new policy is published, the worker can stay suspended until the next apply.
+- The worker remembers the last 1,024 jobs it started and refuses to start one of them again. Go also refuses an older one that still runs.

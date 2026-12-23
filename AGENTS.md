@@ -53,6 +53,7 @@ internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
 crates/rig-domain  Rust: the rule for every write and give-back, and the steps of a run, without input or output
 crates/rig-native  Rust: JSON, TOML, INI and git config files, records, checked file changes, links, locks and process trees
+crates/rig-worker  Rust: what a worker may run, how a policy takes effect, and the checks and messages before a job starts
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
