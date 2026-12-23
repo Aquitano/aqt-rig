@@ -84,7 +84,7 @@
   });
   method("setYear", function setYear(year) {
     const whole = Math.trunc(year);
-    return apply(setUTCFullYear, this, [whole >= 0 && whole <= 99 ? 1900 + whole : year]);
+    return apply(setUTCFullYear, this, [whole >= 0 && whole <= 99 ? 1900 + whole : whole]);
   });
   const digits = (number, width = 2) => (number < 0 ? "-" : "") + RealString(Math.abs(number)).padStart(width, "0");
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

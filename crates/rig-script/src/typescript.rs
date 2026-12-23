@@ -5,13 +5,13 @@ use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, CloneIn, TakeIn};
 use oxc::ast::ast::{
-    Argument, AssignmentOperator, AssignmentTarget, CallExpression, Class, ClassElement,
-    ComputedMemberExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression,
-    IdentifierName, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression,
-    ImportOrExportKind, MethodDefinitionKind, NewExpression, Program, Statement,
-    StaticMemberExpression, StringLiteral, TSEnumDeclaration, TSEnumMember,
-    TSImportEqualsDeclaration, TSModuleReference, TaggedTemplateExpression, TemplateElement,
-    TemplateElementValue, VariableDeclaration,
+    Argument, AssignmentOperator, AssignmentTarget, BindingIdentifier, CallExpression, Class,
+    ClassElement, ComputedMemberExpression, Declaration, ExportAllDeclaration,
+    ExportFromDeclaration, Expression, IdentifierName, IdentifierReference, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportExpression, ImportOrExportKind, MethodDefinitionKind,
+    NewExpression, Program, Statement, StaticMemberExpression, StringLiteral, TSEnumDeclaration,
+    TSEnumMember, TSImportEqualsDeclaration, TSModuleReference, TaggedTemplateExpression,
+    TemplateElement, TemplateElementValue, VariableDeclaration,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -56,7 +56,8 @@ pub enum Purpose {
 pub const STACK: usize = 32 << 20;
 
 /// A function whose one property holds a value for the moment between its evaluation and its use. It is a
-/// function since those exist before the module that declares them runs. See `Placer`.
+/// function since those exist before the module that declares them runs. A file that has the name already
+/// gets a longer one. See `Placer`.
 const HOLDER: &str = "$aqt_rig_holder";
 
 /// A place in a file, both from 1.
@@ -319,6 +320,7 @@ fn strip_here(
     }
     let mut program = parsed.program;
     let placed = purpose != Purpose::Helper;
+    let mut holder = "";
     if placed && let Some(place) = nesting::too_deep(&program) {
         return Err(unreadable(vec![place]));
     }
@@ -330,7 +332,8 @@ fn strip_here(
     if placed {
         let builder = AstBuilder::from_program(&allocator, &program);
         let names = Names::of(&program);
-        Placer { allocator: &allocator, builder, source, lines: &lines, names }
+        holder = allocator.alloc_str(&names.free_holder());
+        Placer { allocator: &allocator, builder, source, lines: &lines, names, holder }
             .visit_program(&mut program);
     }
 
@@ -376,7 +379,7 @@ fn strip_here(
             ..CodegenOptions::default()
         })
         .build(&program);
-    let holder = if placed { format!("function {HOLDER}() {{}}\n") } else { String::new() };
+    let holder = if placed { format!("function {holder}() {{}}\n") } else { String::new() };
     let map = printed.map.iter().flat_map(|map| map.get_tokens());
     Ok(Script {
         map: map
@@ -520,6 +523,7 @@ struct Placer<'a, 's> {
     source: &'s str,
     lines: &'s Lines,
     names: Names,
+    holder: &'a str,
 }
 
 /// Moves everything to the end of the file.
@@ -532,11 +536,12 @@ impl VisitMut<'_> for AtEnd {
     }
 }
 
-/// The names of all constants and enums of a file.
+/// The names a file has for its constants, for its enums, and for anything that starts as `HOLDER`.
 #[derive(Default)]
 struct Names {
     constants: HashSet<String>,
     enums: HashSet<String>,
+    like_holder: HashSet<String>,
 }
 
 impl Names {
@@ -545,9 +550,31 @@ impl Names {
         names.visit_program(program);
         names
     }
+
+    fn free_holder(&self) -> String {
+        let mut holder = HOLDER.to_owned();
+        while self.like_holder.contains(&holder) {
+            holder.push('_');
+        }
+        holder
+    }
+
+    fn add_like_holder(&mut self, name: &str) {
+        if name.starts_with(HOLDER) {
+            self.like_holder.insert(name.into());
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Names {
+    fn visit_binding_identifier(&mut self, name: &BindingIdentifier<'a>) {
+        self.add_like_holder(&name.name);
+    }
+
+    fn visit_identifier_reference(&mut self, name: &IdentifierReference<'a>) {
+        self.add_like_holder(&name.name);
+    }
+
     fn visit_ts_enum_declaration(&mut self, declaration: &TSEnumDeclaration<'a>) {
         self.enums.insert(declaration.id.name.to_string());
         walk::walk_ts_enum_declaration(self, declaration);
@@ -581,12 +608,13 @@ pub fn unheld<'e, 'a>(value: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
         return None;
     };
     let AssignmentTarget::StaticMemberExpression(target) = &assignment.left else { return None };
-    target.object.is_specific_id(HOLDER).then_some(&assignment.right)
+    let object = target.object.get_identifier_reference()?;
+    object.name.starts_with(HOLDER).then_some(&assignment.right)
 }
 
 impl<'a> Placer<'a, '_> {
     fn holder(&self, at: u32) -> Expression<'a> {
-        Expression::new_identifier(Span::new(at, at + 1), HOLDER, &self.builder)
+        Expression::new_identifier(Span::new(at, at + 1), self.holder, &self.builder)
     }
 
     fn replace(

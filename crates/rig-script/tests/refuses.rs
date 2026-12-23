@@ -84,6 +84,43 @@ fn a_value_of_the_machine_decides_nothing_while_rig_ts_runs() {
 }
 
 #[test]
+fn a_constant_is_known_in_a_function_before_it() {
+    for constants in [
+        "const flag = env.NAME;",
+        "const first = env.NAME;\nconst flag = first;",
+        "const { NAME: flag } = values;",
+    ] {
+        let top = format!(
+            "function base(m: Machine) {{\n  if (flag) m.text(\"~/a\", \"\");\n}}\n{constants}"
+        );
+        let error = build(&top, "  base(m);").unwrap_err();
+        assert_eq!(error.problem.clone().map(|at| at.line), Some(4), "{constants}: {error}");
+    }
+    let top = "function base(m: Machine) {\n  const inner = () => { if (last) m.text(\"~/a\", \"\"); };\n  const last = first;\n  inner();\n}\nconst first = env.NAME;";
+    let error = build(top, "  base(m);").unwrap_err();
+    assert_eq!(error.problem.clone().map(|at| at.line), Some(4), "{error}");
+    let top =
+        "function base(m: Machine) {\n  if (flag) m.text(\"~/a\", \"\");\n}\nconst flag = true;";
+    assert!(build(top, "  base(m);").unwrap().plan.get().contains("~/a"));
+}
+
+/// Read as text, the name would be the one of the other file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_no_text_is_not_taken_for_another() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &[u8]| folder.path().join(std::ffi::OsStr::from_bytes(name));
+    std::fs::write(file(b"\xff.ts"), "export const a = \"right\";\n").unwrap();
+    std::fs::write(file("\u{fffd}.ts".as_bytes()), "export const a = \"wrong\";\n").unwrap();
+    std::fs::write(file(b"rig.ts"), "import { profile, rig } from \"aqt-rig\";\nimport { a } from \"./%FF.ts\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => { m.text(\"~/a\", a); }) } });\n").unwrap();
+    let error = evaluate(folder.path(), None, &Limits::default(), &mut |_| {}).unwrap_err();
+    assert_eq!(error.problem.clone().map(|at| at.line), Some(2), "{error}");
+    assert!(error.to_string().contains("valid text, not ./%FF.ts"), "{error}");
+}
+
+#[test]
 fn other_conditions_are_left_alone() {
     let top = "\
 interface Options { home?: string; NAME?: string; key?: unknown; nested?: { arch: string } }

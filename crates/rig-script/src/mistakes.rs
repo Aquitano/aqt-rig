@@ -34,7 +34,17 @@ pub fn mistakes(program: &Program<'_>, scoping: &Scoping, source: &str) -> Vec<O
     };
     conditions.imports(program);
     if !conditions.names.is_empty() {
-        conditions.visit_program(program);
+        // A function can test a constant that is declared after it, so the names have to be known first.
+        loop {
+            let known = conditions.names.len();
+            conditions.visit_program(program);
+            if conditions.names.len() == known {
+                break;
+            }
+            conditions.tested.clear();
+            conditions.only_tested.clear();
+            conditions.found.clear();
+        }
         found.append(&mut conditions.reported());
     }
     found
@@ -601,7 +611,9 @@ impl Parts {
                             let names = variable.id.get_binding_identifiers();
                             exports.extend(names.iter().map(|name| name.name.to_string()));
                         }
-                    } else if let Some(name) = export.declaration.id() {
+                    } else if !export.declaration.is_type()
+                        && let Some(name) = export.declaration.id()
+                    {
                         exports.push(name.name.to_string());
                     }
                 }

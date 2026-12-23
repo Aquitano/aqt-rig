@@ -129,6 +129,12 @@ impl Graph {
         let wanted = self.follow(from, specifier).map_err(|why| {
             BuildError::config(format!("aqt-rig: {specifier} is not a path: {why}"))
         })?;
+        // A module is known by its name as text, which would lead to another file.
+        if file_path(&wanted).to_str().is_none() {
+            return Err(BuildError::config(format!(
+                "aqt-rig: rig.ts may import only files whose path is valid text, not {specifier}"
+            )));
+        }
         let name = self.relative(&wanted);
         if name == HELPER && wanted.starts_with(&self.repo) {
             return Ok(wanted);

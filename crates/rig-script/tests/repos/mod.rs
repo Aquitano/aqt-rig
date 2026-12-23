@@ -809,6 +809,8 @@ fn language(repos: &mut Repos) {
         "  m.json(\"~/a\", [E.Three, E.Four]);",
         &[],
     );
+    repos.run("a namespace that exports a type with the name of a value", "const a = 9;\nnamespace N { export type a = number; export interface b { c: a } }\nconst b = 8;\nnamespace N { export const c = [a, b]; }", "  m.json(\"~/a\", N.c);", &[]);
+    repos.run("the name of aqt-rig's own function", "const $aqt_rig_holder = [1];\nfunction $aqt_rig_holder_(of: any) { return String(of.at(0)); }\nfunction f($aqt_rig_holder: number) { return String($aqt_rig_holder); }\nconst g = ($aqt_rig_holder__: number) => String(1);", "  m.json(\"~/a\", [$aqt_rig_holder, $aqt_rig_holder_([3]), f(2), g(4)]);", &[]);
     repos.run("an enum and a namespace that shadow a name", "const One = 7, Two = 8;\nenum E { One = 1 }\nnamespace E { export const two = One + 1; }\nnamespace F { export const Two = 1; }\nenum F { Three = Two + 1 }", "  m.json(\"~/a\", [E.two, F.Three]);", &[]);
     repos.run(
         "an enum and a namespace",
@@ -940,6 +942,7 @@ fn determinism(repos: &mut Repos) {
             "new Date(0).setSeconds(1)",
             "new Date(0).setMilliseconds(5)",
             "(new Date(0) as any).setYear(99)",
+            "(() => { let year = 2052; return (new Date(0) as any).setYear({ valueOf: () => year -= 26 }); })()",
             "new Date(NaN).setHours(1)",
             "Date.UTC(2026)",
             "Date.UTC(2026, 1, 2)",

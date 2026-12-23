@@ -122,6 +122,7 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A value of the machine that decides something by being there, as in `if (env.NAME)` or `env.NAME === "x"`, is refused with its line and what to write. It is an object, so it was always true. A comparison with `undefined` or `null` is fine. A constant imported from another file is not followed.
 - `export let` in a TypeScript namespace, and a namespace that reads what another part of it exports by its bare name, are refused. The engine would give another value than Go.
 - Source nested over 2,000 levels is refused.
+- An import of a file whose path is not UTF-8 is refused.
 - `via` in a plan holds at most the 64 innermost calls.
 - YAML with a character from U+007F to U+009F other than U+0085 is refused, also in a comment. U+0085, U+2028 and U+2029 are text and end no line. A few odd forms are read by only one of the two, such as a tab after a dash or a lone `|`.
 - An error in YAML or TOML can name another line: an open quote or bracket is reported where it opens.
