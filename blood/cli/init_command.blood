@@ -94,7 +94,7 @@ fn set_up(at: Here, repo: str, flags: InitFlags, machine: Machine, policy: ToolP
     if !config.problems.any({ problem => problem.path == RIG_FILE }) {
         try { let _ = write_types(at.home, Repo { path: repo.clone(), chosen: true })? } catch {
             Trouble { why } => fail failed(why),
-            Interrupted {} => fail failed(INTERRUPTED.why),
+            Interrupted {} => fail was_interrupted(),
         }
     }
     let (built, assigned) = try {

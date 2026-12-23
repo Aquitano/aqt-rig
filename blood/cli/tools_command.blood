@@ -49,7 +49,7 @@ fn needed_tools(home: str, repo: str, extensions_off: bool) -> Vec<Tool> needs {
             match e { .NoneRuns { .. } => needed.push(.Node), .NotLooked { why } => fail Trouble { why } }
         }
         needed
-    } catch { Interrupted {} => fail failed(INTERRUPTED.why), Trouble { why } => fail failed(why) }
+    } catch { Interrupted {} => fail was_interrupted(), Trouble { why } => fail failed(why) }
 }
 
 /// Installs what the policy allows and says whether nothing is missing now. A tool that cannot be had is a
@@ -79,7 +79,7 @@ fn install_tools(at: Here, needed: Vec<Tool>, policy: ToolPolicy, retry: str, mu
             out.say("ok", "tools", "installed ${tool.text()}, SHA-256 ${archive.sha256}")
         } catch {
             Trouble { why } => { all = false; out.say("warn", "tools", "install ${tool.text()}: ${why}") },
-            Interrupted {} => fail failed(INTERRUPTED.why),
+            Interrupted {} => fail was_interrupted(),
         }
     }
     all

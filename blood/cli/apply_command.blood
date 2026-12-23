@@ -85,7 +85,7 @@ fn apply_here(at: Here, repo: Repo, dry: bool, overwrite: Vec<str>, require_valu
         install_hook(repo.path, mut out)
         try { let _ = write_types(at.home, repo)? } catch {
             Trouble { why } => fail Stop { code: FAILED, message: why, result: ApplyReport { gaps: ["stopped"], saved: .Some(save_stopped(at.home, why)?) }.json(false, "") },
-            Interrupted {} => fail Stop { code: FAILED, message: INTERRUPTED.why.clone(), error_code: INTERRUPTED.error_code.clone() },
+            Interrupted {} => fail was_interrupted(),
         }
     }
     let report = run_apply(at, built, ApplyAsk { home: at.home.clone(), repo: repo.path.clone(), chosen: repo.chosen, dry, overwrite: overwrite.clone() }, mut out)?
@@ -213,7 +213,7 @@ fn values_here(at: Here, built: Built, calls: Vec<Call>) -> MachineValues needs 
     let varlock = Varlock { home: at.home.clone(), repo: built.repo.path.clone(), chosen: built.repo.chosen }
     try { read_values_of(plan, mut varlock, facts)? } catch {
         Trouble { why } => fail Stop { code: FAILED, message: why },
-        Interrupted {} => fail Stop { code: FAILED, message: INTERRUPTED.why.clone(), error_code: INTERRUPTED.error_code.clone() },
+        Interrupted {} => fail was_interrupted(),
     }
 }
 

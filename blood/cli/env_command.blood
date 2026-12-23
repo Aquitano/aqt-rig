@@ -45,7 +45,7 @@ fn declare_name(at: Here, repo: Repo, name: str, public: bool, mut out: Printer)
         return
     }
     let varlock = Varlock { home: at.home.clone(), repo: repo.path.clone() }
-    let has_varlock = try { varlock.is_there()? } catch { _ => fail Stop { code: FAILED, message: INTERRUPTED.why.clone(), error_code: INTERRUPTED.error_code.clone() } }
+    let has_varlock = try { varlock.is_there()? } catch { _ => fail was_interrupted() }
     if !has_varlock { let _ = install_tools(at, [.Varlock], .Auto, "run aqt-rig tools to download it", mut out)? }
     if added { out.say("info", "env", "${keeps}, ${if local_is_ignored(varlock) { "which git ignores" } else { "which git does not ignore here yet; add ${LOCAL} to .gitignore first" }}") }
 }

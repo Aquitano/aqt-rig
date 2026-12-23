@@ -28,7 +28,7 @@ fn pin_command(at: Here, release: Option<str>, minimum: bool, dry: bool, mut out
         replace_file(file, pinned, true)?
     } catch {
         Trouble { why } => fail failed(why),
-        Interrupted {} => fail Stop { code: FAILED, message: INTERRUPTED.why, error_code: INTERRUPTED.error_code },
+        Interrupted {} => fail was_interrupted(),
     }
     let holds = match lowest { .Some(least) => "an older release holds sync and apply until it installs ${least} or a later one", .None => "another release holds sync and apply until it installs ${pin}" }
     out.say("ok", "pin", "rig.yaml pins ${pin}; once you commit and push it, a machine with ${holds}")

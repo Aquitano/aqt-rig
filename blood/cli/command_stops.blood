@@ -10,6 +10,8 @@ fn wrong_use(why: str) -> Stop { Stop { code: USAGE, message: why.clone(), error
 /// Whether the user stopped the command.
 fn Stop.is_interrupt(s: Stop) -> bool { s.error_code == INTERRUPTED.error_code }
 
+fn was_interrupted() -> Stop { Stop { code: FAILED, message: INTERRUPTED.why, error_code: INTERRUPTED.error_code } }
+
 /// Another run holds the lock, or it could not be taken.
 fn lock_failed(e: std.sys.IoError) -> Stop {
     if e.kind is .WouldBlock { Stop { code: FAILED, message: LOCK_HELD, error_code: "lock-held" } } else { failed(trouble(e).why) }

@@ -20,7 +20,7 @@ fn validate_command(at: Here, require_types: bool, mut out: Printer) -> Answer n
     let v = Validation { repo: repo.clone(), home: at.home.clone(), config: load_config(repo.path, at.home) }
     try { v.check()? } catch {
         Trouble { why } => fail failed(why),
-        Interrupted {} => fail failed(INTERRUPTED.why),
+        Interrupted {} => fail was_interrupted(),
         GitFailed { why, said, code } => fail failed("compare the inputs with HEAD: ${why}"),
     }
     v.say_notes()

@@ -81,8 +81,8 @@ fn pin_to_meet(at: Here, repo: str) -> str needs { std.sys.Fs } fails { Stop } {
     let problems: Vec<Problem> = []
     let pin = read_rig(repo, mut problems).pin
     if pin.is_empty() && !problems.is_empty() {
-        let written = (try rig_data(read_or_empty(join_path(repo, RIG_FILE)) ?? "")).ok()
-        if !(written is .Some(rig) && rig.at(["rig"]).is_none()) { let _ = rig_settings(repo)? }
+        let written: Result<Data, Trouble> = try { rig_data(read_whole(join_path(repo, RIG_FILE))?)? }
+        if !(written is .Ok(rig) && rig.at(["rig"]).is_none()) { let _ = rig_settings(repo)? }
     }
     let held_for = try { wanted_release(open_store(at.home).load()?, repo) } catch { e => fail failed(e.why) }
     if held_for.is_empty() { pin } else { held_for }
