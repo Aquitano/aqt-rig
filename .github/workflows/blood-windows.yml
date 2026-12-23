@@ -121,6 +121,8 @@ jobs:
         shell: pwsh
         run: |
           ./blood/windows/env.ps1
+          ./compiler/blood.exe pkg fetch
+          if ($LASTEXITCODE) { throw 'blood pkg fetch failed' }
           ./compiler/blood.exe test --engine native
           exit $LASTEXITCODE
 
@@ -150,6 +152,8 @@ jobs:
           New-Item -ItemType Directory out | Out-Null
           go build -o out/go.exe ./cmd/aqt-rig
           if ($LASTEXITCODE) { throw 'go build failed' }
+          ./compiler/blood.exe pkg fetch
+          if ($LASTEXITCODE) { throw 'blood pkg fetch failed' }
           ./compiler/blood.exe build aqt_rig.main -o out/blood-dll.exe
           if ($LASTEXITCODE) { throw 'blood build failed' }
           ./out/blood-dll.exe --version
