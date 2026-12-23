@@ -320,6 +320,9 @@ func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asse
 	return os.Rename(staging, dir)
 }
 
+// ErrNoSuchFile is a server that answered and has no file at the URL.
+var ErrNoSuchFile = errors.New("404 Not Found")
+
 // Found says whether raw answers 200 OK, asked as a download is. It reads none of the body.
 func Found(ctx context.Context, client *http.Client, raw string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -358,6 +361,9 @@ func get(ctx context.Context, client *http.Client, raw string) (*http.Response, 
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("download %s: %w", raw, ErrNoSuchFile)
+		}
 		return nil, fmt.Errorf("download %s: %s", raw, resp.Status)
 	}
 	return resp, nil

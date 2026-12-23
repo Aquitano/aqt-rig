@@ -12,7 +12,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -164,8 +163,8 @@ func releaseToInstall(ctx context.Context, sys *System, running, named string) (
 	if named == running {
 		return named, nil
 	}
-	if err := secrets.Found(ctx, sys.HTTP, config.Releases+"/download/v"+named+"/checksums.txt"); err != nil {
-		return "", fmt.Errorf("aqt-rig %s has no release, so nothing is installed: %w", named, err)
+	if err := released(ctx, sys, named); err != nil {
+		return "", fmt.Errorf("nothing is installed: %w", err)
 	}
 	return named, nil
 }

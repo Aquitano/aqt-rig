@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // pinResult is the release pin wrote into rig.yaml, or would write in a dry run, and whether that
@@ -41,6 +44,27 @@ func pinNamed(sys *System, args []string, minimum bool) (config.Pin, error) {
 		return "", fmt.Errorf("releases before %s cannot read a minimum pin and would hold back on >=%s; pin --min %s or later, or pin %s for exactly that release", config.FirstMinimumRelease, release, config.FirstMinimumRelease, release)
 	}
 	return pin, nil
+}
+
+// released fails unless GitHub has the release, and says whether it lacks it or could not be asked.
+func released(ctx context.Context, sys *System, release string) error {
+	err := secrets.Found(ctx, sys.HTTP, config.Releases+"/download/v"+release+"/checksums.txt")
+	switch {
+	case errors.Is(err, secrets.ErrNoSuchFile):
+		return fmt.Errorf("aqt-rig %s has no release: %w", release, err)
+	case err != nil:
+		return fmt.Errorf("cannot tell whether aqt-rig %s is released: %w", release, err)
+	}
+	return nil
+}
+
+// holds fails when the file no longer holds data, which an edit of it was made from.
+func holds(path string, data []byte) error {
+	now, err := os.ReadFile(path)
+	if err == nil && !bytes.Equal(now, data) {
+		err = fmt.Errorf("%s changed meanwhile, so aqt-rig did not write it; run this again", filepath.Base(path))
+	}
+	return err
 }
 
 func pinCommand(sys *System, g *globals) *cobra.Command {
@@ -75,8 +99,8 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := secrets.Found(cmd.Context(), sys.HTTP, config.Releases+"/download/v"+pin.Release()+"/checksums.txt"); err != nil {
-				return fail(ExitFailed, fmt.Errorf("aqt-rig %s has no release, so nothing is pinned: %w", pin.Release(), err))
+			if err := released(cmd.Context(), sys, pin.Release()); err != nil {
+				return fail(ExitFailed, fmt.Errorf("nothing is pinned: %w", err))
 			}
 			g.result = pinResult{Pin: pin, Changed: true}
 			if dryRun {
@@ -87,7 +111,7 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 				p.line(apply.Info, "pin", "would "+change+"; dry run, nothing changed")
 				return nil
 			}
-			if err := os.WriteFile(path, pinned, 0o600); err != nil {
+			if err := state.EditFile(path, pinned, func() error { return holds(path, data) }); err != nil {
 				return fail(ExitFailed, err)
 			}
 			if _, isMinimum := pin.Minimum(); isMinimum {

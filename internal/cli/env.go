@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -144,7 +145,7 @@ func declare(repo, name string, public bool) (declaration, error) {
 	decorator := pick(public, "# @sensitive=false", "# @sensitive")
 	text += newline + decorator + newline + name + "=" + newline
 	d.added = true
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := state.ReplaceFile(path, []byte(text), nil); err != nil {
 		return declaration{}, fmt.Errorf("write %s: %w", secrets.Schema, err)
 	}
 	return d, nil
