@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -905,9 +906,10 @@ func Init(ctx context.Context, dir, branch string) error {
 	return err
 }
 
-// Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
-// or a login, and has no timeout. Without one, git never waits for anyone.
-func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {
+// Clone clones from into dir. With a terminal, git may ask there for a passphrase, a host key
+// or a login, and has no timeout. Without one, git never waits for anyone. Its error shows the URL
+// as ShownURL does.
+func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress io.Writer) error {
 	env := inherited()
 	if terminal == nil {
 		var cancel context.CancelFunc
@@ -915,7 +917,7 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 		defer cancel()
 		env = append(env, quietEnv...)
 	}
-	args := []string{"clone", "--end-of-options", url, dir}
+	args := []string{"clone", "--end-of-options", from, dir}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = env
 	cmd.WaitDelay = command.OutputWait
@@ -923,9 +925,32 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	out := &lockedWriter{w: progress}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
 	if err := cmd.Run(); err != nil {
-		return command.NewError("git", args, stderr.String(), err)
+		return command.NewError("git", []string{"clone", ShownURL(from), dir}, strings.ReplaceAll(stderr.String(), from, ShownURL(from)), err)
 	}
 	return nil
+}
+
+// ShownURL is a URL as output may show it: without the login of an http or https URL, where the name
+// alone can be a token, and without the password of any other.
+func ShownURL(raw string) string {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return raw
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	if _, err := url.Parse(raw); err != nil {
+		// A password with a slash in it ends the host too early.
+		host = rest
+	}
+	at := strings.LastIndex(host, "@")
+	if at < 0 {
+		return raw
+	}
+	if strings.HasPrefix(strings.ToLower(scheme), "http") {
+		return scheme + "://" + rest[at+1:]
+	}
+	name, _, _ := strings.Cut(host[:at], ":")
+	return scheme + "://" + name + rest[at:]
 }
 
 // lockedWriter lets the two goroutines that copy a command's output and errors write to one writer.

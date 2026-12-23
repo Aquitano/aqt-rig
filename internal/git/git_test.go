@@ -562,3 +562,23 @@ func TestUnignoredFindsAFileWhileTheEnvironmentMakesPathspecsLiteral(t *testing.
 		t.Errorf("Unignored = %+v, %v; want .ENV.local untracked", found, err)
 	}
 }
+
+func TestAFailedCloneShowsNoLogin(t *testing.T) {
+	for from, shown := range map[string]string{
+		"https://me:s3cret@127.0.0.1:1/x.git":  "https://127.0.0.1:1/x.git",
+		"https://s3cret@127.0.0.1:1/x.git":     "https://127.0.0.1:1/x.git",
+		"https://me:s3/cret@127.0.0.1:1/x.git": "https://127.0.0.1:1/x.git",
+		"ssh://git:s3cret@127.0.0.1:1/x.git":   "ssh://git@127.0.0.1:1/x.git",
+	} {
+		var progress strings.Builder
+		err := git.Clone(t.Context(), from, filepath.Join(t.TempDir(), "x"), nil, &progress)
+		if err == nil || strings.Contains(err.Error(), "s3") || !strings.Contains(err.Error(), shown) {
+			t.Errorf("%s: %v", from, err)
+		}
+	}
+	for _, plain := range []string{"git@github.com:me/x.git", "https://github.com/@me/x.git", "/srv/x@y"} {
+		if got := git.ShownURL(plain); got != plain {
+			t.Errorf("%s is shown as %s", plain, got)
+		}
+	}
+}
