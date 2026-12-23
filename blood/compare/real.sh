@@ -20,10 +20,10 @@ check() {
   echo "WRONG $1"; failed=1; shift 2
   [ $# = 0 ] || printf '%s\n' "$@"
 }
-# The job works on its own, so its result is looked for until it is there.
-appears() { n=0; while [ $n -lt 40 ]; do grep -qs "$2" "$1" && return 0; n=$((n + 1)); sleep 1; done; return 1; }
 loaded() { if [ $os = mac ]; then launchctl print "gui/$(id -u)/$job" 2>&1; else systemctl --user is-active "$job.timer" 2>&1; fi; }
 start() { if [ $os = mac ]; then launchctl kickstart "gui/$(id -u)/$job"; else systemctl --user start "$job.service"; fi; }
+# A run that is already at work swallows the start, so the job is asked again until its result is there.
+syncs() { n=0; while [ $n -lt 8 ]; do start; for _ in 1 2 3 4 5; do grep -qs "$1" "$HOME/.aqt-rig-real" && return 0; sleep 1; done; n=$((n + 1)); done; return 1; }
 config() {
   cat > "$2/rig.ts" <<RIG
 import { profile, rig } from "aqt-rig"
@@ -41,12 +41,6 @@ git -C "$root/repo" add -A; git -C "$root/repo" commit -qm first
 git -C "$root/repo" remote add origin "$root/remote.git"; git -C "$root/repo" push -qu origin main
 git clone -q "$root/remote.git" "$root/other"
 
-said=$("$rig" timer on --json --repo "$root/repo" 2>&1); echo "$said" | grep -q '"state": *"on"'; check "timer on makes a job" $? "$said"
-said=$(loaded); check "the scheduler has it" $? "$said"
-start; appears "$HOME/.aqt-rig-real" first; check "the job syncs" $? "$(loaded)" "$(cat "$log" 2>&1)"
-said=$("$rig" timer on --json --repo "$root/repo" 2>&1); again=$?
-loaded > /dev/null || again=1; check "timer on takes the place of a job that is there" $again "$said" "$(loaded)"
-
 # A stand-in for mise, in the first folder the job looks for tools.
 cat > "$HOME/.local/bin/mise" <<MISE
 #!/bin/sh
@@ -58,9 +52,16 @@ install) mkdir "$root/rigs/0.10.0" && cp "$new" "$root/rigs/0.10.0/aqt-rig" ;;
 esac
 MISE
 chmod +x "$HOME/.local/bin/mise"; echo "self_upgrade: on" > "$HOME/.config/aqt-rig/machine.yaml"
+
+said=$("$rig" timer on --json --repo "$root/repo" 2>&1); echo "$said" | grep -q '"state": *"on"'; check "timer on makes a job" $? "$said"
+said=$(loaded); check "the scheduler has it" $? "$said"
+syncs first; check "the job syncs" $? "$(loaded)" "$(cat "$log" 2>&1)"
+said=$("$rig" timer on --json --repo "$root/repo" 2>&1); again=$?
+loaded > /dev/null || again=1; check "timer on takes the place of a job that is there" $again "$said" "$(loaded)"
+
 echo 'rig: "0.10.0"' > "$root/other/rig.yaml"; config second "$root/other"
 git -C "$root/other" commit -qam second; git -C "$root/other" push -q
-start; appears "$HOME/.aqt-rig-real" second; check "the job installs the pinned release, which goes on with the sync" $? "$(loaded)" "$(cat "$log" 2>&1)"
+syncs second; check "the job installs the pinned release, which goes on with the sync" $? "$(loaded)" "$(cat "$log" 2>&1)"
 said=$(loaded); check "the job is still there" $? "$said"
 if [ $os = mac ]; then file="$HOME/Library/LaunchAgents/$job.plist"; else file="$HOME/.config/systemd/user/$job.service"; fi
 grep -q "rigs/0.9.0/" "$file"; check "and the run left it as it was" $? "$(cat "$file" 2>&1)"
