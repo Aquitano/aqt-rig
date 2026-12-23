@@ -107,7 +107,7 @@ jobs:
           restore-keys: rust-${{ matrix.os }}-
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   upgrade:
     name: upgrade (${{ matrix.os }})

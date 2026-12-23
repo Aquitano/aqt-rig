@@ -27,7 +27,7 @@ run = ["cargo fmt --check", "cargo clippy --workspace --all-targets --locked -- 
 
 [tasks.test-rust]
 description = "Run every Rust test, with the Go code as the reference where one compares"
-run = "cargo test --workspace --locked"
+run = "cargo test --workspace --locked --no-fail-fast"
 
 [tasks.fmt]
 description = "Format the code the way the linters expect"
