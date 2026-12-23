@@ -93,7 +93,8 @@ class World:
 
     def clean(self, text):
         for path, name in ((self.root, "ROOT"), (self.program, "PROGRAM"), (os.path.join(self.root, "bin", "aqt-rig.exe"), "PROGRAM")):
-            for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/"), "/" + path[0].lower() + path[2:].replace("\\", "/")): text = text.replace(spelled, name)
+            for spelled in (path.replace("\\", "\\\\"), path, path.replace("\\", "/"), "/" + path[0].lower() + path[2:].replace("\\", "/"),
+                            path.replace(":", "$", 1).replace("\\", "\\\\"), path.replace(":", "$", 1)): text = text.replace(spelled, name)
         text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)", "TIME", text)
         text = re.sub(r'"duration_ms": \d+', '"duration_ms": 0', text)
         text = re.sub(r'"configIdentity":"[0-9a-f]{64}"', '"configIdentity":"HASH"', text)
