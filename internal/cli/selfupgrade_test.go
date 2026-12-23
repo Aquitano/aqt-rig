@@ -145,6 +145,20 @@ func TestSelfUpgradeRefusesWhatThePinDoesNotAllowAndADowngrade(t *testing.T) {
 	}
 }
 
+func TestSelfUpgradeToAnOlderReleaseThePinNamesMovesTheTimerBack(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.write(f.repo, "rig.yaml", "rig: \"0.8.0\"\n")
+	if out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.8.0"); !strings.Contains(out, "timer    moved aqt-rig-sync from release 0.9.0 to 0.8.0\n") {
+		t.Errorf("self-upgrade to the older release the pin names:\n%s", out)
+	}
+	f.version, f.executable = "0.8.0", f.machine.rig("0.8.0")
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status on the older release:\n%s", out)
+	}
+}
+
 // A newer release may know a key this one does not, so only a pin that cannot be told stops the
 // upgrade.
 func TestSelfUpgradeNeedsOnlyThePinOfARigYAMLThisReleaseCannotRead(t *testing.T) {

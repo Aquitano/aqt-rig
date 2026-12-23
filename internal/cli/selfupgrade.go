@@ -85,10 +85,12 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	if err := refuseRelease(p, pin, running, wanted); err != nil {
 		return err
 	}
+	// A job on another release than the one the pin names could never sync, so it moves back too.
+	exact := string(pin) == wanted
 	g.result = selfUpgradeResult{DryRun: dryRun, From: running, To: wanted}
 	if wanted == running {
 		p.line(apply.OK, "release", "this already is release "+running)
-		moveJobTo(ctx, sys, p.line, m, sys.Executable, running, dryRun)
+		moveJobTo(ctx, sys, p.line, m, sys.Executable, running, dryRun, exact)
 		return nil
 	}
 	if dryRun {
@@ -97,7 +99,7 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 			return fail(ExitFailed, err)
 		}
 		p.line(apply.Info, "release", "would install "+wanted+" through mise in place of "+release(sys.Version))
-		moveJobTo(ctx, sys, p.line, m, binary, wanted, true)
+		moveJobTo(ctx, sys, p.line, m, binary, wanted, true, exact)
 		p.line(apply.OK, "done", "dry run, nothing changed")
 		return nil
 	}
@@ -108,7 +110,7 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	}
 	g.result = selfUpgradeResult{From: running, To: wanted, Changed: true}
 	p.line(apply.OK, "release", "installed "+wanted+" in place of "+release(sys.Version))
-	moveJobTo(ctx, sys, p.line, m, binary, wanted, false)
+	moveJobTo(ctx, sys, p.line, m, binary, wanted, false, exact)
 	p.line(apply.OK, "done", "the next aqt-rig command runs "+wanted+"; aqt-rig sync takes in and applies the config with it")
 	return nil
 }
@@ -179,9 +181,9 @@ func installByHand(p printer, named string) {
 	p.line(apply.Info, "", "Then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated.")
 }
 
-// moveJobTo moves the job to binary, which is release wanted, by the rules of moveJob, and says why
-// a job it leaves alone stays as it is.
-func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, binary, wanted string, dryRun bool) {
+// moveJobTo moves the job to binary, which is release wanted, by the rules of moveJob, also from a
+// newer release with back, and says why a job it leaves alone stays as it is.
+func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, binary, wanted string, dryRun, back bool) {
 	next := *sys
 	next.Executable = binary
 	spec, _, err := jobSpec(&next, m)
@@ -202,7 +204,7 @@ func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, b
 			return
 		}
 	}
-	if err == nil && moveJob(ctx, sys.Runner(sys.Home), s, spec, wanted, say, dryRun) {
+	if err == nil && moveJob(ctx, sys.Runner(sys.Home), s, spec, wanted, say, dryRun, back) {
 		return
 	}
 	switch {
@@ -279,7 +281,7 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 		// Reloading a launchd job stops the job's own process before it can load the new definition.
 		say(apply.Info, "timer", "the job keeps its binary and hands over to "+wanted+" on each run, since launchd would stop this run to change it; an aqt-rig sync started by hand moves it")
 	} else {
-		moveJobTo(ctx, sys, say, m, binary, wanted, false)
+		moveJobTo(ctx, sys, say, m, binary, wanted, false, false)
 	}
 	return binary
 }

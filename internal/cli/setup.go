@@ -461,14 +461,15 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 		return
 	}
 	if s, err := scheduler(sys, m); err == nil {
-		moveJob(ctx, sys.Runner(sys.Home), s, spec, running, say, dryRun)
+		moveJob(ctx, sys.Runner(sys.Home), s, spec, running, say, dryRun, false)
 	}
 }
 
 // moveJob moves the job to the binary of spec, which is release running, when it runs an older
 // release of aqt-rig or a binary that is gone, and nothing else in it differs from what timer on
-// would schedule now. A dry run only says what it would move. It says false when the job stays.
-func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec timer.Spec, running string, say apply.Printer, dryRun bool) bool {
+// would schedule now. With back it also moves a job that runs a newer release. A dry run only says
+// what it would move. It says false when the job stays.
+func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec timer.Spec, running string, say apply.Printer, dryRun, back bool) bool {
 	old, err := s.OtherBinary(ctx, spec)
 	if err != nil || old == "" {
 		return false
@@ -478,7 +479,7 @@ func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec t
 		asked, cancel := context.WithTimeout(ctx, versionWait)
 		defer cancel()
 		release, err := upgrade.ReleaseOf(asked, run, old)
-		if err != nil || release == "" || config.CompareReleases(running, release) <= 0 {
+		if err != nil || release == "" || release == running || !back && config.CompareReleases(running, release) < 0 {
 			return false
 		}
 		from = "release " + release + " to"
