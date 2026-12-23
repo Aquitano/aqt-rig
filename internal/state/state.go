@@ -75,7 +75,9 @@ type Extensions struct {
 	Commit string `json:"commit"`
 	// Folder is the install's folder under the extensions folder. Each install gets a new one, so
 	// the live install is never removed before the next one is in place.
-	Folder string             `json:"folder"`
+	Folder string `json:"folder"`
+	// Files names the content of the installed files, so a commit that changes none keeps the install.
+	Files  string             `json:"files,omitempty"`
 	Failed []ExtensionFailure `json:"failed,omitempty"`
 }
 
