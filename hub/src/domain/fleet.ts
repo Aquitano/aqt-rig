@@ -63,6 +63,9 @@ export const lastHour = (now: number) =>
 /** The newest accepted report's summary, unless its collection failed. */
 export const rigStatus = ({ rig }: Pick<Host, "rig">) => (rig && !("failed" in rig) ? rig : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
+/** A machine that sends Rig reports and has never run a worker, so it has no heartbeat to miss. */
+export const reportsOnly = ({ seen, lastReport }: Pick<Host, "seen" | "lastReport">) =>
+  seen === null && lastReport !== null;
 /**
  * Splits a report log, newest first, into the reports worth reading and the repeats: an ok sync or apply with the
  * same event, verdict, config head and summary as the machine's previous report in the log. A report says nothing
@@ -130,7 +133,7 @@ export function device(host: Host, now: number) {
     os,
     arch: reading?.arch ?? "",
     chip: reading?.chip ?? absent,
-    system: reading?.system ?? "No heartbeat yet",
+    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No heartbeat yet"),
     cores: reading?.cores ?? 0,
     cpu: reading?.cpu ?? null,
     gpu: reading?.gpu ?? null,
@@ -177,7 +180,10 @@ export type ReportState =
   | { kind: "rejected"; rejection: ReportRejection; accepted: number | null }
   | { kind: "failed" | "stale" | "accepted"; accepted: number };
 
-type Reporting = Pick<Host, "rig" | "lastReport" | "reportRejection" | "interval">;
+type Reporting = Pick<Host, "seen" | "rig" | "lastReport" | "reportRejection" | "interval">;
+
+// A machine without a worker is usually a PC or laptop that is off at night and over a weekend.
+const reportsOnlyLimit = 72 * 60 * minute;
 
 function scheduled(host: Reporting) {
   const timer = rigStatus(host)?.timer;
@@ -199,7 +205,9 @@ export function reportState(host: Reporting, now: number): ReportState {
   if (host.rig && "failed" in host.rig) {
     return { kind: "failed", accepted };
   }
-  const overdue = scheduled(host) && now - accepted >= host.interval * 3000;
+  const intervals = host.interval * 3000;
+  const limit = reportsOnly(host) ? Math.max(intervals, reportsOnlyLimit) : intervals;
+  const overdue = scheduled(host) && now - accepted >= limit;
   return { kind: overdue ? "stale" : "accepted", accepted };
 }
 
@@ -309,7 +317,9 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
     add("offline", { message: "Check that argus-worker runs on the machine and can reach the hub.", since: seen });
   } else if (report.kind === "stale") {
     add("report-overdue", {
-      message: "Three sync intervals have passed since the last rig report.",
+      message: reportsOnly(facts)
+        ? "No rig report has arrived for at least three days. Check that the machine is on and its timer runs."
+        : "Three sync intervals have passed since the last rig report.",
       since: report.accepted,
       check: "aqt-rig status --json",
     });

@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import type { Finding } from "../../../contract";
-import { capacity, count, fleetReport, offline, reportState, total, type Device } from "../../../domain/fleet";
+import { capacity, count, fleetReport, offline, reportsOnly, reportState, total, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Metric } from "../../ui";
@@ -152,13 +152,17 @@ export function Onboarding() {
   );
 }
 
-/** One state word per machine: whether it answers, then how bad its worst finding is. */
+/** One state word per machine: whether its worker answers, then how bad its worst finding is. */
 function standing(m: Device): Word {
-  if (offline(m)) {
+  const quiet = reportsOnly(m.host);
+  if (offline(m) && !quiet) {
     return { label: "Offline", tone: "amber" };
   }
   const [worst] = m.host.findings;
-  return worst ? severities[worst.severity] : { label: "Online", tone: "green" };
+  if (worst) {
+    return severities[worst.severity];
+  }
+  return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };
 }
 
 /** Machines whose free space is within twice their reserve, the closest first. */
@@ -170,15 +174,18 @@ const nearReserve = (devices: ReadonlyArray<Device>) =>
 
 function Fleet() {
   const { open, devices } = useHub();
-  const online = devices.filter((m) => !offline(m)).length;
+  const workers = devices.filter((m) => !reportsOnly(m.host));
+  const online = workers.filter((m) => !offline(m)).length;
   const disks = nearReserve(devices);
   return (
     <section className="fleet">
       <div className="section-title">
         <h2>Machines</h2>
-        <small>
-          {online} of {devices.length} online
-        </small>
+        {workers.length > 0 && (
+          <small>
+            {online} of {workers.length} online
+          </small>
+        )}
         <Link className="blue" to={paths.Telemetry}>
           All machines
         </Link>

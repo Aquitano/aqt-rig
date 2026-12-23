@@ -10,6 +10,7 @@ import {
   offline,
   osName,
   reported,
+  reportsOnly,
   reportState,
   rigStatus,
   type Device,
@@ -45,7 +46,9 @@ function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: n
   return (
     <>
       <Detail name="Worker">
-        {!host.seen ? (
+        {reportsOnly(host) ? (
+          <span className="muted">None</span>
+        ) : !host.seen ? (
           <span className="muted">No heartbeat yet</span>
         ) : offline ? (
           <span className="amber">Offline · last heartbeat {since(host.seen)}</span>
@@ -286,8 +289,7 @@ function Forge({ m }: { m: Device }) {
           {m.slots} slots in use
         </Detail>
       ) : (
-        !projects &&
-        m.host.info && <p>Telemetry only. Add projects and named jobs to the worker config to take Forge jobs.</p>
+        !projects && <p>Telemetry only. Add projects and named jobs to the worker config to take Forge jobs.</p>
       )}
       <Projects host={m.host} />
       {worker && (
@@ -363,10 +365,12 @@ function Machine({ m }: { m: Device }) {
           <Health m={m} />
           <Rig m={m} />
         </div>
-        <div>
-          <Forge m={m} />
-          {m.host.info && <Hardware m={m} />}
-        </div>
+        {m.host.info && (
+          <div>
+            <Forge m={m} />
+            <Hardware m={m} />
+          </div>
+        )}
       </div>
     </>
   );
@@ -381,7 +385,7 @@ export function MachineDialog({ id }: { id: string }) {
     return null;
   }
   return (
-    <Modal title={id} close={close} wide={!!m}>
+    <Modal title={id} close={close} wide={!!m?.host.info}>
       {m ? <Machine m={m} /> : <p>No machine with this ID reports to the hub. It may have been revoked.</p>}
     </Modal>
   );

@@ -171,6 +171,17 @@ await test("only a scheduled machine is overdue after three sync intervals", () 
   }
 });
 
+await test("a machine without a worker is overdue only after three days, or three longer intervals", () => {
+  const hour = 3_600_000;
+  const kind = (hours: number, over: Partial<Host> = {}) => {
+    const host = liveHost({ seen: null, lastReport: { ...event, at: 0 }, rig: summary("on"), ...over });
+    return reportState(host, hours * hour).kind;
+  };
+  assert.deepEqual([kind(71), kind(72)], ["accepted", "stale"]);
+  assert.deepEqual([kind(72, { interval: 48 * 3600 }), kind(144, { interval: 48 * 3600 })], ["accepted", "stale"]);
+  assert.equal(kind(3, { seen: 0 }), "stale", "a machine that ran a worker keeps the short limit");
+});
+
 await test("a volume with less than 10% free needs attention, and one below its reserve has only that finding", () => {
   const raised = [46, 45.9, 19].map((free) =>
     findings(liveHost({ info: info({ free, total: 460 }) })).map((f) => [f.code, f.severity]),

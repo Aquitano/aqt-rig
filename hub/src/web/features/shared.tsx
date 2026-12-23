@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Search as Glass } from "lucide-react";
-import { age, offline, type Device, type ReportState } from "../../domain/fleet";
+import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
 import { paths, useHub, usePreference, type Page } from "../hub";
 import { Badge } from "../ui";
@@ -46,16 +46,18 @@ export const accepting = (w: Worker) =>
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
-/** The first cell of a machine's row in every Machines view: its badge, its name and when it last answered. */
+/** The first cell of a machine's row in every Machines view: its badge, its name and when its worker last answered. */
 export function MachineName({ machine }: { machine: Device }) {
   const { now } = useHub();
+  const quiet = reportsOnly(machine.host);
   return (
     <button type="button" className="inline">
       <Badge machine={machine} />
       <span className="tw:min-w-0 tw:wrap-anywhere">
         {machine.name}
         <small>
-          <i className={offline(machine) ? "dot amber" : "dot green"} /> {ago(now, machine.host.seen)}
+          <i className={`dot ${quiet ? "muted" : offline(machine) ? "amber" : "green"}`} />{" "}
+          {quiet ? "Reports only" : ago(now, machine.host.seen)}
         </small>
       </span>
     </button>
