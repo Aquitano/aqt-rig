@@ -1,11 +1,12 @@
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowUpRight, Check, Download, GitPullRequest, PenLine } from "lucide-react";
+import { ArrowUpRight, Check, GitPullRequest, PenLine } from "lucide-react";
 import { createTwoFilesPatch } from "diff";
 import type { Catalog, Change } from "../../../contract";
 import { group, type Category } from "../../../domain/inventory";
 import { message, requests } from "../../hub";
 import { download, Modal } from "../../ui";
+import { Download } from "../../ui/icons";
 import { useFile } from "./catalog";
 
 type Draft = { base: string; original: string; text: string };

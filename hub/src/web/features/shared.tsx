@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { Search as Glass } from "lucide-react";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
 import { paths, useHub, usePreference, type Page } from "../hub";
 import { Badge } from "../ui";
-import { reportStates } from "./words";
+import { Search as Glass } from "../ui/icons";
+import { reportStates, severities, type Word } from "./words";
 
 /** A tab choice this browser tab remembers. The first choice is the one a new tab starts with. */
 export function useChoice<const T extends string>(key: string, choices: readonly [T, ...Array<T>]) {
@@ -37,6 +37,19 @@ export function GuideLink({ href }: { href: string }) {
       </a>
     </p>
   );
+}
+
+/** One state word per machine: whether its worker answers, then how bad its worst finding is. */
+export function standing(m: Device): Word {
+  const quiet = reportsOnly(m.host);
+  if (offline(m) && !quiet) {
+    return { label: "Offline", tone: "amber" };
+  }
+  const [worst] = m.host.findings;
+  if (worst) {
+    return severities[worst.severity];
+  }
+  return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };
 }
 
 /** A worker the hub would hand a new job to right now. */

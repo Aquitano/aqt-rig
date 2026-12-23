@@ -1,10 +1,10 @@
 import type { Finding, HubCode } from "../../contract";
-import { Bot, Branch, Database, Wrench, type Icon } from "../ui/icons";
+import { Bot, Branch, Database, Monitor, Wrench, type Icon } from "../ui/icons";
 
 const hub = {
   "report-rejected": { label: "Rig report rejected", icon: Branch },
   "status-failed": { label: "Status collection failed", icon: Branch },
-  offline: { label: "Worker offline", icon: Branch },
+  offline: { label: "Worker offline", icon: Monitor },
   "report-overdue": { label: "No recent report", icon: Branch },
   "inventory-failed": { label: "Agent inventory failed", icon: Bot },
   "disk-below-reserve": { label: "Below disk reserve", icon: Database },

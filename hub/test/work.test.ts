@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
 import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
-import { work } from "../src/domain/work.ts";
+import { overdue, takers, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -150,6 +150,35 @@ await test("a worker without approved offers stays listed and full while its job
   );
   assert.deepEqual([running, used, slots], [2, 1, 1]);
   assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
+});
+
+await test("a queued job names each worker that offers it and what keeps it from starting there", () => {
+  const { workers } = work(
+    [
+      liveHost({ id: "free", info: info({}) }),
+      liveHost({ id: "battery", info: info({ battery: true }) }),
+      liveHost({ id: "other", info: { ...info({}), offers: [] } }),
+    ].map((host) => device(host, now)),
+    [],
+    stats(),
+  );
+  const waits = (pin: string | null) =>
+    takers({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin }, workers).map((t) => [t.worker.machine.name, t.block]);
+  assert.deepEqual(waits(null), [["free", null], ["battery", "battery"]]);
+  assert.deepEqual(waits("battery"), [["battery", "battery"]]);
+});
+
+await test("a job runs late once it takes clearly longer than its last three or more successful runs", () => {
+  const running = job("Atlas", now - 20, "running");
+  const runs = [1, 2, 3].map((created) => ({ ...finished(created), finished: created + 10 }));
+  assert.equal(overdue(running, runs, now), true);
+  assert.equal(overdue(running, runs, now - 5), false);
+  assert.equal(overdue(running, runs.slice(1), now), false);
+});
+
+await test("an offline machine shows no current readings but keeps its size and free space", () => {
+  const { cpu, ram, received, cores, free } = device(liveHost({ seen: now - 60_000, info: info({ received: 5 }) }), now);
+  assert.deepEqual({ cpu, ram, received, cores, free }, { cpu: null, ram: null, received: null, cores: 4, free: 24 });
 });
 
 await test("only a scheduled machine is overdue after three sync intervals", () => {

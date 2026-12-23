@@ -41,11 +41,10 @@ function values(m: Device, mode: Mode, now: number) {
         percent(m.cpu),
         m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : absent,
         percent(m.gpu),
-        m.total ? `${capacity(m.free)} · ${percent(Math.floor((100 * m.free) / m.total))}` : absent,
+        m.total ? `${capacity(m.free)} · ${percent(100 - Math.floor((100 * m.free) / m.total))} used` : absent,
       ];
     case "Transfers": {
-      const current = m.host.info?.sample;
-      const disk = current ? [current.read, current.write] : io(m, now).at(-1)!;
+      const disk = m.read === null && m.write === null ? io(m, now).at(-1)! : [m.read, m.write];
       return [...disk.map(rate), rate(m.received), rate(m.sent)];
     }
     case "Thermals":

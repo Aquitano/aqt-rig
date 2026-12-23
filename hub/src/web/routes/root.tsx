@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { X } from "lucide-react";
+import { LucideProvider, X } from "lucide-react";
 import { Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { ConnectModal } from "../features/quick-view/connect";
@@ -18,10 +18,11 @@ import {
   usePreference,
   useTheme,
   type Connection,
+  type Search,
 } from "../hub";
 import { Navigation } from "../navigation";
 import { clock } from "../features/time";
-import layers from "../ui/layers.svg?inline";
+import { Mark, Stacks } from "../ui/brand";
 import { unsaved, useDrafts } from "./drafts";
 
 const shell =
@@ -41,7 +42,7 @@ const states: Record<Connection, { label: string; tone: string }> = {
 function Clock() {
   const now = new Date(useNow());
   return (
-    <time dateTime={now.toISOString()} className="tw:min-w-[92px] tw:font-mono tw:text-right tw:max-md:hidden">
+    <time dateTime={now.toISOString()} className="tw:min-w-[72px] tw:text-right tw:max-md:hidden">
       {clock(now.getTime())}
     </time>
   );
@@ -50,13 +51,21 @@ function Clock() {
 // The dialogs read what is open themselves, so opening or closing one leaves the view under it as it was.
 function Dialogs() {
   const [panel, setPanel] = usePanel();
-  const jobId = useRouterState({ select: (state): string | undefined => state.location.search.job });
-  const machineId = useRouterState({ select: (state): string | undefined => state.location.search.machine });
+  // A string, so a change elsewhere in the address does not draw the dialogs again.
+  const opened = useRouterState({
+    select: ({ location: { search } }) => JSON.stringify(Object.entries({ ...search } satisfies Search)),
+  });
+  const stack: Array<[string, string]> = JSON.parse(opened);
   return (
     <>
       {panel && <ConnectModal close={() => setPanel(null)} />}
-      {jobId && <JobDialog key={jobId} id={jobId} />}
-      {machineId && <MachineDialog key={machineId} id={machineId} />}
+      {stack.map(([key, id]) =>
+        key === "job" ? (
+          <JobDialog key={`job ${id}`} id={id} />
+        ) : key === "machine" ? (
+          <MachineDialog key={`machine ${id}`} id={id} />
+        ) : null,
+      )}
     </>
   );
 }
@@ -120,16 +129,17 @@ function Frame() {
             aria-label="Argus home"
             className="tw:flex tw:items-center tw:gap-[11px] tw:whitespace-nowrap tw:text-[22px] tw:font-semibold tw:tracking-[-.04em] tw:max-2xl:gap-[7px] tw:max-2xl:text-[20px] tw:max-md:text-[19px]"
           >
-            <img src={layers} width="24" height="24" alt="" />
+            <Mark />
             Argus
           </Link>
           <Navigation />
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>
-        <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
+        <div className="tw:grid tw:h-[114px] tw:grid-cols-[auto_minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-md:grid-cols-[minmax(0,1fr)_auto] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
           <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : section}</h1>
-          <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
+          <Stacks />
+          <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents tw:md:relative tw:md:isolate tw:md:col-start-3 tw:md:row-start-1 tw:md:before:absolute tw:md:before:inset-[-10px_0_-10px_-32px] tw:md:before:-z-1 tw:md:before:bg-[radial-gradient(ellipse_68%_50%_at_58%_50%,var(--bg)_10%,transparent_100%)] tw:md:before:content-['']">
             <span
               role="status"
               className={`tw:flex tw:items-center tw:gap-[9px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
@@ -204,8 +214,10 @@ function Frame() {
 
 export function Shell() {
   return (
-    <HubProvider>
-      <Frame />
-    </HubProvider>
+    <LucideProvider size={16}>
+      <HubProvider>
+        <Frame />
+      </HubProvider>
+    </LucideProvider>
   );
 }

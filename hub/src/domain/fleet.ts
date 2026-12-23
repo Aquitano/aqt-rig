@@ -117,6 +117,10 @@ export function minutes({ readings: { from, read, write, busy } }: Pick<Host, "r
   });
 }
 
+/** CPU or memory use in percent for each minute of the last hour, or null for a minute without a reading. */
+export const usage = ({ readings }: Pick<Host, "readings">, of: "cpu" | "ram", now: number) =>
+  lastHour(now).map((at) => readings[of][(at - readings.from) / minute] ?? null);
+
 export function io(machine: Device, now = Date.now()) {
   return minutes(machine.host, now).map((reading) => [reading?.read ?? null, reading?.write ?? null] as const);
 }
@@ -125,6 +129,9 @@ export function device(host: Host, now: number) {
   const s = rigStatus(host);
   const info = host.info;
   const reading = info?.sample;
+  const age = host.seen ? (now - host.seen) / 1000 : Infinity;
+  // What the machine did when it was last heard is not what it does now. Its size and free space still hold.
+  const current = age < staleAfter / 1000 ? reading : undefined;
   const os: OS = reading?.os ?? (isOS(s?.os) ? s.os : "unknown");
   const badge = badgeOf(host.id, host.badge);
   return {
@@ -135,21 +142,23 @@ export function device(host: Host, now: number) {
     chip: reading?.chip ?? absent,
     system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No heartbeat yet"),
     cores: reading?.cores ?? 0,
-    cpu: reading?.cpu ?? null,
-    gpu: reading?.gpu ?? null,
+    cpu: current?.cpu ?? null,
+    gpu: current?.gpu ?? null,
     memory: reading?.memory ?? 0,
-    ram: reading?.ram ?? 0,
+    ram: current?.ram ?? null,
     volume: reading?.volume ?? absent,
     free: reading?.free ?? 0,
     total: reading?.total ?? 0,
     reserve: info?.reserve ?? 0,
-    cpuTemp: reading?.cpuTemp ?? null,
-    gpuTemp: reading?.gpuTemp ?? null,
-    fan: reading?.gpuFan ?? null,
-    power: reading?.power ?? absent,
-    received: reading?.received ?? null,
-    sent: reading?.sent ?? null,
-    age: host.seen ? (now - host.seen) / 1000 : Infinity,
+    cpuTemp: current?.cpuTemp ?? null,
+    gpuTemp: current?.gpuTemp ?? null,
+    fan: current?.gpuFan ?? null,
+    power: current?.power ?? absent,
+    read: current?.read ?? null,
+    write: current?.write ?? null,
+    received: current?.received ?? null,
+    sent: current?.sent ?? null,
+    age,
     syncAt: s?.syncAt ? Date.parse(s.syncAt) : null,
     profile: s?.profile || "Unassigned",
     revision: s?.head.slice(0, 8) || absent,
@@ -322,7 +331,7 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
         ? "No rig report has arrived for at least three days. Check that the machine is on and its timer runs."
         : "Three sync intervals have passed since the last rig report.",
       since: report.accepted,
-      check: "aqt-rig status --json",
+      check: "aqt-rig status",
     });
   }
   if (info?.inventoryError) {
@@ -344,7 +353,7 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
     }
   }
   for (const { severity, code, message } of facts.reported) {
-    found.push({ source: "rig", code, severity, message, check: "aqt-rig status --json" });
+    found.push({ source: "rig", code, severity, message, check: "aqt-rig status" });
   }
   return found.toSorted((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 }

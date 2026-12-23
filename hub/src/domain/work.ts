@@ -1,4 +1,4 @@
-import type { HubData, Job } from "../contract/index.ts";
+import { minute, type HubData, type Job } from "../contract/index.ts";
 import { offline, total, type Device } from "./fleet.ts";
 
 export type Recipe = { project: string; label: string; commit: string };
@@ -152,3 +152,38 @@ export function blocked(worker: Worker, task: Recipe): Block | null {
   }
   return pause ?? (free ? null : "full");
 }
+
+/** The workers that offer a queued job, each with what keeps it from taking the job now, or null when nothing does. */
+export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) {
+  return workers.flatMap((worker) => {
+    const block = blocked(worker, { project: job.project, label: job.task, commit: job.commit });
+    return block === "unavailable" || (job.pin !== null && job.pin !== worker.machine.name) ? [] : [{ worker, block }];
+  });
+}
+
+const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
+
+/** How long the recent successful runs of a job took in milliseconds, or null with fewer than three to go by. */
+export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>) {
+  const runs = jobs
+    .flatMap((j) =>
+      j.state === "succeeded" && j.project === job.project && j.task === job.task && j.started !== null && j.finished !== null
+        ? [j.finished - j.started]
+        : [],
+    )
+    .toSorted((a, b) => a - b);
+  return runs.length < 3 ? null : { median: median(runs), longest: runs.at(-1)! };
+}
+
+/** Whether a job runs clearly longer than any of its recent successful runs did. */
+export function overdue(job: Job, jobs: ReadonlyArray<Job>, now: number) {
+  const usual = job.started !== null && job.finished === null ? usualRun(job, jobs) : null;
+  return usual !== null && now - job.started! > 1.5 * usual.longest;
+}
+
+/** The snapshot's jobs that failed, timed out or were lost in the last hour. */
+export const failedLately = (jobs: ReadonlyArray<Job>, now: number) =>
+  jobs.filter(
+    ({ state, finished }) =>
+      (state === "failed" || state === "timed-out" || state === "lost") && finished !== null && finished > now - 60 * minute,
+  );

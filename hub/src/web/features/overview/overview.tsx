@@ -2,15 +2,22 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
+import { Anvil, Bars, Bot, Clock, Network, Plus, Pulse, Warning, type Icon } from "../../ui/icons";
 import type { Finding } from "../../../contract";
-import { capacity, count, fleetReport, offline, reportsOnly, reportState, total, type Device } from "../../../domain/fleet";
+import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
-import { Badge, Metric } from "../../ui";
-import { Anvil, Bars, Bot, HardDrive, Network, Plus, type Icon } from "../../ui/icons";
+import { failedLately } from "../../../domain/work";
+import { Badge, Meter, Metric } from "../../ui";
+import { Traffic } from "../../ui/chart";
+import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
+import { showJobs } from "../forge/forge";
+import { Sparkline, useJobHistory, WorkerLoad } from "../forge/heat";
+import type { Section } from "../forge/jobs";
 import { presentation } from "../findings";
-import { ago } from "../shared";
-import { reportStates, severities, type Word } from "../words";
+import { ago, standing } from "../shared";
+import { DiskUse } from "../machines/disk";
+import { holdOf, named, reportStates, severities, syncStates, type Word } from "../words";
 
 const preview = 6;
 
@@ -21,7 +28,6 @@ type Issue = {
   who: ReactNode;
   label: string;
   message: string;
-  more: number;
   since?: number;
   go: () => void;
 };
@@ -61,11 +67,31 @@ function Attention() {
           </>
         ),
         label: presentation(top).label,
-        message: top.message,
-        more: rest.length,
+        message: rest.length ? `${top.message} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : top.message,
         since: top.since,
         go: () => machine && open(machine),
       };
+    }),
+    ...devices.flatMap((machine) => {
+      const projects = [...new Set(machine.host.awaiting?.map((offer) => offer.project))];
+      return projects.length
+        ? [
+            {
+              key: `approve ${machine.name}`,
+              severity: "attention" as const,
+              icon: Anvil,
+              who: (
+                <>
+                  <Badge machine={machine} small />
+                  {machine.name}
+                </>
+              ),
+              label: "Waits for approval",
+              message: `It offers jobs for ${projects.join(", ")}. Approve the project or leave it out.`,
+              go: () => open(machine),
+            },
+          ]
+        : [];
     }),
     ...services.flatMap(({ name, issue, icon: Icon, page }) =>
       issue
@@ -77,7 +103,6 @@ function Attention() {
               who: name,
               label: issue,
               message: "",
-              more: 0,
               go: () => open(page),
             },
           ]
@@ -99,8 +124,13 @@ function Attention() {
           </small>
         )}
       </div>
-      {!issues.length && <p className="empty">No issues reported.</p>}
-      {issues.slice(0, all ? issues.length : preview).map(({ key, severity, icon: Icon, who, label, message, more, since, go }, i) => (
+      {!issues.length && (
+        <p className="all-clear green">
+          <i className="dot" />
+          Nothing needs you right now
+        </p>
+      )}
+      {issues.slice(0, all ? issues.length : preview).map(({ key, severity, icon: Icon, who, label, message, since, go }, i) => (
         <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
@@ -109,7 +139,6 @@ function Attention() {
           <strong>{who}</strong>
           <span>
             <b>{label}</b> {message}
-            {more > 0 && <small> +{more} more</small>}
           </span>
           <small>{since !== undefined && ago(now, since)}</small>
           <ChevronRight size={14} />
@@ -152,76 +181,192 @@ export function Onboarding() {
   );
 }
 
-/** One state word per machine: whether its worker answers, then how bad its worst finding is. */
-function standing(m: Device): Word {
-  const quiet = reportsOnly(m.host);
-  if (offline(m) && !quiet) {
-    return { label: "Offline", tone: "amber" };
-  }
-  const [worst] = m.host.findings;
-  if (worst) {
-    return severities[worst.severity];
-  }
-  return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };
+function Readings({ machine: m }: { machine: Device }) {
+  const { now } = useHub();
+  const cpu = usage(m.host, "cpu", now);
+  const ram = usage(m.host, "ram", now);
+  const [at, pointed] = usePointedMinute(cpu.length);
+  return (
+    <>
+      <span className="readings" {...pointed}>
+        <span>CPU</span>
+        <Usage values={cpu} at={at} />
+        <b>{percent(at === null ? m.cpu : cpu[at])}</b>
+        <span>Memory</span>
+        <Usage values={ram} at={at} />
+        <b>{percent(at === null ? m.ram : ram[at])}</b>
+        <span>Disk</span>
+        <DiskUse machine={m} />
+      </span>
+      <span className="card-foot">
+        <span>{capacity(m.free)} free</span>
+        <span>{at === null ? m.slots > 0 && <Slots machine={m} /> : minuteLabel(at, cpu.length)}</span>
+      </span>
+    </>
+  );
 }
 
-/** Machines whose free space is within twice their reserve, the closest first. */
-const nearReserve = (devices: ReadonlyArray<Device>) =>
-  devices
-    .filter((m) => m.reserve > 0 && m.total > 0 && m.free < 2 * m.reserve)
-    .toSorted((a, b) => a.free / a.reserve - b.free / b.reserve)
-    .slice(0, 2);
+/** What Forge does with the machine: how many slots it uses, or why it takes no new job. */
+function Slots({ machine }: { machine: Device }) {
+  const worker = useHub().workload.workers.find((w) => w.machine.name === machine.name);
+  if (!worker || worker.state === "Offline") {
+    return null;
+  }
+  const hold = holdOf(worker);
+  return hold ? (
+    <span className={hold.tone}>{hold.label}</span>
+  ) : (
+    `${worker.assigned.length} of ${machine.slots} slots busy`
+  );
+}
+
+/** What a machine without a worker still tells the hub. */
+function Reported({ machine: m }: { machine: Device }) {
+  const { now } = useHub();
+  const rig = rigStatus(m.host);
+  const sync: Word = rig ? named(syncStates, rig.sync) : { label: absent, tone: "muted" };
+  return (
+    <>
+      <span className="readings reported">
+        <span>Rig</span>
+        <b>{m.version.split(" ", 1)[0]}</b>
+        <span>Config</span>
+        <b>{m.revision}</b>
+        <span>Sync</span>
+        <b className={sync.tone}>{sync.label}</b>
+      </span>
+      <span className="card-foot">
+        <span>{m.host.lastReport ? `Reported ${ago(now, m.host.lastReport.at)}` : "No report yet"}</span>
+      </span>
+    </>
+  );
+}
 
 function Fleet() {
   const { open, devices } = useHub();
   const workers = devices.filter((m) => !reportsOnly(m.host));
   const online = workers.filter((m) => !offline(m)).length;
-  const disks = nearReserve(devices);
   return (
     <section className="fleet">
       <div className="section-title">
         <h2>Machines</h2>
         {workers.length > 0 && (
           <small>
-            {online} of {workers.length} online
+            {online} of {workers.length} online · last hour
           </small>
         )}
         <Link className="blue" to={paths.Telemetry}>
           All machines
         </Link>
       </div>
-      <div className="fleet-strip">
+      <div className="fleet-cards">
         {devices.map((m) => {
           const { label, tone } = standing(m);
           return (
             <button type="button" key={m.name} onClick={() => open(m)}>
-              <Badge machine={m} small />
-              <span>{m.name}</span>
-              <small className={tone}>{label}</small>
+              <span className="card-title">
+                <Badge machine={m} />
+                <strong>{m.name}</strong>
+                <small className={tone}>
+                  <i className="dot" />
+                  {label}
+                </small>
+              </span>
+              {m.host.info ? <Readings machine={m} /> : <Reported machine={m} />}
             </button>
           );
         })}
       </div>
-      {disks.length > 0 && (
-        <div className="metrics overview-metrics">
-          {disks.map((m) => {
-            const [value, unit] = capacity(m.free).split(" ");
-            const below = m.free < m.reserve;
-            return (
-              <Metric
-                key={m.name}
-                icon={HardDrive}
-                color={below ? "var(--amber)" : "var(--blue)"}
-                label={`Free on ${m.name}`}
-                value={value}
-                unit={unit}
-                sub={`${below ? "Below" : "Close to"} its ${capacity(m.reserve)} reserve`}
-                onClick={() => open(m)}
-              />
-            );
-          })}
+    </section>
+  );
+}
+
+const listed = 6;
+
+/** Forge's last hour: what runs, waits and failed, how busy each worker was, and what each project has in the queue. */
+function Activity() {
+  const { open, workload, jobs, now } = useHub();
+  const { workers, projects, running, publishing, queued, used, slots } = workload;
+  const history = useJobHistory();
+  const failed = failedLately(jobs, now).length;
+  const show = (section: Section) => {
+    showJobs(section);
+    open("Forge");
+  };
+  if (!workers.length) {
+    return (
+      <p className="activity-none">
+        <Anvil />
+        No machine takes Forge jobs yet. Add a project and a named job to a worker config to run builds and tests here.
+      </p>
+    );
+  }
+  return (
+    <section className="activity">
+      <div className="section-title">
+        <h2>Activity</h2>
+        <small>last hour</small>
+        <Link className="blue" to={paths.Forge}>
+          Open Forge
+        </Link>
+      </div>
+      <div className="metrics">
+        <Metric
+          icon={Anvil}
+          label="Jobs"
+          value={running + publishing}
+          unit="running"
+          chart={<Sparkline values={history.running} />}
+          onClick={() => show("Running")}
+        />
+        <Metric
+          icon={Clock}
+          label="Queue"
+          value={queued}
+          unit="waiting"
+          chart={<Sparkline values={history.queued} />}
+          onClick={() => show("Queued")}
+        />
+        <Metric
+          icon={Warning}
+          color={failed ? "var(--red)" : undefined}
+          label="Failures"
+          value={failed}
+          unit="failed"
+          tone={failed ? "red" : undefined}
+          onClick={() => show("Failed")}
+        />
+        <Metric
+          icon={Pulse}
+          label="Slots"
+          value={used}
+          unit={`/ ${slots} busy`}
+          chart={<Meter value={used} max={slots} />}
+          onClick={() => open("Forge")}
+        />
+      </div>
+      <div className="overview-columns">
+        <div className="last-hour">
+          <WorkerLoad workers={workers} />
         </div>
-      )}
+        <div className="queues">
+          <h3>Projects</h3>
+          {projects.slice(0, listed).map((p) => (
+            <Link key={p.name} to={paths.Forge} search={{ project: p.name }} onClick={() => showJobs("All", false)}>
+              <strong>{p.name}</strong>
+              <span className={p.active ? "blue" : "muted"}>{p.active} running</span>
+              <span className={p.waiting ? "" : "muted"}>{p.waiting} waiting</span>
+              <ChevronRight size={14} />
+            </Link>
+          ))}
+          {projects.length > listed && (
+            <Link className="more" to={paths.Forge}>
+              All {projects.length} projects
+              <ChevronRight size={14} />
+            </Link>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -239,33 +384,16 @@ type Service = {
 };
 
 function Services() {
-  const { open, workload, sources, now, real, devices } = useHub();
-  const { workers, running, queued, used, slots } = workload;
+  const { open, sources, now, real, devices } = useHub();
   const hosts = real?.hosts ?? [];
   const rig = fleetReport(hosts, now);
   const reportProblem = rig !== "accepted" && rig !== "none";
   const current = hosts.filter((h) => reportState(h, now).kind === "accepted").length;
-  const ready = workers.filter((w) => w.state !== "Offline").length;
   const { turnstash, router, traffic } = sources;
   const health = routerHealth(sources, now);
   const usage = turnstash?.data?.overall;
   const recent = (at?: number) => (at ? ago(now, at) : "");
   const services: Array<Service> = [
-    ...(workers.length
-      ? [
-          {
-            name: "Forge",
-            icon: Anvil,
-            state: ready ? `${ready} of ${workers.length} workers online` : "No worker online",
-            tone: ready ? "green" : "amber",
-            value: running,
-            unit: "running",
-            info: `${queued} queued · ${used} of ${slots} slots in use`,
-            time: "",
-            page: "Forge",
-          } satisfies Service,
-        ]
-      : []),
     ...(router || traffic
       ? [
           {
@@ -314,24 +442,18 @@ function Services() {
     return null;
   }
   return (
-    <section className="services">
-      <h2>Forge and services</h2>
+    <section className="services" aria-label="Services">
       {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
-        <button type="button" key={name} className="service" onClick={() => open(page)}>
-          <span>
-            <Icon />
-            <strong>{name}</strong>
-          </span>
+        <button type="button" key={name} onClick={() => open(page)}>
+          <Icon />
+          <strong>{name}</strong>
           <span className={tone}>
             <i className="dot" />
             {state}
           </span>
           <span>
-            <b>{value}</b>
-            {unit}
+            {[value !== "" && `${value} ${unit}`, info, time].filter(Boolean).join(" · ")}
           </span>
-          <span>{info}</span>
-          <small>{time}</small>
           <ChevronRight size={14} />
         </button>
       ))}
@@ -341,6 +463,8 @@ function Services() {
 
 export function Overview() {
   const { devices } = useHub();
+  const disks = devices.filter((m) => m.total > 0);
+  const flagged = disks.find((m) => m.host.findings.some((f) => f.code.startsWith("disk-")));
   if (!devices.length) {
     return (
       <>
@@ -354,7 +478,9 @@ export function Overview() {
     <>
       <Attention />
       <Fleet />
+      <Activity />
       <Services />
+      {disks.length > 0 && <Traffic memory="overview" choices={disks} initial={flagged?.name} />}
     </>
   );
 }

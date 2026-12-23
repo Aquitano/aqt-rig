@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
-import { ChevronRight, CircleDashed, Plus } from "lucide-react";
-import { setPreference, useHub } from "../../hub";
+import { ChevronRight, CircleDashed } from "lucide-react";
+import { Anvil, Clock, Plus, Pulse, Warning } from "../../ui/icons";
+import { setPreference, useHub, usePreference } from "../../hub";
+import { failedLately } from "../../../domain/work";
 import { Metric, Tabs } from "../../ui";
 import { accepting, useChoice } from "../shared";
 import { arrange, Filters, filters, Legend, orders } from "./filters";
@@ -18,6 +20,14 @@ const mapKey = "forge.map";
 
 /** Opens Forge's worker map on its last hour, the view that took over from Activity. */
 export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (typeof maps)[number]);
+
+const listingKey = "forge.listing";
+
+/** Chooses which jobs the job queue lists, and opens it on the next visit to Forge unless a project's own queue is meant. */
+export function showJobs(section: Section, listing = true) {
+  setPreference("forge.section", section);
+  setPreference(listingKey, listing);
+}
 
 /** What Forge needs before it can take a job, when no connected machine offers one. */
 function NoOffers() {
@@ -45,13 +55,13 @@ function NoOffers() {
 }
 
 export function Forge() {
-  const { open, devices, workload, jobs, project, setProject } = useHub();
+  const { open, devices, workload, jobs, now, project, setProject } = useHub();
   const { workers, running, publishing, queued, slots, used, recipes } = workload;
   const [filter, setFilter] = useChoice("forge.filter", filters);
   const [order, setOrder] = useChoice("forge.order", orders);
   const [section, setSection] = useChoice("forge.section", sections);
   const [map, setMap] = useChoice(mapKey, maps);
-  const [listing, setListing] = useState(false);
+  const [listing, setListing] = usePreference(listingKey, false);
   const [mapShown, showMap] = useState(false);
   const [sending, setSending] = useState<{ project?: string } | null>(null);
 
@@ -59,6 +69,7 @@ export function Forge() {
   const latest = useMemo(() => jobs.slice(0, recent), [jobs]);
   const low = devices.filter((m) => m.slots && m.free < m.reserve);
   const takers = workers.filter(accepting).length;
+  const failed = failedLately(jobs, now).length;
   // The address names the project, so a link from another view and the Back button both land here.
   const linked = project ?? undefined;
 
@@ -107,11 +118,19 @@ export function Forge() {
   const takerLine = `${takers} of ${workers.length} ${workers.length === 1 ? "worker" : "workers"} accepting jobs`;
   return (
     <>
-      <div className="forge-totals tw:grid tw:min-h-[108px] tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-y tw:border-line tw:py-[18px] tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[760px]:py-[15px] tw:max-[365px]:grid-cols-2">
-        <Metric label="Running jobs" value={running} onClick={() => queue("Running")} />
-        <Metric label="Queued jobs" value={queued} onClick={() => queue("Queued")} />
-        <Metric label="Publishing" value={publishing} onClick={() => queue("Publishing")} />
-        <Metric label="Slots in use" value={used} unit={`/ ${slots}`} />
+      <div className="forge-totals tw:grid tw:min-h-[108px] tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-y tw:border-line tw:py-[18px] tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[760px]:py-[15px] tw:max-[560px]:grid-cols-2">
+        <Metric icon={Anvil} label="Jobs" value={running + publishing} unit="running" onClick={() => queue("Running")} />
+        <Metric icon={Clock} label="Queue" value={queued} unit="waiting" onClick={() => queue("Queued")} />
+        <Metric
+          icon={Warning}
+          color={failed ? "var(--red)" : undefined}
+          label="Last hour"
+          value={failed}
+          unit="failed"
+          tone={failed ? "red" : undefined}
+          onClick={() => queue("Failed")}
+        />
+        <Metric icon={Pulse} label="Slots" value={used} unit={`/ ${slots} busy`} />
         <div className="tw:grid tw:justify-items-end tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
           <button type="button" className="action primary" onClick={() => setSending({})} disabled={!recipes.length}>
             <Plus size={16} /> Send job

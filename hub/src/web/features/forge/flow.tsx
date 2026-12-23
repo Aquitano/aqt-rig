@@ -293,9 +293,9 @@ const Particles = memo(function Particles({ shapes, focus }: { shapes: ReadonlyA
   );
 });
 
-const Orbit = memo(function Orbit({ index }: { index: number }) {
+const Orbit = memo(function Orbit({ index, idle }: { index: number; idle: boolean }) {
   return (
-    <svg viewBox="-25 -25 50 50" className="forge-orbit" fill="none" stroke="currentColor" aria-hidden="true">
+    <svg viewBox="-25 -25 50 50" className={idle ? "forge-orbit idle" : "forge-orbit"} fill="none" stroke="currentColor" aria-hidden="true">
       {Array.from({ length: 10 }, (_, n) => (
         <ellipse
           key={n}
@@ -375,7 +375,7 @@ export function Flow({
             onClick={() => project(p.name)}
             {...highlight(projectKey(p.name))}
           >
-            <Orbit index={i} />
+            <Orbit index={i} idle={!p.active} />
             <span>
               <strong>{p.name}</strong>
               <small>

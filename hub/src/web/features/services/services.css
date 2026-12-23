@@ -4,7 +4,7 @@
 .request-table .section-title { margin-bottom: 12px }
 .request-table .section-title small { margin-right: auto }
 .request-table td:not(:first-child) { font-family: var(--mono); font-size: 13px }
-.machine-id { display: block; font: 12px var(--mono); overflow-wrap: break-word; white-space: normal }
+.machine-id { display: block; font: 13px var(--mono); overflow-wrap: break-word; white-space: normal }
 
 /* A wide table on a wide screen, one labelled record per row on a narrow one. */
 .records tbody td:first-child { min-width: 9em; max-width: 360px; white-space: normal; overflow-wrap: break-word }
@@ -35,7 +35,7 @@
 .timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }
 .timeline li { overflow-wrap: anywhere }
 .timeline li small { display: block }
-.timeline time, .timeline li > span:last-child { font: 12px var(--mono) }
+.timeline time, .timeline li > span:last-child { font: 13px var(--mono) }
 .timeline time { color: var(--muted) }
 .session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
 .session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }

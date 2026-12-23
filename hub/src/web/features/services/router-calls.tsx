@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import type { Call, Traffic } from "../../../contract";
 import { count } from "../../../domain/fleet";
 import { useHub } from "../../hub";
-import { Detail, Modal, Tabs } from "../../ui";
+import { Detail, Sheet, Tabs } from "../../ui";
 import { Records } from "../records";
 import { ago, useChoice } from "../shared";
 import { stamp } from "../time";
@@ -16,7 +16,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   const { sources, open, setTraceId } = useHub();
   const session = call.sessionId ? sources.traces?.data?.sessions.find((s) => s.id === call.sessionId) : null;
   return (
-    <Modal title={call.model} close={close}>
+    <Sheet title={call.model} close={close}>
       <Detail name="Received">{stamp(call.at)}</Detail>
       <Detail name="Requested as">{call.alias ?? call.model}</Detail>
       <Detail name="Provider">{call.provider}</Detail>
@@ -44,7 +44,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
           {sources.traces?.data ? "No matching recent session" : (sources.traces?.error ?? "Not linked")}
         </Detail>
       )}
-    </Modal>
+    </Sheet>
   );
 }
 

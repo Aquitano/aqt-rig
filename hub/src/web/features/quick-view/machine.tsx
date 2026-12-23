@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Palette } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { BadgeChoice, Host, ReportEvent } from "../../../contract";
 import {
   absent,
@@ -9,20 +9,26 @@ import {
   eventful,
   offline,
   osName,
+  percent,
+  rate,
   reported,
-  reportsOnly,
   reportState,
   rigStatus,
+  usage,
   type Device,
 } from "../../../domain/fleet";
 import { autoBadge } from "../../../domain/identity";
-import { groupBy } from "../../../domain/work";
+import { groupBy, overdue } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
-import { ago, GuideLink, reportLine } from "../shared";
+import { ran } from "../forge/jobs";
+import { DiskUse } from "../machines/disk";
+import { ago, GuideLink, reportLine, standing } from "../shared";
 import { span, stamp } from "../time";
 import {
   applyStates,
+  holdOf,
+  jobStates,
   managerOutcomes,
   named,
   pinVerdicts,
@@ -37,43 +43,157 @@ import {
   workerWord,
 } from "../words";
 import { Traffic } from "../../ui/chart";
-import { BadgeChooser, Code, Detail, Glyph, Modal } from "../../ui";
+import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
+import { Palette } from "../../ui/icons";
+import { BadgeChooser, Code, Detail, Fact, Glyph, Pill, Sheet } from "../../ui";
 
-/** The heartbeat and the rig reports arrive separately, so a worker can be online while its reports are refused. */
-function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: number }) {
-  const since = (at: number) => ago(now, at);
-  const report = reportState(host, now);
-  return (
-    <>
-      <Detail name="Worker">
-        {reportsOnly(host) ? (
-          <span className="muted">None</span>
-        ) : !host.seen ? (
-          <span className="muted">No heartbeat yet</span>
-        ) : offline ? (
-          <span className="amber">Offline · last heartbeat {since(host.seen)}</span>
-        ) : (
-          `Online · heartbeat ${since(host.seen)}`
-        )}
-        {host.info?.workerVersion && <small> · argus-worker {host.info.workerVersion}</small>}
-      </Detail>
-      <Detail name="Rig report">
-        <span className={reportStates[report.kind].tone}>
-          {reportLine(report, now)}
-          {report.kind === "rejected" && ` · last accepted ${report.accepted === null ? "never" : since(report.accepted)}`}
-        </span>
-      </Detail>
-      {report.kind === "none" && (
-        <details>
-          <summary>Expecting a report?</summary>
+function Findings({ m }: { m: Device }) {
+  const { now } = useHub();
+  const { lastReport, seen } = m.host;
+  const aliveAt = lastReport && seen && lastReport.at > seen + 60_000 ? lastReport.at : null;
+  return m.host.findings.map((f, i) => {
+    const { icon: Icon, label } = presentation(f);
+    return (
+      <div key={i} className={`callout ${severities[f.severity].tone}`}>
+        <Icon size={18} />
+        <div>
+          <strong>{label}</strong>
+          {f.since !== undefined && <small>{ago(now, f.since)}</small>}
           <p>
-            The worker sends telemetry on its own. Rig reports after each normal sync or apply once it has the report
-            URL and the worker token. Status and dry runs send nothing. Check the output of the last sync or apply on{" "}
-            {host.id}.
+            {f.message}
+            {f.code === "offline" && aliveAt !== null && ` The machine still sent a Rig report ${ago(now, aliveAt)}, so only the worker is down.`}
           </p>
-        </details>
+          {f.guide && <GuideLink href={f.guide} />}
+          {f.check && (
+            <>
+              <small>Run on {m.name}</small>
+              <Code>{f.check}</Code>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  });
+}
+
+function summary(name: string, values: ReadonlyArray<number | null>) {
+  const read = values.filter((value) => value !== null);
+  return read.length ? `${name} over the last hour, at most ${percent(Math.max(...read))}` : `No ${name} readings in the last hour`;
+}
+
+function Vitals({ m }: { m: Device }) {
+  const { now } = useHub();
+  const series = { cpu: usage(m.host, "cpu", now), ram: usage(m.host, "ram", now) };
+  const minutes = series.cpu.length;
+  const [at, pointed] = usePointedMinute(minutes);
+  const graphs = [
+    { of: "cpu", name: "CPU", note: `${m.cores} cores` },
+    { of: "ram", name: "Memory", note: capacity(m.memory) },
+  ] as const;
+  const sensors = [
+    m.cpuTemp !== null && ["CPU temperature", `${Math.round(m.cpuTemp)} °C`],
+    m.gpuTemp !== null && ["GPU temperature", `${Math.round(m.gpuTemp)} °C`],
+    m.fan !== null && ["GPU fan", percent(m.fan)],
+    m.received !== null && ["Received", rate(m.received)],
+    m.sent !== null && ["Sent", rate(m.sent)],
+    m.power !== absent && ["Power", m.power],
+  ].filter((sensor) => sensor !== false);
+  return (
+    <section>
+      <div className={m.gpu === null ? "vitals" : "vitals three"} {...pointed}>
+        {graphs.map(({ of, name, note }) => (
+          <div key={of}>
+            <span>
+              {name} <small>{at === null ? note : minuteLabel(at, minutes)}</small>
+            </span>
+            <b>{percent(at === null ? m[of] : series[of][at])}</b>
+            <Usage values={series[of]} at={at} label={summary(name, series[of])} />
+          </div>
+        ))}
+        {m.gpu !== null && (
+          <div>
+            <span>GPU</span>
+            <b>{percent(m.gpu)}</b>
+            <progress value={m.gpu} max={100} aria-label="GPU use" />
+          </div>
+        )}
+        <div className="vital-disk">
+          <span>
+            Disk{" "}
+            <small>
+              {capacity(m.free)} free of {capacity(m.total)}
+              {m.reserve > 0 && ` · jobs stop below ${capacity(m.reserve)}`}
+            </small>
+          </span>
+          <DiskUse machine={m} />
+        </div>
+      </div>
+      {sensors.length > 0 && (
+        <dl className="sensors">
+          {sensors.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-    </>
+    </section>
+  );
+}
+
+function Forge({ m }: { m: Device }) {
+  const { workload, reserve, setJobId, now, jobs } = useHub();
+  const reserving = useMutation({ mutationFn: () => reserve(m) });
+  const worker = workload.workers.find((w) => w.machine.name === m.name);
+  const manual = m.host.reserved;
+  const hold = worker && holdOf(worker);
+  if (!worker && !m.host.approved?.length && !m.host.awaiting?.length) {
+    return (
+      <section>
+        <h3>Forge</h3>
+        <p>Takes no jobs. Add a project and named jobs to its worker config to use it for Forge.</p>
+      </section>
+    );
+  }
+  return (
+    <section>
+      <div className="section-title">
+        <h3>Forge</h3>
+        {worker && (
+          <>
+            <Pill tone={workerWord(worker).tone}>{workerWord(worker).label}</Pill>
+            <small>
+              {worker.state === "Busy" && hold && <span className={hold.tone}>{hold.label} · </span>}
+              {worker.assigned.length} of {m.slots} slots busy
+            </small>
+            <button
+              type="button"
+              className="action"
+              title={manual ? "It takes new jobs again" : "Jobs that already run finish first"}
+              disabled={reserving.isPending}
+              onClick={() => reserving.mutate()}
+            >
+              {manual ? "Resume jobs" : "Pause new jobs"}
+            </button>
+          </>
+        )}
+      </div>
+      {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
+      {!!worker?.assigned.length && <h4>Runs now</h4>}
+      {worker?.assigned.map((job) => (
+        <button type="button" key={job.id} className="run" onClick={() => setJobId(job.id)}>
+          <strong>
+            {job.project} · {job.task}
+          </strong>
+          <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
+          <span className={overdue(job, jobs, now) ? "amber" : ""}>{ran(job, now)}</span>
+          <ChevronRight size={14} />
+        </button>
+      ))}
+      <h4>Projects it takes jobs from</h4>
+      <Projects host={m.host} />
+    </section>
   );
 }
 
@@ -96,26 +216,25 @@ function Projects({ host }: { host: Host }) {
   return (
     <>
       {rows.map(({ project, offers, approved }) => (
-        <div key={project} className="detail offer">
-          <span>{project}</span>
-          <strong>
+        <div key={project} className="offer">
+          <strong>{project}</strong>
+          <span>
             {offers.map((o) => (
-              <span key={o.task}>
-                {o.task} · <code>{o.head.slice(0, 8)}</code> · {span(o.timeout * 1000)} limit
-              </span>
+              <code key={o.task} title={`Commit ${o.head.slice(0, 8)}, ${span(o.timeout * 1000)} limit`}>
+                {o.task}
+              </code>
             ))}
-            <span className="inline">
-              <span className={approved ? "green" : "amber"}>{approved ? "Approved" : "Waiting for approval"}</span>
-              <button
-                type="button"
-                className="action"
-                disabled={change.isPending}
-                onClick={() => change.mutate({ project, approved: !approved })}
-              >
-                {approved ? "Withdraw" : "Approve"}
-              </button>
-            </span>
-          </strong>
+          </span>
+          {!approved && <span className="amber">Waits for you</span>}
+          <button
+            type="button"
+            className={approved ? "quiet" : "action primary"}
+            aria-label={`${approved ? "Withdraw" : "Approve"} ${project}`}
+            disabled={change.isPending}
+            onClick={() => change.mutate({ project, approved: !approved })}
+          >
+            {approved ? "Withdraw" : "Approve"}
+          </button>
         </div>
       ))}
       {change.isError && <p role="alert">{message(change.error)}</p>}
@@ -123,25 +242,10 @@ function Projects({ host }: { host: Host }) {
   );
 }
 
-function Health({ m }: { m: Device }) {
-  const { now } = useHub();
-  return (
-    <section>
-      <h3>Health</h3>
-      {m.host.findings.map((f, i) => (
-        <div key={i} className="finding">
-          <strong className={severities[f.severity].tone}>{presentation(f).label}</strong>
-          <p>
-            {f.message}
-            {f.since !== undefined && <small> · {ago(now, f.since)}</small>}
-          </p>
-          {f.guide && <GuideLink href={f.guide} />}
-          {f.check && <Code>{f.check}</Code>}
-        </div>
-      ))}
-      <Delivery host={m.host} offline={offline(m)} now={now} />
-    </section>
-  );
+/** How the machine's config checkout stands against its remote. */
+function distance({ unpushed, behind }: { unpushed: number; behind: number }) {
+  const parts = [unpushed && `${unpushed} to push`, behind && `${behind} to pull`].filter(Boolean);
+  return parts.length ? { label: parts.join(", "), tone: "amber" } : { label: "Up to date", tone: "" };
 }
 
 function Rig({ m }: { m: Device }) {
@@ -155,85 +259,90 @@ function Rig({ m }: { m: Device }) {
   const report = detail.data?.report ?? null;
   const s = report && "health" in report ? report : null;
   const rig = rigStatus(m.host);
-  const states = rig && {
-    apply: named(applyStates, rig.apply),
-    timer: named(timerStates, rig.timer),
-    upgrade: named(upgradeStates, rig.upgrade),
-  };
+  const standsAt = reportState(m.host, now);
   const sync = named(syncStates, m.sync);
+  const apply = rig && named(applyStates, rig.apply);
+  const timer = rig && named(timerStates, rig.timer);
+  const upgrade = rig && named(upgradeStates, rig.upgrade);
   const pin = s && named(pinVerdicts, s.machine.aqt_rig_pin_verdict);
-  const notes = s
+  const config = s && distance(s.repo);
+  const worked = s?.sync.state !== "ok" && s?.sync.last_ok_at ? Date.parse(s.sync.last_ok_at) : null;
+  const notes: Array<readonly [string, string, string]> = s
     ? [
-        ...(s.files.differ?.map((f) => [f.path, f.difference, "amber"]) ?? []),
-        ...(s.waiting.files?.map((f) => [f.path, f.why, ""]) ?? []),
-        ...(s.extensions.failed?.map((f) => [f.name, f.error, "red"]) ?? []),
+        ...(s.files.differ?.map((f) => [f.path, f.difference, "amber"] as const) ?? []),
+        ...(s.waiting.files?.map((f) => [f.path, f.why, ""] as const) ?? []),
+        ...(s.extensions.failed?.map((f) => [f.name, f.error, "red"] as const) ?? []),
         ...(s.upgrade.managers?.map((g) => {
           const outcome = named(managerOutcomes, g.outcome);
-          return [g.manager, g.message || outcome.label, outcome.tone];
+          return [g.manager, g.message || outcome.label, outcome.tone] as const;
         }) ?? []),
       ]
     : [];
   return (
     <section>
-      <h3>Rig</h3>
-      {!m.host.rig && <p>No rig report yet.</p>}
+      <div className="section-title">
+        <h3>Rig</h3>
+        <small className={reportStates[standsAt.kind].tone}>
+          {standsAt.kind === "accepted" ? `Reported ${ago(now, standsAt.accepted)}` : reportLine(standsAt, now)}
+          {standsAt.kind === "rejected" &&
+            ` · last accepted ${standsAt.accepted === null ? "never" : ago(now, standsAt.accepted)}`}
+        </small>
+      </div>
+      {standsAt.kind === "none" && (
+        <p>
+          Rig reports after each normal sync or apply once it has the report URL and the worker token. If you expect one,
+          check the output of the last sync on {m.name}.
+        </p>
+      )}
+      {apply && timer && upgrade && (
+        <div className="facts">
+          <Fact name="Sync" tone={sync.tone} note={worked === null ? ago(now, m.syncAt) : `last worked ${ago(now, worked)}`}>
+            {sync.label}
+          </Fact>
+          <Fact name="Apply" tone={apply.tone} note={<code>{m.revision}</code>}>
+            {apply.label}
+          </Fact>
+          <Fact name="Timer" tone={timer.tone} note={rig?.timer === "on" && `every ${span(m.host.interval * 1000)}`}>
+            {timer.label}
+          </Fact>
+          <Fact name="Config" tone={config?.tone} note={s?.repo.branch || "Detached"}>
+            {config?.label ?? absent}
+          </Fact>
+        </div>
+      )}
+      {m.host.rig && (
+        <Detail name="Version">
+          <span title={m.version}>{m.version.split(" ", 1)[0]}</span>
+          {s?.machine.aqt_rig_pin && pin && (
+            <span className={pin.tone || "muted"}>
+              {" "}
+              · the repo asks for {s.machine.aqt_rig_pin}
+              {pin.tone && ` · ${pin.label}`}
+            </span>
+          )}
+        </Detail>
+      )}
       {reported(m) && (
         <Detail name="Profile">
           {m.profile} · {osName[m.os]} {m.arch}
         </Detail>
       )}
-      {m.host.rig && (
-        <Detail name="Rig version">
-          {m.version}
-          {s?.machine.aqt_rig_pin && pin && (
-            <>
-              {` · pin ${s.machine.aqt_rig_pin} · `}
-              <span className={pin.tone}>{pin.label}</span>
-            </>
-          )}
+      {upgrade && rig?.upgrade !== "never" && (
+        <Detail name="Last upgrade">
+          <span className={upgrade.tone}>{upgrade.label}</span>
         </Detail>
-      )}
-      {s && (
-        <Detail name="Config">
-          {s.repo.branch || "Detached"} · {s.repo.unpushed} ahead · {s.repo.behind} behind
-        </Detail>
-      )}
-      {states && (
-        <>
-          <Detail name="Last sync">
-            <span className={sync.tone}>{sync.label}</span> · {ago(now, m.syncAt)}
-          </Detail>
-          <Detail name="Apply">
-            <span className={states.apply.tone}>{states.apply.label}</span> · <code>{m.revision}</code>
-          </Detail>
-        </>
-      )}
-      {m.host.info?.configHead && (
-        <Detail name="Config checkout">
-          <code>{m.host.info.configHead.slice(0, 10)}</code>
-        </Detail>
-      )}
-      {states && (
-        <>
-          <Detail name="Timer">
-            <span className={states.timer.tone}>{states.timer.label}</span>
-          </Detail>
-          <Detail name="Last upgrade">
-            <span className={states.upgrade.tone}>{states.upgrade.label}</span>
-          </Detail>
-        </>
       )}
       {notes.map(([name, note, tone], i) => (
-        <Detail key={i} name={name}>
-          <span className={tone}>{note}</span>
+        <Detail key={i} name={note.charAt(0).toUpperCase() + note.slice(1).replaceAll("-", " ")}>
+          {tone && <i className={`dot ${tone}`} />} {name}
         </Detail>
       ))}
       {detail.isError && <p role="alert">{message(detail.error)}</p>}
-      {detail.data && report && <History log={detail.data.history} id={m.name} />}
       {detail.data && report && (
         <>
+          <History log={detail.data.history} id={m.name} />
           <details>
-            <summary>{m.host.reportRejection ? "Last accepted rig report" : "Latest rig report"}</summary>
+            <summary>{m.host.reportRejection ? "Last accepted report as JSON" : "Latest report as JSON"}</summary>
             <Code>{JSON.stringify(report, null, 2)}</Code>
           </details>
         </>
@@ -243,12 +352,13 @@ function Rig({ m }: { m: Device }) {
 }
 
 const historyRow = (entry: ReportEvent, i: number) => (
-  <Detail key={i} name={stamp(entry.at)}>
-    {reportEvents[entry.event].label} · {reportSources[entry.source].label} ·{" "}
-    <span className={verdicts[entry.verdict].tone}>{verdicts[entry.verdict].label}</span>
-    <br />
-    {entry.summary}
-  </Detail>
+  <li key={i}>
+    <i className={`dot ${verdicts[entry.verdict].tone}`} />
+    <strong>{reportEvents[entry.event].label}</strong>
+    <small>{reportSources[entry.source].label}</small>
+    <time>{stamp(entry.at)}</time>
+    <p>{entry.summary || verdicts[entry.verdict].label}</p>
+  </li>
 );
 
 /** The machine's reports, with each ok sync or apply that has the same result as the report before it folded away. */
@@ -257,9 +367,9 @@ function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
   return (
     <details>
       <summary>
-        Rig history · {log.length} {log.length === 1 ? "report" : "reports"}
+        History · {log.length} {log.length === 1 ? "report" : "reports"}
       </summary>
-      {shown.map(historyRow)}
+      <ol className="history">{shown.map(historyRow)}</ol>
       {quiet.length > 0 && (
         <details>
           <summary>
@@ -267,126 +377,79 @@ function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
               ? "1 report repeats the previous result"
               : `${quiet.length} reports repeat the previous result`}
           </summary>
-          {quiet.map(historyRow)}
+          <ol className="history">{quiet.map(historyRow)}</ol>
         </details>
       )}
     </details>
   );
 }
 
-function Forge({ m }: { m: Device }) {
-  const { workload, reserve } = useHub();
-  const reserving = useMutation({ mutationFn: () => reserve(m) });
-  const worker = workload.workers.find((w) => w.machine.name === m.name);
-  const manual = m.host.reserved;
-  const projects = (m.host.approved?.length ?? 0) + (m.host.awaiting?.length ?? 0);
-  return (
-    <section>
-      <h3>Forge</h3>
-      {worker ? (
-        <Detail name="Worker">
-          <span className={workerWord(worker).tone}>{workerWord(worker).label}</span> · {worker.assigned.length} of{" "}
-          {m.slots} slots in use
-        </Detail>
-      ) : (
-        !projects && <p>Telemetry only. Add projects and named jobs to the worker config to take Forge jobs.</p>
-      )}
-      <Projects host={m.host} />
-      {worker && (
-        <>
-          <div className="actions">
-            <small>
-              {manual ? "New jobs wait until you release this worker." : "Reserving lets current jobs finish first."}
-            </small>
-            <button type="button" className="action" onClick={() => reserving.mutate()}>
-              {manual ? "Release worker" : "Reserve worker"}
-            </button>
-          </div>
-          {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
-        </>
-      )}
-    </section>
-  );
+function heard(m: Device, now: number): ReactNode {
+  if (!m.host.seen) {
+    return null;
+  }
+  return offline(m) ? `Last heard ${ago(now, m.host.seen)}` : `Heard ${ago(now, m.host.seen)}`;
 }
 
-function Hardware({ m }: { m: Device }) {
-  return (
-    <section>
-      <h3>Hardware</h3>
-      {m.total > 0 && (
-        <Detail name={`Volume ${m.volume}`}>
-          {capacity(m.free)} free of {capacity(m.total)}
-          {m.reserve > 0 && ` · ${capacity(m.reserve)} reserved`}
-        </Detail>
-      )}
-      {m.power !== absent && <Detail name="Power">{m.power}</Detail>}
-      {m.total > 0 && <Traffic memory="machine" choices={[m]} />}
-    </section>
-  );
-}
-
-function Machine({ m }: { m: Device }) {
-  const { setBadge } = useHub();
+/** The machine the address names, over the view and any job it was opened from. */
+export function MachineDialog({ id }: { id: string }) {
+  const { devices, real, setMachineId, setBadge, now } = useHub();
   const [choosing, setChoosing] = useState(false);
   const chooser = useId();
+  const m = devices.find((d) => d.name === id);
+  const badge = useMutation({ mutationFn: (choice: BadgeChoice | null) => setBadge(m!, choice) });
+  const close = () => setMachineId(null);
+  if (!real) {
+    return null;
+  }
+  if (!m) {
+    return (
+      <Sheet title={id} close={close}>
+        <p>No machine with this ID reports to the hub. It may have been revoked.</p>
+      </Sheet>
+    );
+  }
   const chosen = chosenBadge(m);
-  const badge = useMutation({ mutationFn: (choice: BadgeChoice | null) => setBadge(m, choice) });
+  const { label, tone } = standing(m);
+  const about = m.host.info
+    ? [m.system, m.chip, heard(m, now), m.host.info.workerVersion && `worker ${m.host.info.workerVersion}`]
+    : [reported(m) && osName[m.os], "Sends Rig reports, no live readings"];
   return (
-    <>
-      <div className="tw:mb-2 tw:flex tw:items-center tw:gap-3">
-        <Glyph choice={chosen ?? autoBadge(m.name)} />
-        <div className="tw:min-w-0 tw:flex-1">
-          <strong>{m.system}</strong>
-          {m.cores > 0 && (
-            <small className="tw:block">
-              {m.chip} · {m.cores} cores · {capacity(m.memory)} RAM
-            </small>
-          )}
-        </div>
+    <Sheet
+      title={id}
+      close={close}
+      lead={<Glyph choice={chosen ?? autoBadge(id)} />}
+      status={<Pill tone={tone}>{label}</Pill>}
+      about={about.filter(Boolean).join(" · ")}
+      tools={
         <button
           type="button"
           className="icon-btn"
           aria-label="Change icon and color"
+          title="Change icon and color"
           aria-expanded={choosing}
           aria-controls={chooser}
           onClick={() => setChoosing(!choosing)}
         >
           <Palette size={17} />
         </button>
-      </div>
+      }
+    >
       {choosing && (
-        <div id={chooser} className="tw:mb-4">
-          <BadgeChooser auto={autoBadge(m.name)} value={chosen} onChange={badge.mutate} />
+        <div id={chooser}>
+          <BadgeChooser auto={autoBadge(id)} value={chosen} onChange={badge.mutate} />
           {badge.isError && <p role="alert">{message(badge.error)}</p>}
         </div>
       )}
-      <div className="machine-groups">
-        <div>
-          <Health m={m} />
-          <Rig m={m} />
-        </div>
-        {m.host.info && (
-          <div>
-            <Forge m={m} />
-            <Hardware m={m} />
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** The machine the address names, over the view and any job it was opened from. */
-export function MachineDialog({ id }: { id: string }) {
-  const { devices, real, setMachineId } = useHub();
-  const m = devices.find((d) => d.name === id);
-  const close = () => setMachineId(null);
-  if (!real) {
-    return null;
-  }
-  return (
-    <Modal title={id} close={close} wide={!!m?.host.info}>
-      {m ? <Machine m={m} /> : <p>No machine with this ID reports to the hub. It may have been revoked.</p>}
-    </Modal>
+      <Findings m={m} />
+      {m.host.info && (
+        <>
+          <Vitals m={m} />
+          <Forge m={m} />
+        </>
+      )}
+      <Rig m={m} />
+      {m.total > 0 && <Traffic memory="machine" choices={[m]} />}
+    </Sheet>
   );
 }
