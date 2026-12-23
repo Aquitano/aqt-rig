@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,15 @@ const save = (name, data) => writeFileSync(join(temp, name), JSON.stringify(data
 const copy = (from, to) => copyFileSync(from, join(temp, to));
 const env = { ...process.env, RIG_PROBE: temp, TZ: "UTC" };
 const run = (binary, args, cwd = root) => execFileSync(binary, args, { cwd, env, stdio: "inherit" });
+
+// On Windows the command tsc is a script that only a shell can start, so Node runs the package's own file.
+function compiler() {
+  const installed = execFileSync("mise", ["where", "npm:typescript"], { cwd: root, encoding: "utf8" }).trim();
+  const entries = ["node_modules", "lib/node_modules"].map(folder => join(installed, folder, "typescript/bin/tsc"));
+  const entry = entries.find(existsSync);
+  assert.ok(entry, "no TypeScript in " + installed);
+  return entry;
+}
 
 function baseline() {
   const expected = read(join(here, "baseline.json"));
@@ -52,7 +61,7 @@ async function typeChecks() {
       paths: { "aqt-rig": ["./.rig/aqt-rig.ts"] },
     }, files,
   });
-  run("tsc", ["--project", join(temp, "tsconfig.json")]);
+  run(process.execPath, [compiler(), "--project", join(temp, "tsconfig.json")]);
   console.log("TypeScript positive and negative checks passed");
   if (!values.effect) return;
   const { existing, candidate } = await import(pathToFileURL(join(temp, "completion.ts")));

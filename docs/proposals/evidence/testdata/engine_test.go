@@ -21,16 +21,16 @@ type probe struct {
 	Overwrite, Gone bool
 }
 
-type cell struct {
+type probedStore struct {
 	live, next, writes int
 	blocked            bool
 }
 
-func (s *cell) Equal(a, b int) bool       { return a == b }
-func (s *cell) Nothing() int              { return 0 }
-func (s *cell) Look(string) (int, bool)   { return s.live, s.blocked }
-func (s *cell) Stage(_ string, value int) { s.next = value }
-func (s *cell) Write() error              { s.live = s.next; s.writes++; return nil }
+func (s *probedStore) Equal(a, b int) bool       { return a == b }
+func (s *probedStore) Nothing() int              { return 0 }
+func (s *probedStore) Look(string) (int, bool)   { return s.live, s.blocked }
+func (s *probedStore) Stage(_ string, value int) { s.next = value }
+func (s *probedStore) Write() error              { s.live = s.next; s.writes++; return nil }
 
 type snapshot struct {
 	Value         int
@@ -47,7 +47,7 @@ type row struct {
 
 func observe(t *testing.T, p probe) row {
 	t.Helper()
-	s := &cell{live: p.Live, blocked: p.Mode == "blocked"}
+	s := &probedStore{live: p.Live, blocked: p.Mode == "blocked"}
 	want := Release[int]()
 	if p.Want != nil {
 		want = Declare(*p.Want)
@@ -59,7 +59,7 @@ func observe(t *testing.T, p probe) row {
 	addresses := []Address[int]{{Key: "k", Want: want, Record: p.Record, Yes: p.Yes, Enforce: p.Mode == "enforce",
 		KeepOnRelease: p.Mode == "keep" || p.Mode == "room", MakeRoom: p.Mode == "room"}}
 	opts := Options{Overwrite: p.Overwrite, Gone: p.Gone}
-	preview := Plan[int](&cell{live: s.live, blocked: s.blocked}, addresses, opts)
+	preview := Plan[int](&probedStore{live: s.live, blocked: s.blocked}, addresses, opts)
 	result := row{Input: p}
 	var saves int
 	saved := p.Record

@@ -74,10 +74,23 @@ Every step is a pull request on the one before it.
 7. The `aqt-rig` program, which is built but not released.
 8. Speed, measured against Go and the table above.
 
+## Going back
+
+A machine can return to the Go release after any run of the Rust program, also one that was killed. After Go, then Rust, then Go on one home folder:
+
+- Go reads every record that Rust wrote, and settles a claim that a killed run left.
+- Every declared value is live as declared, or held for the reason Go alone would give.
+- What was there before aqt-rig can still be given back: the original of each key and file, and each copy that was moved aside.
+- A value that a person or an app changed is not overwritten without the question Go asks.
+- A file that ever held a secret keeps its mark and its mode.
+
+An [intended difference](#intended-differences-from-go) may show in between. Rust can keep a record, a key or a copy that Go would have settled, removed or forgotten, and the next Go run may still do that. So after going back, the owner has at least what Go alone would have left. The test names each case where the two end differently, and any other difference fails it.
+
 ## Gates for the switch
 
 - Every numbered sync and apply scenario passes against the Rust program on Linux, macOS and Windows.
-- Go and Rust take turns on one home folder with the results of Go alone.
+- The cases of the Go tests in `internal/rigts`, those for text comparison, dates and the time zone among them, build the same plan or give the same error in the Rust program. The intended differences are listed by name. `verify.mjs --rust` does not show this: it runs an early prototype, which matched six of nine such cases.
+- Go and Rust take turns on one home folder, also ending with Go, and [going back](#going-back) holds.
 - A run killed at each change to the disk recovers.
 - No command is slower than Blood's column, measured on one machine in one session, and memory stays under 16 MB.
 - The release builds for every system and processor the Go release has.
