@@ -209,6 +209,8 @@ await test("a machine without a worker is overdue only after three days, or thre
   assert.deepEqual([kind(71), kind(72)], ["accepted", "stale"]);
   assert.deepEqual([kind(72, { interval: 48 * 3600 }), kind(144, { interval: 48 * 3600 })], ["accepted", "stale"]);
   assert.equal(kind(3, { seen: 0 }), "stale", "a machine that ran a worker keeps the short limit");
+  const refused = liveHost({ seen: null, reportRejection: { at: now, reason: "schema", schema: 7 } });
+  assert.equal(device(refused, now).system, "Reports only", "a refused first report is a report too");
 });
 
 await test("a volume with less than 10% free needs attention, and one below its reserve has only that finding", () => {

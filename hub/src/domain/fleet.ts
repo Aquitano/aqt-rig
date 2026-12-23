@@ -63,9 +63,9 @@ export const lastHour = (now: number) =>
 /** The newest accepted report's summary, unless its collection failed. */
 export const rigStatus = ({ rig }: Pick<Host, "rig">) => (rig && !("failed" in rig) ? rig : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
-/** A machine that sends Rig reports and has never run a worker, so it has no heartbeat to miss. */
-export const reportsOnly = ({ seen, lastReport }: Pick<Host, "seen" | "lastReport">) =>
-  seen === null && lastReport !== null;
+/** A machine that sends Rig reports, accepted or not, and has never run a worker, so it has no heartbeat to miss. */
+export const reportsOnly = ({ seen, lastReport, reportRejection }: Pick<Host, "seen" | "lastReport" | "reportRejection">) =>
+  seen === null && (lastReport !== null || reportRejection !== undefined);
 /**
  * Splits a report log, newest first, into the reports worth reading and the repeats: an ok sync or apply with the
  * same event, verdict, config head and summary as the machine's previous report in the log. A report says nothing
