@@ -15,7 +15,7 @@ pub struct GitFailed { why: str, said: str, code: i32 = -1 }
 pub struct Git { folder: str, env: Vec<str> = [] }
 
 /// What every git command needs.
-pub bundle Programs = { std.sys.Env, std.sys.Fs, std.sys.Process }
+pub bundle Programs = { std.sys.Env, std.sys.Fs, std.sys.Process, Owner }
 
 struct GitRan { out: Vec<u8> = [], said: str = "", code: i32 = -1, why: str = "" }
 
@@ -110,7 +110,7 @@ priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs 
 
 /// Reads both outputs to their end and waits for the program. Once it ended, what another process
 /// still holds open is waited for a moment only.
-priv fn read_to_end(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, mut said: std.bytes.Bytes) -> std.sys.Exit fails { std.sys.IoError } {
+priv fn read_to_end(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, mut said: std.bytes.Bytes) -> std.sys.Exit needs { Owner } fails { std.sys.IoError } {
     for errors in [false, true] {
         loop {
             let read: Result<u64, std.sys.IoError> = if errors { try child.read_stderr_within(mut said, OUTPUT_WAIT_NS) } else { try child.read_stdout_within(mut out, OUTPUT_WAIT_NS) }
@@ -119,12 +119,12 @@ priv fn read_to_end(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, mut sa
                 .Err(e) => {
                     if !(e.kind is .TimedOut) { fail e.clone() }
                     // This fails once the time of the whole command is up.
-                    if child.wait_within(0)? is .Some(exit) { return exit }
+                    if ended_within(mut child, 0)? is .Some(exit) { return exit }
                 },
             }
         }
     }
-    child.wait_within(NETWORK_LIMIT_NS)? ?? fail std.sys.io(.TimedOut, "git")
+    ended_within(mut child, NETWORK_LIMIT_NS)? ?? fail std.sys.io(.TimedOut, "git")
 }
 
 fn failed_git(why: str) -> GitFailed { GitFailed { why: why.clone(), said: why.clone() } }

@@ -55,6 +55,12 @@ fn is_git_name(name: str) -> bool {
     !name.is_empty()
 }
 
+/// Whether a text means nothing else in YAML, or to a batch file.
+fn is_plain_word(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_alnum(text.byte(i)) && !is_one_of(text.byte(i), "-_./:@+\\") { return false } }
+    true
+}
+
 /// Whether `text` holds one of the ASCII characters in `any`.
 fn is_one_of(c: u8, any: str) -> bool {
     for i in 0..any.len() { if any.byte(i) == c { return true } }

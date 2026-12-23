@@ -114,6 +114,15 @@ uint32_t rig_link_folder(const char *path, size_t len, const char *target, size_
   return error;
 }
 
+// The exit code of a program that ended within so many milliseconds, or -1.
+int64_t rig_ended(uint32_t pid, uint32_t limit) {
+  HANDLE program = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  DWORD code;
+  BOOL ended = program && WaitForSingleObject(program, limit) == WAIT_OBJECT_0 && GetExitCodeProcess(program, &code);
+  if (program) CloseHandle(program);
+  return ended ? (int64_t)code : -1;
+}
+
 int32_t rig_input_waits(uint32_t limit) {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   ULONGLONG end = GetTickCount64() + limit;

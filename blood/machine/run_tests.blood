@@ -74,6 +74,17 @@ test "a program may leave a child behind that holds its output" {
     provide { std.sys.Host, Owner } { assert how(sh(TOP, "echo done; sleep 8 & exit 0", 0)) == "ok done\n" }
 }
 
+test "what a program left running on purpose goes on" {
+    provide { std.sys.Host, Owner } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            assert how(sh(folder, "(sleep 1; echo on > left) </dev/null >/dev/null 2>&1 & exit 0", MINUTE)) == "ok "
+            std.sys.Clock.sleep(std.time.seconds(3))
+            assert names_in(folder) == ["left"]
+        }?
+    }
+}
+
 test "a stop request ends a program and is no failure of it" {
     if on_windows() { return } // No program of Windows can send another one a signal.
     provide { std.sys.Host, Owner } {
@@ -127,7 +138,8 @@ test "a program is found in absolute folders alone, and only when it can run" {
             make_script("${folder}/bin/tool", "true")?
             let up = relative_path(std.sys.cwd()?, folder)
             assert is_program("${up}/bin/tool")
-            assert find_program("tool", "${up}/bin${LIST_SEPARATOR}.${LIST_SEPARATOR}").is_none()
+            // A folder on another drive has no relative path.
+            assert is_absolute(up) || find_program("tool", "${up}/bin${LIST_SEPARATOR}.${LIST_SEPARATOR}").is_none()
             assert find_program("tool", "${folder}/first${LIST_SEPARATOR}${folder}/bin") == .Some(join_path(folder, if on_windows() { "bin/tool.cmd" } else { "bin/tool" }))
             for own in tool_folders(up) { assert is_absolute(own) }
         }?

@@ -9,6 +9,7 @@ pub extern service Owner {
     fn host_name(mut out: [u8]) -> u64 = "rig_host_name";
     /// Whether the pipe of standard input has something to read or is closed, within so many milliseconds.
     @target(os = "windows") fn input_waits(limit: u32) -> i32 = "rig_input_waits";
+    @target(os = "windows") fn ended(pid: u32, limit: u32) -> i64 = "rig_ended";
     @target(os = "windows") fn has_window() -> i32 = "rig_has_window";
     @target(os = "windows") fn on_network(path: [u8]) -> i32 = "rig_on_network";
     /// A link to a file and one to a folder. Both return 0 or the error of Windows.
@@ -101,8 +102,7 @@ fn save_machine(home: str, machine: Machine) -> bool needs { std.sys.Fs, std.sys
 /// `text` as YAML reads it back: as it is when nothing in it means something else, and quoted otherwise.
 fn yaml_text(text: str) -> str {
     let words: Vec<str> = ["true", "false", "yes", "no", "on", "off", "null", "y", "n"]
-    let plain = !text.is_empty() && (std.text.is_ascii_alpha(text.byte(0)) || text.starts_with("/")) && !words.contains(std.text.lower(text)) && !text.ends_with(":")
-    for i in 0..text.len() { if !std.text.is_ascii_alnum(text.byte(i)) && !is_one_of(text.byte(i), "-_./:@+") { plain = false } }
+    let plain = !text.is_empty() && (std.text.is_ascii_alpha(text.byte(0)) || text.starts_with("/")) && !words.contains(std.text.lower(text)) && !text.ends_with(":") && is_plain_word(text)
     if plain { text.clone() } else { json_text(text) }
 }
 

@@ -138,7 +138,7 @@ fn start_to_end(p: Program, heard: bool, hear: [u8] -> ()) -> RanProgram needs {
 
 /// A missing folder reads like a missing program, so it is named.
 fn not_started(p: Program, e: std.sys.IoError) -> str needs { std.sys.Fs } {
-    if e.kind is .NotFound && !is_folder(p.folder) { "the folder ${p.folder} does not exist" } else { "${p.path} did not start: ${e.kind.message()}" }
+    if (e.kind is .NotFound | .NotDir) && !is_folder(p.folder) { "the folder ${p.folder} does not exist" } else { "${p.path} did not start: ${e.kind.message()}" }
 }
 
 /// Starts the program and stays with it. `None` is an exit with 0.
@@ -181,11 +181,22 @@ fn launch(p: Program, heard: bool, hear: [u8] -> (), mut out: std.bytes.Bytes, m
 }
 
 /// How a program that is over ended. What it left running on purpose goes on.
-fn exit_of(move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } {
+fn exit_of(move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process, Owner } {
     if !on_windows() { return std.sys.IoChild.close_exit(move child) ?? .Unknown }
-    let exit = child.wait_within(0) ?? .None
+    let exit = ended_within(mut child, 0) ?? .None
     match std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(std.sys.IoDetachError { child: left, .. }) => std.sys.IoChild.abort(move left) }
     exit ?? .Unknown
+}
+
+/// Whether the program is over within `ns`, and how it ended. On Windows Blood ends what a program left
+/// running as soon as it sees the end itself, so Windows is asked first.
+fn ended_within(mut child: std.sys.IoChild, ns: u64) -> Option<std.sys.Exit> needs { Owner } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let code = Owner.ended(child.pid(), (ns / 1_000_000).to_u32())
+        if code >= 0 { return .Some(std.sys.win_exit_code_to_exit(code.to_u32())) }
+        return child.wait_within(0)?
+    }
+    child.wait_within(ns)?
 }
 
 /// On Windows a program gets the standard output that aqt-rig has when it starts.
@@ -210,6 +221,8 @@ fn run_in_cmd(mut command: std.sys.Command, p: Program) fails { std.sys.IoError 
     let line = "\"${p.path}\""
     for arg in p.args {
         if arg.contains("\"") || arg.contains("\n") || arg.contains("\r") { fail std.sys.IoError { kind: .Invalid, path: p.path.clone() } }
+        // A script may compare what it got as it is written, so only what needs quotes has them.
+        if !arg.is_empty() && is_plain_word(arg) { line.push(" ${arg}"); continue }
         line.push(" \"${arg}${if arg.ends_with("\\") { "\\" } else { "" }}\"")
     }
     let env = p.env.clone()
@@ -272,7 +285,13 @@ fn stay_with(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher, p: Prog
                     if out_open { out_open = has_more(try child.read_stdout_within(mut out, 0))? }
                     wait = 0
                 }
-                if child.wait_within(wait)?.is_some() { exited = .Some(std.sys.Clock.now()) }
+                // `ended_within` takes no output on Windows, and a program can wait for that.
+                else if on_windows() && (out_open || err_open) {
+                    if out_open { out_open = has_more(try child.read_stdout_within(mut out, wait))? }
+                    else { err_open = has_more(try child.read_stderr_within(mut err, wait))? }
+                    wait = 0
+                }
+                if ended_within(mut child, wait)?.is_some() { exited = .Some(std.sys.Clock.now()) }
             },
             .Some(at) => {
                 if !out_open && !err_open || now - at >= OUTPUT_WAIT { return .None }

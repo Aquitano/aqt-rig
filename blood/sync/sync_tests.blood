@@ -52,7 +52,7 @@ fn put(repo: str, file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
     std.sys.Fs.write(full, std.bytes.of_str(text))?
 }
 
-fn synced(top: str) -> SyncResult needs { std.sys.Host, std.sys.FsSys, Engine } fails { NoSync } {
+fn synced(top: str) -> SyncResult needs { Owner, std.sys.Host, std.sys.FsSys, Engine } fails { NoSync } {
     provide { Unheard, NotedApply(top.clone()), InAnHour } {
         run_sync(SyncInput { home: top.clone(), repo: join_path(top, "repo"), machine: "pc", version: "dev" })?.result.clone()
     }

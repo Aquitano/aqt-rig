@@ -169,7 +169,7 @@ fn replace_seen(path: str, data: [u8], theirs: bool, seen: Look) -> bool needs {
         std.sys.Fs.close(move fd)?
         if flushed is .Err(e) { fail e.clone() }
         let same = look_at(path) == seen
-        if same { std.sys.Fs.rename_os(temp, std.path.OsPath.from_str(path))? } else { std.sys.Fs.remove_os(temp)? }
+        if same { try { std.sys.Fs.rename_os(temp, std.path.OsPath.from_str(path))? } catch { e => fail std.sys.IoError { kind: e.kind.clone(), path: path.clone() } } } else { std.sys.Fs.remove_os(temp)? }
         same
     } catch { e => fail trouble(e) }
     if !written { return false }
