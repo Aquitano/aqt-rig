@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -538,7 +539,10 @@ func (s Store) Load() (State, error) {
 	if err != nil {
 		return st, err
 	}
-	return st, json.Unmarshal(data, &st)
+	if err := json.Unmarshal(data, &st); err != nil {
+		return State{}, fmt.Errorf("%s does not parse (%w); put a copy of it back, or remove it, after which aqt-rig no longer knows which links and steps are its own", s.file(), err)
+	}
+	return st, nil
 }
 
 // Update loads the state, changes it and saves it, while no other Update, in this process or
@@ -643,7 +647,7 @@ func (s Store) AllRecords() ([]StoreRecords, error) {
 	var all []StoreRecords
 	var failed []error
 	for _, e := range entries {
-		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".tmp-") {
+		if !e.Type().IsRegular() || isTemp(e.Name()) {
 			continue
 		}
 		records, ok, err := s.readRecords(filepath.Join(dir, e.Name()))
@@ -741,11 +745,58 @@ func replacedMode(path string) os.FileMode {
 	return 0o600
 }
 
+// tempPrefix starts the names of the temporary files, in the owner's folders too, so it names
+// aqt-rig. Releases before 0.12 wrote oldTempPrefix, which other programs may use as well.
+const (
+	tempPrefix    = ".aqt-rig-tmp-"
+	oldTempPrefix = ".tmp-"
+)
+
+func isTemp(name string) bool {
+	return strings.HasPrefix(name, tempPrefix) || strings.HasPrefix(name, oldTempPrefix)
+}
+
+// leftAfter is the age at which no run can still be writing a temporary file.
+const leftAfter = 10 * time.Minute
+
+// Sweep removes the temporary files that runs cut off left in the state folder and in the folder of
+// each file that has records. They may hold a secret. Every write of such a file saves its record
+// first, so there is none it does not find. mayAct says whether aqt-rig may act on a target.
+func (s Store) Sweep(now time.Time, mayAct func(target string) (path string, ok bool)) error {
+	sweep := func(dir string, left func(name string) bool) error {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		failed := []error{err}
+		for _, e := range entries {
+			if !left(e.Name()) || !e.Type().IsRegular() {
+				continue
+			}
+			if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > leftAfter {
+				failed = append(failed, os.Remove(filepath.Join(dir, e.Name())))
+			}
+		}
+		return errors.Join(failed...)
+	}
+	failed := []error{sweep(s.dir, isTemp), sweep(filepath.Join(s.dir, "records"), isTemp)}
+	all, _ := s.AllRecords()
+	swept := map[string]bool{}
+	for _, records := range all {
+		path, ok := mayAct(records.Target)
+		if dir := filepath.Dir(path); ok && !swept[dir] {
+			swept[dir] = true
+			failed = append(failed, sweep(dir, func(name string) bool { return strings.HasPrefix(name, tempPrefix) }))
+		}
+	}
+	return errors.Join(failed...)
+}
+
 func write(path string, data []byte, mode func(path string) os.FileMode, ready func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), tempPrefix+"*")
 	if err != nil {
 		return err
 	}

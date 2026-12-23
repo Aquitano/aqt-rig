@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,5 +208,62 @@ func TestAFileThatReplacesALinkGetsMode600OrForAScript700(t *testing.T) {
 		if !info.Mode().IsRegular() || info.Mode().Perm() != want {
 			t.Errorf("after replacing a link to a %v file: %v, want a regular file with mode %v", reached, info.Mode(), want)
 		}
+	}
+}
+
+// A run cut off before a rename leaves its temporary file, which may hold a secret. A later run
+// removes it from the folders it writes in, but not one another run may still be writing, and in
+// the owner's folders only what is named after aqt-rig.
+func TestSweepRemovesWhatACutOffRunLeft(t *testing.T) {
+	home := t.TempDir()
+	store := state.Open(home)
+	if err := store.SaveRecords(state.StoreRecords{Target: "~/app/x.json", Format: "json", Records: []state.Record{{Address: []string{"a"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(home, "app")
+	now := time.Now()
+	left := map[string]bool{}
+	for path, keep := range map[string]bool{
+		filepath.Join(store.Dir(), ".tmp-1"):              false,
+		filepath.Join(store.Dir(), "records", ".tmp-1"):   false,
+		filepath.Join(app, ".aqt-rig-tmp-1"):              false,
+		filepath.Join(app, ".tmp-1"):                      true,
+		filepath.Join(app, "x.json"):                      true,
+		filepath.Join(home, "other", ".aqt-rig-tmp-1"):    true,
+		filepath.Join(app, ".aqt-rig-tmp-of-another-run"): true,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if at := now.Add(-time.Hour); !strings.HasSuffix(path, "another-run") {
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		left[path] = keep
+	}
+	if err := store.Sweep(now, func(target string) (string, bool) { return filepath.Join(home, target[2:]), true }); err != nil {
+		t.Fatal(err)
+	}
+	for path, keep := range left {
+		if _, err := os.Stat(path); (err == nil) != keep {
+			t.Errorf("%s: %v, want it kept: %v", path, err, keep)
+		}
+	}
+}
+
+func TestAStateThatDoesNotParseIsNamed(t *testing.T) {
+	store := state.Open(t.TempDir())
+	if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Dir(), "state.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(); err == nil || !strings.Contains(err.Error(), filepath.Join(store.Dir(), "state.json")) {
+		t.Errorf("Load = %v", err)
 	}
 }
