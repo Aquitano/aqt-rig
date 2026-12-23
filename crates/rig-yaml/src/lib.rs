@@ -163,22 +163,27 @@ fn line_of(place: &Marker) -> u32 {
     u32::try_from(place.line()).unwrap_or(u32::MAX)
 }
 
+/// How many lines end in `text`. A carriage return ends one also without a line feed.
+fn line_ends(text: &str) -> u32 {
+    let ends = text.replace("\r\n", "\n").matches(['\r', '\n']).count();
+    u32::try_from(ends).unwrap_or(u32::MAX)
+}
+
 /// Where the `|` or `>` of a block text is, whose span starts at its first line.
 fn header_place(text: &str, span: &Span, bytes_before: usize) -> (u32, usize) {
     let start = span.start.byte_offset().unwrap_or_default();
     let to_start = text.get(..start).unwrap_or_default();
     let (before, between) =
         to_start.split_at_checked(start.saturating_sub(bytes_before)).unwrap_or_default();
-    let lines = between.replace("\r\n", "\n").matches(['\r', '\n']).count();
     let column = before.rsplit(['\r', '\n']).next().unwrap_or_default().chars().count();
-    (line_of(&span.start).saturating_sub(u32::try_from(lines).unwrap_or_default()), column)
+    (line_of(&span.start).saturating_sub(line_ends(between)), column)
 }
 
 /// The text of a file in UTF-8, or in UTF-16 as Windows writes it, without its byte order mark.
 fn text_of(data: &[u8]) -> Result<Cow<'_, str>, SyntaxError> {
-    let refused = |before: &str, message: &str| {
-        let line = u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX);
-        SyntaxError { line, message: message.into() }
+    let refused = |before: &str, message: &str| SyntaxError {
+        line: line_ends(before).saturating_add(1),
+        message: message.into(),
     };
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     let mut text = match data {

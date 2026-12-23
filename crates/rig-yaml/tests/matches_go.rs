@@ -446,9 +446,11 @@ fn a_file_of_windows_has_the_values_go_gives() {
 
 #[test]
 fn what_is_no_text_is_refused_as_go_refuses_it() {
-    let files: [(&[u8], u32); 7] = [
+    let files: [(&[u8], u32); 9] = [
         (b"a: 1\nb: \xff\n", 2),
         (b"a: 1\n\nb: \0\nc: 1\n", 3),
+        (b"a: 1\rb: \0\n", 2),
+        (b"a: 1\r\n\rb: \xff\n", 3),
         (b"a: \x1b[31m\n", 1),
         (b"\xff\xfea\0\n\0\0\xd8", 2),
         (b"\xff\xfea\0\n", 1),
