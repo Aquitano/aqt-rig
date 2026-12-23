@@ -277,6 +277,7 @@ function severity(code: HubCode): Finding["severity"] {
     case "report-overdue":
     case "inventory-failed":
     case "disk-below-reserve":
+    case "disk-nearly-full":
       return "attention";
   }
 }
@@ -316,11 +317,17 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
   if (info?.inventoryError) {
     add("inventory-failed", { message: info.inventoryError });
   }
-  if (info && info.sample.free < info.reserve) {
-    const { free, volume } = info.sample;
-    add("disk-below-reserve", {
-      message: `${capacity(free)} free on ${volume}, and Forge needs at least ${capacity(info.reserve)}.`,
-    });
+  if (info) {
+    const { free, total, volume } = info.sample;
+    if (free < info.reserve) {
+      add("disk-below-reserve", {
+        message: `${capacity(free)} free on ${volume}, and Forge needs at least ${capacity(info.reserve)}.`,
+      });
+    } else if (free < total / 10) {
+      add("disk-nearly-full", {
+        message: `${capacity(free)} of ${capacity(total)} free on ${volume}, less than 10%.`,
+      });
+    }
   }
   for (const { severity, code, message } of facts.reported) {
     found.push({ source: "rig", code, severity, message, check: "aqt-rig status --json" });

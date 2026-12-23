@@ -35,6 +35,38 @@ const summary = (timer: string): Rig => ({
   verdict: "ok",
 });
 
+const sample: Sample = {
+  os: "linux",
+  arch: "arm64",
+  system: "Linux",
+  chip: "ARM",
+  cores: 4,
+  cpu: 10,
+  memory: 16,
+  ram: 50,
+  gpu: null,
+  cpuTemp: null,
+  gpuTemp: null,
+  power: null,
+  battery: false,
+  read: 0,
+  write: 0,
+  received: null,
+  sent: null,
+  volume: "/",
+  free: 24,
+  total: 128,
+};
+
+const info = (over: Partial<Sample>, onBattery = false) => ({
+  slots: 2,
+  reserve: 20,
+  onBattery,
+  active: [],
+  offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
+  sample: { ...sample, ...over },
+});
+
 const machines = ["Atlas", "Haven"].map((id) => ({ ...device(liveHost({ id }), now), slots: 3 }));
 const job = (worker: string, created: number, state: Job["state"]): Job => {
   const queued = state === "queued";
@@ -73,36 +105,6 @@ await test("a project counts every queued job the hub reports, not only the ones
 });
 
 await test("a worker that takes no new job says whether the operator reserved it or why it paused", () => {
-  const sample: Sample = {
-    os: "linux",
-    system: "Linux",
-    arch: "amd64",
-    chip: "",
-    cores: 4,
-    cpu: 10,
-    memory: 16,
-    ram: 20,
-    gpu: null,
-    cpuTemp: null,
-    gpuTemp: null,
-    power: null,
-    battery: null,
-    read: null,
-    write: null,
-    received: null,
-    sent: null,
-    volume: "/",
-    free: 100,
-    total: 200,
-  };
-  const info = (over: Partial<Sample>, onBattery = false) => ({
-    slots: 2,
-    reserve: 20,
-    onBattery,
-    active: [],
-    offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
-    sample: { ...sample, ...over },
-  });
   const states = [
     liveHost({ id: "reserved", reserved: true, info: info({}) }),
     liveHost({ id: "battery", info: info({ battery: true }) }),
@@ -136,28 +138,6 @@ await test("a worker is busy with the running and publishing jobs assigned to it
 });
 
 await test("a worker without approved offers stays listed and full while its jobs run, and an offline one fills none", () => {
-  const sample: Heartbeat["sample"] = {
-    os: "linux",
-    system: "Linux",
-    arch: "arm64",
-    chip: "ARM",
-    cores: 4,
-    cpu: 10,
-    memory: 16,
-    ram: 50,
-    gpu: null,
-    cpuTemp: null,
-    gpuTemp: null,
-    power: null,
-    battery: false,
-    read: 0,
-    write: 0,
-    received: null,
-    sent: null,
-    volume: "/",
-    free: 24,
-    total: 128,
-  };
   const info: Heartbeat = { slots: 2, reserve: 1, onBattery: false, sample, active: [], offers: [] };
   const [atlas, haven] = machines;
   const withdrawn = { ...atlas, slots: 0, host: { ...atlas.host, info } };
@@ -189,6 +169,13 @@ await test("only a scheduled machine is overdue after three sync intervals", () 
     assert.equal(fleetReport([host], now), expected);
     assert.deepEqual(findings(host).map((f) => f.code), overdue ? ["report-overdue"] : []);
   }
+});
+
+await test("a volume with less than 10% free needs attention, and one below its reserve has only that finding", () => {
+  const raised = [46, 45.9, 19].map((free) =>
+    findings(liveHost({ info: info({ free, total: 460 }) })).map((f) => [f.code, f.severity]),
+  );
+  assert.deepEqual(raised, [[], [["disk-nearly-full", "attention"]], [["disk-below-reserve", "attention"]]]);
 });
 
 await test("a rejected report replaces the overdue alert and says what to upgrade", () => {

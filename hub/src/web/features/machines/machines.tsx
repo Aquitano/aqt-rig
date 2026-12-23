@@ -41,7 +41,7 @@ function values(m: Device, mode: Mode, now: number) {
         percent(m.cpu),
         m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : absent,
         percent(m.gpu),
-        m.total ? capacity(m.free) : absent,
+        m.total ? `${capacity(m.free)} · ${percent((100 * m.free) / m.total)}` : absent,
       ];
     case "Transfers": {
       const current = m.host.info?.sample;

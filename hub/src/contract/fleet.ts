@@ -108,6 +108,7 @@ export const hubCode = Schema.Literals([
   "report-overdue",
   "inventory-failed",
   "disk-below-reserve",
+  "disk-nearly-full",
 ]);
 export type HubCode = typeof hubCode.Type;
 const findingFields = {

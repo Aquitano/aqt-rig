@@ -63,7 +63,7 @@ dialog .traffic .cursor b { font-size: 12px }
     display: grid; grid-template-columns: 1fr 1fr .9fr minmax(76px, 1fr); gap: 12px 5px;
     padding-block: 14px; border-bottom: 1px solid var(--line);
   }
-  .machines [data-mode="Resources"] .row { grid-template-columns: .6fr 2.2fr .9fr minmax(76px, 1.3fr) }
+  .machines [data-mode="Resources"] .row { grid-template-columns: .6fr 2fr .5fr 2fr }
   .machines td { border: 0; padding: 0; font-size: 12px; min-width: 0 }
   .machines .numeric { letter-spacing: -.02em }
   .machines td:first-child { grid-column: span 2 }
