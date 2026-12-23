@@ -134,3 +134,7 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - Git that aqt-rig runs on its own gets a process group of its own, so Ctrl-C ends the sync between two git calls and never git while it holds a lock. A commit that may ask for a passphrase keeps the terminal.
 - At its deadline git ends together with everything it started. Go ends only git.
 - An error of git leaves out everything before the host of a URL up to the last @ of the text without spaces, so a password with a slash in it goes too.
+
+`rig-config`:
+
+- An alias as a key of a YAML mapping is refused.

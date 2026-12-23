@@ -1,0 +1,25 @@
+[package]
+name = "rig-state"
+description = "What aqt-rig remembers of its runs on a machine, and the skill links it plans"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+rig-config = { path = "../rig-config" }
+rig-files = { path = "../rig-files" }
+rig-native = { path = "../rig-native" }
+rig-sync = { path = "../rig-sync" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0.24"
+
+[dev-dependencies]
+rig-oracle.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

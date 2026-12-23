@@ -1,0 +1,288 @@
+use std::io::{self, Read, Write};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::thread;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use ureq::config::Config;
+use ureq::http::{StatusCode, Uri};
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::{Agent, Body, Proxy, ProxyProtocol};
+
+use crate::place::{Environment, Interrupt};
+
+const DOWNLOAD: Duration = Duration::from_mins(10);
+const QUESTION: Duration = Duration::from_mins(1);
+/// The most a download without a pinned size may be.
+const LARGEST: u64 = 512 << 20;
+
+/// Downloads over HTTPS alone, redirects included.
+#[derive(Clone)]
+pub struct Http(pub(crate) Result<Agent, UnusableProxy>);
+
+/// The variable that names a proxy no download can go through. Its value can hold a password.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("{0} is not the address of a proxy, such as http://proxy.example:8080")]
+pub struct UnusableProxy(&'static str);
+
+/// What a download must be. Without a size it may be up to 512 MiB.
+#[derive(Clone, Copy, Debug)]
+pub struct Expected<'a> {
+    pub url: &'a str,
+    /// In lower case.
+    pub sha256: &'a str,
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    #[error("refusing to download {0}, which is not an HTTPS URL")]
+    NotHttps(String),
+    /// The address it led to is left out, since it can hold a signature.
+    #[error("download {0}: refusing a redirect to an address that is not HTTPS")]
+    Redirected(String),
+    #[error("download {url}: {source}")]
+    Proxy { url: String, source: UnusableProxy },
+    #[error("download {url}: {status}")]
+    Status { url: String, status: StatusCode },
+    #[error("download {url}: {source}")]
+    Failed { url: String, source: ureq::Error },
+    #[error("download {url}: {source}")]
+    Broken { url: String, source: io::Error },
+    #[error("download of {0} exceeds 512 MiB")]
+    TooLarge(String),
+    #[error("the download of {url} has {found} bytes, not the pinned {pinned}")]
+    Size { url: String, found: String, pinned: u64 },
+    #[error("the download of {url} has SHA-256 {found}, not the pinned {pinned}")]
+    Sum { url: String, found: String, pinned: String },
+    #[error("save the download of {url}: {source}")]
+    Save { url: String, source: io::Error },
+    #[error("cancelled")]
+    Interrupted,
+}
+
+impl Http {
+    /// Trusts what the system trusts, and uses the proxy `environment` names. When that proxy is
+    /// unusable every download fails, rather than going around it.
+    pub fn new(environment: &Environment) -> Self {
+        Self::trusting(RootCerts::PlatformVerifier, environment)
+    }
+
+    /// Trusts only these certificates, in DER.
+    pub fn with_roots(roots: &[&[u8]], environment: &Environment) -> Self {
+        let roots = roots.iter().map(|der| Certificate::from_der(der).to_owned());
+        let roots: Vec<_> = roots.collect();
+        Self::trusting(RootCerts::new_with_certs(&roots), environment)
+    }
+
+    /// Asks `server` in place of every other one, for a test. It trusts only `root`, in DER.
+    pub fn answered_by(server: SocketAddr, root: &[u8]) -> Self {
+        let agent = Self::with_roots(&[root], &Environment::default()).0;
+        Self(agent.map(|agent| {
+            let connector = DefaultConnector::new();
+            Agent::with_parts(agent.config().clone(), connector, Everywhere(server))
+        }))
+    }
+
+    fn trusting(roots: RootCerts, environment: &Environment) -> Self {
+        let tls = TlsConfig::builder()
+            .root_certs(roots)
+            .unversioned_rustls_crypto_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .build();
+        Self(proxy(environment).map(|proxy| {
+            let config = Agent::config_builder()
+                .tls_config(tls)
+                .proxy(proxy)
+                .https_only(true)
+                .http_status_as_error(false)
+                .user_agent("aqt-rig")
+                .build();
+            config.into()
+        }))
+    }
+
+    /// Whether the address answers 200, asked as a download is. The body is not read.
+    pub fn found(&self, url: &str, interrupt: &Interrupt) -> Result<(), FetchError> {
+        self.transfer(url, QUESTION, false, interrupt, |_| Ok(()))
+    }
+
+    /// Writes the download to `to`. Only an `Ok` says that it is the expected one.
+    pub fn fetch(
+        &self,
+        expected: Expected<'_>,
+        interrupt: &Interrupt,
+        to: &mut dyn Write,
+    ) -> Result<(), FetchError> {
+        let Expected { url, sha256, size } = expected;
+        let mut sum = Sha256::new();
+        let mut found = 0;
+        self.transfer(url, DOWNLOAD, true, interrupt, |bytes| {
+            found += bytes.len() as u64;
+            match size {
+                Some(pinned) if found > pinned => {
+                    let found = format!("more than {pinned}");
+                    return Err(FetchError::Size { url: url.into(), found, pinned });
+                }
+                None if found > LARGEST => return Err(FetchError::TooLarge(url.into())),
+                Some(_) | None => {}
+            }
+            sum.update(bytes);
+            to.write_all(bytes).map_err(|source| FetchError::Save { url: url.into(), source })
+        })?;
+        if let Some(pinned) = size.filter(|size| *size != found) {
+            return Err(FetchError::Size { url: url.into(), found: found.to_string(), pinned });
+        }
+        let found = hex(&sum.finalize());
+        if found == sha256 {
+            Ok(())
+        } else {
+            Err(FetchError::Sum { url: url.into(), found, pinned: sha256.into() })
+        }
+    }
+
+    /// Reads a script that nothing pins.
+    pub(crate) fn script(&self, url: &str, interrupt: &Interrupt) -> Result<Vec<u8>, FetchError> {
+        let mut script = Vec::new();
+        self.transfer(url, DOWNLOAD, true, interrupt, |bytes| {
+            script.extend_from_slice(bytes);
+            if script.len() as u64 > LARGEST {
+                return Err(FetchError::TooLarge(url.into()));
+            }
+            Ok(())
+        })?;
+        Ok(script)
+    }
+
+    /// Gives the body piece by piece to `take`. The network is read on another thread, so an
+    /// interrupt does not wait for a server that sends nothing.
+    fn transfer(
+        &self,
+        url: &str,
+        limit: Duration,
+        with_body: bool,
+        interrupt: &Interrupt,
+        mut take: impl FnMut(&[u8]) -> Result<(), FetchError>,
+    ) -> Result<(), FetchError> {
+        let (pieces, received) = sync_channel(4);
+        let agent = self.0.clone();
+        let agent = agent.map_err(|source| FetchError::Proxy { url: url.into(), source })?;
+        let address = url.to_owned();
+        thread::spawn(move || {
+            let sent = get(&agent, &address, limit)
+                .and_then(|body| if with_body { send(&address, body, &pieces) } else { Ok(()) });
+            // Nobody listens once the download was given up.
+            let _ = pieces.send(sent.map(|()| Vec::new()));
+        });
+        loop {
+            if interrupt.is_raised() {
+                return Err(FetchError::Interrupted);
+            }
+            match received.recv_timeout(Duration::from_millis(50)) {
+                Ok(piece) => match piece? {
+                    end if end.is_empty() => return Ok(()),
+                    bytes => take(&bytes)?,
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    let source = io::ErrorKind::UnexpectedEof.into();
+                    return Err(FetchError::Broken { url: url.into(), source });
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Everywhere(SocketAddr);
+
+impl Resolver for Everywhere {
+    fn resolve(
+        &self,
+        _: &Uri,
+        _: &Config,
+        _: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut addresses = self.empty();
+        addresses.push(self.0);
+        Ok(addresses)
+    }
+}
+
+fn get(agent: &Agent, url: &str, limit: Duration) -> Result<Body, FetchError> {
+    let is_https = url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    if !is_https {
+        return Err(FetchError::NotHttps(url.into()));
+    }
+    let request = agent.get(url).config().timeout_global(Some(limit)).build();
+    match request.call() {
+        Ok(answer) if answer.status() == StatusCode::OK => Ok(answer.into_body()),
+        Ok(answer) => Err(FetchError::Status { url: url.into(), status: answer.status() }),
+        Err(ureq::Error::RequireHttpsOnly(_)) => Err(FetchError::Redirected(url.into())),
+        Err(source) => Err(FetchError::Failed { url: url.into(), source }),
+    }
+}
+
+type Piece = Result<Vec<u8>, FetchError>;
+
+fn send(url: &str, body: Body, pieces: &SyncSender<Piece>) -> Result<(), FetchError> {
+    let mut reader = body.into_reader();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(source) => return Err(FetchError::Broken { url: url.into(), source }),
+        };
+        let piece = buffer.get(..read).unwrap_or_default().to_vec();
+        if pieces.send(Ok(piece)).is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// The proxy for HTTPS. As for Go and curl, a name in `NO_PROXY` stands for its subdomains too, and
+/// this machine is never asked through a proxy.
+fn proxy(environment: &Environment) -> Result<Option<Proxy>, UnusableProxy> {
+    let set = ["HTTPS_PROXY", "https_proxy"].into_iter().find_map(|name| {
+        environment.get(name).filter(|value| !value.is_empty()).map(|value| (name, value))
+    });
+    let Some((variable, address)) = set else { return Ok(None) };
+    let unusable = UnusableProxy(variable);
+    let address = address.to_str().ok_or(unusable)?;
+    let named = Proxy::new(address).map_err(|_| unusable)?;
+    // As for Go, the proxy looks up the names, since this machine may not be able to.
+    let is_socks5 = named.protocol() == ProxyProtocol::Socks5;
+    let protocol = if is_socks5 { ProxyProtocol::Socks5h } else { named.protocol() };
+    let mut proxy = Proxy::builder(protocol)
+        .host(named.host())
+        .port(named.port())
+        .no_proxy("localhost")
+        .no_proxy("127.*")
+        .no_proxy("[::1]");
+    if let Some(user) = named.username() {
+        proxy = proxy.username(user);
+    }
+    if let Some(password) = named.password() {
+        proxy = proxy.password(password);
+    }
+    let direct = environment.text(&["NO_PROXY", "no_proxy"]).unwrap_or_default();
+    for name in direct.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        let name = name.strip_suffix(":443").unwrap_or(name);
+        proxy = proxy.no_proxy(name);
+        if !name.starts_with(['.', '*']) {
+            proxy = proxy.no_proxy(&format!(".{name}"));
+        }
+    }
+    proxy.build().map(Some).map_err(|_| unusable)
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

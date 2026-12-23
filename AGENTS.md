@@ -57,6 +57,10 @@ crates/rig-worker  Rust: what a worker may run, how a policy takes effect, and t
 crates/rig-yaml    Rust: YAML as events with their lines, or an error with its line
 crates/rig-script  Rust: rig.ts with its types removed, its imports checked, run in QuickJS inside the program
 crates/rig-sync    Rust: what a sync commits, takes in and pushes, over a SyncSource, and Git as the one source
+crates/rig-config  Rust: profiles and modules from what rig.ts built, rig.yaml, machine.yaml, the pin and the values of a machine
+crates/rig-files   Rust: generated files, what is written into them and given back, and their records
+crates/rig-state   Rust: state.json and what is known of each skill
+crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
