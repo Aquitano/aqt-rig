@@ -78,8 +78,8 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
-		if st, err := r.store.Load(); err == nil && st.Sync != nil {
-			r.result.WantedRelease = st.Sync.Last.WantedRelease
+		if st, err := r.store.Load(); err == nil {
+			r.keepHold(st.Sync)
 		}
 		// The merge test writes objects; a dry run sends them to a folder it removes.
 		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
@@ -100,7 +100,7 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 			st.Sync = &state.SyncRecord{}
 		}
 		st.Sync.Start(r.result.At)
-		r.result.WantedRelease = st.Sync.Last.WantedRelease
+		r.keepHold(st.Sync)
 	}); err != nil {
 		return Result{}, fmt.Errorf("save the state: %w", err)
 	}
@@ -114,6 +114,13 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 		return result, fmt.Errorf("save the state: %w", err)
 	}
 	return result, nil
+}
+
+// keepHold carries the release the last sync of this checkout held for, until this run checks a pin.
+func (r *run) keepHold(last *state.SyncRecord) {
+	if wanted := last.WantedFor(r.repo.Dir, config.SameFolder); wanted != "" {
+		r.result.WantedRelease, r.result.WantedRepo = wanted, r.repo.Dir
+	}
 }
 
 type run struct {
@@ -509,10 +516,10 @@ func (r *run) holdForCheckout() error {
 func (r *run) holdForPin(pin config.Pin) error {
 	check := config.CheckPin(pin, r.env.Version)
 	if !apply.HeldByPin(r.print, check) {
-		r.result.WantedRelease = ""
+		r.result.WantedRelease, r.result.WantedRepo = "", ""
 		return nil
 	}
-	r.result.WantedRelease = string(check.Want)
+	r.result.WantedRelease, r.result.WantedRepo = string(check.Want), r.repo.Dir
 	return stop(state.SyncBlocked, state.ReasonRigVersion, check.Held())
 }
 

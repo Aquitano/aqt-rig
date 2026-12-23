@@ -337,19 +337,17 @@ type Env struct {
 }
 
 // PinCheck is how this aqt-rig, whose --version prints version, stands to the release it has to
-// run: the one the last sync held for while it holds, else the one rig.yaml pins.
-func PinCheck(sync *state.SyncRecord, rig config.Rig, version string) config.PinCheck {
-	pin := rig.Pin
-	if sync != nil {
-		pin = cmp.Or(config.Pin(sync.Last.WantedRelease), pin)
-	}
+// run for the checkout repo: the one the last sync of it held for while it holds, else the one its
+// rig.yaml pins.
+func PinCheck(sync *state.SyncRecord, repo string, rig config.Rig, version string) config.PinCheck {
+	pin := cmp.Or(config.Pin(sync.WantedFor(repo, config.SameFolder)), rig.Pin)
 	return config.CheckPin(pin, version)
 }
 
 // HeldBack says whether the pin holds this machine back: the release the last sync held for, or
 // the one the checkout pins, is not this aqt-rig.
-func HeldBack(sync *state.SyncRecord, rig config.Rig, version string) bool {
-	return PinCheck(sync, rig, version).Verdict.Holds() || config.CheckPin(rig.Pin, version).Verdict.Holds()
+func HeldBack(sync *state.SyncRecord, repo string, rig config.Rig, version string) bool {
+	return PinCheck(sync, repo, rig, version).Verdict.Holds() || config.CheckPin(rig.Pin, version).Verdict.Holds()
 }
 
 // SyncLog is where sync writes its log.
@@ -366,7 +364,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		return Status{}, err
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
-	pin := PinCheck(st.Sync, rig, env.Version)
+	pin := PinCheck(st.Sync, env.Repo, rig, env.Version)
 	scheduled := rigErr != nil || len(rig.Upgrade.Managers) > 0
 	if rigErr != nil {
 		rig = config.DefaultRig()

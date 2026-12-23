@@ -123,15 +123,15 @@ func selfInstall(sys *System) upgrade.Self {
 	return self
 }
 
-// pinToMeet is the pin this machine has to meet: the one the last sync held for while it holds, else
-// the one of the checkout.
+// pinToMeet is the pin this machine has to meet: the one the last sync of the checkout held for
+// while it holds, else the one the checkout has.
 func pinToMeet(sys *System, repo string) (config.Pin, error) {
 	pin, err := config.PinOf(repo)
 	if err != nil {
 		return "", err
 	}
 	st, err := state.Open(sys.Home).Load()
-	return status.PinCheck(st.Sync, config.Rig{Pin: pin}, sys.Version).Want, err
+	return status.PinCheck(st.Sync, repo, config.Rig{Pin: pin}, sys.Version).Want, err
 }
 
 // refuseRelease refuses a release the pin does not allow, and one older than this one unless the pin
@@ -230,14 +230,15 @@ func pinnedBinary(ctx context.Context, sys *System, say apply.Printer, m machine
 	case opts.DryRun:
 		say(apply.Info, "release", "the timer's sync would install "+result.NewerRelease+" through mise and go on with it")
 	case opts.Scheduled:
-		return installPinned(ctx, sys, say, m, result.NewerRelease)
+		return installPinned(ctx, sys, say, m, result.NewerRelease, config.Pin(result.WantedRelease))
 	}
 	return ""
 }
 
-// installPinned installs wanted and moves the job to it. It returns the binary of wanted, or "" when
-// it could not install it, which status then says, or tried within the last day.
-func installPinned(ctx context.Context, sys *System, say apply.Printer, m machine, wanted string) string {
+// installPinned installs wanted, the oldest release pin allows, unless the owner chose a newer one it
+// allows, and moves the job to it. It returns the binary to go on with, or "" when it could not
+// install it, which status then says, or tried within the last day.
+func installPinned(ctx context.Context, sys *System, say apply.Printer, m machine, wanted string, pin config.Pin) string {
 	store := state.Open(sys.Home)
 	st, err := store.Load()
 	if err != nil {
@@ -262,7 +263,7 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 		return ""
 	}
 	say(apply.Info, "release", "installing "+wanted+" through mise, as machine.yaml says self_upgrade: on")
-	binary, err := selfInstall(sys).Install(ctx, wanted)
+	binary, chosen, err := selfInstall(sys).Follow(ctx, wanted, pin)
 	switch {
 	case ctx.Err() != nil:
 		return ""
@@ -276,12 +277,12 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 	if st.SelfUpgrade != nil {
 		save(nil)
 	}
-	say(apply.OK, "release", wanted+" is installed and runs this sync again")
+	say(apply.OK, "release", chosen+" is installed and runs this sync again")
 	if m.os == config.Mac {
 		// Reloading a launchd job stops the job's own process before it can load the new definition.
-		say(apply.Info, "timer", "the job keeps its binary and hands over to "+wanted+" on each run, since launchd would stop this run to change it; an aqt-rig sync started by hand moves it")
+		say(apply.Info, "timer", "the job keeps its binary and hands over to "+chosen+" on each run, since launchd would stop this run to change it; an aqt-rig sync started by hand moves it")
 	} else {
-		moveJobTo(ctx, sys, say, m, binary, wanted, false, false)
+		moveJobTo(ctx, sys, say, m, binary, chosen, false, false)
 	}
 	return binary
 }

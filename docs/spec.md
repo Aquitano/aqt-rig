@@ -118,6 +118,8 @@ self_upgrade: on
 The timer's sync, and no other, then installs the release the pin asks for when it is newer than the running one: the exact one, or the minimum of `>=`, never the latest. Then the new release runs that sync again.
 
 - The setting is not in the repo, so no commit can turn it on.
+- A release from before this setting refuses a `machine.yaml` that holds it. Add it once the timer runs a release that knows it, and remove it before you go back.
+- When mise already runs a newer release that the pin allows, the sync goes on with that one and changes nothing in mise.
 - The pin comes from the commit sync is about to take in, after the signature check below, or from the commit the checkout is on. A pin that is only in the working tree installs nothing.
 - When the install fails, the machine stays held back on the old release, `status` says why, and the timer's sync tries that release again a day later.
 

@@ -362,6 +362,8 @@ type SyncResult struct {
 	// pins. It stays through runs that stop before they check a pin, and that release has to run
 	// the next sync until one gets past it.
 	WantedRelease string `json:"wanted_release,omitempty"`
+	// WantedRepo is the checkout WantedRelease is for, empty in a record of a release before it.
+	WantedRepo string `json:"wanted_repo,omitempty"`
 	// Apply is what apply reported, when it ran.
 	Apply *ApplyResult `json:"apply,omitempty"`
 	// Shared are the keys sync() wraps that an app changed here, and what the run did with each.
@@ -427,10 +429,19 @@ func (r *SyncRecord) Start(at time.Time) {
 	if r.FirstAttemptAt.IsZero() {
 		r.FirstAttemptAt = at
 	}
-	r.Last = SyncResult{State: SyncError, At: at, WantedRelease: r.Last.WantedRelease, Reason: &Reason{
+	r.Last = SyncResult{State: SyncError, At: at, WantedRelease: r.Last.WantedRelease, WantedRepo: r.Last.WantedRepo, Reason: &Reason{
 		Code:    ReasonUnfinished,
 		Message: "a sync started at " + at.Format(time.RFC3339) + " and has not finished; if none is running, it was cut off",
 	}}
+}
+
+// WantedFor is the release the last sync of the checkout repo held for, "" when it held for none.
+// Same says whether two paths are one folder.
+func (r *SyncRecord) WantedFor(repo string, same func(a, b string) bool) string {
+	if r == nil || r.Last.WantedRepo != "" && r.Last.WantedRepo != repo && !same(r.Last.WantedRepo, repo) {
+		return ""
+	}
+	return r.Last.WantedRelease
 }
 
 // Record saves how a run ended.

@@ -45,22 +45,35 @@ type miseInstall struct {
 	Version     string `json:"version"`
 	InstallPath string `json:"install_path"`
 	Installed   bool   `json:"installed"`
+	Active      bool   `json:"active"`
 }
 
 // Binary is where mise keeps the binary of release, and whether it is installed. The error is
 // ErrNotMise when mise did not install the running one.
 func (s Self) Binary(ctx context.Context, release string) (path string, installed bool, err error) {
-	out, err := s.mise(ctx, "ls", "--json", selfTool)
-	if errors.Is(err, command.ErrNotFound) {
-		return "", false, ErrNotMise
-	}
+	installs, err := s.installs(ctx)
 	if err != nil {
 		return "", false, err
 	}
+	return s.binary(installs, release)
+}
+
+func (s Self) installs(ctx context.Context) ([]miseInstall, error) {
+	out, err := s.mise(ctx, "ls", "--json", selfTool)
+	if errors.Is(err, command.ErrNotFound) {
+		return nil, ErrNotMise
+	}
+	if err != nil {
+		return nil, err
+	}
 	var installs []miseInstall
 	if err := json.Unmarshal(out, &installs); err != nil {
-		return "", false, fmt.Errorf("read mise ls: %w", err)
+		return nil, fmt.Errorf("read mise ls: %w", err)
 	}
+	return installs, nil
+}
+
+func (s Self) binary(installs []miseInstall, release string) (path string, installed bool, err error) {
 	for _, i := range installs {
 		root, err := filepath.EvalSymlinks(i.InstallPath)
 		if err != nil {
@@ -81,43 +94,108 @@ func (s Self) Binary(ctx context.Context, release string) (path string, installe
 	return "", false, ErrNotMise
 }
 
-// Install installs release and returns its binary. mise makes it the global version only once the
-// binary says it is that release, so a failure leaves the running one in use.
+// selected is the newest release mise runs as aqt-rig now, "" when it runs none.
+func selected(installs []miseInstall) string {
+	newest := ""
+	for _, i := range installs {
+		if !i.Installed || !i.Active || i.Version == "" || config.ReleaseVersion(i.Version) != i.Version {
+			continue
+		}
+		if newest == "" || config.CompareReleases(i.Version, newest) > 0 {
+			newest = i.Version
+		}
+	}
+	return newest
+}
+
+// Install installs release and makes it the global one in mise, once its binary says it is that
+// release, so a failure leaves the running one in use.
 func (s Self) Install(ctx context.Context, release string) (path string, err error) {
+	path, _, err = s.install(ctx, release, "")
+	return path, err
+}
+
+// Follow installs release as Install does, unless mise already runs a newer one that pin allows,
+// which the owner chose: it then leaves that choice and returns it.
+func (s Self) Follow(ctx context.Context, release string, pin config.Pin) (path, followed string, err error) {
+	return s.install(ctx, release, pin)
+}
+
+func (s Self) install(ctx context.Context, release string, pin config.Pin) (path, chosen string, err error) {
 	if release == "" || config.ReleaseVersion(release) != release {
-		return "", fmt.Errorf("%q is not a release such as 0.6.1", release)
+		return "", "", fmt.Errorf("%q is not a release such as 0.6.1", release)
 	}
 	held, err := lock.Take(lockFile(s.Store))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer func() { err = errors.Join(err, held.Release()) }()
-	path, installed, err := s.Binary(ctx, release)
+	installs, err := s.installs(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	chosen = choose(installs, release, pin)
+	path, installed, err := s.binary(installs, chosen)
+	if err != nil {
+		return "", "", err
 	}
 	if !installed {
 		if _, err := s.mise(ctx, "install", selfTool+"@"+release); err != nil {
-			return "", err
+			return "", "", err
 		}
-		if path, installed, err = s.Binary(ctx, release); err != nil {
-			return "", err
+		// Listed again, since the owner may have chosen another release during the download.
+		if installs, err = s.installs(ctx); err != nil {
+			return "", "", err
+		}
+		chosen = choose(installs, release, pin)
+		if path, installed, err = s.binary(installs, chosen); err != nil {
+			return "", "", err
 		}
 		if !installed {
-			return "", fmt.Errorf("mise ls does not list aqt-rig %s after its install", release)
+			return "", "", fmt.Errorf("mise ls does not list aqt-rig %s after its install", release)
 		}
 	}
+	if err := s.confirm(ctx, path, chosen); err != nil {
+		return "", "", err
+	}
+	if chosen != release {
+		return path, chosen, nil
+	}
+	return path, chosen, s.use(ctx, release)
+}
+
+// choose is release, or the newer one mise runs when pin allows it. An empty pin keeps release.
+func choose(installs []miseInstall, release string, pin config.Pin) string {
+	if current := selected(installs); pin != "" && current != "" && config.CompareReleases(current, release) > 0 && pin.Allows(current) {
+		return current
+	}
+	return release
+}
+
+func (s Self) confirm(ctx context.Context, path, release string) error {
 	asking, cancel := context.WithTimeout(ctx, confirmWait)
 	defer cancel()
 	found, err := ReleaseOf(asking, s.Run, path)
 	if err != nil {
-		return "", fmt.Errorf("the installed aqt-rig %s does not run: %w", release, err)
+		return fmt.Errorf("the installed aqt-rig %s does not run: %w", release, err)
 	}
 	if found != release {
-		return "", fmt.Errorf("%s is release %q, not %s", path, found, release)
+		return fmt.Errorf("%s is release %q, not %s", path, found, release)
 	}
-	_, err = s.mise(ctx, "use", "-g", "--pin", selfTool+"@"+release)
-	return path, err
+	return nil
+}
+
+// use makes release the global one. mise saves that before it rebuilds its shims, so a failure after
+// the save counts as done when mise then runs release.
+func (s Self) use(ctx context.Context, release string) error {
+	_, err := s.mise(ctx, "use", "-g", "--pin", selfTool+"@"+release)
+	if err == nil {
+		return nil
+	}
+	if installs, listErr := s.installs(ctx); listErr == nil && selected(installs) == release {
+		return nil
+	}
+	return err
 }
 
 // mise runs mise, and shortens what it says when it fails to the cause.

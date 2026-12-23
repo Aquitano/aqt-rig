@@ -27,7 +27,7 @@ func (m *fakeMachine) miseRig(args []string) ([]byte, error) {
 	case "ls":
 		installs := []map[string]any{}
 		for _, version := range m.rigs {
-			installs = append(installs, map[string]any{"version": version, "install_path": filepath.Join(m.rigRoot, version), "installed": true})
+			installs = append(installs, map[string]any{"version": version, "install_path": filepath.Join(m.rigRoot, version), "installed": true, "active": version == m.active})
 		}
 		return json.Marshal(installs)
 	case "install":
@@ -36,6 +36,11 @@ func (m *fakeMachine) miseRig(args []string) ([]byte, error) {
 			return nil, &command.Error{Name: "mise", Args: args, Code: 1, Err: errors.New("exit status 1"), Stderr: "mise ERROR checksum mismatch\nmise ERROR Version: 2026.9.18"}
 		}
 		return nil, m.addRig(version)
+	case "use":
+		_, m.active, _ = strings.Cut(args[len(args)-1], "@")
+		if m.useFails {
+			return nil, &command.Error{Name: "mise", Args: args, Code: 1, Err: errors.New("exit status 1"), Stderr: "mise ERROR cannot rebuild the shims"}
+		}
 	}
 	return nil, nil
 }
@@ -75,7 +80,7 @@ func withRig(t *testing.T) *fixture {
 	if err := f.machine.addRig(version); err != nil {
 		t.Fatal(err)
 	}
-	f.version, f.executable = version, f.machine.rig(version)
+	f.version, f.executable, f.machine.active = version, f.machine.rig(version), version
 	f.configure = releases(t, "0.8.0", "0.10.0", "0.11.0")
 	return f
 }
@@ -205,6 +210,21 @@ func TestSelfUpgradeLeavesAJobThatIsOffOrChangedAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestAJobTurnedOffDuringTheUpgradeStaysOff(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.machine.asked = func() {
+		if len(f.machine.ranOfRig()) == 2 {
+			clear(f.machine.loaded)
+		}
+	}
+	out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.10.0")
+	if strings.Contains(out, "timer    moved") || len(f.machine.loaded) > 0 {
+		t.Errorf("self-upgrade turned the job on again:\n%s", out)
+	}
+}
+
 func TestABinaryThatIsAnotherReleaseNeverBecomesTheGlobalOne(t *testing.T) {
 	t.Parallel()
 	f := withRig(t)
@@ -217,6 +237,34 @@ func TestABinaryThatIsAnotherReleaseNeverBecomesTheGlobalOne(t *testing.T) {
 	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
 		t.Errorf("the job moved:\n%s", out)
 	}
+}
+
+func TestSelfUpgradeCountsAReleaseMiseSwitchedToBeforeItFailed(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.machine.useFails = true
+	if out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.10.0"); !strings.Contains(out, "installed 0.10.0 in place of 0.9.0") {
+		t.Errorf("self-upgrade:\n%s", out)
+	}
+}
+
+// A sync that held for the pin of another checkout says nothing about this one.
+func TestSelfUpgradeGoesByThePinOfTheCheckoutItNames(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	other := t.TempDir()
+	f.write(f.repo, "rig.yaml", "rig: \">=0.9.0\"\n")
+	hold := func(repo string) {
+		if err := state.Open(f.home).Update(func(st *state.State) {
+			st.Sync = &state.SyncRecord{Last: state.SyncResult{State: state.SyncBlocked, WantedRelease: "0.8.0", WantedRepo: repo}}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold(other)
+	f.expect(3, "--repo", f.repo, "self-upgrade", "0.8.0")
+	hold(f.repo)
+	f.expect(0, "--repo", f.repo, "self-upgrade", "0.8.0")
 }
 
 // pinned pushes a rig.yaml with pin from another clone of the fixture's repo.
@@ -280,6 +328,24 @@ func TestTheTimersSyncInstallsTheReleaseAnIncomingPinNeedsAndHandsOver(t *testin
 	f.expect(1, "--repo", f.repo, "sync", "--scheduled")
 	if len(*handed) != 2 || strings.Count(strings.Join(f.machine.ran, "\n"), "mise install") != 1 {
 		t.Errorf("a job that still runs the old release handed over %d times and ran %q", len(*handed), f.machine.ranOfRig())
+	}
+}
+
+// The owner may have a newer release in mise than the minimum, while the job still runs an old one.
+func TestTheTimersSyncKeepsANewerReleaseTheOwnerChose(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	remote := f.withRemote()
+	f.pinned(remote, ">=0.10.0")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "self_upgrade: on\n")
+	handed := f.handOvers(0)
+	if err := f.machine.addRig("0.11.0"); err != nil {
+		t.Fatal(err)
+	}
+	f.machine.active = "0.11.0"
+	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
+	if len(f.machine.ranOfRig()) > 0 || len(*handed) != 1 || !strings.HasPrefix((*handed)[0], f.machine.rig("0.11.0")+" ") {
+		t.Errorf("ran %q and handed over %q", f.machine.ranOfRig(), *handed)
 	}
 }
 

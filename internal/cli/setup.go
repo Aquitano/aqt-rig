@@ -489,6 +489,10 @@ func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec t
 		say(apply.Info, "timer", "would move "+moved)
 		return true
 	}
+	// Asked again, since the owner may have turned the job off or changed it meanwhile.
+	if now, err := s.OtherBinary(ctx, spec); err != nil || now != old {
+		return false
+	}
 	if err := s.On(ctx, spec); err != nil {
 		say(apply.Warn, "timer", "could not move "+moved+": "+err.Error())
 		return true

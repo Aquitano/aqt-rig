@@ -183,7 +183,7 @@ func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.Sync
 	if err == nil && len(rig.Upgrade.Managers) == 0 {
 		return false
 	}
-	if status.HeldBack(&state.SyncRecord{Last: last}, rig, sys.Version) {
+	if status.HeldBack(&state.SyncRecord{Last: last}, m.repo, rig, sys.Version) {
 		say(apply.Info, "upgrade", "waits until this machine runs the release the repo pins")
 		return false
 	}
