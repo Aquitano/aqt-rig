@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -113,6 +114,11 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeModules(sys, repo.Path)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			done, err := rigts.Add(cmd.Context(), repo.Path, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range done.Files {
@@ -144,9 +150,27 @@ func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeModules(sys, repo)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			return updateModules(cmd.Context(), sys, g, repo, args)
 		},
 	}
+}
+
+// takeModules takes the run lock, so no two runs change the copies at once, and finishes an add or
+// update that was cut off.
+func takeModules(sys *System, repo string) (*lock.Lock, error) {
+	held, err := takeRunLock(sys)
+	if err != nil {
+		return nil, err
+	}
+	if err := rigts.FinishCutOff(repo); err != nil {
+		return nil, errors.Join(err, held.Release())
+	}
+	return held, nil
 }
 
 // updateModules updates each copy that is as it was copied and differs from the module this

@@ -877,7 +877,7 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Release() }()
-	for _, args := range [][]string{{"apply"}, {"init", "--no-timer"}} {
+	for _, args := range [][]string{{"apply"}, {"init", "--no-timer"}, {"module", "add", "git"}, {"module", "update"}} {
 		f.err.Reset()
 		f.expect(1, append([]string{"--repo", dir}, args...)...)
 		if !strings.Contains(f.err.String(), "another aqt-rig run is in progress") {

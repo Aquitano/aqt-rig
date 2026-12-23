@@ -174,3 +174,32 @@ func TestTheMapperWatchesTheIndexOfAWorktreeAndRemovesOldFolders(t *testing.T) {
 		t.Errorf("the mapper watches an index that is not there: %v", err)
 	}
 }
+
+// While add and update work, the owner or another run may put files where the copy goes.
+func TestACopyNeverTakesThePlaceOfFilesThatAppearedMeanwhile(t *testing.T) {
+	t.Parallel()
+	mine := filepath.Join("lib", "agents", "mine.ts")
+	shipped := map[string][]byte{"index.ts": []byte("shipped")}
+	for name, was := range map[string]map[string][]byte{"add": nil, "update": {"index.ts": []byte("older")}} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "lib", "agents"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, mine), []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = placeCopy(root, "lib/agents", was, shipped)
+		data, _ := os.ReadFile(filepath.Join(dir, mine))
+		left, _ := os.ReadDir(filepath.Join(dir, "lib"))
+		if err == nil || string(data) != "mine" || len(left) != 1 {
+			t.Errorf("%s: %v; the file holds %q, and lib %v", name, err, data, left)
+		}
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+}
