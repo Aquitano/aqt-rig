@@ -297,6 +297,20 @@ func TestAnOnAfterAFailedOneLoadsTheDefinitionOnDisk(t *testing.T) {
 	}
 }
 
+func TestAJobThatCouldNotBeReplacedIsNotCalledTheNewOne(t *testing.T) {
+	w := setup(t, config.Windows)
+	if err := w.on(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.spec.Binary, w.fake.refuse = "/opt/new/aqt-rig", true
+	if err := w.on(context.Background()); err == nil {
+		t.Fatal("a refused registration succeeded")
+	}
+	if got, err := w.timer.State(context.Background(), &w.spec); got != status.TimerOutdated || err != nil {
+		t.Errorf("the state is %s, %v", got, err)
+	}
+}
+
 // OtherBinary reads back the binary each scheduler's job runs, quoted as it writes it, and names it
 // only while that binary is all that differs from the job On would write now.
 func TestOtherBinaryNamesTheBinaryOfAJobThatDiffersInNothingElse(t *testing.T) {
