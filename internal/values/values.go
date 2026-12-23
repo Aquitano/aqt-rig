@@ -320,22 +320,21 @@ func (m Machine) Missing(plan config.Plan) []string {
 	return names
 }
 
-// waitedFor are the names of the values the calls of plan wait for, leaving out a fact the
-// machine lacks, which no answer gives. A call whose condition does not hold waits for nothing:
+// waitedFor are the names of the values and facts the calls of plan wait for. A call whose condition does not hold waits for nothing:
 // a condition on an optional value left unset does not hold, so that value is never asked for.
 func (m Machine) waitedFor(plan config.Plan) []string {
-	known := m.Known
 	var names []string
 	for _, c := range plan.Calls {
-		if decision, _, _ := known.Decide(c.When); decision == config.DoesNotHold {
+		if decision, _, _ := m.Decide(c.When); decision == config.DoesNotHold {
 			continue
 		}
-		for _, ref := range c.Refs() {
-			for _, name := range known.Resolve(config.Value{Kind: config.Reference, Ref: &ref}).Missing {
-				if _, declared := m.loaded.Items[name]; declared || ref.Kind != config.RefFact {
-					names = append(names, name)
-				}
-			}
+		read := append([]config.Value{c.Doc}, slices.Collect(maps.Values(c.Env))...)
+		for _, condition := range c.When {
+			read = append(read, config.Value{Kind: config.Reference, Ref: &condition.Ref})
+		}
+		// Each is resolved whole, since a fallback waits for nothing while the value before it is set.
+		for _, value := range read {
+			names = append(names, m.Resolve(value).Missing...)
 		}
 	}
 	return names
