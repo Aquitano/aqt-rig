@@ -2,9 +2,10 @@ import { Command, CommanderError } from "commander";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Duration, Effect, Schedule, Schema } from "effect";
-import { jobDetail, submission, uuid, type JobDetail } from "../contract/index.ts";
+import { jobDetail, runners, submission, uuid, type JobDetail } from "../contract/index.ts";
 import { client, errorText, HubError, readConfig, request, type Client } from "./config.ts";
 import { capture } from "./git.ts";
+import { planUpgrade, type UpgradeTask } from "./upgrade.ts";
 
 const decodeSubmission = Schema.decodeUnknownSync(submission);
 const jobId = Schema.decodeUnknownSync(uuid);
@@ -100,7 +101,7 @@ const patiently = Effect.retry({
   ),
 });
 
-function follow(api: Client, id: string) {
+function follow(api: Client, id: string, render = true) {
   let after = 0;
   let last = "";
   // A hub without logEnd sends all the output it kept every time, and drops its start past 524,288 characters.
@@ -123,7 +124,7 @@ function follow(api: Client, id: string) {
     Effect.tap((job) =>
       Effect.sync(() => {
         const { missed, text } = fresh(job);
-        if (!json()) {
+        if (render && !json()) {
           if (missed) {
             line("[earlier output trimmed]", process.stderr);
           }
@@ -133,9 +134,14 @@ function follow(api: Client, id: string) {
     ),
     Effect.repeat({ schedule: Schedule.spaced("900 millis"), until: (job) => job.finished !== null }),
     Effect.flatMap((job) =>
-      json() ? patiently(request(api, `/api/submit/jobs/${id}`, jobDetail)) : Effect.succeed({ ...job, log: "" }),
+      json() || !render ? patiently(request(api, `/api/submit/jobs/${id}`, jobDetail)) : Effect.succeed({ ...job, log: "" }),
     ),
-    Effect.map(display),
+    Effect.map((job) => {
+      if (render) {
+        display(job);
+      }
+      return job;
+    }),
   );
 }
 
@@ -183,6 +189,95 @@ program
         }),
     ),
   );
+
+program
+  .command("upgrade [project]")
+  .description("Plan and roll out named Rig upgrade jobs across ready Argus workers")
+  .option("--rig", "run the self-upgrade job before syncing")
+  .option("--sync", "run the sync job to apply committed config and Argus changes")
+  .option("--argus", "alias for --sync when rolling out Argus worker changes")
+  .option("--tools", "run the upgrade job for Mise and Homebrew tools")
+  .option("--all", "run rig, sync and tools in that order")
+  .option("--task <name...>", "run an additional named job")
+  .option("--rig-task <name>", "name of the self-upgrade job", "self-upgrade")
+  .option("--sync-task <name>", "name of the sync job", "sync")
+  .option("--tools-task <name>", "name of the tools job", "upgrade")
+  .option("--pin <worker...>", "limit the rollout to these worker IDs")
+  .option("--dry-run", "show the selected workers and revisions without queuing jobs")
+  .option("--no-wait", "queue jobs without waiting for completion")
+  .action(
+    action(
+      (
+        project: string | undefined,
+        opts: {
+          rig?: boolean;
+          sync?: boolean;
+          argus?: boolean;
+          tools?: boolean;
+          all?: boolean;
+          task?: Array<string>;
+          rigTask: string;
+          syncTask: string;
+          toolsTask: string;
+          pin?: Array<string>;
+          dryRun?: boolean;
+          wait?: boolean;
+        },
+      ) =>
+        Effect.gen(function* () {
+          const selected = project ?? "aqt-rig";
+          const wait = opts.wait !== false;
+          const tasks: Array<UpgradeTask> = [];
+          if (opts.all || opts.rig) {
+            tasks.push({ phase: "rig", task: opts.rigTask });
+          }
+          if (opts.all || opts.sync || opts.argus) {
+            tasks.push({ phase: "sync", task: opts.syncTask });
+          }
+          if (opts.all || opts.tools) {
+            tasks.push({ phase: "tools", task: opts.toolsTask });
+          }
+          for (const task of opts.task ?? []) {
+            tasks.push({ phase: "task", task });
+          }
+          if (tasks.length === 0) {
+            throw new Error("choose --all, --rig, --sync, --tools or --task <name>");
+          }
+          const api = hub();
+          const planned = planUpgrade(yield* request(api, "/api/submit/offers", runners), {
+            project: selected,
+            tasks,
+            pins: opts.pin ?? [],
+          });
+          if (opts.dryRun) {
+            return print({ project: selected, jobs: planned });
+          }
+          const jobs: Array<{ phase: string; worker: string; id: string; state: JobDetail["state"] }> = [];
+          for (const item of planned) {
+            const job = yield* request(api, "/api/submit/jobs", jobDetail, {
+              project: item.project,
+              task: item.task,
+              commit: item.commit,
+              patch: "",
+              pin: item.worker,
+            });
+            if (!json()) {
+              line(`${item.phase} · ${item.worker} · ${item.project}/${item.task} · ${job.id}`);
+            }
+            const final = wait ? yield* follow(api, job.id, !json()) : job;
+            jobs.push({ phase: item.phase, worker: item.worker, id: final.id, state: final.state });
+            if (wait && final.state !== "succeeded") {
+              throw new Error(`${item.phase} on ${item.worker} ended ${final.state}`);
+            }
+          }
+          if (json()) {
+            return print({ project: selected, jobs });
+          }
+          line(`${wait ? "Completed" : "Queued"} ${jobs.length} upgrade job${jobs.length === 1 ? "" : "s"}.`);
+        }),
+    ),
+  );
+
 program
   .command("status <id>")
   .action(

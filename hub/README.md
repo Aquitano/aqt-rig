@@ -183,6 +183,20 @@ node rig-hub.cjs -c submitter.json watch <job-id> --json
 node rig-hub.cjs -c submitter.json cancel <job-id> --json
 ```
 
+### Roll out a Rig upgrade
+
+`rig-hub upgrade` queues the named jobs that ready workers currently advertise. It pins every job to the worker's advertised commit, so a rollout does not send an unrelated local checkout or patch. The command waits for each job by default and stops before the next phase when one fails.
+
+```sh
+node rig-hub.cjs -c submitter.json upgrade --all --dry-run --json
+node rig-hub.cjs -c submitter.json upgrade --all
+node rig-hub.cjs -c submitter.json upgrade --sync --pin laptop
+```
+
+`--all` runs `self-upgrade`, `sync` and `upgrade` in that order. `--argus` is an alias for the `sync` phase, since the Argus worker pins are copied into the config repository and installed by sync. Use `--rig-task`, `--sync-task` or `--tools-task` when a worker uses different names. `--pin` limits the rollout to named machines. `--no-wait` only queues jobs, so check their IDs with `status` or `watch`.
+
+Copied modules and Argus worker pins are repository changes. Run `aqt-rig module outdated` and, after review, `aqt-rig module update` once in the config repository. Commit and push that change, then use the `sync` phase to apply it on the workers. The orchestration command never runs `module update` independently on every machine.
+
 **Only grant submitter access to trusted agents.** A named job can execute code in its input, including a submitted patch. Each job runs in a temporary clone of the project, so its checkout changes, Git config and refs stay out of the repository. The command still runs with the worker account's OS permissions. When a job ends, however it ends, the worker ends every process its command started, through the process group on Linux and macOS and a job object on Windows. On Linux and macOS a process that leaves its process group, for example with `setsid`, keeps running, since only a sandbox could stop that. Use a dedicated low-privilege account or disposable machine for builds. Exclude secrets from the checkout, tracked changes and command output.
 
 - The web form submits a clean advertised commit. The CLI includes the working tree's net tracked changes against HEAD, including staged and binary edits. Use `--include path/to/new-file` for specific non-ignored untracked files. Resolve conflicts first. The patch limit is 4 MiB.

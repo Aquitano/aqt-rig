@@ -198,3 +198,19 @@ export const agentHosts = record({
   hosts: list(record({ id: machineId, inventory: Schema.NullOr(inventory), skills: skillAgents })),
 });
 export type AgentHosts = typeof agentHosts.Type;
+
+/** A worker and the named jobs it currently advertises to submitters. */
+export const runner = record({
+  worker: machineId,
+  seen: Schema.NullOr(Schema.Finite),
+  reserved: Schema.Boolean,
+  blocked: Schema.NullOr(Schema.String),
+  os: Schema.optional(Schema.String),
+  arch: Schema.optional(Schema.String),
+  cpu: Schema.optional(Schema.NullOr(Schema.Finite)),
+  used: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  slots: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  offers: list(offer),
+});
+export const runners = list(runner);
+export type Runner = typeof runner.Type;

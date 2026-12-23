@@ -44,6 +44,7 @@ export const offer = record({
   timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })),
   fetch: Schema.optional(Schema.Boolean),
 });
+export type Offer = typeof offer.Type;
 export const heartbeat = record({
   workerVersion: Schema.optional(label),
   slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
