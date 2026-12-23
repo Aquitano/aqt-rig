@@ -43,6 +43,19 @@ type fakeMachine struct {
 	noScheduler bool
 	// versions are what binaries of aqt-rig print for --version.
 	versions map[string]string
+	// asked runs while a binary says its version.
+	asked func()
+	// rigs are the folders of the aqt-rig releases mise installed, below rigRoot, and refuse makes
+	// mise fail to install another. fake is what an installed one says it is, when it lies.
+	rigs    []string
+	rigRoot string
+	refuse  bool
+	fake    string
+	// active is the aqt-rig release mise runs, and useFails makes mise use fail after it saved it.
+	active   string
+	useFails bool
+	// command is the ExecStart systemctl show gives.
+	command string
 }
 
 func newFakeMachine() *fakeMachine {
@@ -59,7 +72,14 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 	job := jobName.FindString(strings.Join(args, " "))
 	switch {
 	case slices.Equal(args, []string{"--version"}) && m.versions[name] != "":
+		if m.asked != nil {
+			m.asked()
+		}
 		return []byte(m.versions[name]), nil
+	case name == "mise" && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, rigTool) }):
+		return m.miseRig(args)
+	case name == "systemctl" && slices.Contains(args, "show"):
+		return []byte(m.command), nil
 	case name == "mise" && args[0] == "ls":
 		answer := m.tools[0]
 		if len(m.tools) > 1 {

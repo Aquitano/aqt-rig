@@ -3,7 +3,7 @@ import { Check, ChevronRight, Minus } from "lucide-react";
 import { age, agentsIn } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
-import { Detail, Modal } from "../../ui";
+import { Detail, Sheet } from "../../ui";
 import { Records } from "../records";
 import { MachineName } from "../shared";
 import { alignments } from "../words";
@@ -16,7 +16,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
   const { open } = useHub();
   const { machine, profiles } = row;
   return (
-    <Modal title={machine.name + " · Agents"} close={close}>
+    <Sheet title={machine.name + " · Agents"} close={close}>
       <Detail name="Profile">{machine.profile}</Detail>
       <Detail name="Applied revision">
         <code>{machine.revision}</code>
@@ -33,6 +33,9 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           <Detail name="Instructions">{alignments[alignment(p.files)].label}</Detail>
           <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
+          {p.skipped.length > 0 && (
+            <small className="tw:block">Skipped, because a command is missing: {p.skipped.join(", ")}</small>
+          )}
         </div>
       ))}
       <div className="actions">
@@ -47,7 +50,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           Machine details <ChevronRight size={14} />
         </button>
       </div>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -114,7 +117,9 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         </h2>
         {profiles.length > 0 && (
           <small>
-            Instructions aligned {aligned("files")} · Skills aligned {aligned("skills")}
+            {compared
+              ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
+              : "Not compared with a config repository"}
           </small>
         )}
       </div>

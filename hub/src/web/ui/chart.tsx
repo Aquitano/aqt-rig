@@ -24,7 +24,7 @@ export function Chart({
   samples: Array<Pair>;
   format: (n: number | null) => string;
   peak: string;
-  caption: string;
+  caption?: string;
   detail: string;
   controls?: ReactNode;
   dates?: Array<string>;
@@ -102,9 +102,11 @@ export function Chart({
         </>
       )}
       <div className="axis chart-caption">
-        <span className="tw:line-clamp-2" title={caption}>
-          {caption}
-        </span>
+        {caption && (
+          <span className="tw:line-clamp-2" title={caption}>
+            {caption}
+          </span>
+        )}
         <span>{detail}</span>
       </div>
     </section>
@@ -126,7 +128,6 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
     );
   }
   const samples = io(machine, now);
-  const current = machine.host.info?.sample;
   const rates = samples.flatMap(([read, write]) => (read === null || write === null ? [] : [read + write]));
   const missing = samples.length - rates.length;
   let detail = "";
@@ -143,9 +144,9 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       labels={["Read", "Write"]}
       samples={samples}
       format={rate}
-      summary={current ? [current.read, current.write] : undefined}
+      summary={machine.host.info ? [machine.read, machine.write] : undefined}
       peak={rates.length ? `Peak minute · ${rate(Math.max(...rates))}` : ""}
-      caption={`${machine.name} · Host disk I/O`}
+      caption={choices.length > 1 ? `${machine.name} · Host disk I/O` : undefined}
       detail={detail}
       controls={
         <>

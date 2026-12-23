@@ -25,6 +25,8 @@ type scheduler struct {
 	loaded map[string]bool
 	// refuse makes every command that loads a job fail.
 	refuse bool
+	// command is what systemctl show says the service runs.
+	command string
 }
 
 var jobName = regexp.MustCompile(`test-rig-sync`)
@@ -37,6 +39,8 @@ func (s *scheduler) run(_ context.Context, name string, args ...string) ([]byte,
 	s.ran = append(s.ran, line)
 	job := jobName.FindString(line)
 	switch {
+	case has(args, "show"):
+		return []byte(s.command), nil
 	case has(args, "is-active", "print", "/Query"):
 		if !s.loaded[job] {
 			return nil, &command.Error{Name: name, Args: args, Code: missing[name], Err: errors.New("exit status")}
@@ -293,6 +297,20 @@ func TestAnOnAfterAFailedOneLoadsTheDefinitionOnDisk(t *testing.T) {
 	}
 }
 
+func TestAJobThatCouldNotBeReplacedIsNotCalledTheNewOne(t *testing.T) {
+	w := setup(t, config.Windows)
+	if err := w.on(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.spec.Binary, w.fake.refuse = "/opt/new/aqt-rig", true
+	if err := w.on(context.Background()); err == nil {
+		t.Fatal("a refused registration succeeded")
+	}
+	if got, err := w.timer.State(context.Background(), &w.spec); got != status.TimerOutdated || err != nil {
+		t.Errorf("the state is %s, %v", got, err)
+	}
+}
+
 // OtherBinary reads back the binary each scheduler's job runs, quoted as it writes it, and names it
 // only while that binary is all that differs from the job On would write now.
 func TestOtherBinaryNamesTheBinaryOfAJobThatDiffersInNothingElse(t *testing.T) {
@@ -326,6 +344,25 @@ func TestOtherBinaryNamesTheBinaryOfAJobThatDiffersInNothingElse(t *testing.T) {
 		want.Binary, want.SyncEvery = "/opt/new/aqt-rig", time.Hour
 		if found := other(); found != "" {
 			t.Errorf("%s: a job with another interval differs only in %q", system, found)
+		}
+	}
+}
+
+// A drop-in that replaces ExecStart leaves the unit file as On wrote it, so only the command systemd
+// loaded shows it.
+func TestADropInThatReplacesTheCommandOverridesTheJob(t *testing.T) {
+	w := setup(t, config.Linux)
+	w.spec.Binary = "/opt/0.8.0/a$b/aqt-rig"
+	if err := w.on(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	args := "/opt/0.8.0/a$$b/aqt-rig --home " + w.spec.Home + " --repo " + w.spec.Repo + " sync --scheduled"
+	for more, want := range map[string]bool{"": false, "--no-push": true} {
+		w.fake.command = "ExecStart={ path=/opt/0.8.0/a$b/aqt-rig ; argv[]=" + strings.TrimSpace(args+" "+more) + " ; ignore_errors=no ; start_time=[n/a] }\n"
+		next := w.spec
+		next.Binary = "/opt/0.9.0/aqt-rig"
+		if got, err := w.timer.Overridden(context.Background(), next); err != nil || got != want {
+			t.Errorf("sync --scheduled %s: overridden %t, %v; want %t", more, got, err, want)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 import { Outlet } from "@tanstack/react-router";
 import { Plus } from "../../ui/icons";
-import { absent, capacity, io, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
+import { absent, capacity, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
 import { useHub, type Page } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Tabs } from "../../ui";
@@ -34,20 +34,17 @@ const columns = {
 
 const temperature = (n: number | null) => (n === null ? absent : `${Math.round(n)} °C`);
 
-function values(m: Device, mode: Mode, now: number) {
+function values(m: Device, mode: Mode) {
   switch (mode) {
     case "Resources":
       return [
         percent(m.cpu),
         m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : absent,
         percent(m.gpu),
-        m.total ? capacity(m.free) : absent,
+        m.total ? `${capacity(m.free)} · ${percent(100 - Math.floor((100 * m.free) / m.total))} used` : absent,
       ];
-    case "Transfers": {
-      const current = m.host.info?.sample;
-      const disk = current ? [current.read, current.write] : io(m, now).at(-1)!;
-      return [...disk.map(rate), rate(m.received), rate(m.sent)];
-    }
+    case "Transfers":
+      return [m.read, m.write, m.received, m.sent].map(rate);
     case "Thermals":
       return [
         temperature(m.cpuTemp),
@@ -108,7 +105,7 @@ export function Telemetry() {
               <td role="cell">
                 <MachineName machine={m} />
               </td>
-              {values(m, mode, now).map((value, i) => (
+              {values(m, mode).map((value, i) => (
                 <td
                   role="cell"
                   key={columns[mode][i]}

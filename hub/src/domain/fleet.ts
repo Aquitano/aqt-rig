@@ -63,6 +63,9 @@ export const lastHour = (now: number) =>
 /** The newest accepted report's summary, unless its collection failed. */
 export const rigStatus = ({ rig }: Pick<Host, "rig">) => (rig && !("failed" in rig) ? rig : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
+/** A machine that sends Rig reports, accepted or not, and has never run a worker, so it has no heartbeat to miss. */
+export const reportsOnly = ({ seen, lastReport, reportRejection }: Pick<Host, "seen" | "lastReport" | "reportRejection">) =>
+  seen === null && (lastReport !== null || reportRejection !== undefined);
 /**
  * Splits a report log, newest first, into the reports worth reading and the repeats: an ok sync or apply with the
  * same event, verdict, config head and summary as the machine's previous report in the log. A report says nothing
@@ -114,6 +117,10 @@ export function minutes({ readings: { from, read, write, busy } }: Pick<Host, "r
   });
 }
 
+/** CPU or memory use in percent for each minute of the last hour, or null for a minute without a reading. */
+export const usage = ({ readings }: Pick<Host, "readings">, of: "cpu" | "ram", now: number) =>
+  lastHour(now).map((at) => readings[of][(at - readings.from) / minute] ?? null);
+
 export function io(machine: Device, now = Date.now()) {
   return minutes(machine.host, now).map((reading) => [reading?.read ?? null, reading?.write ?? null] as const);
 }
@@ -122,6 +129,9 @@ export function device(host: Host, now: number) {
   const s = rigStatus(host);
   const info = host.info;
   const reading = info?.sample;
+  const age = host.seen ? (now - host.seen) / 1000 : Infinity;
+  // What the machine did when it was last heard is not what it does now. Its size and free space still hold.
+  const current = age < staleAfter / 1000 ? reading : undefined;
   const os: OS = reading?.os ?? (isOS(s?.os) ? s.os : "unknown");
   const badge = badgeOf(host.id, host.badge);
   return {
@@ -130,23 +140,25 @@ export function device(host: Host, now: number) {
     os,
     arch: reading?.arch ?? "",
     chip: reading?.chip ?? absent,
-    system: reading?.system ?? "No heartbeat yet",
+    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No heartbeat yet"),
     cores: reading?.cores ?? 0,
-    cpu: reading?.cpu ?? null,
-    gpu: reading?.gpu ?? null,
+    cpu: current?.cpu ?? null,
+    gpu: current?.gpu ?? null,
     memory: reading?.memory ?? 0,
-    ram: reading?.ram ?? 0,
+    ram: current?.ram ?? null,
     volume: reading?.volume ?? absent,
     free: reading?.free ?? 0,
     total: reading?.total ?? 0,
     reserve: info?.reserve ?? 0,
-    cpuTemp: reading?.cpuTemp ?? null,
-    gpuTemp: reading?.gpuTemp ?? null,
-    fan: reading?.gpuFan ?? null,
-    power: reading?.power ?? absent,
-    received: reading?.received ?? null,
-    sent: reading?.sent ?? null,
-    age: host.seen ? (now - host.seen) / 1000 : Infinity,
+    cpuTemp: current?.cpuTemp ?? null,
+    gpuTemp: current?.gpuTemp ?? null,
+    fan: current?.gpuFan ?? null,
+    power: current?.power ?? absent,
+    read: current?.read ?? null,
+    write: current?.write ?? null,
+    received: current?.received ?? null,
+    sent: current?.sent ?? null,
+    age,
     syncAt: s?.syncAt ? Date.parse(s.syncAt) : null,
     profile: s?.profile || "Unassigned",
     revision: s?.head.slice(0, 8) || absent,
@@ -177,7 +189,10 @@ export type ReportState =
   | { kind: "rejected"; rejection: ReportRejection; accepted: number | null }
   | { kind: "failed" | "stale" | "accepted"; accepted: number };
 
-type Reporting = Pick<Host, "rig" | "lastReport" | "reportRejection" | "interval">;
+type Reporting = Pick<Host, "seen" | "rig" | "lastReport" | "reportRejection" | "interval">;
+
+// A machine without a worker is usually a PC or laptop that is off at night and over a weekend.
+const reportsOnlyLimit = 72 * 60 * minute;
 
 function scheduled(host: Reporting) {
   const timer = rigStatus(host)?.timer;
@@ -199,7 +214,9 @@ export function reportState(host: Reporting, now: number): ReportState {
   if (host.rig && "failed" in host.rig) {
     return { kind: "failed", accepted };
   }
-  const overdue = scheduled(host) && now - accepted >= host.interval * 3000;
+  const intervals = host.interval * 3000;
+  const limit = reportsOnly(host) ? Math.max(intervals, reportsOnlyLimit) : intervals;
+  const overdue = scheduled(host) && now - accepted >= limit;
   return { kind: overdue ? "stale" : "accepted", accepted };
 }
 
@@ -277,6 +294,8 @@ function severity(code: HubCode): Finding["severity"] {
     case "report-overdue":
     case "inventory-failed":
     case "disk-below-reserve":
+    case "disk-nearly-full":
+    case "reboot-required":
       return "attention";
   }
 }
@@ -308,22 +327,33 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
     add("offline", { message: "Check that argus-worker runs on the machine and can reach the hub.", since: seen });
   } else if (report.kind === "stale") {
     add("report-overdue", {
-      message: "Three sync intervals have passed since the last rig report.",
+      message: reportsOnly(facts)
+        ? "No rig report has arrived for at least three days. Check that the machine is on and its timer runs."
+        : "Three sync intervals have passed since the last rig report.",
       since: report.accepted,
-      check: "aqt-rig status --json",
+      check: "aqt-rig status",
     });
   }
   if (info?.inventoryError) {
     add("inventory-failed", { message: info.inventoryError });
   }
-  if (info && info.sample.free < info.reserve) {
-    const { free, volume } = info.sample;
-    add("disk-below-reserve", {
-      message: `${capacity(free)} free on ${volume}, and Forge needs at least ${capacity(info.reserve)}.`,
-    });
+  if (info) {
+    const { free, total, volume } = info.sample;
+    if (free < info.reserve) {
+      add("disk-below-reserve", {
+        message: `${capacity(free)} free on ${volume}, and Forge needs at least ${capacity(info.reserve)}.`,
+      });
+    } else if (free < total / 10) {
+      add("disk-nearly-full", {
+        message: `${capacity(free)} of ${capacity(total)} free on ${volume}, less than 10%.`,
+      });
+    }
+    if (info.sample.rebootRequired) {
+      add("reboot-required", { message: "An installed update takes effect after the next reboot." });
+    }
   }
   for (const { severity, code, message } of facts.reported) {
-    found.push({ source: "rig", code, severity, message, check: "aqt-rig status --json" });
+    found.push({ source: "rig", code, severity, message, check: "aqt-rig status" });
   }
   return found.toSorted((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 }

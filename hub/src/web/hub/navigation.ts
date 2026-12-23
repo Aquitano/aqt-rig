@@ -19,6 +19,7 @@ declare module "@tanstack/history" {
 }
 
 const keys = ["job", "machine", "session", "project"] as const;
+const places = (search: Search, key: keyof Search) => Object.keys(search).indexOf(key);
 const same = (a: Search, b: Search) => keys.every((key) => a[key] === b[key]);
 
 /** What the address names for the views, and the one way to change it. */
@@ -48,12 +49,16 @@ export function useNavigation() {
           const value = wanted[key];
           return allowed ? (value === undefined ? kept[key] : (value ?? undefined)) : undefined;
         };
-        const next: Search = {
+        const picked: Search = {
           job: pick("job", true),
           machine: pick("machine", true),
           session: pick("session", page === "Traces"),
           project: pick("project", page === "Forge"),
         };
+        // The newest panel comes last in the address, so a reload stacks the panels as they were opened.
+        const isNew = (key: keyof Search) => picked[key] !== search[key];
+        const order = [...keys].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
+        const next: Search = Object.fromEntries(order.flatMap((key) => (picked[key] === undefined ? [] : [[key, picked[key]]])));
         if (page !== from) {
           void router.navigate({ to: paths[page], search: next });
           return;

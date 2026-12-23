@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ type sample struct {
 	Volume   string   `json:"volume"`
 	Free     float64  `json:"free"`
 	Total    float64  `json:"total"`
+	// Left out unless true, so a hub sees no difference between a machine that needs none and one that cannot tell.
+	RebootRequired bool `json:"rebootRequired,omitempty"`
 }
 
 type counters struct {
@@ -61,7 +64,11 @@ type collector struct {
 	disk, net           counters
 	nextIO, nextSensors time.Time
 	run                 command.Runner
+	rebootMarker        string
 }
+
+// Debian and Ubuntu create this file when an installed update needs a reboot. No other system has it.
+const rebootMarker = "/var/run/reboot-required"
 
 func (c *collector) collect(ctx context.Context, volume string, checkPower bool) (sample, error) {
 	const gib = 1 << 30
@@ -94,6 +101,8 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 	if load, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(load) > 0 {
 		c.CPU = new(tenths(load[0]))
 	}
+	_, err = os.Stat(c.rebootMarker)
+	c.RebootRequired = err == nil
 	now := time.Now()
 	if now.After(c.nextIO) {
 		c.readIO(ctx, now)

@@ -329,6 +329,10 @@ func TestLoadMachine(t *testing.T) {
 	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{ExtensionsOff: true}) {
 		t.Errorf("extensions: off: %+v, %v", machine, err)
 	}
+	write(t, home, ".config/aqt-rig/machine.yaml", "self_upgrade: on\n")
+	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{SelfUpgrade: true}) {
+		t.Errorf("self_upgrade: on: %+v, %v", machine, err)
+	}
 	write(t, home, ".config/aqt-rig/machine.yaml", "signers: ~/.ssh/allowed_signers\n")
 	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{Signers: filepath.Join(home, ".ssh", "allowed_signers")}) {
 		t.Errorf("signers: %+v, %v", machine, err)
@@ -346,6 +350,7 @@ func TestLoadMachine(t *testing.T) {
 		"signers:\n":                             `signers: "" is not an absolute path`,
 		"extensions: of\n":                       `extensions: "of" is neither on nor off`,
 		"extensions:\n":                          `extensions: "" is neither on nor off`,
+		"self_upgrade: yes\n":                    `self_upgrade: "yes" is neither on nor off`,
 		"extensions: off\nextensions: on\n":      "extensions is written twice",
 		"x-a: &a {extensions: on}\n<<: *a\n":     "an anchor or alias",
 		"id: &extensions m-1\n*extensions: on\n": "an anchor or alias",
@@ -395,7 +400,7 @@ func TestLoadRig(t *testing.T) {
 
 func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 	home := t.TempDir()
-	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report", ExtensionsOff: true}
+	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report", ExtensionsOff: true, SelfUpgrade: true}
 	for i, want := range []bool{true, false} {
 		changed, err := config.SaveMachine(home, machine)
 		if err != nil || changed != want {

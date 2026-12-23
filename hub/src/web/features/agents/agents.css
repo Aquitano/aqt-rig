@@ -2,14 +2,14 @@
 .agent-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0; color: var(--muted); font-size: 13px }
 .agent-legend > span { display: flex; align-items: center; gap: 7px }
 .baseline code { color: var(--text); font-weight: 550 }
-.baseline > button { color: var(--blue); font-weight: 450 }
+.baseline > button { color: var(--blue); font-weight: 400 }
 .baseline > button:hover { color: var(--text) }
 .rollout summary { overflow-wrap: anywhere }
 .rollout summary > span:last-child { float: right; margin-left: 16px }
 .editor-baseline { overflow-wrap: anywhere }
 .editor-baseline strong { color: var(--text) }
 .modal-body textarea, .diff {
-  width: 100%; font: 13.5px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  width: 100%; font: 14px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
   display: block; min-height: 255px; height: min(390px, 42vh); padding: 16px; tab-size: 2; resize: vertical; overflow: auto;
 }
 .diff { padding-inline: 0 }

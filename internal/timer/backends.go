@@ -84,6 +84,17 @@ func (b systemd) binary(job string) string {
 	return strings.NewReplacer("%%", "%", "$$", "$").Replace(first)
 }
 
+// overridden compares the command systemd loaded, with every drop-in applied, with the one of spec.
+// systemctl show joins the arguments with spaces and leaves $$ as the unit file has it.
+func (b systemd) overridden(ctx context.Context, job string, spec Spec) (bool, error) {
+	out, err := b.run(ctx, "systemctl", "--user", "show", job+".service", "--property=ExecStart")
+	if err != nil {
+		return false, err
+	}
+	want := "argv[]=" + strings.ReplaceAll(strings.Join(spec.args(), " "), "$", "$$") + " ;"
+	return strings.Contains(string(out), "argv[]=") && !strings.Contains(string(out), want), nil
+}
+
 // systemdCommand quotes each argument for ExecStart, where % and $ are expanded.
 func systemdCommand(args []string) string {
 	quoted := make([]string, 0, len(args))

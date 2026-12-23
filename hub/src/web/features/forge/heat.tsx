@@ -6,7 +6,7 @@ import { useHub } from "../../hub";
 import { Badge } from "../../ui";
 import { holdOf, workerWord } from "../words";
 
-function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
+export function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
   return (
     <span>
@@ -33,14 +33,19 @@ function busySummary(data: ReadonlyArray<number | undefined>) {
   return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
 }
 
-/** How many jobs ran or published, how many waited, and how busy each worker's slots were, in each minute of the last hour. */
-export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
-  const { now, open, jobs, real } = useHub();
+/** The jobs that ran or published and those that waited in each minute of the last hour. */
+export function useJobHistory() {
+  const { now, jobs, real } = useHub();
   const stats = real?.jobStats;
-  const history = useMemo(
+  return useMemo(
     () => (stats?.running.length === 60 && stats.queued.length === 60 ? stats : occupancy(jobs, now)),
     [stats, jobs, now],
   );
+}
+
+/** How many jobs ran and waited, and how busy each worker's slots were, in each minute of the last hour. */
+export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
+  const history = useJobHistory();
   return (
     <div className="last-hour">
       <div className="heat">
@@ -53,6 +58,16 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
         <Sparkline gold values={history.queued} />
         <span className="amber">{history.queued.at(-1)}</span>
       </div>
+      <WorkerLoad workers={workers} />
+    </div>
+  );
+}
+
+/** One row per worker with how busy its slots were in each minute of the last hour. */
+export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
+  const { now, open } = useHub();
+  return (
+    <>
       <div className="heat heat-index">
         <span>{workers.length > 0 && "Worker"}</span>
         <span className="section-title">
@@ -104,6 +119,6 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
           <i /> Busy
         </small>
       )}
-    </div>
+    </>
   );
 }

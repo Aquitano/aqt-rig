@@ -33,7 +33,7 @@ export function RouterReadings() {
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   return (
     <>
-      <div className="metrics framed compact">
+      <div className="metrics">
         <Metric
           label="Models"
           value={models ?? absent}
@@ -108,7 +108,7 @@ export function RouterReadings() {
             <h2 className="inline">
               <Network size={20} className="blue" /> CLIProxyAPI
             </h2>
-            <span className={`status ${tone}`}>
+            <span className={`pill ${tone}`}>
               <i className="dot" />
               {state}
             </span>

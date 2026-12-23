@@ -195,6 +195,7 @@ func Terminal(version string) System {
 		Now:        time.Now,
 		Runner:     func(home string) command.Runner { return command.Real(home, os.Getenv, environ) },
 		Executable: executable(),
+		HandOver:   runRelease,
 		UID:        os.Getuid(),
 		LingerDir:  "/var/lib/systemd/linger",
 		HTTP:       &http.Client{},

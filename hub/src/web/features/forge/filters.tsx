@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { Worker } from "../../../domain/work";
 import { Tabs } from "../../ui";
+import { workerStates } from "../words";
 
 export const filters = ["All", "Busy", "Ready", "Paused", "Reserved", "Offline"] as const;
 export const orders = ["Fleet", "Name", "Busy first"] as const;
@@ -44,7 +45,7 @@ export function Filters({
       >
         {filters.map((f) => (
           <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-            {f} <small>{counts[f]}</small>
+            {f === "All" ? f : workerStates[f].label} <small>{counts[f]}</small>
           </button>
         ))}
       </div>

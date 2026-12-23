@@ -667,6 +667,26 @@
       ],
       "type": "object"
     },
+    "SelfUpgradeFailure": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "release",
+        "at",
+        "error"
+      ],
+      "type": "object"
+    },
     "Sender": {
       "properties": {
         "aqt_rig_version": {
@@ -799,6 +819,9 @@
         },
         "schema_version": {
           "const": 8
+        },
+        "self_upgrade": {
+          "$ref": "#/$defs/SelfUpgradeFailure"
         },
         "skills": {
           "$ref": "#/$defs/Skills"

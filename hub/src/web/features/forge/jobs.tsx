@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
+import { Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
+import { overdue, takers, usualRun, type Worker } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
-import { CopyButton, Detail, Modal, Tabs } from "../../ui";
-import { jobStates } from "../words";
-import { elapsed, minuteOf } from "../time";
+import { Badge, CopyButton, Fact, Pill, Sheet, Tabs } from "../../ui";
+import { blocks, jobStates, waitWord } from "../words";
+import { elapsed, momentOf, span } from "../time";
 
 export const sections = jobSections;
 export type Section = JobQuery["section"];
@@ -26,6 +28,8 @@ function inSection(job: Job, section: Section) {
       return job.finished !== null;
     case "Running":
       return job.state === "running" || job.state === "cancelling";
+    case "Failed":
+      return job.state === "failed" || job.state === "timed-out" || job.state === "lost";
     case "Queued":
       return job.state === "queued";
     case "Publishing":
@@ -34,7 +38,8 @@ function inSection(job: Job, section: Section) {
 }
 
 const since = (at: number, now: number) => age(Math.max(0, now - at) / 1000);
-const ran = ({ started, finished }: Job, now: number) => elapsed(started, finished ?? now);
+/** How long a job ran, or has run so far. */
+export const ran = ({ started, finished }: Job, now: number) => elapsed(started, finished ?? now);
 
 // The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
 function Ago({ at }: { at: number }) {
@@ -47,12 +52,15 @@ export function Jobs({
   list,
   footer,
   empty = none,
+  project,
 }: {
   list: ReadonlyArray<Job>;
+  /** The project every job of the list belongs to, so the rows leave it out. */
+  project?: string;
   footer?: ReactNode;
   empty?: ReactNode;
 }) {
-  const { setJobId, now } = useHub();
+  const { setJobId, now, jobs, workload } = useHub();
   if (!list.length) {
     return (
       <>
@@ -80,7 +88,7 @@ export function Jobs({
               <tr key={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
                   <button type="button">
-                    {j.project} · {j.task}
+                    {project ? j.task : `${j.project} · ${j.task}`}
                   </button>
                 </td>
                 <td>
@@ -89,9 +97,16 @@ export function Jobs({
                     {j.bytes ? " + patch" : ""}
                   </code>
                 </td>
-                <td>{j.worker || j.pin || "Automatic"}</td>
-                <td className={jobStates[j.state].tone}>{jobStates[j.state].label}</td>
-                <td className="numeric">{ran(j, now)}</td>
+                <td>{j.worker ?? (j.state === "queued" ? <Waiting job={j} workers={workload.workers} /> : (j.pin ?? "Any"))}</td>
+                <td className={jobStates[j.state].tone}>
+                  <i className="dot" /> {jobStates[j.state].label}
+                </td>
+                <td
+                  className={overdue(j, jobs, now) ? "numeric amber" : "numeric"}
+                  title={overdue(j, jobs, now) ? "Longer than its recent runs" : undefined}
+                >
+                  {ran(j, now)}
+                </td>
                 <td>
                   <Ago at={j.created} /> <ChevronRight size={14} />
                 </td>
@@ -103,6 +118,11 @@ export function Jobs({
       {footer}
     </>
   );
+}
+
+function Waiting({ job, workers }: { job: Job; workers: ReadonlyArray<Worker> }) {
+  const { label, tone } = waitWord(job, workers);
+  return <span className={tone}>{label}</span>;
 }
 
 function merged(pages: ReadonlyArray<JobPage>) {
@@ -161,6 +181,7 @@ function Queue({
       )}
       <Jobs
         list={list}
+        project={project}
         empty={history.isPending || failed ? null : undefined}
         footer={
           history.isPending ? (
@@ -208,12 +229,12 @@ export function QueueDialog({
     [jobs, project, section],
   );
   return (
-    <Modal title={project ?? "Job queue"} close={close} wide>
-      <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
-      <div className="forge-queue">
-        <Queue section={section} project={project} snapshot={snapshot} />
-      </div>
-      <div className="actions">
+    <Sheet
+      title={project ?? "Job queue"}
+      about={project ? "Jobs of this project" : "Jobs of every project, newest first"}
+      close={close}
+      wide
+      footer={
         <button
           type="button"
           className="action primary"
@@ -222,20 +243,32 @@ export function QueueDialog({
         >
           Send job
         </button>
+      }
+    >
+      <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
+      <div className="forge-queue">
+        <Queue section={section} project={project} snapshot={snapshot} />
       </div>
-    </Modal>
+    </Sheet>
   );
 }
 
-type Output = JobDetail & { trimmed: boolean };
+type Output = JobDetail & { trimmed: boolean; parts: ReadonlyArray<{ at: number; text: string }> };
 
-// Each poll asks only for the output after the last one. A reply that starts past it follows a trim on the hub.
+// Each poll asks only for the output after the last one. A reply that starts past it follows a trim on the hub. The
+// output stays in the parts it arrived in, so new output leaves text the reader selected in an earlier part alone.
 function append(shown: Output | undefined, next: JobDetail): Output {
-  if (!shown || (next.logStart ?? 0) > (shown.logEnd ?? 0)) {
-    return { ...next, trimmed: (next.logStart ?? 0) > 0 };
+  const at = next.logStart ?? 0;
+  const arrived = next.log ? [{ at, text: next.log }] : [];
+  if (!shown || at > (shown.logEnd ?? 0)) {
+    return { ...next, parts: arrived, trimmed: at > 0 };
   }
   const log = shown.log + next.log;
-  return { ...next, log: log.slice(-maxLog), trimmed: shown.trimmed || log.length > maxLog };
+  if (log.length <= maxLog) {
+    return { ...next, log, parts: [...shown.parts, ...arrived], trimmed: shown.trimmed };
+  }
+  const kept = log.slice(-maxLog);
+  return { ...next, log: kept, parts: [{ at: at + next.log.length - kept.length, text: kept }], trimmed: true };
 }
 
 export function JobDialog({ id }: { id: string }) {
@@ -273,31 +306,68 @@ export function JobDialog({ id }: { id: string }) {
   }, [job?.log]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
+  const alert = problem && (
+    <p role="alert">
+      {message(problem)}{" "}
+      {!job && (
+        <button type="button" className="tw:text-blue tw:underline" onClick={() => void detail.refetch()}>
+          Try again
+        </button>
+      )}
+    </p>
+  );
+  if (!job) {
+    return (
+      <Sheet title="Job details" close={close}>
+        {alert || <p role="status">Loading output…</p>}
+      </Sheet>
+    );
+  }
   return (
-    <Modal
-      title={job ? `${job.project} · ${job.task} · ${jobStates[job.state].label}` : "Job details"}
+    <Sheet
+      title={`${job.project} · ${job.task}`}
+      status={<Pill tone={jobStates[job.state].tone}>{jobStates[job.state].label}</Pill>}
+      about={<JobTimes job={job} />}
       close={close}
-      wide
-    >
-      {problem && (
-        <p role="alert">
-          {message(problem)}{" "}
-          {!job && (
-            <button type="button" className="tw:text-blue tw:underline" onClick={() => void detail.refetch()}>
-              Try again
+      footer={
+        <>
+          <span className="job-id">
+            <code title={job.id}>{job.id.slice(0, 8)}</code>
+            <CopyButton text={job.id} label="Copy job ID" />
+          </span>
+          {job.finished === null && (
+            <button
+              type="button"
+              className="action"
+              disabled={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
+              onClick={() => stopping.mutate()}
+            >
+              {job.state === "cancelling" ? "Cancelling…" : "Cancel job"}
             </button>
           )}
-        </p>
+          <RunAgain job={job} />
+        </>
+      }
+    >
+      {alert}
+      <JobFacts job={job} />
+      {job.error && (
+        <div className="callout red">
+          <Warning size={18} />
+          <p>{job.error}</p>
+        </div>
       )}
-      {!job && !problem && <p role="status">Loading output…</p>}
-      {job && (
-        <>
-          <JobSummary job={job} />
-          {job.error && <p role="alert">{job.error}</p>}
-          {job.trimmed && <p className="tw:text-muted">Earlier output was trimmed.</p>}
+      {job.state === "queued" ? (
+        <Wait job={job} />
+      ) : (
+        <div className={job.exitCode ? "log failed" : "log"}>
+          <div>
+            <span>Output</span>
+            {job.trimmed && <small>Earlier output was trimmed</small>}
+            <CopyButton text={job.log} label="Copy log" />
+          </div>
           <pre
             ref={log}
-            className="forge-log"
             tabIndex={0}
             aria-label="Job output"
             onScroll={(e) => {
@@ -305,76 +375,93 @@ export function JobDialog({ id }: { id: string }) {
               follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
             }}
           >
-            {job.log || (job.state === "queued" ? "Waiting for an eligible worker." : "No output yet.")}
-          </pre>
-          <div className="actions">
-            <CopyButton text={job.log} label="Copy log" shown className="action" />
-            {job.finished === null && (
-              <button
-                type="button"
-                className="action amber"
-                disabled={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
-                onClick={() => stopping.mutate()}
-              >
-                Cancel job
-              </button>
+            {job.parts.length ? (
+              job.parts.map(({ at, text }) => <span key={at}>{text}</span>)
+            ) : (
+              <span className="muted">No output yet.</span>
             )}
-            <RunAgain job={job} />
-            <button type="button" className="action" onClick={close}>
-              Close
-            </button>
-          </div>
-        </>
+          </pre>
+        </div>
       )}
-    </Modal>
+    </Sheet>
   );
 }
 
-/** Where and how long the job ran, in one sentence, then what it ran. */
-function JobSummary({ job }: { job: Job }) {
-  const { devices, now, setMachineId } = useHub();
-  const worker = job.worker ?? job.pin;
-  const machine = worker && devices.some((m) => m.name === worker) && (
-    <button type="button" className="blue" onClick={() => setMachineId(worker)}>
-      {worker}
-    </button>
-  );
-  const at = machine || worker;
-  let sentence;
-  if (job.started === null) {
-    sentence =
-      job.finished === null ? (
-        <>
-          Queued <Ago at={job.created} />, waiting for {at || "a worker that offers it"}
-        </>
-      ) : (
-        <>Ended at {minuteOf(job.finished)} before a worker took it</>
-      );
-  } else if (job.finished === null) {
-    sentence = (
-      <>
-        {jobStates[job.state].label} on {at} for {ran(job, now)}
-      </>
-    );
-  } else {
-    sentence = (
-      <>
-        Ran {ran(job, now)} on {at}, finished {minuteOf(job.finished)}
-        {job.exitCode !== null && ` · exit ${job.exitCode}`}
-      </>
-    );
-  }
+/** When the job was sent and when it ended. */
+function JobTimes({ job }: { job: Job }) {
   return (
     <>
-      <p className="job-summary">{sentence}</p>
-      <Detail name="Source">
-        <code>{job.commit.slice(0, 8)}</code> <CopyButton text={job.commit} label="Copy commit" />
-        {job.bytes > 0 && ` + ${job.bytes.toLocaleString()} byte patch`}
-      </Detail>
-      <Detail name="Job ID">
-        <code>{job.id}</code> <CopyButton text={job.id} label="Copy job ID" />
-      </Detail>
+      Sent {momentOf(job.created)}
+      {job.finished !== null ? `, ended ${momentOf(job.finished)}` : <>, <Ago at={job.created} /></>}
     </>
+  );
+}
+
+/** Which machines could take a queued job, and what keeps each of them from it now. */
+function Wait({ job }: { job: Job }) {
+  const { workload, setMachineId } = useHub();
+  const offers = takers(job, workload.workers);
+  return (
+    <section>
+      <h3>Why it waits</h3>
+      {!offers.length && <p>No connected machine offers this job for a project you approved.</p>}
+      {offers.map(({ worker: { machine }, block }) => (
+        <button type="button" key={machine.name} className="run" onClick={() => setMachineId(machine.name)}>
+          <span className="inline">
+            <Badge machine={machine} small />
+            <strong>{machine.name}</strong>
+          </span>
+          <span className={block === null ? "green" : block === "full" ? "" : "amber"}>
+            {block === null ? "Free, takes it within seconds" : blocks[block]}
+          </span>
+          <ChevronRight size={14} />
+        </button>
+      ))}
+    </section>
+  );
+}
+
+/** Where the job ran, how long it waited and ran, and what it ran. */
+function JobFacts({ job }: { job: Job }) {
+  const { devices, jobs, now, setMachineId } = useHub();
+  const usual = usualRun(job, jobs);
+  const name = job.worker ?? job.pin;
+  const machine = devices.find((m) => m.name === name);
+  const offer = machine?.host.info?.offers.find((o) => o.project === job.project && o.task === job.task);
+  const runs = job.finished === null && job.started !== null;
+  const late = overdue(job, jobs, now);
+  const pace = [usual && `usually ${span(usual.median)}`, runs && offer && `limit ${span(offer.timeout * 1000)}`];
+  return (
+    <div className="facts job-facts">
+      <Fact name="Machine" note={job.pin ? "chosen by the sender" : job.worker ? "picked by Forge" : "Forge picks one"}>
+        {machine ? (
+          <button type="button" className="inline" onClick={() => setMachineId(machine.name)}>
+            <Badge machine={machine} small />
+            {machine.name}
+          </button>
+        ) : (
+          (name ?? "Any")
+        )}
+      </Fact>
+      <Fact name="Waited">{elapsed(job.created, job.started ?? job.finished ?? now)}</Fact>
+      <Fact
+        name={runs ? "Running for" : "Ran"}
+        tone={late ? "amber" : ""}
+        note={
+          job.exitCode ? (
+            <span className="red">exit code {job.exitCode}</span>
+          ) : (
+            pace.filter(Boolean).join(", ")
+          )
+        }
+      >
+        {ran(job, now)}
+      </Fact>
+      <Fact name="Commit" note={job.bytes > 0 && `with a ${(job.bytes / 1024).toFixed(1)} KiB patch`}>
+        <code>{job.commit.slice(0, 8)}</code>
+        <CopyButton text={job.commit} label="Copy commit" />
+      </Fact>
+    </div>
   );
 }
 
@@ -396,13 +483,20 @@ function RunAgain({ job }: { job: Job }) {
     ? !!pinned?.approved?.includes(job.project) &&
       !!pinned.info?.offers.some((o) => o.project === job.project && o.task === job.task)
     : recipes.some((r) => r.project === job.project && r.label === job.task);
-  const reason = job.bytes
-    ? "This job carried a patch. Send it again from the CLI."
-    : offered
-      ? null
-      : job.pin
-        ? `${job.pin} does not offer this job now.`
-        : "No worker offers this job now.";
+  if (job.bytes) {
+    return (
+      <>
+        <small>It carried local changes, so it runs again from your checkout.</small>
+        <CopyButton
+          shown
+          className="action"
+          label="Copy command"
+          text={`node rig-hub.cjs run ${job.project} ${job.task} --repo <checkout>${job.pin ? ` --pin ${job.pin}` : ""} --wait`}
+        />
+      </>
+    );
+  }
+  const reason = offered ? null : job.pin ? `${job.pin} does not offer this job now.` : "No worker offers this job now.";
   return (
     <>
       {again.isError && <small role="alert">{message(again.error)}</small>}

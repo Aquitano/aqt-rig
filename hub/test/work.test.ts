@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
 import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
-import { work } from "../src/domain/work.ts";
+import { overdue, takers, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -18,7 +18,7 @@ const liveHost = (overrides: Partial<Host>): Host => ({
   agents: [],
   findings: [],
   interval: 3600,
-  readings: { from: 0, read: [], write: [], busy: [] },
+  readings: { from: 0, read: [], write: [], busy: [], cpu: [], ram: [] },
   ...overrides,
 });
 const findings = (host: Host, schema?: number) => issues({ ...host, reported: [] }, now, schema);
@@ -33,6 +33,38 @@ const summary = (timer: string): Rig => ({
   timer,
   upgrade: "never",
   verdict: "ok",
+});
+
+const sample: Sample = {
+  os: "linux",
+  arch: "arm64",
+  system: "Linux",
+  chip: "ARM",
+  cores: 4,
+  cpu: 10,
+  memory: 16,
+  ram: 50,
+  gpu: null,
+  cpuTemp: null,
+  gpuTemp: null,
+  power: null,
+  battery: false,
+  read: 0,
+  write: 0,
+  received: null,
+  sent: null,
+  volume: "/",
+  free: 24,
+  total: 128,
+};
+
+const info = (over: Partial<Sample>, onBattery = false) => ({
+  slots: 2,
+  reserve: 20,
+  onBattery,
+  active: [],
+  offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
+  sample: { ...sample, ...over },
 });
 
 const machines = ["Atlas", "Haven"].map((id) => ({ ...device(liveHost({ id }), now), slots: 3 }));
@@ -59,6 +91,7 @@ const finished = (created: number) => ({ ...job("Atlas", created, "succeeded"), 
 const stats = (finishedByProject: Array<{ project: string; count: number }> = []) => ({
   finishedByProject,
   queuedByProject: [{ project: "aqt-rig", count: 1, pinned: 1, pins: ["Atlas"] }],
+  failed: 0,
   running: [],
   queued: [],
 });
@@ -73,36 +106,6 @@ await test("a project counts every queued job the hub reports, not only the ones
 });
 
 await test("a worker that takes no new job says whether the operator reserved it or why it paused", () => {
-  const sample: Sample = {
-    os: "linux",
-    system: "Linux",
-    arch: "amd64",
-    chip: "",
-    cores: 4,
-    cpu: 10,
-    memory: 16,
-    ram: 20,
-    gpu: null,
-    cpuTemp: null,
-    gpuTemp: null,
-    power: null,
-    battery: null,
-    read: null,
-    write: null,
-    received: null,
-    sent: null,
-    volume: "/",
-    free: 100,
-    total: 200,
-  };
-  const info = (over: Partial<Sample>, onBattery = false) => ({
-    slots: 2,
-    reserve: 20,
-    onBattery,
-    active: [],
-    offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
-    sample: { ...sample, ...over },
-  });
   const states = [
     liveHost({ id: "reserved", reserved: true, info: info({}) }),
     liveHost({ id: "battery", info: info({ battery: true }) }),
@@ -136,28 +139,6 @@ await test("a worker is busy with the running and publishing jobs assigned to it
 });
 
 await test("a worker without approved offers stays listed and full while its jobs run, and an offline one fills none", () => {
-  const sample: Heartbeat["sample"] = {
-    os: "linux",
-    system: "Linux",
-    arch: "arm64",
-    chip: "ARM",
-    cores: 4,
-    cpu: 10,
-    memory: 16,
-    ram: 50,
-    gpu: null,
-    cpuTemp: null,
-    gpuTemp: null,
-    power: null,
-    battery: false,
-    read: 0,
-    write: 0,
-    received: null,
-    sent: null,
-    volume: "/",
-    free: 24,
-    total: 128,
-  };
   const info: Heartbeat = { slots: 2, reserve: 1, onBattery: false, sample, active: [], offers: [] };
   const [atlas, haven] = machines;
   const withdrawn = { ...atlas, slots: 0, host: { ...atlas.host, info } };
@@ -170,6 +151,35 @@ await test("a worker without approved offers stays listed and full while its job
   );
   assert.deepEqual([running, used, slots], [2, 1, 1]);
   assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
+});
+
+await test("a queued job names each worker that offers it and what keeps it from starting there", () => {
+  const { workers } = work(
+    [
+      liveHost({ id: "free", info: info({}) }),
+      liveHost({ id: "battery", info: info({ battery: true }) }),
+      liveHost({ id: "other", info: { ...info({}), offers: [] } }),
+    ].map((host) => device(host, now)),
+    [],
+    stats(),
+  );
+  const waits = (pin: string | null) =>
+    takers({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin }, workers).map((t) => [t.worker.machine.name, t.block]);
+  assert.deepEqual(waits(null), [["free", null], ["battery", "battery"]]);
+  assert.deepEqual(waits("battery"), [["battery", "battery"]]);
+});
+
+await test("a job runs late once it takes clearly longer than its last three or more successful runs", () => {
+  const running = job("Atlas", now - 20, "running");
+  const runs = [1, 2, 3].map((created) => ({ ...finished(created), finished: created + 10 }));
+  assert.equal(overdue(running, runs, now), true);
+  assert.equal(overdue(running, runs, now - 5), false);
+  assert.equal(overdue(running, runs.slice(1), now), false);
+});
+
+await test("an offline machine shows no current readings but keeps its size and free space", () => {
+  const { cpu, ram, received, cores, free } = device(liveHost({ seen: now - 60_000, info: info({ received: 5 }) }), now);
+  assert.deepEqual({ cpu, ram, received, cores, free }, { cpu: null, ram: null, received: null, cores: 4, free: 24 });
 });
 
 await test("only a scheduled machine is overdue after three sync intervals", () => {
@@ -189,6 +199,26 @@ await test("only a scheduled machine is overdue after three sync intervals", () 
     assert.equal(fleetReport([host], now), expected);
     assert.deepEqual(findings(host).map((f) => f.code), overdue ? ["report-overdue"] : []);
   }
+});
+
+await test("a machine without a worker is overdue only after three days, or three longer intervals", () => {
+  const hour = 3_600_000;
+  const kind = (hours: number, over: Partial<Host> = {}) => {
+    const host = liveHost({ seen: null, lastReport: { ...event, at: 0 }, rig: summary("on"), ...over });
+    return reportState(host, hours * hour).kind;
+  };
+  assert.deepEqual([kind(71), kind(72)], ["accepted", "stale"]);
+  assert.deepEqual([kind(72, { interval: 48 * 3600 }), kind(144, { interval: 48 * 3600 })], ["accepted", "stale"]);
+  assert.equal(kind(3, { seen: 0 }), "stale", "a machine that ran a worker keeps the short limit");
+  const refused = liveHost({ seen: null, reportRejection: { at: now, reason: "schema", schema: 7 } });
+  assert.equal(device(refused, now).system, "Reports only", "a refused first report is a report too");
+});
+
+await test("a volume with less than 10% free needs attention, and one below its reserve has only that finding", () => {
+  const raised = [46, 45.9, 19].map((free) =>
+    findings(liveHost({ info: info({ free, total: 460 }) })).map((f) => [f.code, f.severity]),
+  );
+  assert.deepEqual(raised, [[], [["disk-nearly-full", "attention"]], [["disk-below-reserve", "attention"]]]);
 });
 
 await test("a rejected report replaces the overdue alert and says what to upgrade", () => {
@@ -285,4 +315,24 @@ await test("a machine that links the folder Codex and OpenCode share shows both 
     [["Codex / OpenCode", false]],
   );
   assert.equal(label, "Skills differ");
+});
+
+await test("a skill Rig skipped for a missing command is listed apart and is no difference", () => {
+  const machine = device(liveHost({ agents: ["Claude"] }), now);
+  const missing = { skill: "deploy", why: "command-missing", command: "kubectl" };
+  const inspected = (...not_linked: Array<{ skill: string; why: string; command?: string }>) => {
+    const skills = [{ name: "~/.claude/skills", linked: 3, blocked: false, not_linked }];
+    const { label, profiles } = inspect(machine, { id: "atlas", inventory: null, skills });
+    const [{ skills: aligned, skipped, observations }] = profiles;
+    return { label, aligned, skipped, observations };
+  };
+  assert.deepEqual(inspected(missing), {
+    label: "Partial data",
+    aligned: null,
+    skipped: ["deploy (kubectl)"],
+    observations: ["3 linked by rig."],
+  });
+  const blocked = inspected(missing, { skill: "review", why: "in-the-way" });
+  assert.equal(blocked.label, "Skills differ");
+  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by rig."]);
 });

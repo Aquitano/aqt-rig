@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { Search as Glass } from "lucide-react";
-import { age, offline, type Device, type ReportState } from "../../domain/fleet";
+import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
 import { paths, useHub, usePreference, type Page } from "../hub";
 import { Badge } from "../ui";
-import { reportStates } from "./words";
+import { Search as Glass } from "../ui/icons";
+import { reportStates, severities, type Word } from "./words";
 
 /** A tab choice this browser tab remembers. The first choice is the one a new tab starts with. */
 export function useChoice<const T extends string>(key: string, choices: readonly [T, ...Array<T>]) {
@@ -39,6 +39,19 @@ export function GuideLink({ href }: { href: string }) {
   );
 }
 
+/** One state word per machine: whether its worker answers, then how bad its worst finding is. */
+export function standing(m: Device): Word {
+  const quiet = reportsOnly(m.host);
+  if (offline(m) && !quiet) {
+    return { label: "Offline", tone: "amber" };
+  }
+  const [worst] = m.host.findings;
+  if (worst) {
+    return severities[worst.severity];
+  }
+  return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };
+}
+
 /** A worker the hub would hand a new job to right now. */
 export const accepting = (w: Worker) =>
   w.state !== "Offline" && w.free > 0 && !w.machine.reserved && w.machine.free >= w.machine.reserve;
@@ -46,16 +59,18 @@ export const accepting = (w: Worker) =>
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
-/** The first cell of a machine's row in every Machines view: its badge, its name and when it last answered. */
+/** The first cell of a machine's row in every Machines view: its badge, its name and when its worker last answered. */
 export function MachineName({ machine }: { machine: Device }) {
   const { now } = useHub();
+  const quiet = reportsOnly(machine.host);
   return (
     <button type="button" className="inline">
       <Badge machine={machine} />
       <span className="tw:min-w-0 tw:wrap-anywhere">
         {machine.name}
         <small>
-          <i className={offline(machine) ? "dot amber" : "dot green"} /> {ago(now, machine.host.seen)}
+          <i className={`dot ${quiet ? "muted" : offline(machine) ? "amber" : "green"}`} />{" "}
+          {quiet ? "Reports only" : ago(now, machine.host.seen)}
         </small>
       </span>
     </button>

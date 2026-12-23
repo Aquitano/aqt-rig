@@ -81,6 +81,11 @@ const UnattendedLimit = time.Hour
 // ErrBusy is another upgrade holding the lock.
 var ErrBusy = lock.ErrHeld
 
+// lockFile is where a home folder's upgrade lock lives, which an install of aqt-rig takes too.
+func lockFile(store state.Store) string {
+	return filepath.Join(store.Dir(), "upgrade.lock")
+}
+
 // Run upgrades each manager in turn and saves the result. A dry run lists what is outdated,
 // changes nothing and saves nothing. A manager that is not installed is skipped.
 func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error) {
@@ -94,7 +99,7 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		}
 		return result, nil
 	}
-	held, err := lock.Take(filepath.Join(env.Store.Dir(), "upgrade.lock"))
+	held, err := lock.Take(lockFile(env.Store))
 	if err != nil {
 		return result, err
 	}

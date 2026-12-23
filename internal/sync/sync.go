@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,6 +65,10 @@ type Result struct {
 	// AfterShare is the report of the settings-only apply after the share commit, which sets the
 	// records to the shared values.
 	AfterShare *apply.Report
+	// NewerRelease is the aqt-rig release to install before a sync can go on: the one the commit
+	// this run held for pins, when it is newer than this one. The commit passed the signature check,
+	// or the checkout is on it. A pin only the working tree has gives none.
+	NewerRelease string
 }
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
@@ -73,8 +78,8 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
-		if st, err := r.store.Load(); err == nil && st.Sync != nil {
-			r.result.WantedRelease = st.Sync.Last.WantedRelease
+		if st, err := r.store.Load(); err == nil {
+			r.keepHold(st.Sync)
 		}
 		// The merge test writes objects; a dry run sends them to a folder it removes.
 		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
@@ -95,7 +100,7 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 			st.Sync = &state.SyncRecord{}
 		}
 		st.Sync.Start(r.result.At)
-		r.result.WantedRelease = st.Sync.Last.WantedRelease
+		r.keepHold(st.Sync)
 	}); err != nil {
 		return Result{}, fmt.Errorf("save the state: %w", err)
 	}
@@ -111,6 +116,13 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	return result, nil
 }
 
+// keepHold carries the release the last sync of this checkout held for, until this run checks a pin.
+func (r *run) keepHold(last *state.SyncRecord) {
+	if wanted := last.WantedFor(r.repo.Dir, config.SameFolder); wanted != "" {
+		r.result.WantedRelease, r.result.WantedRepo = wanted, r.repo.Dir
+	}
+}
+
 type run struct {
 	ctx      context.Context
 	env      Env
@@ -122,13 +134,19 @@ type run struct {
 	// checkout is what step 0 read.
 	checkout git.Checkout
 	result   Result
-	// planned is what a dry run would commit: a skill's folder with a slash at its end, and a
-	// marked file's path. Push and apply count them as commits.
-	planned []string
+	// planned is what a dry run would commit, in order.
+	planned []plannedCommit
 	// target is the commit the checkout is on after the update, or would be in a dry run.
 	target string
 	// scratch receives the objects a dry run writes.
 	scratch string
+}
+
+// plannedCommit is a commit of path, a skill's folder or a marked file, that a dry run leaves out.
+type plannedCommit struct{ path, message string }
+
+func (p plannedCommit) holds(path string) bool {
+	return path == p.path || strings.HasPrefix(path, p.path+"/")
 }
 
 // stopError ends a run in a planned state, such as offline or conflict.
@@ -179,7 +197,7 @@ func (r *run) steps() error {
 	var err error
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
 		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
-			return r.holdForPin(r.rig.Pin)
+			return r.holdForCheckout()
 		}
 		return err
 	}
@@ -190,7 +208,7 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply, r.share}
+	steps := []func() error{r.commit, r.fetch, r.update, r.ensureHook, r.push, r.apply, r.share}
 	if r.result.LocalOnly {
 		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply, r.share}
 	}
@@ -265,7 +283,7 @@ func (r *run) commit() error {
 	scope, err := ScopeOf(r.ctx, r.repo, changes, head)
 	if err != nil {
 		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
-			return r.holdForPin(r.rig.Pin)
+			return r.holdForCheckout()
 		}
 		return err
 	}
@@ -289,12 +307,12 @@ func (r *run) commit() error {
 		return nil
 	}
 	for _, skill := range pending.Ready {
-		if err := r.commitPath("skills", skill.Name, skill.Folder, skill.Folder+"/", state.Commit{Skill: skill.Name}); err != nil {
+		if err := r.commitPath("skills", skill.Name, skill.Folder, state.Commit{Skill: skill.Name}); err != nil {
 			return err
 		}
 	}
 	for _, mark := range pending.Files {
-		if err := r.commitPath("files", mark.Path, mark.Path, mark.Path, state.Commit{File: mark.Path}); err != nil {
+		if err := r.commitPath("files", mark.Path, mark.Path, state.Commit{File: mark.Path}); err != nil {
 			return err
 		}
 	}
@@ -302,10 +320,11 @@ func (r *run) commit() error {
 }
 
 // commitPath commits path, which holds the skill or file name, in a commit of its own of type
-// chore(kind). A dry run counts planned in its place. done is the commit without its hash.
-func (r *run) commitPath(kind, name, path, planned string, done state.Commit) error {
+// chore(kind). A dry run only plans it. done is the commit without its hash.
+func (r *run) commitPath(kind, name, path string, done state.Commit) error {
+	message := fmt.Sprintf("chore(%s): sync %s from %s", kind, name, r.env.Machine)
 	if r.opts.DryRun {
-		r.planned = append(r.planned, planned)
+		r.planned = append(r.planned, plannedCommit{path, message})
 		r.result.Committed = append(r.result.Committed, done)
 		r.print(apply.OK, "commit", name+": would be committed")
 		return nil
@@ -314,7 +333,7 @@ func (r *run) commitPath(kind, name, path, planned string, done state.Commit) er
 	if err := r.ctx.Err(); err != nil {
 		return err
 	}
-	hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(%s): sync %s from %s", kind, name, r.env.Machine), path)
+	hash, err := r.repo.Commit(r.ctx, message, path)
 	if err != nil {
 		return err
 	}
@@ -390,20 +409,29 @@ func (r *run) fetch() error {
 	return nil
 }
 
-// useScratch makes a dry run's later git commands write their objects into the scratch folder.
-func (r *run) useScratch() error {
-	if !r.opts.DryRun {
-		return nil
+// headToUpdate is the commit the update starts from: HEAD, or in a dry run HEAD with the planned
+// commits on top. A dry run writes those, and every later object, into the scratch folder. That
+// starts after the fetch, whose objects the refs of the clone need.
+func (r *run) headToUpdate() (string, error) {
+	head, err := r.repo.Resolve(r.ctx, "HEAD")
+	if err != nil || !r.opts.DryRun {
+		return head, err
 	}
-	var err error
-	r.repo, err = r.repo.Scratch(r.ctx, r.scratch)
-	return err
+	if r.repo, err = r.repo.Scratch(r.ctx, r.scratch); err != nil {
+		return "", err
+	}
+	for _, p := range r.planned {
+		if head, err = r.repo.CommitPath(r.ctx, head, p.message, p.path); err != nil {
+			return "", err
+		}
+	}
+	return head, nil
 }
 
 // update is step 3: take in what the remote has without opening a merge in the working tree.
 // A merge is tested in memory and, when clean, committed and fast-forwarded to.
 func (r *run) update() error {
-	head, err := r.repo.Resolve(r.ctx, "HEAD")
+	head, err := r.headToUpdate()
 	if err != nil {
 		return err
 	}
@@ -454,23 +482,44 @@ func (r *run) update() error {
 	return nil
 }
 
+// holdForPinAt holds for the pin of commit, which verify let through when it is incoming.
 func (r *run) holdForPinAt(commit string) error {
-	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
+	pin, err := r.pinAt(commit)
 	if err != nil {
 		return err
 	}
+	r.result.NewerRelease = config.CheckPin(pin, r.env.Version).Newer()
+	return r.holdForPin(pin)
+}
+
+func (r *run) pinAt(commit string) (config.Pin, error) {
+	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
+	if err != nil {
+		return "", err
+	}
 	// Apply reports the other problems, since the pinned release may know keys this one does not.
 	rig, _ := config.ParseRig(data)
-	return r.holdForPin(rig.Pin)
+	return rig.Pin, nil
+}
+
+// holdForCheckout holds for the pin of a working tree this release cannot read further. The pin
+// asks for a newer release only when HEAD, on the branch sync works on, has it too.
+func (r *run) holdForCheckout() error {
+	if r.ready() == nil && r.checkout.Head != "" {
+		if pin, err := r.pinAt(r.checkout.Head); err == nil && pin == r.rig.Pin {
+			r.result.NewerRelease = config.CheckPin(pin, r.env.Version).Newer()
+		}
+	}
+	return r.holdForPin(r.rig.Pin)
 }
 
 func (r *run) holdForPin(pin config.Pin) error {
 	check := config.CheckPin(pin, r.env.Version)
 	if !apply.HeldByPin(r.print, check) {
-		r.result.WantedRelease = ""
+		r.result.WantedRelease, r.result.WantedRepo = "", ""
 		return nil
 	}
-	r.result.WantedRelease = string(check.Want)
+	r.result.WantedRelease, r.result.WantedRepo = string(check.Want), r.repo.Dir
 	return stop(state.SyncBlocked, state.ReasonRigVersion, check.Held())
 }
 
@@ -524,7 +573,6 @@ func (r *run) push() error {
 	if err != nil {
 		return err
 	}
-	ahead += len(r.planned)
 	if ahead == 0 {
 		return nil
 	}
@@ -532,7 +580,6 @@ func (r *run) push() error {
 	if err != nil {
 		return err
 	}
-	touched = append(touched, r.planned...)
 	scope, err := PushScope(r.ctx, r.repo, upstream, r.target)
 	if err != nil {
 		return err
@@ -711,7 +758,7 @@ func oneLine(text string) string {
 }
 
 // inTheWay lists the local changes, ignored files included, that meet a path the update from
-// head to target changes.
+// head to target changes. Git writes an incoming file over one that is only deleted.
 func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
 	if err != nil {
@@ -721,6 +768,10 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	changes = slices.DeleteFunc(changes, func(c git.Change) bool {
+		_, err := os.Lstat(filepath.Join(r.repo.Dir, filepath.FromSlash(c.Path)))
+		return !c.Staged && errors.Is(err, fs.ErrNotExist) || slices.ContainsFunc(r.planned, func(p plannedCommit) bool { return p.holds(c.Path) })
+	})
 	ignored, err := r.repo.Ignored(r.ctx)
 	if err != nil {
 		return nil, err

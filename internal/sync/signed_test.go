@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // keys are SSH signing keys made for one test: trusted, which the allowed signers file names,
@@ -233,5 +235,34 @@ func Test_s74_marker_in_group_makes_no_skill(t *testing.T) {
 	}
 	if w.mac.head() != before || w.mac.exists(tool) {
 		t.Error("mac took in the unsigned change")
+	}
+}
+
+// The release a pin asks for is one the timer's sync may install, so only a commit that passed the
+// check, or the one the checkout is on, gives it.
+func Test_s82_unsigned_pin_asks_for_no_release(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers, w.mac.version = k.signers, "0.6.0"
+	newer := func() string {
+		t.Helper()
+		result, err := sync.Run(context.Background(), sync.Env{Apply: w.mac.applyEnv(), Machine: "mac", Version: w.mac.version}, sync.Options{Scheduled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.NewerRelease
+	}
+	w.pin(`"0.7.0"`)
+	if release := newer(); release != "" || w.mac.state().Sync.Last.Reason.Code != state.ReasonRefused {
+		t.Errorf("an unsigned pin asks for %q: %s", release, reason(w.mac.state().Sync.Last))
+	}
+	w.pc.commitSigned(k.trusted, "chore: sign off the pin")
+	w.pc.git("push", "-q", "origin", "main")
+	if release := newer(); release != "0.7.0" {
+		t.Errorf("a signed pin asks for %q", release)
+	}
+	w.mac.signers = filepath.Join(filepath.Dir(k.signers), "missing")
+	if release := newer(); release != "" {
+		t.Errorf("with a signers file that cannot be read, the pin asks for %q", release)
 	}
 }

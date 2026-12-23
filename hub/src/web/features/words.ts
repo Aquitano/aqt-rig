@@ -1,6 +1,6 @@
 import type { Change, Finding, Job, ReportEvent, Status, Timeline } from "../../contract";
 import type { ReportState } from "../../domain/fleet";
-import type { Block, Pause, Worker, WorkerState } from "../../domain/work";
+import { takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
 
 /** A CSS class that colours a word by what it means. The empty tone is plain text. */
 export type Tone = "green" | "blue" | "amber" | "red" | "muted" | "";
@@ -24,7 +24,7 @@ export const workerStates = {
   Busy: word("Busy", "blue"),
   Ready: word("Ready", "green"),
   Paused: word("Paused", "amber"),
-  Reserved: word("Reserved by you", "muted"),
+  Reserved: word("Paused by you", "amber"),
   Offline: word("Offline", "amber"),
 } satisfies Record<WorkerState, Word>;
 
@@ -38,6 +38,15 @@ export const blocks = {
   disk: `Paused · ${pauses.disk}`,
   full: "All slots in use",
 } satisfies Record<Block, string>;
+
+/** A queued job's wait in a few words, for a list. */
+export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word {
+  const offers = takers(job, workers);
+  if (!offers.length) {
+    return word("No machine offers it", "amber");
+  }
+  return word(offers.length === 1 ? `Waits for ${offers[0].worker.machine.name}` : `First free of ${offers.length}`, "muted");
+}
 
 /** A worker's state with the reason it is paused, such as "Paused · on battery". */
 export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): Word {
@@ -145,7 +154,7 @@ export const toolStates = {
 export const alignments = {
   aligned: word("Aligned", "green"),
   differs: word("Differs", "amber"),
-  unknown: word("No data", "muted"),
+  unknown: word("Not compared", "muted"),
   absent: word("Not configured", "muted"),
 } as const satisfies Record<string, Word>;
 

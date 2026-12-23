@@ -96,6 +96,7 @@ func TestADryRunChangesNothing(t *testing.T) {
 	pc.git("commit", "-qam", "own-b by hand")
 	pc.write(ownA, "own-a ready to commit\n")
 	pc.git("fetch", "-q")
+	pc.git("config", "core.splitIndex", "true")
 	if err := os.RemoveAll(state.Open(pc.home).Dir()); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +116,35 @@ func TestADryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func TestADryRunUpdatesFromTheCommitsItPlans(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		incoming, local string
+		state           state.SyncState
+		update          state.Update
+		pushed          int
+	}{
+		"another skill":                  {ownB, ownA, state.SyncOK, state.MergeCommit, 2},
+		"another file of the same skill": {skills + "/own-a/notes.md", ownA, state.SyncOK, state.MergeCommit, 2},
+		"the same file":                  {ownA, ownA, state.SyncConflict, "", 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := setup(t)
+			m.mac.write(c.incoming, "from mac\n")
+			m.mac.commitAll("chore: from mac")
+			m.mac.git("push", "-q", "origin", "main")
+			m.pc.write(c.local, "from pc\n")
+			preview, result := m.pc.syncWith(sync.Options{DryRun: true}), m.pc.sync()
+			for run, got := range map[string]state.SyncResult{"dry run": preview, "real run": result} {
+				if got.State != c.state || got.Update != c.update || got.Pushed != c.pushed {
+					t.Errorf("%s: %s, update %q, pushed %d", run, reason(got), got.Update, got.Pushed)
+				}
+			}
+		})
+	}
+}
+
 func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	m := setup(t)
 	m.mac.write("zshrc", "alias from mac\n")
@@ -126,6 +156,35 @@ func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	}
 	if result := m.pc.sync(); result.State != state.SyncBlocked {
 		t.Errorf("real run: %s", reason(result))
+	}
+}
+
+func TestADryRunPredictsAnUpdateOfADeletedFile(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.Update != state.FastForward {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
+	}
+}
+
+func TestADryRunPredictsAnEmptyFolderInTheWay(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.remove("zshrc")
+	if err := os.Mkdir(filepath.Join(m.pc.repo, "zshrc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		if result := m.pc.syncWith(sync.Options{DryRun: dryRun}); result.State != state.SyncBlocked {
+			t.Errorf("dry run %v: %s, update %q", dryRun, reason(result), result.Update)
+		}
 	}
 }
 
@@ -433,7 +492,7 @@ func TestAnIncomingPinThisReleaseDoesNotMatchHoldsTheCheckoutThePushAndTheApply(
 		if m.tryGit("merge-base", "--is-ancestor", pinned, "HEAD") == nil || m.read("rig.yaml") == w.pc.read("rig.yaml") || m.state().Apply.At != applied {
 			t.Errorf("%s moved its checkout or applied", m.name)
 		}
-		if !m.printed("mise use -g github:Aquitano/aqt-rig@0.7.0") {
+		if !m.printed("aqt-rig self-upgrade 0.7.0") {
 			t.Errorf("%s does not say how to install 0.7.0:\n%s", m.name, strings.Join(m.lines, "\n"))
 		}
 	}
@@ -488,6 +547,33 @@ func TestAPinThisReleaseDoesNotMatchHoldsTheCheckoutAndTheApply(t *testing.T) {
 				t.Errorf("%s %s, head moved %v\n%s", result.State, reason(result), m.head() != before, strings.Join(m.lines, "\n"))
 			}
 		})
+	}
+}
+
+// A release that cannot read the checkout holds for its pin before it fetches. HEAD has to have that
+// pin, since a draft of it never reaches the machine on its own.
+func TestOnlyAPinHeadHasAsksForANewerRelease(t *testing.T) {
+	w := setup(t)
+	w.mac.version = "0.6.0"
+	newer := func() string {
+		t.Helper()
+		result, err := sync.Run(context.Background(), sync.Env{Apply: w.mac.applyEnv(), Machine: "mac", Version: w.mac.version}, sync.Options{Scheduled: true})
+		if err != nil || result.State != state.SyncBlocked {
+			t.Fatalf("%s, %v", result.State, err)
+		}
+		return result.NewerRelease
+	}
+	w.mac.write("rig.yaml", rigYAML+"rig: \"0.7.0\"\nunknown: true\n")
+	if release := newer(); release != "" {
+		t.Errorf("a draft asks for %q", release)
+	}
+	w.mac.commitAll("chore: pin aqt-rig 0.7.0")
+	if release := newer(); release != "0.7.0" {
+		t.Errorf("the pin of HEAD asks for %q", release)
+	}
+	w.mac.version = "0.8.0"
+	if release := newer(); release != "" {
+		t.Errorf("a pin of an older release asks for %q", release)
 	}
 }
 

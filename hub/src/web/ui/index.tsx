@@ -1,6 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, X } from "lucide-react";
-import type { Icon } from "./icons";
+import { Check, X } from "lucide-react";
+import { Copy, type Icon } from "./icons";
+
+import { useConnection, useHub } from "../hub";
+import { clock } from "../features/time";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
 
@@ -23,6 +26,7 @@ export function Metric({
   chart,
   onClick,
   color,
+  tone,
 }: {
   icon?: Icon;
   label: string;
@@ -32,6 +36,8 @@ export function Metric({
   chart?: ReactNode;
   onClick?: () => void;
   color?: string;
+  /** The colour class of the number, when the number itself is good or bad news. */
+  tone?: string;
 }) {
   const content = (
     <>
@@ -40,7 +46,7 @@ export function Metric({
         <span className="tw:min-w-0 tw:truncate">{label}</span>
       </span>
       <span className="readout">
-        <b>{value}</b>
+        <b className={tone}>{value}</b>
         {unit && <span>{unit}</span>}
         {chart}
       </span>
@@ -86,26 +92,25 @@ export function Tabs<T extends string>({
   );
 }
 
-export function Modal({
-  title,
-  children,
+function Dialog({
+  className,
+  titleId,
   close,
-  wide = false,
+  children,
 }: {
-  title: string;
-  children: ReactNode;
+  className: string;
+  titleId: string;
   close: () => void;
-  wide?: boolean;
+  children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
-  const titleId = useId();
   // A layout effect cleans up while the dialog is still in the document. Only then does close() return focus to
   // the control that opened it.
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector("h2"))?.focus();
     return () => {
       dialog.close();
       const active = document.activeElement;
@@ -122,8 +127,7 @@ export function Modal({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      // Room for a footer that sticks to the bottom edge, so a control focused by keyboard is not scrolled under it.
-      className={`tw:scroll-pb-20 ${wide ? "wide" : ""}`}
+      className={className}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -138,16 +142,129 @@ export function Modal({
         }
       }}
     >
+      {children}
+    </dialog>
+  );
+}
+
+function CloseButton({ close }: { close: () => void }) {
+  return (
+    <button type="button" className="icon-btn" aria-label="Close" onClick={close}>
+      <X size={19} />
+    </button>
+  );
+}
+
+/** A window in the middle of the page, for a form or a short task. */
+export function Modal({
+  title,
+  children,
+  close,
+  wide = false,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+  wide?: boolean;
+}) {
+  const titleId = useId();
+  return (
+    // Room for a footer that sticks to the bottom edge, so a control focused by keyboard is not scrolled under it.
+    <Dialog className={`tw:scroll-pb-20 ${wide ? "wide" : ""}`} titleId={titleId} close={close}>
       <div className="modal-body">
         <div className="section-title">
-          <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={close}>
-            <X size={19} />
-          </button>
+          <h2 id={titleId} tabIndex={-1}>
+            {title}
+          </h2>
+          <CloseButton close={close} />
         </div>
         {children}
       </div>
-    </dialog>
+    </Dialog>
+  );
+}
+
+/** Says in a panel what the page behind it says too, because the panel can cover the page. */
+function StaleNote() {
+  const { stale } = useConnection();
+  const { real } = useHub();
+  return (
+    stale &&
+    real && (
+      <p className="notice" role="status">
+        The hub does not answer. This is from {clock(real.at)}.
+      </p>
+    )
+  );
+}
+
+/** A panel along the right edge, for the details of one thing while the page it came from stays in view. */
+export function Sheet({
+  title,
+  lead,
+  status,
+  about,
+  tools,
+  footer,
+  children,
+  close,
+  wide = false,
+}: {
+  title: string;
+  /** A picture before the title. */
+  lead?: ReactNode;
+  status?: ReactNode;
+  about?: ReactNode;
+  tools?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+  close: () => void;
+  wide?: boolean;
+}) {
+  const titleId = useId();
+  return (
+    <Dialog className={wide ? "sheet wide" : "sheet"} titleId={titleId} close={close}>
+      <header>
+        {lead}
+        <div>
+          <span className="sheet-title">
+            <h2 id={titleId} tabIndex={-1}>
+              {title}
+            </h2>
+            {status}
+          </span>
+          {about && <small>{about}</small>}
+        </div>
+        {tools}
+        <CloseButton close={close} />
+      </header>
+      <div className="sheet-body">
+        <StaleNote />
+        {children}
+      </div>
+      {footer && <footer>{footer}</footer>}
+    </Dialog>
+  );
+}
+
+/** A state in its own colour, for a title or a list. */
+export function Pill({ tone, children }: { tone: string; children: ReactNode }) {
+  return (
+    <span className={`pill ${tone}`}>
+      <i className="dot" />
+      {children}
+    </span>
+  );
+}
+
+/** One figure of a row of figures: what it is, its value and a note under it. */
+export function Fact({ name, note, tone = "", children }: { name: string; note?: ReactNode; tone?: string; children: ReactNode }) {
+  return (
+    <div>
+      <span>{name}</span>
+      <strong className={tone}>{children}</strong>
+      {note && <small>{note}</small>}
+    </div>
   );
 }
 
