@@ -391,14 +391,18 @@ impl Worker {
         self.swept.push(folders.into());
         let left = if_there(fs::read_dir(folders))
             .and_then(|left| left.into_iter().flatten().collect::<io::Result<Vec<_>>>());
-        let swept = left.and_then(|left| {
-            left.iter().try_for_each(|entry| match entry.file_type()?.is_dir() {
-                true => checkout::remove(&entry.path()),
-                false => fs::remove_file(entry.path()),
-            })
-        });
-        if let Err(error) = swept {
-            (self.setup.log)(&format!("clean up job folders: {error}"));
+        let left = match left {
+            Ok(left) => left,
+            Err(error) => return (self.setup.log)(&format!("clean up job folders: {error}")),
+        };
+        for entry in left {
+            let path = entry.path();
+            let removed = entry.file_type().and_then(|kind| {
+                if kind.is_dir() { checkout::remove(&path) } else { fs::remove_file(&path) }
+            });
+            if let Err(error) = removed {
+                (self.setup.log)(&format!("clean up job folder {}: {error}", path.display()));
+            }
         }
     }
 

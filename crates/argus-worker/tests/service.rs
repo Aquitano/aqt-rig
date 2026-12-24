@@ -274,3 +274,22 @@ fn a_scheduled_worker_ends_with_the_program_that_started_it() {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_under_the_log_ends_no_worker() {
+    let machine = Machine::new();
+    let hub = Hub::start(hands_out(Vec::new()));
+    machine.write(&hub, &json!({ "projects": { "demo": { "repo": "missing", "jobs": {} } } }));
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_argus-worker"))
+        .args(["--config", "worker.json", "run"])
+        .env("HOME", machine.home())
+        .current_dir(machine.home())
+        .stderr(fs::File::create("/dev/full").unwrap())
+        .spawn()
+        .unwrap();
+    // It says that the project has no commit before it sends this.
+    hub.first("heartbeat");
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+}

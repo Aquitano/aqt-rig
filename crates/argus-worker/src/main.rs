@@ -65,10 +65,15 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("{error}");
+            say(&error.to_string());
             ExitCode::FAILURE
         }
     }
+}
+
+/// `eprintln!` would end the worker, and leave its jobs running, once the disk of its log is full.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// The program that started this one.
@@ -130,7 +135,7 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
                 timing: Timing::default(),
                 config,
                 binary,
-                log: Arc::new(|line| eprintln!("{line}")),
+                log: Arc::new(say),
                 interrupt,
             })?;
             if let Some(parent) = parent {
