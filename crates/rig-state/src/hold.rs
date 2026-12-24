@@ -39,7 +39,7 @@ impl Hold {
         Self { version: VERSION, repo, branch, target, profile, is_switching: true }
     }
 
-    fn path(state: &StateFolder) -> PathBuf {
+    pub fn path(state: &StateFolder) -> PathBuf {
         state.path().join("rollback.json")
     }
 

@@ -91,7 +91,8 @@ impl<M: Mode> Git<M> {
     }
 
     /// Takes back what a checkout from the last commit to `other` wrote before it was cut off: every file
-    /// that is as `other` has it and not as the last commit does.
+    /// that is as `other` has it and not as the last commit does. Git may have written its index too, so
+    /// that forgets those files first. What else differs stays, for the caller to name.
     pub fn undo_partial_checkout(&self, other: &Revision) -> Result<()> {
         let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--no-commit-id"];
         let ends = ["--end-of-options", "HEAD", other.as_str()];
@@ -116,18 +117,22 @@ impl<M: Mode> Git<M> {
         };
         let (back, new): (Vec<_>, Vec<_>) =
             paths.iter().filter(is_written).partition(|path| ours.contains_key(path));
+        let at_head = |command: &'static str, paths: &[&RepoPath]| {
+            if paths.is_empty() {
+                return Ok(());
+            }
+            let input = paths.iter().flat_map(|path| [path.as_bytes(), b"\0"]).collect::<Vec<_>>();
+            let with = With { input: Input::Bytes(input.concat()), ..With::default() };
+            let args = ["--literal-pathspecs", command, "--quiet", "HEAD"];
+            let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+            self.run_with(args.into_iter().chain(from), &with).map(drop)
+        };
+        at_head("reset", &new)?;
         for path in new {
             let path = path.local(&self.root);
             fs::remove_file(&path).map_err(|source| GitError::File { path, source })?;
         }
-        if back.is_empty() {
-            return Ok(());
-        }
-        let input = back.iter().flat_map(|path| [path.as_bytes(), b"\0"]).collect::<Vec<_>>();
-        let with = With { input: Input::Bytes(input.concat()), ..With::default() };
-        let args = ["--literal-pathspecs", "checkout", "--quiet", "HEAD"];
-        let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-        self.run_with(args.into_iter().chain(from), &with).map(drop)
+        at_head("checkout", &back)
     }
 
     /// The files at or under `paths` that differ between the disk and the last commit. A path that
