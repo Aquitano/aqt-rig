@@ -81,7 +81,7 @@ func TestOracleRuns(t *testing.T) {
 		for _, h := range homes {
 			getenv := func(name string) string { return map[string]string{"PATH": "/usr/bin:/bin"}[name] }
 			env := extensions.Env{
-				Store: state.Open(h.Home), Home: h.Home, Repo: "/the/repo", Path: command.ToolPath(h.Home, getenv), OwnNode: h.Own, Getenv: getenv,
+				Store: state.Open(h.Home), Home: h.Home, Repo: "/the/repo", Path: strings.Replace(command.ToolPath(h.Home, getenv), "/opt/homebrew/bin:", "", 1), OwnNode: h.Own, Getenv: getenv,
 				Environ: []string{"PATH=/usr/bin:/bin", "KEPT=1", "OP_TOKEN=s3cret"}, Stdout: &strings.Builder{}, Stderr: &strings.Builder{},
 				Events: []report.Event{report.Sync, report.Upgrade}, Status: []byte("{\"status\": 1}\n"),
 				Now: func() time.Time { return time.Unix(1_790_000_000, 0).UTC() },
