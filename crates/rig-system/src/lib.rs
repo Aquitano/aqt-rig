@@ -21,7 +21,7 @@ pub use extensions::{
 };
 pub use hook::{
     HOOK_LINE, HOOK_SCRIPT, Hook, HookError, HookPlace, PushError, PushedCommit, Refusal,
-    check_push, ensure_hook,
+    check_push, ensure_hook, read_commit,
 };
 pub use programs::{Call, CallError, Level, Programs, SystemPrograms, Why};
 pub use report::{

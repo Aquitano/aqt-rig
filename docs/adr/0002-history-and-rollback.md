@@ -1,0 +1,69 @@
+# 0002: History and rollback for one machine
+
+Required 2026-12-23. The run journal, `history`, `rollback --dry-run`, a local rollback hold and `resume` are built, [as below](#what-is-built), only in Rust. The hold is intentionally small. It records the checkout, branch, target revision and profile, and blocks unattended sync until `resume` reapplies the current branch and clears it. This turns the recovery part of [the proposal](../proposals/trust-and-recovery.md#recovery-without-machine-snapshots) into a requirement and says what the code has to hold to.
+
+History counts as done when the commands below exist, their state is saved, and the tests at the end pass.
+
+## What is built
+
+`crates/rig-state` keeps the journal in `runs/` of the state folder, one file for each run, and `aqt-rig` writes it for every apply of a whole checkout. A run that repeats the one before it and changed nothing takes its place, so an hourly sync does not push out the last good run. An interrupted run that still saved its result counts as failed.
+
+`rollback <run-id> --dry-run` reads the revision from Git without touching the checkout and shows which calls and steps differ and what would refuse it. It does not check signatures yet, and says so on a machine with `signers`. Without `--dry-run`, a clean checkout with no changed install steps is detached at the recorded commit, the normal Rust engine applies it, and the original branch is restored. The branch and shared history are unchanged. A durable hold is written before the detached checkout, so sync stops until `resume` reapplies the current branch and clears the hold. A target with changed install steps still refuses before any write.
+
+## What people type
+
+Today a bad change is reverted in Git, for every machine at once. This is for one machine that has to go back while the others stay current.
+
+```sh
+aqt-rig history                      # the last runs: when, which revision and profile, how each ended
+aqt-rig rollback <run-id> --dry-run  # what would change, and what it cannot bring back
+aqt-rig rollback <run-id>            # hold this machine and apply the earlier revision
+aqt-rig resume                       # reapply the current branch and leave the hold
+```
+
+## Two sources, neither of them a snapshot
+
+- **Git** holds what was declared. A rollback goes to an exact revision that this machine applied before.
+- **The run journal** says which revision that was and how the run ended. It is local, holds the last 30 runs, and never leaves the machine.
+
+An entry has an id, its start and end, the revision, the profile, the aqt-rig version, why the revision was trusted, how many things changed, waited or were refused, and its end: complete, partial, failed or interrupted. It is written before the first change and finished after the last one, so an entry without an end is a run that was cut off.
+
+The ownership records stay the only source for giving a value back. The journal never decides a write.
+
+## Limits people must be able to see
+
+- No secret, no value and no hash of either goes into the journal. Neither does the name of a key in a file that holds a secret.
+- A rollback uses the values this machine has today. An older value of a secret is gone.
+- It runs no changed install step, no undo and no package manager. A target with a changed step is refused. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
+- An edit by a person or an app stays, under the same rules as in every apply.
+- It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
+
+## The hold
+
+A rollback that the timer undoes an hour later is none. So the machine is held first, and the hold is on disk before anything else changes.
+
+1. Take the run lock. Check that the checkout is clean, the revision is there and still trusted, and its pin accepts this aqt-rig.
+2. Save the hold: the branch, target revision and profile.
+3. Switch to a detached checkout at the target and apply files and links through the normal Rust engine.
+4. Restore the original branch. The hold remains until `resume` succeeds.
+
+While the hold is there, sync stops before fetch, upgrades or extensions. The worker's separate activation remains unchanged, so this local rollback does not silently authorize an older worker policy. Only `resume` ends it. It checks the saved branch, applies the current checkout and removes the hold last. If any of that fails, the hold stays.
+
+In the code, every unattended run needs a value that only reading the hold can give, and only when there is none. A damaged hold stops the command rather than being treated as absent. The current marker has one atomic state. A later format can add explicit phases once interrupted multi-step recovery needs them.
+
+## An older aqt-rig during a hold
+
+The current hold is understood by this Rust build only. A released Go binary or an older Rust build does not know `rollback.json` and can still run `apply` or `sync` during a hold. The release cutover must add the old-writer handshake before this feature is used unattended. Until then, keep the timer on this build and do not invoke an older binary on a held home. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
+
+A later format gets a new version. An aqt-rig that meets a version it does not know treats the machine as held and changes nothing.
+
+## Remaining hardening before release cutover
+
+- A rollback and a resume that are killed after each change to the disk, and then finished, end like ones that were not.
+- The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
+- With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before.
+- The binary of the last Go release runs `sync` in each phase of a hold: it stops and moves nothing. It then runs `apply`, Rust resumes, and nothing the owner had is lost.
+- The target's signer was removed since, its pin does not fit, or its commit is gone: refused before any change.
+- A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.
+- An edit made during the hold survives the resume.
+- The journal stays at its limit, and a damaged entry hides no other.

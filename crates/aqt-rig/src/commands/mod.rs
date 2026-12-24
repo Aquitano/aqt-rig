@@ -5,13 +5,16 @@ use crate::command::Entry;
 mod apply;
 mod diff;
 mod env;
+mod history;
 mod hook;
 mod init;
 mod module;
 mod new;
 mod pin;
-mod plan;
+pub mod plan;
 mod profiles;
+mod resume;
+mod rollback;
 mod self_upgrade;
 mod skill;
 pub mod status;
@@ -62,6 +65,9 @@ const COMMANDS: &[Entry] = &[
         "Install or print the embedded aqt-rig agent skill",
         &[Entry::of::<skill::Install>(), Entry::of::<skill::Print>()],
     ),
+    Entry::of::<history::History>(),
+    Entry::of::<rollback::Rollback>(),
+    Entry::of::<resume::Resume>(),
     Entry::group("hook", "Run a git hook aqt-rig installed", &[Entry::of::<hook::PrePush>()])
         .hidden(),
 ];

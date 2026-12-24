@@ -6,7 +6,7 @@ use rig_config::{Os, Repo, same_folder, shell_path};
 use rig_native::links::{self, clean};
 use rig_native::lock::Lock;
 use rig_native::records::StateFolder;
-use rig_state::Moment;
+use rig_state::{Hold, Moment};
 use rig_system::Programs;
 use rig_tools::{Interrupt, Place, Writers};
 
@@ -155,6 +155,23 @@ impl<'m> Session<'m> {
     /// Takes the lock that sync holds, so two runs never change the same files.
     pub fn lock_run(&self) -> Result<Lock, Failure> {
         Ok(Lock::take(&run_lock(&self.state()))?)
+    }
+
+    /// Reads the durable rollback hold. A damaged marker is treated as a hold, so an unattended
+    /// writer never proceeds after losing the marker's meaning.
+    pub fn rollback_hold(&self) -> Result<Option<Hold>, Failure> {
+        Hold::read(&self.state())
+            .map_err(|error| Failure::new(format!("read rollback hold: {error}")))
+    }
+
+    pub fn save_rollback_hold(&self, hold: &Hold) -> Result<(), Failure> {
+        hold.save(&self.state())
+            .map_err(|error| Failure::new(format!("save rollback hold: {error}")))
+    }
+
+    pub fn clear_rollback_hold(&self) -> Result<(), Failure> {
+        Hold::clear(&self.state())
+            .map_err(|error| Failure::new(format!("clear rollback hold: {error}")))
     }
 
     /// A path as people name it, with `~/` for the home folder.

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use rig_apply::Report as ApplyReport;
-use rig_config::{Machine as Remembered, Release, Repo, Rig};
+use rig_config::{Machine as Remembered, Release, Repo, Rig, same_folder};
 use rig_native::atomic::make_private_folder;
 use rig_native::lock::{Lock, LockError};
 use rig_native::process;
@@ -52,6 +52,21 @@ impl Command for Sync {
         if !dry_run {
             let log = open_log(&sync_log(&session.state())).map_err(Failure::new)?;
             session.log_to(log);
+        }
+        if let Some(hold) = session.rollback_hold()?
+            && same_folder(&hold.repo, &repo.path)
+        {
+            session.screen.fail(
+                "rollback",
+                format!(
+                    "this machine is held at {}; run `aqt-rig resume` before sync continues",
+                    hold.target
+                ),
+            );
+            if !dry_run {
+                session.afterwards(move |session| session.after_stop(Event::Sync, source));
+            }
+            return Ok(Box::new(Held));
         }
         let held = if dry_run {
             None
@@ -275,6 +290,17 @@ struct Busy;
 
 impl Outcome for Busy {
     fn tell(&self, _: &mut Screen) {}
+}
+
+/// A durable local rollback owns this home until the owner resumes the branch.
+struct Held;
+
+impl Outcome for Held {
+    fn tell(&self, _: &mut Screen) {}
+
+    fn end(&self) -> Result<Exit, Failure> {
+        Ok(Exit::NeedsYou)
+    }
 }
 
 /// A sync that ran.

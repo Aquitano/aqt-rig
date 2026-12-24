@@ -33,5 +33,5 @@ pub use source::{
     Advanced, Checkout, Combined, Distance, History, Incoming, LocalChange, PlansSync, Published,
     Revision, ShareCommit, SyncSource, TreeFile,
 };
-pub use survey::{Standing, Survey, SurveyError, Surveyed, Tracked, config_ahead, pending};
+pub use survey::{Basis, Standing, Survey, SurveyError, Surveyed, Tracked, config_ahead, pending};
 pub use trust::Admitted;

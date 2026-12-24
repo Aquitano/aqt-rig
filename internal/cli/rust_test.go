@@ -816,6 +816,8 @@ var worded = []struct {
 	{regexp.MustCompile(`"path": "token",\s*"segments": \[\s*"token"\s*\],`), `"path": "",
             "withheld": true,`},
 	{regexp.MustCompile(`"exec":\["[^"]*"`), `"exec":["aqt-rig"`},
+	// Only Rust has these commands.
+	{regexp.MustCompile(`(?:\n|\\n)  (?:history|resume|rollback) [^\n"\\]*`), ""},
 }
 
 var (
@@ -915,6 +917,9 @@ func (f *fixture) shot(root string) map[string]string {
 			if err == nil {
 				found[path+"/hooks/pre-push"] = string(hook)
 			}
+			return fs.SkipDir
+		case d.IsDir() && d.Name() == "runs" && filepath.Base(filepath.Dir(path)) == "aqt-rig":
+			// The journal of runs, which only Rust keeps.
 			return fs.SkipDir
 		case d.IsDir():
 			found[plainOutput(path)] = mode

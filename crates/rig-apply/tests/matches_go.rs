@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use rig_apply::{Attendance, Attended, Env, Extent, Level, Options, Point, Questions, Report, run};
+use rig_apply::{
+    Attendance, Attended, Env, Extent, Level, Options, Point, Questions, Report, Source, run,
+};
 use rig_config::{Config, Machine, NamedBy, Os, Repo, Secret, Tree};
 use rig_script::{Built, Limits, evaluate};
 use rig_state::Moment;
@@ -177,6 +179,7 @@ fn apply_once() {
         (false, false, false) => b'r',
     };
     let extent = if input.settings { Extent::Settings } else { Extent::Everything };
+    let git = Git::new(input.repo.clone(), "main".into(), None);
     let report = run(
         Env {
             place: &place,
@@ -185,7 +188,8 @@ fn apply_once() {
             machine: &Machine::default(),
             profile: Some(input.profile.clone()).filter(|profile| !profile.is_empty()),
             writers: Writers::To { out: output.clone(), err: output },
-            source: &Git::new(input.repo.clone(), "main".into(), None),
+            source: &git,
+            head: place.repo.is_chosen().then(|| Source::head(&git)).flatten(),
             config: &mut config,
             now: &|| input.now,
             print: &mut print,

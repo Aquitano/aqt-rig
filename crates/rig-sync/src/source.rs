@@ -22,7 +22,8 @@ impl Revision {
         &self.0
     }
 
-    pub(crate) fn short(&self) -> &str {
+    /// Its first twelve characters, for a line of text.
+    pub fn short(&self) -> &str {
         self.0.get(..12).unwrap_or(&self.0)
     }
 }

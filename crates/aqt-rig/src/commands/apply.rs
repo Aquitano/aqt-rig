@@ -85,7 +85,7 @@ impl Apply {
             profile: Some(profile),
             source: &source,
             config: Some(config),
-            by: By::Hand { replace_in_the_way: false, overwrite },
+            by: By::Hand { command: Event::Apply, replace_in_the_way: false, overwrite },
             extent: Extent::Everything,
             dry_run,
         });

@@ -162,6 +162,10 @@ linking limitation.
 - An error text of git leaves out the user part of a URL, and one of the Hub leaves out the token.
 - `service` works with systemd, launchd and the current user's Windows Task Scheduler. Windows service execution still belongs in the platform CI gate.
 
+`aqt-rig`:
+
+- The state folder has a journal of the last runs in `runs/`. Go neither reads nor removes it. [Decision 0002](0002-history-and-rollback.md) says what it is for.
+
 `rig-yaml` and `rig-script`:
 
 - A value of the machine that decides something by being there, as in `if (env.NAME)` or `env.NAME === "x"`, is refused with its line and what to write. It is an object, so it was always true. A comparison with `undefined` or `null` is fine. A constant imported from another file is not followed.

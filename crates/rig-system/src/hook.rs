@@ -178,7 +178,7 @@ pub enum PushError {
     Git(#[from] CommitError),
     #[error("read what git pushes: {0}")]
     Input(#[source] io::Error),
-    #[error("build the pushed commit: {0}")]
+    #[error("build the commit: {0}")]
     Folder(#[source] io::Error),
 }
 
@@ -291,6 +291,32 @@ fn build_commit(
     changed: Option<&[RepoPath]>,
     build: Build<'_>,
 ) -> Result<Result<Vec<String>, String>, PushError> {
+    with_inputs(commits, entries, |folder, files| {
+        build(PushedCommit { folder, files, changed })
+            .map_err(|error| without_folder(error, folder))
+    })
+}
+
+/// Gives what a commit of a repo declares to `read`: a folder with only what the build reads, which
+/// goes away afterwards, and the list of all that the commit holds. The checkout is neither read nor
+/// changed.
+pub fn read_commit<T>(
+    repo: &Path,
+    commit: &str,
+    read: impl FnOnce(&Path, Vec<CommitFile>) -> T,
+) -> Result<T, PushError> {
+    let commits = Commits::around(repo);
+    if !commits.has(commit)? {
+        return Err(CommitError::NoCommit(commit.into()).into());
+    }
+    with_inputs(&commits, &commits.entries(commit, None)?, read)
+}
+
+fn with_inputs<T>(
+    commits: &Commits,
+    entries: &[Entry],
+    read: impl FnOnce(&Path, Vec<CommitFile>) -> T,
+) -> Result<T, PushError> {
     let links = entries.iter().filter(|entry| entry.kind == Kind::Link);
     let targets = commits.contents(links)?;
     // A link that rig.ts never imports changes nothing, and an import through one fails as a missing
@@ -306,13 +332,12 @@ fn build_commit(
         },
     };
     let files = entries.iter().map(file).collect();
-    let folder = private_draft("aqt-rig-pre-push-").tempdir();
+    let folder = private_draft("aqt-rig-commit-").tempdir();
     let folder = folder.map_err(PushError::Folder)?;
     commits.write_files(&inputs, folder.path())?;
-    let built = build(PushedCommit { folder: folder.path(), files, changed })
-        .map_err(|error| without_folder(error, folder.path()));
+    let given = read(folder.path(), files);
     folder.close().map_err(PushError::Folder)?;
-    Ok(built)
+    Ok(given)
 }
 
 fn without_folder(error: String, folder: &Path) -> String {

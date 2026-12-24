@@ -67,6 +67,22 @@ impl<M: Mode> Git<M> {
         Ok(self.ask(["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.map(Revision::new))
     }
 
+    /// The branch checked out in this worktree.
+    pub fn branch(&self) -> Result<String> {
+        self.text(["symbolic-ref", "--quiet", "--short", "HEAD"])
+    }
+
+    /// Temporarily checks out a revision without changing any branch ref. Callers must first make
+    /// sure the worktree is clean and restore the branch when they are done.
+    pub fn checkout_detached(&self, revision: &Revision) -> Result<()> {
+        self.run(["checkout", "--quiet", "--detach", revision.as_str()]).map(|_| ())
+    }
+
+    /// Restores a branch after a temporary detached checkout.
+    pub fn checkout_branch(&self, branch: &str) -> Result<()> {
+        self.run(["checkout", "--quiet", branch]).map(|_| ())
+    }
+
     /// The files at or under `paths` that differ between the disk and the last commit. A path that
     /// neither holds is not among them.
     pub fn departures(&self, paths: &[RepoPath]) -> Result<Vec<Departed>> {

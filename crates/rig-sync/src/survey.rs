@@ -27,6 +27,14 @@ pub struct Tracked {
     pub distance: Distance,
 }
 
+/// The commit a checkout is on, and whether it holds just that commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Basis {
+    /// `None` before the first commit, and when it cannot be told.
+    pub head: Option<Revision>,
+    pub is_exact: bool,
+}
+
 /// What a status needs of a checkout.
 #[derive(Debug)]
 pub struct Survey<E> {
@@ -142,6 +150,9 @@ impl Surveyed for Git {
     }
 }
 
+const BASIS: [&str; 7] =
+    ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "-uall", "--no-renames"];
+
 const STATUS: [&str; 7] =
     ["status", "--porcelain=v2", "--branch", "--ahead-behind", "-z", "-uall", "--no-renames"];
 
@@ -154,6 +165,17 @@ struct Seen {
 }
 
 impl Git {
+    /// Asks both with one command. An index that cannot be read says nothing about the commit.
+    pub fn basis(&self) -> Basis {
+        match self.run(BASIS) {
+            Ok(output) => {
+                let (seen, changes) = read_status(&output);
+                Basis { head: seen.head, is_exact: changes.is_empty() }
+            }
+            Err(_) => Basis { head: self.head().ok().flatten(), is_exact: false },
+        }
+    }
+
     fn seen_without_index(&self) -> Result<Seen, GitError> {
         let head = self.resolve("HEAD").ok();
         let branch = self.ask(["symbolic-ref", "-q", "--short", "HEAD"])?;

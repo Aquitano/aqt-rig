@@ -27,13 +27,26 @@ impl Session<'_> {
     /// Runs the extensions once for each event, and then sends one report for the first, so the report
     /// says how they went. What goes wrong is said in lines and changes no exit code.
     pub fn after_run(&mut self, events: &[Event], source: Source) {
-        let Ok(remembered) = Remembered::load(&self.home) else { return };
-        let Some(repo) = self.reported_checkout(&remembered) else { return };
+        let Some((remembered, repo)) = self.checkout_to_report() else { return };
         // It is held until the report is sent, so no other run's extensions land in that.
         let _held = self.run_extensions(&repo, &remembered, events);
-        if let (Some(url), Some(event)) = (remembered.report_url.clone(), events.first()) {
-            self.send_report(&url, &repo, &remembered, *event, source);
+        if let (Some(url), Some(event)) = (&remembered.report_url, events.first()) {
+            self.send_report(url, &repo, &remembered, *event, source);
         }
+    }
+
+    /// Reports a run that stopped before it did anything, and starts no extension.
+    pub fn after_stop(&mut self, event: Event, source: Source) {
+        let Some((remembered, repo)) = self.checkout_to_report() else { return };
+        if let Some(url) = &remembered.report_url {
+            self.send_report(url, &repo, &remembered, event, source);
+        }
+    }
+
+    fn checkout_to_report(&self) -> Option<(Remembered, Repo)> {
+        let remembered = Remembered::load(&self.home).ok()?;
+        let repo = self.reported_checkout(&remembered)?;
+        Some((remembered, repo))
     }
 
     /// Reports on the checkout that init makes this machine's, also when init failed. `remembered` is

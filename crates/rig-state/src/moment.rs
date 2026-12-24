@@ -49,6 +49,11 @@ impl Moment {
         self.at.duration_since(earlier.at).try_into().unwrap_or_default()
     }
 
+    /// The second in UTC without separators, such as `20261223T231841Z`, whose order is that of time.
+    pub(crate) fn compact(self) -> String {
+        self.at.strftime("%Y%m%dT%H%M%SZ").to_string()
+    }
+
     /// The text without the parts of a second.
     pub fn to_the_second(self) -> String {
         let at = Timestamp::from_second(self.at.as_second());

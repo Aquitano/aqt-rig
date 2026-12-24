@@ -39,6 +39,9 @@ pub struct Env<'a> {
     /// Where the output of the steps goes.
     pub writers: Writers,
     pub source: &'a dyn Source,
+    /// The commit the checkout is on as the run starts, or `None` when there is none, when it cannot be
+    /// told, and for a repo the user did not choose.
+    pub head: Option<Revision>,
     /// Reads the config. An unattended run may find the checkout moved since the program started, so
     /// it wants `rig.ts` run again.
     pub config: &'a mut dyn FnMut() -> Config,
@@ -217,8 +220,20 @@ pub struct Run<'a> {
 
 /// Applies the checkout to the machine.
 pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
-    let Env { place, http, os, machine, profile, writers, source, config, now, print, passed } =
-        env;
+    let Env {
+        place,
+        http,
+        os,
+        machine,
+        profile,
+        writers,
+        source,
+        head,
+        config,
+        now,
+        print,
+        passed,
+    } = env;
     let Options { mut attendance, extent, dry_run } = options;
     let is_unattended = matches!(attendance, Attendance::Unattended);
     let state = StateFolder::of(&place.home);
@@ -227,7 +242,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         unattended: is_unattended,
         // A checkout whose real path is unknown is saved as none, so no status shows the changes.
         repo: links::resolve(&place.repo.path).ok(),
-        head: if place.repo.is_chosen() { source.head() } else { None },
+        head,
         ..ApplyResult::default()
     };
     let mut report = Report {

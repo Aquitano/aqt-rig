@@ -7,6 +7,7 @@ use rig_config::{
     ChosenBy, Config, ENTRY_FILE, MACHINES_FILE, Machine as Remembered, NamedBy, Repo, Rig, Secret,
     check_id, check_report_url, machine_file, report_token_file, save_report_token,
 };
+use rig_state::Event;
 use rig_sync::Git;
 use rig_tools::Tools;
 use serde::Serialize;
@@ -169,7 +170,11 @@ impl Init {
             profile: Some(profile.clone()),
             source: &source,
             config: Some(config),
-            by: By::Hand { replace_in_the_way: self.replace_in_the_way, overwrite: Vec::new() },
+            by: By::Hand {
+                command: Event::Init,
+                replace_in_the_way: self.replace_in_the_way,
+                overwrite: Vec::new(),
+            },
             extent: Extent::Everything,
             dry_run: false,
         });

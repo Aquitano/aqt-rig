@@ -60,7 +60,7 @@ crates/rig-script  Rust: rig.ts with its types removed, its imports checked, run
 crates/rig-sync    Rust: what a sync commits, takes in and pushes, over a SyncSource, and Git as the one source
 crates/rig-config  Rust: profiles and modules from what rig.ts built, rig.yaml, machine.yaml, the pin and the values of a machine
 crates/rig-files   Rust: generated files, what is written into them and given back, and their records
-crates/rig-state   Rust: state.json and what is known of each skill
+crates/rig-state   Rust: state.json, rollback hold, the journal of runs and what is known of each skill
 crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-apply   Rust: the apply run that the commands and sync share
 crates/rig-status  Rust: collecting and rendering the status, and the problems of a config

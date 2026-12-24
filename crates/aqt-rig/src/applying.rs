@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 
 use rig_apply::{Attendance, Attended, Env, Extent, Gap, Item, Level, Options, Report, run};
 use rig_config::{Config, Machine as Remembered, Os};
-use rig_state::{ApplyResult, Remembered as Saved};
-use rig_sync::{Git, list};
+use rig_native::links::resolve;
+use rig_state::{
+    ApplyResult, Ended, Event, Journal, Remembered as Saved, Run, RunEnd, Start, Trust,
+};
+use rig_sync::{Basis, Git, list};
 use rig_tools::Place;
 use serde::Serialize;
 
@@ -33,13 +36,21 @@ pub enum By {
     /// Sync, which asks nothing and replaces nothing in the way.
     Sync,
     /// Someone, who is asked when they are at a terminal.
-    Hand { replace_in_the_way: bool, overwrite: Vec<String> },
+    Hand { command: Event, replace_in_the_way: bool, overwrite: Vec<String> },
 }
 
 impl Session<'_> {
     pub fn apply(&mut self, applying: Applying<'_>) -> Report {
         let Applying { place, remembered, profile, source, mut config, by, extent, dry_run } =
             applying;
+        let is_kept = !dry_run && extent == Extent::Everything;
+        let basis = match place.repo.is_chosen() {
+            true if is_kept => source.basis(),
+            true => Basis { head: source.head().ok().flatten(), is_exact: false },
+            false => Basis::default(),
+        };
+        let head = basis.head.clone();
+        let entry = is_kept.then(|| self.begin_run(place, remembered, basis, &by)).flatten();
         let mut terminal = self.machine.terminal.take();
         let writers = self.writers();
         let errors = self.machine.streams.err.clone();
@@ -54,7 +65,7 @@ impl Session<'_> {
         };
         let attendance = match by {
             By::Sync => Attendance::Unattended,
-            By::Hand { replace_in_the_way, overwrite } => Attendance::Attended(Attended {
+            By::Hand { replace_in_the_way, overwrite, .. } => Attendance::Attended(Attended {
                 terminal: match &mut terminal {
                     Some(terminal) if !dry_run => Some(&mut **terminal),
                     Some(_) | None => None,
@@ -71,6 +82,7 @@ impl Session<'_> {
             profile,
             writers,
             source,
+            head,
             config: &mut config,
             now: &*self.machine.now,
             print: &mut print,
@@ -78,7 +90,48 @@ impl Session<'_> {
         };
         let report = run(env, Options { attendance, extent, dry_run });
         self.machine.terminal = terminal;
+        if let Some(run) = entry {
+            self.end_run(run, &report);
+        }
         report
+    }
+
+    /// Writes down that a run starts. One that cannot be written down still runs, since nothing it
+    /// does depends on that.
+    fn begin_run(
+        &mut self,
+        place: &Place,
+        remembered: &Remembered,
+        basis: Basis,
+        by: &By,
+    ) -> Option<Run> {
+        let (command, trust) = match by {
+            By::Hand { command, .. } => (*command, Trust::Person),
+            By::Sync if remembered.signers.is_some() => (Event::Sync, Trust::Signers),
+            By::Sync => (Event::Sync, Trust::AnyWriter),
+        };
+        let start = Start {
+            command,
+            at: self.now(),
+            aqt_rig: self.release_name().into(),
+            repo: resolve(&place.repo.path).ok(),
+            revision: basis.head,
+            is_exact: basis.is_exact,
+            trust,
+        };
+        let begun = Journal::of(&self.state()).begin(start);
+        begun.map_err(|error| self.screen.warn("history", format!("not written: {error}"))).ok()
+    }
+
+    fn end_run(&mut self, run: Run, report: &Report) {
+        let mut ended = Ended::of(&report.result);
+        if report.stopped.is_some() {
+            ended.end = RunEnd::Failed;
+        }
+        let ended = Journal::of(&self.state()).end(run, report.profile.clone(), ended);
+        if let Err(error) = ended {
+            self.screen.warn("history", format!("not written: {error}"));
+        }
     }
 
     /// Warns that a step reaches this machine also from another home folder.

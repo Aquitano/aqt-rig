@@ -143,6 +143,7 @@ impl Home {
                 profile: Some("main".into()),
                 writers: Writers::Own,
                 source,
+                head: None,
                 config: &mut config,
                 now: &Moment::default,
                 print: &mut print,

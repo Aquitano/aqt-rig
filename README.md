@@ -115,6 +115,9 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig apply [--dry-run] [--require-values]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. Add `--require-values` in a script to exit with 3 when a file or step waits for values or Varlock gave none. |
 | `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
+| `aqt-rig history` | Lists the last whole-checkout runs recorded on this machine. |
+| `aqt-rig rollback <run-id> [--dry-run]` | Previews or applies an earlier recorded revision locally. A real rollback saves a hold so sync waits for `resume`. |
+| `aqt-rig resume` | Reapplies the current branch and clears a local rollback hold. |
 | `aqt-rig status` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Git and npm file contents stay hidden by default. `--show-content` shows one named file unless aqt-rig marked it sensitive. |
 | `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when `rig.yaml` leaves the key out, within the versions their files allow. |

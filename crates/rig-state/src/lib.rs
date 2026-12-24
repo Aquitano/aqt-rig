@@ -8,7 +8,9 @@
 //! there should be. `rig_native::links` makes and removes them.
 
 mod apply;
+mod hold;
 mod moment;
+mod runs;
 mod skills;
 mod state;
 mod sync;
@@ -16,7 +18,11 @@ mod sync;
 pub use apply::{
     ApplyResult, Changes, LinkAction, LinkChange, SkillAction, SkillChange, StepChange, StepOutcome,
 };
+pub use hold::{Hold, HoldError};
 pub use moment::Moment;
+pub use runs::{
+    Ended, Journal, JournalError, KEPT_RUNS, NoRunId, Run, RunEnd, RunId, Runs, Start, Trust,
+};
 pub use skills::{
     AgentFolder, AgentSkills, Held, Skill, SkillPlan, SkillPlanError, SkillRecords,
     UnreadableFolder, Verdict, skill_records,
