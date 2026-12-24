@@ -8,7 +8,7 @@ Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
 mise run check   # lint, the tests with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
-mise run test    # the tests a change affects: Go skips a package that passed with the same code and files
+mise run test    # the tests a change affects: the packages that differ from origin/main and those that depend on them
 mise run test-all   # every test again
 mise run sim     # run the numbered sync and apply scenarios without the test cache
 mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
@@ -17,7 +17,7 @@ mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
 
-A change is ready when `mise run check` passes. CI skips the same packages on a pull request, from the results of the last run on main. It runs every test on main, and when `go.mod`, `go.sum`, `mise.toml` or `check.yml` changed.
+A change is ready when `mise run check` passes. CI picks the same tests on a pull request and runs every test on main. `scripts/test-go.ts` picks them. A file it does not know affects every test, so add a file there only when no test reads it.
 
 ## Layout
 
@@ -51,6 +51,7 @@ internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
+scripts/test-go.ts  picks the packages a change affects and tests them, here and in CI
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
