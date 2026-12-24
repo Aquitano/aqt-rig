@@ -746,7 +746,7 @@ func compareCloneHooks(t *testing.T, isOld bool) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, ".git", "seen"))
-	if !strings.Contains(string(got), "/two/repo/.git") {
+	if !strings.Contains(string(got), "/two/repo/.git") || strings.Contains(string(got), "/one/repo") {
 		t.Errorf("the hook saw %q, not the folder that stays", got)
 	}
 	// Windows has several ways to write the folder above.
