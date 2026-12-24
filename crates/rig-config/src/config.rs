@@ -1,11 +1,12 @@
 //! The profiles of a repo, as `rig.yaml` and what `rig.ts` built declare them.
 
 use std::collections::BTreeMap;
+use std::fmt::{self, Display, Formatter};
 
 use rig_native::doc;
 use rig_script::{BuildError, Built};
 use rig_sync::RepoPath;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use crate::call::{Call, CallKind, Os, RawCall, Site};
@@ -55,21 +56,32 @@ pub(crate) struct Profile {
 /// A link in the home folder that leads into the checkout, so it shows whatever revision is there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoLink {
-    /// As people name it, with its conditions.
-    pub name: String,
+    /// As written, under `~/`.
+    pub target: String,
+    when: Vec<String>,
     /// A clean slash path.
     pub source: String,
-    /// The source with the links of the commit followed.
-    leads_to: RepoPath,
+    /// The source, the links of the commit that it leads through, and where it ends.
+    way: Vec<RepoPath>,
 }
 
 impl RepoLink {
     /// Whether a change of this path changes what the link shows.
     pub fn shows(&self, changed: &RepoPath) -> bool {
-        let source = RepoPath::new(self.source.as_str());
-        changed.is_or_is_in(&source)
-            || changed.is_or_is_in(&self.leads_to)
-            || source.is_or_is_in(changed)
+        self.way.iter().any(|step| changed.is_or_is_in(step) || step.is_or_is_in(changed))
+    }
+}
+
+impl Display for RepoLink {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.target)?;
+        if self.when.is_empty() { Ok(()) } else { write!(f, " (when {})", self.when.join(" and ")) }
+    }
+}
+
+impl Serialize for RepoLink {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -353,29 +365,24 @@ impl Config {
     /// The links of a profile, and those of the skills it gives to agents.
     pub fn repo_links(&self, profile: &str) -> Result<Vec<RepoLink>, ConfigError> {
         let (_, found) = self.checked(profile)?;
-        let link = |name, source: &str| {
+        let link = |target, when, source: &str| {
             let source = clean(source);
-            let leads_to = self.tree.followed(&source);
-            let leads_to = leads_to.unwrap_or_else(|| RepoPath::new(source.as_str()));
-            RepoLink { name, source, leads_to }
+            let mut way = self.tree.way_of(&source);
+            way.push(RepoPath::new(source.as_str()));
+            RepoLink { target, when, source, way }
         };
         let mut links = Vec::new();
         for call in &found.calls {
             if let CallKind::Link(made) = &call.kind {
-                let when: Vec<_> = call.when.iter().map(ToString::to_string).collect();
-                let when = if when.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (when {})", when.join(" and "))
-                };
-                links.push(link(format!("{}{when}", made.target), &made.source));
+                let when = call.when.iter().map(ToString::to_string).collect();
+                links.push(link(made.target.clone(), when, &made.source));
             }
         }
         for folder in &found.skills {
             let skills = self.tree.skills(&folder.from).unwrap_or_default();
             for skill in skills.iter().map(ToString::to_string).filter(|skill| folder.gets(skill)) {
-                let name = format!("{}/{}", folder.dir.trim_end_matches('/'), last_name(&skill));
-                links.push(link(name, &format!("{}/{skill}", folder.from)));
+                let target = format!("{}/{}", folder.dir.trim_end_matches('/'), last_name(&skill));
+                links.push(link(target, Vec::new(), &format!("{}/{skill}", folder.from)));
             }
         }
         Ok(links)
