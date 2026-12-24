@@ -710,6 +710,11 @@ func compareCloneHooks(t *testing.T, isOld bool) {
 	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A clone itself never writes ORIG_HEAD.
+	refuse := "#!/bin/sh\n! grep -q ORIG_HEAD\n"
+	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(refuse), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	settings := [][2]string{{"core.hooksPath", filepath.ToSlash(hooks)}, {"hook.named.event", "post-checkout"}, {"hook.named.command", filepath.ToSlash(filepath.Join(hooks, "post-checkout"))}}
 	if isOld {
 		settings = settings[:1]
