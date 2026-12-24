@@ -146,7 +146,10 @@ func inspect(path string) (existing, error) {
 	if err == nil && !info.Mode().IsRegular() {
 		return foreign, nil
 	}
-	data, err := os.ReadFile(path)
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return none, nil
