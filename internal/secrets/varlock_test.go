@@ -92,7 +92,11 @@ func TestTheVersionProbeRunsNoProgramOfTheRepo(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake varlock is a shell script")
 	}
-	repo, bin := t.TempDir(), t.TempDir()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
 	planted := filepath.Join(repo, ".local", "bin")
 	if err := os.MkdirAll(planted, 0o750); err != nil {
 		t.Fatal(err)
