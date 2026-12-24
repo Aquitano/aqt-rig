@@ -34,15 +34,12 @@ pub fn start_clone_hook(
     let Some(head) = clone.ask(["rev-parse", "-q", "--verify", "HEAD"])? else { return Ok(None) };
     let mut git = Command::new("git");
     git.arg("-C").arg(folder);
-    match clone.run(["hook", "-h"]) {
-        Err(GitError::Failed { code: 129, .. }) => {
-            git.args(["hook", "run", "--ignore-missing", "post-checkout", "--"]);
-            git.args([&*"0".repeat(head.len()), &head, "1"]);
-        }
+    if clone.ask(["hook", "-h"]).is_ok_and(|help| help.is_none()) {
         // Git before 2.36 has no command for a hook, and runs this one after every checkout.
-        Ok(_) | Err(_) => {
-            git.args(["checkout", "--quiet"]);
-        }
+        git.args(["checkout", "--quiet"]);
+    } else {
+        git.args(["hook", "run", "--ignore-missing", "post-checkout", "--"]);
+        git.args([&*"0".repeat(head.len()), &head, "1"]);
     }
     begin(git, attendance, watch).map(Some).map_err(|error| GitError::NotRun(error.failure))
 }
