@@ -59,7 +59,12 @@ fn never_loses_a_save(start: Option<&str>, change: impl Fn(&Path) -> Result<(), 
         };
         let app = format!("app {round}");
         if !fs::read_to_string(&path).is_ok_and(|text| text == app) && kept != app {
-            assert!(cfg!(windows) && done.is_ok(), "round {round} lost the app's save: {done:?}");
+            let met_the_gap = match &done {
+                Ok(()) => true,
+                Err(ChangeError::Failed { source, .. }) => source.raw_os_error() == Some(1176),
+                Err(ChangeError::Raced(_) | ChangeError::Stranded { .. }) => false,
+            };
+            assert!(cfg!(windows) && met_the_gap, "round {round} lost the app's save: {done:?}");
             lost += 1;
         }
         if let Err(ChangeError::Stranded { kept, .. }) = done {
@@ -67,7 +72,8 @@ fn never_loses_a_save(start: Option<&str>, change: impl Fn(&Path) -> Result<(), 
         }
     }
     eprintln!("{races} of 600 rounds met the app's save");
-    // Windows replaces a file in two steps, and a save between them is lost.
+    // Windows replaces a file in two steps, and a save between them is lost. It either puts the new
+    // file there or, with error 1176, moves the old one back over the save.
     assert!(lost <= 2, "{lost} saves were lost");
     drop(fs::remove_file(&app_file));
     assert_eq!(names(home.path()), ["settings.json"], "a temporary file was left behind");
