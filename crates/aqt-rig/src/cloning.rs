@@ -26,8 +26,12 @@ impl Session<'_> {
         let partial = beside.join(CLONE);
         fs::create_dir_all(folder.parent().unwrap_or(folder)).map_err(failed)?;
         remove_cut_off(&beside)?;
-        let move_in =
-            || fs::rename(&partial, folder).and_then(|()| fs::remove_dir(&beside)).map_err(failed);
+        let move_in = || {
+            fs::rename(&partial, folder).map_err(failed)?;
+            // It stays when a hook left something there.
+            let _ = fs::remove_dir(&beside);
+            Ok(())
+        };
         let attendance = match self.is_at_terminal() {
             true => Attendance::Terminal,
             false => Attendance::Unattended,
