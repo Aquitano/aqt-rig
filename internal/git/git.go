@@ -951,11 +951,14 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 	_ = os.Remove(beside)
 	clone := Repo{Dir: dir}
 	head, err := clone.text(ctx, "rev-parse", "-q", "--verify", "HEAD")
-	if err != nil {
+	if ExitCode(err) == 1 {
 		// git runs no hook for a clone without a commit.
-		return ctx.Err()
+		return nil
 	}
-	if _, err := clone.run(ctx, "hook", "-h"); ExitCode(err) != 129 {
+	if err != nil {
+		return err
+	}
+	if _, err := clone.run(ctx, "hook", "-h"); ExitCode(err) == 1 {
 		// Git before 2.36 has no command for a hook, and runs this one after every checkout.
 		return run("-C", dir, "checkout", "--quiet")
 	}
