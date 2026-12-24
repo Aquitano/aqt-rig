@@ -944,9 +944,18 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		if _, err := os.Stat(filepath.Join(partial, ".git", "index")); err != nil {
 			return errors.Join(failed, os.RemoveAll(beside))
 		}
-		return errors.Join(failed, os.Rename(partial, dir), os.Remove(beside))
+		return errors.Join(failed, moveClone(partial, dir))
 	}
-	return errors.Join(os.Rename(partial, dir), os.Remove(beside))
+	return moveClone(partial, dir)
+}
+
+// moveClone puts a whole clone in its place. The folder it was in stays when a hook left something there.
+func moveClone(partial, dir string) error {
+	if err := os.Rename(partial, dir); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Dir(partial))
+	return nil
 }
 
 // removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
