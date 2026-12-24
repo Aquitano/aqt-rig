@@ -389,13 +389,12 @@ impl Worker {
             return;
         }
         self.swept.push(folders.into());
-        let swept = if_there(fs::read_dir(folders)).and_then(|left| {
-            left.into_iter().flatten().try_for_each(|entry| {
-                let entry = entry?;
-                match entry.file_type()?.is_dir() {
-                    true => checkout::remove(&entry.path()),
-                    false => fs::remove_file(entry.path()),
-                }
+        let left = if_there(fs::read_dir(folders))
+            .and_then(|left| left.into_iter().flatten().collect::<io::Result<Vec<_>>>());
+        let swept = left.and_then(|left| {
+            left.iter().try_for_each(|entry| match entry.file_type()?.is_dir() {
+                true => checkout::remove(&entry.path()),
+                false => fs::remove_file(entry.path()),
             })
         });
         if let Err(error) = swept {
