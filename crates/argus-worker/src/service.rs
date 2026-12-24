@@ -320,12 +320,9 @@ impl Service<'_> {
         }
         let result = self.task_install();
         if result.is_err() && !was_registered {
-            let _ = self.task_uninstall();
+            let _ = self.uninstall_task();
         }
-        result.map_err(|error| match error {
-            ServiceError::Call(error) => ServiceError::Call(error),
-            error => error,
-        })
+        result
     }
 
     #[cfg(not(windows))]
