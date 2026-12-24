@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::Display;
+use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
-use std::{fs, io};
+
+use rig_native::if_there;
 
 use crate::path::RepoPath;
 use crate::report::{
@@ -220,11 +222,8 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
     /// Before the first revision, only the working tree can name the release it needs.
     fn rig_on_disk(&self) -> Result<Option<Vec<u8>>, Stopped> {
         let path = self.options.root.join(RIG);
-        match fs::read(&path) {
-            Ok(rig) => Ok(Some(rig)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(Stopped::unexpected(format!("{}: {error}", path.display()))),
-        }
+        if_there(fs::read(&path))
+            .map_err(|error| Stopped::unexpected(format!("{}: {error}", path.display())))
     }
 
     /// Gives each own skill and each marked file that is ready a revision of its own.

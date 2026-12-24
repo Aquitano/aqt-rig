@@ -14,10 +14,11 @@ use rig_native::links::{self, LinkError};
 use rig_native::process::{Failure, RunError, Sink, Stream, Streams};
 use sha2::{Digest, Sha256};
 
-use crate::http::{Expected, FetchError, Http, hex};
+use crate::http::{Expected, FetchError, Http};
 use crate::place::{How, Place};
 use crate::values::Audience;
 use crate::varlock::exit_status;
+use rig_native::hex;
 
 /// A step with the values of this machine filled in.
 #[derive(Clone, Debug)]

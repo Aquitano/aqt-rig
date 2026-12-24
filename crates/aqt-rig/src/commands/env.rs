@@ -1,9 +1,9 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::Path;
 
 use rig_config::is_variable_name;
+use rig_native::if_there;
 use rig_tools::{LOCAL, SCHEMA, Tool, Tools, is_local_ignored};
 
 use crate::command::{Command, Operands};
@@ -129,11 +129,8 @@ fn declare(repo: &Path, name: &str, public: bool) -> Result<Declared, Failure> {
             "{SCHEMA} is a link or not a file; env add edits only a file of the repo"
         )));
     }
-    let was = match fs::read(&path) {
-        Ok(data) => Some(data),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(Failure::new(format!("read {SCHEMA}: {error}"))),
-    };
+    let was = if_there(fs::read(&path))
+        .map_err(|error| Failure::new(format!("read {SCHEMA}: {error}")))?;
     let made_schema = was.is_none();
     let mut text = was.clone().unwrap_or_else(|| schema_header().into());
     if declares(&String::from_utf8_lossy(&text), name) {

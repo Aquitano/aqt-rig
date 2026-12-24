@@ -5,6 +5,7 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::Duration;
 
+use rig_native::hex;
 use sha2::{Digest, Sha256};
 use ureq::config::Config;
 use ureq::http::{StatusCode, Uri};
@@ -294,8 +295,4 @@ fn proxy(environment: &Environment) -> Result<Option<Proxy>, UnusableProxy> {
         }
     }
     proxy.build().map(Some).map_err(|_| unusable)
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

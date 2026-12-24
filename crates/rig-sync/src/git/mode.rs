@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 
+use rig_native::os_name;
 use rig_native::process::Input;
 use tempfile::TempDir;
 
-use super::{Git, GitError, Result, Upstream, With, fields, literal, not_signed, os, trimmed};
+use super::{Git, GitError, Result, Upstream, With, fields, literal, not_signed, trimmed};
 use crate::engine::Attendance;
 use crate::path::RepoPath;
 use crate::source::{Advanced, LocalChange, Published, Revision, ShareCommit, SyncSource};
@@ -136,7 +137,7 @@ impl Mode for Live {
             for (path, content) in files {
                 let input = With { input: Input::Bytes(content.clone()), ..With::default() };
                 let blob = trimmed(&git.run_with(["hash-object", "-w", "--stdin"], &input)?);
-                let entry = os(&[format!("100644,{blob},").as_bytes(), path.as_bytes()].concat());
+                let entry = os_name(&[format!("100644,{blob},").as_bytes(), path.as_bytes()].concat());
                 run(&["update-index".as_ref(), "--add".as_ref(), "--cacheinfo".as_ref(), &entry])?;
             }
             Ok(())
@@ -179,7 +180,7 @@ fn staged_under(git: &Git, from: &Revision, to: &Revision) -> Result<Vec<RepoPat
         // The stage is written out, since 0:foo would be read as a stage and a path.
         let entry = [b":0:", change.path.as_bytes()].concat();
         let query = ["rev-parse", "-q", "--verify"].map(OsString::from);
-        if git.ask(query.into_iter().chain([os(&entry)]))?.is_some() {
+        if git.ask(query.into_iter().chain([os_name(&entry)]))?.is_some() {
             under.push(change.path);
         }
     }
@@ -210,7 +211,7 @@ impl Plan {
             .prefix("aqt-rig-dry-run-")
             .tempdir()
             .map_err(|source| GitError::File { path: std::env::temp_dir(), source })?;
-        Ok(Self { objects, store: os(&quoted) })
+        Ok(Self { objects, store: os_name(&quoted) })
     }
 }
 

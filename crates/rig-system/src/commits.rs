@@ -350,15 +350,6 @@ fn stays_inside(path: &RepoPath) -> bool {
     !special && local.components().all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// Makes temporary folders for this user alone, also where others may read the folder around them.
-pub(crate) fn private_draft(prefix: &str) -> tempfile::Builder<'_, 'static> {
-    let mut draft = tempfile::Builder::new();
-    draft.prefix(prefix);
-    #[cfg(unix)]
-    draft.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    draft
-}
-
 pub(crate) fn write_file(file: &Path, data: &[u8], executable: bool) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         make_private_folder(folder)?;

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
 use rig_native::doc::{self, Format, from_typed, to_typed};
+use rig_native::hex;
 use rig_native::links::{located, resolve, same_path};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
@@ -118,7 +119,7 @@ impl Files<'_> {
     /// a secret.
     pub(crate) fn damaged(&self, target: &str, reason: String) -> StateError {
         let digest = Sha256::digest(target.as_bytes());
-        let name: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+        let name = hex(&digest[..16]);
         StateError::Damaged { path: self.state.path().join("records").join(name), reason }
     }
 

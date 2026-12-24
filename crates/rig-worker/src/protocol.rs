@@ -6,6 +6,7 @@ use std::num::NonZeroI64;
 use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::general_purpose::{GeneralPurpose, PAD};
+use rig_native::hex;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -117,7 +118,7 @@ pub struct Skill {
 pub fn inventory_digest(inventory: &[Inventory]) -> Result<String, serde_json::Error> {
     let mut json = serde_json::Serializer::with_formatter(Vec::new(), GoStrings);
     inventory.serialize(&mut json)?;
-    Ok(Sha256::digest(json.into_inner())[..8].iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hex(&Sha256::digest(json.into_inner())[..8]))
 }
 
 /// Escapes in strings what Go's encoder does beyond the JSON standard.

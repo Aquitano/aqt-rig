@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use rig_config::Config;
+use rig_native::atomic::{KEPT, with_suffix};
 use rig_native::links::{self, Action, Found, LinkError, Outcome, Seen, display};
 use rig_native::process;
 use rig_native::records::LinkRecord;
@@ -341,9 +342,7 @@ impl Run<'_> {
             self.out.say(Level::Warn, "skills", text);
         }
         if moved > 0 {
-            let mut aside = path.clone().into_os_string();
-            aside.push(".pre-aqt-rig");
-            let aside = display(Path::new(&aside), home);
+            let aside = display(&with_suffix(path, KEPT), home);
             let text = format!("{name}: {moved} in the way moved to {aside}");
             self.out.say(Level::Info, "skills", text);
         }

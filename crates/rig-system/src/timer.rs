@@ -1,12 +1,13 @@
 //! The job that keeps a machine in step without anyone watching: sync at the interval of `rig.yaml`.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rig_config::Os;
 use rig_native::atomic::write_private;
+use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 
 use crate::programs::{Call, CallError, Programs, Why};
@@ -218,11 +219,7 @@ impl<'a> Timer<'a> {
         }
         let mut removed = false;
         for path in &paths {
-            match fs::remove_file(path) {
-                Ok(()) => removed = true,
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(TimerError::io(path)(error)),
-            }
+            removed |= if_there(fs::remove_file(path)).map_err(TimerError::io(path))?.is_some();
         }
         if removed {
             self.run(self.scheduler.forget()).map_err(TimerError::Ask)?;
@@ -310,11 +307,8 @@ impl<'a> Timer<'a> {
 }
 
 fn read(path: &Path) -> Result<Option<JobFile>> {
-    match fs::read(path) {
-        Ok(data) => Ok(Some(JobFile { path: path.into(), data })),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(TimerError::io(path)(error)),
-    }
+    let data = if_there(fs::read(path)).map_err(TimerError::io(path))?;
+    Ok(data.map(|data| JobFile { path: path.into(), data }))
 }
 
 fn write(file: &JobFile) -> Result<()> {

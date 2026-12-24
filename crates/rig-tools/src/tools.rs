@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use rig_native::atomic::{TEMPORARY, Whose, make_private_folder, private_draft, sweep};
+use rig_native::if_there;
 use rig_native::process::RunError;
 use rig_native::records::StateFolder;
 
@@ -201,10 +202,7 @@ impl<'p> Tools<'p> {
         let unpacked = staging.path().join("unpacked");
         make_private_folder(&unpacked)?;
         unpack(download.path(), asset.packing, &unpacked, &asset.program)?;
-        match fs::remove_dir_all(&folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-            Ok(()) | Err(_) => {}
-        }
+        if_there(fs::remove_dir_all(&folder))?;
         Ok(fs::rename(&unpacked, &folder)?)
     }
 

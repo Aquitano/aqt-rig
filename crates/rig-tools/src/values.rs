@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
 use rig_config::{Available, Call, Fact, Given, Known, Literal, Plan, Reference, Secret};
+use rig_native::if_there;
 
 use crate::tools::Tools;
 use crate::varlock::{Cause, Item, LOCAL, Loaded, SCHEMA, Unread, profile_header};
@@ -242,11 +243,7 @@ impl Values {
 
 /// The names an `.env` file has a line for.
 fn local_names(path: &Path) -> io::Result<Vec<String>> {
-    let data = match fs::read(path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+    let data = if_there(fs::read(path))?.unwrap_or_default();
     Ok(String::from_utf8_lossy(&data).lines().filter_map(assigned).map(String::from).collect())
 }
 
@@ -261,11 +258,8 @@ fn assigned(line: &str) -> Option<&str> {
 }
 
 fn append(path: &Path, lines: &str) -> io::Result<()> {
-    let has_open_line = match fs::read(path) {
-        Ok(existing) => existing.last().is_some_and(|last| *last != b'\n'),
-        Err(error) if error.kind() == ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
-    };
+    let existing = if_there(fs::read(path))?.unwrap_or_default();
+    let has_open_line = existing.last().is_some_and(|last| *last != b'\n');
     let mut options = OpenOptions::new();
     options.append(true).create(true);
     #[cfg(unix)]

@@ -9,7 +9,9 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::atomic::{free_path, missing, move_aside, occupied, rename_new, with_suffix};
+use crate::atomic::KEPT;
+use crate::atomic::{free_path, move_aside, occupied, rename_new, with_suffix};
+use crate::is_missing;
 use crate::records::LinkRecord;
 
 mod paths;
@@ -89,7 +91,7 @@ impl fmt::Display for Found {
 pub fn inspect(path: &Path, repo: &Path, recorded: bool) -> Result<Found, LinkError> {
     let info = match fs::symlink_metadata(path) {
         Ok(info) => info,
-        Err(error) if missing(&error) => return Ok(Found::Nothing),
+        Err(error) if is_missing(&error) => return Ok(Found::Nothing),
         Err(error) => return Err(LinkError::io("look at", path)(error)),
     };
     if !is_link(&info) {
@@ -102,7 +104,7 @@ pub fn inspect(path: &Path, repo: &Path, recorded: bool) -> Result<Found, LinkEr
 
 /// A link that leads to something that cannot be read is not dead.
 fn is_dead(link: &Path) -> bool {
-    fs::metadata(link).is_err_and(|error| missing(&error))
+    fs::metadata(link).is_err_and(|error| is_missing(&error))
 }
 
 /// What holds a path: nothing, or one file, folder or link. A file swapped for another of the same
@@ -123,7 +125,7 @@ impl Seen {
         let failed = LinkError::io("look at", path);
         let info = match fs::symlink_metadata(path) {
             Ok(info) => info,
-            Err(error) if missing(&error) => return Ok(Self(None)),
+            Err(error) if is_missing(&error) => return Ok(Self(None)),
             Err(error) => return Err(failed(error)),
         };
         let Some(identity) = identity(path, false)? else { return Ok(Self(None)) };
@@ -297,7 +299,7 @@ pub fn plan(input: &Input<'_>) -> Result<Plan, LinkError> {
         plan.entries.push(Entry {
             action,
             target: want.target.clone(),
-            backup: want.backup.clone().unwrap_or_else(|| with_suffix(&path, ".pre-aqt-rig")),
+            backup: want.backup.clone().unwrap_or_else(|| with_suffix(&path, KEPT)),
             path,
             source: Some(source),
             restore: None,
@@ -402,7 +404,7 @@ fn dead_links(folder: &Path, repo: &Path) -> Result<Vec<PathBuf>, LinkError> {
     let failed = LinkError::io("list", folder);
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) if missing(&error) => return Ok(Vec::new()),
+        Err(error) if is_missing(&error) => return Ok(Vec::new()),
         Err(error) => return Err(failed(error)),
     };
     let mut dead = Vec::new();
@@ -466,7 +468,7 @@ impl Plan {
             action,
             target: display(&path, &self.home),
             source: None,
-            backup: with_suffix(&path, ".pre-aqt-rig"),
+            backup: with_suffix(&path, KEPT),
             path,
             restore,
             seen,
@@ -710,8 +712,8 @@ fn give_back_from(
     way_unchanged(copy, path, home, from, repo)?;
     match fs::symlink_metadata(path) {
         Ok(_) => return Ok(GivenBack::Kept),
-        Err(error) if missing(&error) && below_a_file(path) => return Ok(GivenBack::Kept),
-        Err(error) if missing(&error) => {}
+        Err(error) if is_missing(&error) && below_a_file(path) => return Ok(GivenBack::Kept),
+        Err(error) if is_missing(&error) => {}
         Err(error) => return Err(LinkError::io("look at", path)(error)),
     }
     if !occupied(copy).map_err(LinkError::io("look at", copy))? {
@@ -760,7 +762,7 @@ fn not_a_link(copy: &Path) -> Result<(), LinkError> {
     match fs::symlink_metadata(copy) {
         Ok(info) if is_link(&info) => Err(LinkError::WayChanged(copy.into())),
         Ok(_) => Ok(()),
-        Err(error) if missing(&error) => Ok(()),
+        Err(error) if is_missing(&error) => Ok(()),
         Err(error) => Err(LinkError::io("look at", copy)(error)),
     }
 }

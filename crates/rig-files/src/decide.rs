@@ -13,6 +13,7 @@ use rig_domain::{
     Release,
 };
 use rig_native::doc;
+use rig_native::is_missing;
 use rig_native::links::{
     Found, LinkError, Seen, canonical, in_home, in_repo, inspect, on_the_way, reach, within,
 };
@@ -25,7 +26,7 @@ use crate::outcome::{Addresses, FolderBack, InTheWay, Outcome, State, Why};
 use crate::question::Consent;
 use crate::records::{FileJournal, Kept, Stored};
 use crate::render::{NotRendered, Rendering, Wants, render};
-use crate::store::{Done, FileStore, Held, Job, Staged, backup_of, is_taken, missing};
+use crate::store::{Done, FileStore, Held, Job, Staged, backup_of, is_taken};
 use crate::target::{Part, TargetFile};
 
 /// The home folder of a machine and all that deciding its files reads.
@@ -302,7 +303,7 @@ impl<'a> Files<'a> {
         }
         let info = match fs::metadata(path) {
             Ok(info) => info,
-            Err(error) if missing(&error) => return Ok(None),
+            Err(error) if is_missing(&error) => return Ok(None),
             Err(error) => return Err(FileError::io("read", path)(error)),
         };
         if info.is_dir() && matches!(found, Found::OtherLink(_)) {
@@ -315,7 +316,7 @@ impl<'a> Files<'a> {
         }
         match fs::read(path) {
             Ok(live) => Ok(Some(live)),
-            Err(error) if missing(&error) => Ok(None),
+            Err(error) if is_missing(&error) => Ok(None),
             Err(error) => Err(FileError::io("read", path)(error)),
         }
     }

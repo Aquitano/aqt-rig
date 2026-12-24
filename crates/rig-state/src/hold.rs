@@ -1,10 +1,11 @@
 //! The small durable marker that keeps sync from undoing a local rollback.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::PathBuf;
 
 use rig_native::atomic::write_private;
+use rig_native::if_there;
 use rig_native::records::{StateFolder, path_text};
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +46,9 @@ impl Hold {
 
     pub fn read(state: &StateFolder) -> Result<Option<Self>, HoldError> {
         let path = Self::path(state);
-        let data = match fs::read(&path) {
-            Ok(data) => data,
-            Err(source) if source.kind() == ErrorKind::NotFound => return Ok(None),
+        let data = match if_there(fs::read(&path)) {
+            Ok(Some(data)) => data,
+            Ok(None) => return Ok(None),
             Err(source) => return Err(HoldError::Io { path, source }),
         };
         let hold: Self = serde_json::from_slice(&data).map_err(|error| HoldError::Damaged {
@@ -80,10 +81,6 @@ impl Hold {
 
     pub fn clear(state: &StateFolder) -> Result<(), HoldError> {
         let path = Self::path(state);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(source) if source.kind() == ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(HoldError::Io { path, source }),
-        }
+        if_there(fs::remove_file(&path)).map(drop).map_err(|source| HoldError::Io { path, source })
     }
 }

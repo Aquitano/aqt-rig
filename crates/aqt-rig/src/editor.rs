@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rig_config::{RIG_FILE, Tree};
 use rig_native::atomic::stage;
+use rig_native::if_there;
 use rig_native::links;
 use rig_sync::{Git, SKILL_FILE, may_have_history};
 use rig_tools::{CodegenError, Place, SCHEMA, TSCONFIG, Tools};
@@ -141,10 +142,7 @@ fn generate(place: &Place) -> ValueTypes {
             inside(repo, folder).map_err(io::Error::other)?;
         }
         // Gone first, so a failed run leaves no types of an older schema to read.
-        match fs::remove_file(&generated) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            Ok(()) | Err(_) => {}
-        }
+        if_there(fs::remove_file(&generated))?;
         generate_in(place, TYPES_FOLDER, &format!("../{TYPES_FILE}")).map(drop)
     };
     match generate() {
@@ -175,11 +173,11 @@ pub fn generate_in(place: &Place, folder: &str, output: &str) -> Result<String, 
 fn inside(repo: &Path, folder: &str) -> Result<(), EditorError> {
     let failed = |source| EditorError::Write { file: folder.into(), source };
     let root = links::resolve(repo).map_err(failed)?;
-    match links::resolve(&repo.join(folder)) {
-        Ok(to) if to.starts_with(&root) => Ok(()),
-        Ok(to) => Err(EditorError::Outside { folder: folder.into(), to }),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(failed(error)),
+    match if_there(links::resolve(&repo.join(folder))).map_err(failed)? {
+        Some(to) if !to.starts_with(&root) => {
+            Err(EditorError::Outside { folder: folder.into(), to })
+        }
+        Some(_) | None => Ok(()),
     }
 }
 

@@ -2,12 +2,13 @@
 //! a line that says aqt-rig wrote it, and a skill without that line is never touched.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::{Component, Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
 use rig_config::{Release, expand_home, skill_folder_of};
 use rig_native::atomic::{ChangeError, TEMPORARY, private_draft, rename_new, write_private};
+use rig_native::if_there;
 use rig_native::links::{self, LinkError};
 use serde::Serialize;
 
@@ -172,11 +173,10 @@ fn install(
 
 /// Follows no link: a folder or a file that is one belongs to someone else.
 fn look(folder: &Path, wanted: &[(&str, Vec<u8>)]) -> Result<Found, SkillError> {
-    match folder.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Found::Nothing),
-        Err(error) => return Err(SkillError::at("look at", folder)(error)),
-        Ok(found) if !found.is_dir() => return Ok(Found::Foreign),
-        Ok(_) => {}
+    match if_there(folder.symlink_metadata()).map_err(SkillError::at("look at", folder))? {
+        None => return Ok(Found::Nothing),
+        Some(found) if !found.is_dir() => return Ok(Found::Foreign),
+        Some(_) => {}
     }
     let main = read_file(&folder.join(MAIN))?.unwrap_or_default();
     let Some(version) = version_of(&String::from_utf8_lossy(&main)) else {
@@ -188,11 +188,11 @@ fn look(folder: &Path, wanted: &[(&str, Vec<u8>)]) -> Result<Found, SkillError> 
 
 /// The content of a file, or `None` when there is none, or something else.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SkillError> {
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(SkillError::at("look at", path)(error)),
-        Ok(found) if !found.is_file() => Ok(None),
-        Ok(_) => fs::read(path).map(Some).map_err(SkillError::at("read", path)),
+    match if_there(path.symlink_metadata()).map_err(SkillError::at("look at", path))? {
+        Some(found) if found.is_file() => {
+            fs::read(path).map(Some).map_err(SkillError::at("read", path))
+        }
+        Some(_) | None => Ok(None),
     }
 }
 

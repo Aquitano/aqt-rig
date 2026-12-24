@@ -2,14 +2,15 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rig_config::FileFormat;
 use rig_domain::{Content, Decided, Decision, Observation, Store, WriteError};
 use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked};
+use rig_native::atomic::{KEPT, with_suffix};
 use rig_native::doc::{self, Change, Format};
+use rig_native::is_missing;
 use rig_native::links::{Found, Seen, reach};
 
 use crate::error::{FileError, Unusable};
@@ -210,7 +211,7 @@ impl Job<'_> {
         match self.found {
             Found::RealFile => match fs::symlink_metadata(&self.path) {
                 Ok(info) => Ok(info.is_file()),
-                Err(error) if missing(&error) => Ok(false),
+                Err(error) if is_missing(&error) => Ok(false),
                 Err(error) => Err(failed(FileError::io("look at", &self.path)(error))),
             },
             Found::Nothing | Found::Replaceable(_) | Found::OtherLink(_) | Found::RealFolder => {
@@ -290,10 +291,6 @@ impl Store for FileStore<'_> {
     }
 }
 
-pub(crate) fn missing(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-}
-
 pub(crate) fn is_taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
@@ -301,15 +298,11 @@ pub(crate) fn is_taken(path: &Path) -> bool {
 /// The first free path of `<path>.pre-aqt-rig`, `<path>.pre-aqt-rig-2` and so on. `freed` counts as
 /// free.
 pub(crate) fn backup_of(path: &Path, freed: Option<&Path>) -> PathBuf {
-    let with = |suffix: &str| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    let mut backup = with(".pre-aqt-rig");
+    let wanted = with_suffix(path, KEPT);
+    let mut backup = wanted.clone();
     let mut n = 2;
     while Some(backup.as_path()) != freed && is_taken(&backup) {
-        backup = with(&format!(".pre-aqt-rig-{n}"));
+        backup = with_suffix(&wanted, &format!("-{n}"));
         n += 1;
     }
     backup

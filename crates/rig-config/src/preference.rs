@@ -1,6 +1,7 @@
 use std::fs;
 
 use rig_native::doc;
+use rig_native::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -42,7 +43,7 @@ struct RawPreference<'a> {
 pub fn preference_file(target: &str, key: &doc::Path) -> String {
     let keys: Vec<_> = key.0.iter().map(|key| quote(key)).collect();
     let digest = Sha256::digest(format!("{target}\0[{}]", keys.join(" ")));
-    let name: String = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect();
+    let name = hex(&digest[..12]);
     format!("{PREFERENCES_FOLDER}/{name}.json")
 }
 

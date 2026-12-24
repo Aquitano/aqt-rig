@@ -1,6 +1,7 @@
-use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+use rig_native::os_name;
 
 /// A path in the repo as the source names it: slashes, and bytes that need not be UTF-8. It is
 /// text only where a person reads it.
@@ -40,20 +41,8 @@ impl RepoPath {
 
     /// The path in a checkout at `root`.
     pub fn local(&self, root: &Path) -> PathBuf {
-        root.join(os_path(&self.0))
+        root.join(os_name(&self.0))
     }
-}
-
-#[cfg(unix)]
-fn os_path(bytes: &[u8]) -> Cow<'_, Path> {
-    use std::os::unix::ffi::OsStrExt;
-    Cow::Borrowed(Path::new(std::ffi::OsStr::from_bytes(bytes)))
-}
-
-/// Git for Windows gives every path as UTF-8.
-#[cfg(not(unix))]
-fn os_path(bytes: &[u8]) -> Cow<'_, Path> {
-    Cow::Owned(PathBuf::from(String::from_utf8_lossy(bytes).as_ref()))
 }
 
 impl fmt::Display for RepoPath {

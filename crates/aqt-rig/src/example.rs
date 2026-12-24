@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use include_dir::{Dir, include_dir};
 use rig_config::{Manager, RELEASES, Release};
 use rig_native::atomic::{private_draft, rename_new};
+use rig_native::if_there;
 use rig_sync::{Git, GitError, list};
 use rig_tools::SCHEMA;
 
@@ -86,11 +87,10 @@ pub struct Building {
 /// Whether an empty folder is at `path`. Anything else that is there is an error, a link too.
 pub fn is_empty_folder(path: &Path) -> Result<bool, NewError> {
     let shown = || path.display().to_string();
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(NewError::at(path)(error)),
-        Ok(found) if !found.is_dir() => return Err(NewError::Exists(shown())),
-        Ok(_) => {}
+    match if_there(path.symlink_metadata()).map_err(NewError::at(path))? {
+        None => return Ok(false),
+        Some(found) if !found.is_dir() => return Err(NewError::Exists(shown())),
+        Some(_) => {}
     }
     match fs::read_dir(path).map_err(NewError::at(path))?.next() {
         None => Ok(true),

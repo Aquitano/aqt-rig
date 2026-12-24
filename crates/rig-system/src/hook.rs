@@ -3,16 +3,18 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, BufRead, ErrorKind};
+use std::io::{self, BufRead};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use rig_config::{CommitFile, ENTRY_FILE, EntryKind, PREFERENCES_FOLDER, Problems, RIG_FILE, Rig};
+use rig_native::atomic::private_draft;
 use rig_native::atomic::{rename_new, stage};
+use rig_native::if_there;
 use rig_native::links::{LinkError, canonical, resolve, within};
 use rig_script::is_data_file;
 use rig_sync::{RepoPath, SKILL_FILE};
 
-use crate::commits::{Change, CommitError, Commits, Entry, Kind, private_draft};
+use crate::commits::{Change, CommitError, Commits, Entry, Kind};
 
 /// The line that makes a pre-push hook aqt-rig's own. The Go program looks for it too.
 const MARKER: &str = "# Written by aqt-rig, which replaces this file; a pre-push hook of your own in its place stays.";
@@ -142,11 +144,10 @@ pub fn ensure_hook(repo: &Path) -> Result<Hook, HookError> {
 
 fn inspect(path: &Path) -> Result<Found, HookError> {
     let failed = |source| HookError::Io { doing: "read", path: path.into(), source };
-    let info = match fs::symlink_metadata(path) {
-        Ok(info) if !info.is_file() => return Ok(Found::Foreign),
-        Ok(info) => info,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Found::Nothing),
-        Err(error) => return Err(failed(error)),
+    let info = match if_there(fs::symlink_metadata(path)).map_err(failed)? {
+        None => return Ok(Found::Nothing),
+        Some(info) if !info.is_file() => return Ok(Found::Foreign),
+        Some(info) => info,
     };
     #[cfg(unix)]
     let runs = std::os::unix::fs::PermissionsExt::mode(&info.permissions()) & 0o100 != 0;
@@ -341,7 +342,7 @@ fn with_inputs<T>(
         },
     };
     let files = entries.iter().map(file).collect();
-    let folder = private_draft("aqt-rig-commit-").tempdir();
+    let folder = private_draft("aqt-rig-commit-", &std::env::temp_dir());
     let folder = folder.map_err(PushError::Folder)?;
     commits.write_files(&inputs, folder.path())?;
     let given = read(folder.path(), files);

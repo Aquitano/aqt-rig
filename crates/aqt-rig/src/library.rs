@@ -2,7 +2,7 @@
 //! is still as it was copied is ever replaced.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display, Formatter, Write};
+use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use include_dir::{Dir, include_dir};
 use rig_native::atomic::{ChangeError, Whose, rename_new, sweep, write_private};
+use rig_native::{hex, if_there, is_missing};
 use rig_script::specifiers;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -170,12 +171,8 @@ impl Manifest {
         struct Written {
             modules: Option<Vec<Copied>>,
         }
-        let data = match fs::read(repo.join(MANIFEST)) {
-            Ok(data) => data,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Self { data: None, modules: Vec::new() });
-            }
-            Err(error) => return Err(error.into()),
+        let Some(data) = if_there(fs::read(repo.join(MANIFEST)))? else {
+            return Ok(Self { data: None, modules: Vec::new() });
         };
         let written = serde_json::from_slice::<Written>(&data)?;
         let modules = written.modules.ok_or(ManifestError::NoList)?;
@@ -387,10 +384,7 @@ fn sibling(into: &str, what: &str) -> String {
 }
 
 fn remove_folder(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        Ok(()) | Err(_) => Ok(()),
-    }
+    if_there(fs::remove_dir_all(path)).map(drop)
 }
 
 /// What the code of a repo becomes once it imports a copy.
@@ -510,9 +504,7 @@ pub fn difference(repo: &Path, copy: &Copy) -> io::Result<String> {
     let own = match read_copy(repo, &copy.path) {
         Ok(own) => own,
         // A copy that is gone, or that a link leads to, differs in every file.
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Files::new()
-        }
+        Err(error) if is_missing(&error) => Files::new(),
         Err(error) => return Err(error),
     };
     let shipped = shipped(&copy.name).unwrap_or_default();
@@ -612,10 +604,7 @@ pub fn hash(files: &Files) -> String {
         sum.update(format!("{name}\0{}\0", text.len()));
         sum.update(text);
     }
-    sum.finalize().iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    hex(&sum.finalize())
 }
 
 /// The content as git stores it, since a checkout can hold CRLF.

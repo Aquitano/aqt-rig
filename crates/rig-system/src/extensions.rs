@@ -5,20 +5,22 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rig_config::{Problems, RIG_FILE, Rig};
 use rig_native::atomic::make_private_folder;
+use rig_native::atomic::private_draft;
 use rig_native::process::{Stream, Watch};
 use rig_native::records::{StateError, StateFolder};
+use rig_native::{hex, if_there};
 use rig_state::{Event, ExtensionFailure, Moment, Remembered};
 
 use sha2::{Digest, Sha256};
 
-use crate::commits::{CommitError, Commits, Entry, private_draft, write_file};
+use crate::commits::{CommitError, Commits, Entry, write_file};
 use crate::programs::{Call, CallError, Programs, Why};
 
 /// Holds the extensions of a repo, one folder each.
@@ -150,7 +152,7 @@ fn sum_of(entries: &[Entry]) -> String {
         sum.update(path.as_bytes());
         sum.update([0]);
     }
-    sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&sum.finalize())
 }
 
 /// Writes an install beside the live one and returns the name of its folder. The live one stays whole
@@ -164,7 +166,7 @@ fn unpack(
 ) -> Result<String, InstallError> {
     const PREFIX: &str = ".install-";
     make_private_folder(at)?;
-    let draft = private_draft(PREFIX).tempdir_in(at)?;
+    let draft = private_draft(PREFIX, at)?;
     commits.write_files(entries, draft.path())?;
     let text = helper(draft.path()).map_err(InstallError::Helper)?;
     write_file(&draft.path().join(HELPER), text.as_bytes(), false)?;
@@ -181,11 +183,9 @@ fn remove(folder: &StateFolder) -> Result<()> {
         rig_state::update(folder, |state| state.extensions = None)?;
     }
     let path = installs(folder);
-    match fs::remove_dir_all(&path) {
-        Err(source) if source.kind() != ErrorKind::NotFound => {
-            Err(ExtensionError::Io { path, source })
-        }
-        Ok(()) | Err(_) => Ok(()),
+    match if_there(fs::remove_dir_all(&path)) {
+        Ok(_) => Ok(()),
+        Err(source) => Err(ExtensionError::Io { path, source }),
     }
 }
 

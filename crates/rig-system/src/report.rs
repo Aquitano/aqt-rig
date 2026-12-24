@@ -1,11 +1,12 @@
 //! Sends the status of this machine to the URL that `machine.yaml` names, once after each run.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::Path;
 use std::time::Duration;
 
 use rig_config::{Secret, escape_html};
+use rig_native::if_there;
 use rig_state::Event;
 use rig_tools::{Http, Post, SendError};
 use serde::Serialize;
@@ -134,11 +135,7 @@ pub enum TokenError {
 
 /// Reads the first line of the token file. A missing or empty one is no token.
 pub fn read_token(path: &Path) -> Result<Option<Secret<String>>, TokenError> {
-    let data = match fs::read(path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
+    let Some(data) = if_there(fs::read(path))? else { return Ok(None) };
     let line = data.split(|b| *b == b'\n').next().unwrap_or_default();
     let line = std::str::from_utf8(line).map_err(|_| TokenError::NotText)?.trim();
     let token = || Secret::new(vec!["report.token".into()], line.to_owned());

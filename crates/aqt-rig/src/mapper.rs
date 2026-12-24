@@ -13,6 +13,7 @@ use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::process::ExitCode;
 
 use rig_config::assigned_profiles;
+use rig_native::hex;
 use rig_script::{Refused, is_data_file, to_json};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -140,8 +141,7 @@ fn answer(
             projects.remove(&handle);
             let project = Project::open(machine, params.config_file_name.as_ref());
             let text = project.types.as_ref().map_or_else(ToString::to_string, Clone::clone);
-            let identity: String =
-                Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect();
+            let identity = hex(&Sha256::digest(text));
             let answer = json!({ "configIdentity": identity, "watchedFiles": project.watched });
             projects.insert(handle, project);
             answer

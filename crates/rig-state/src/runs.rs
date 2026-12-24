@@ -11,6 +11,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use rig_native::atomic::write_private;
+use rig_native::if_there;
 use rig_native::records::{StateFolder, path_text};
 use rig_sync::Revision;
 use serde::{Deserialize, Serialize};
@@ -231,9 +232,8 @@ impl Journal {
     /// From the oldest on.
     fn ids(&self) -> Result<Vec<RunId>, JournalError> {
         let failed = |source| JournalError::Io { path: self.folder.clone(), source };
-        let entries = match fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries.map_err(failed)?,
+        let Some(entries) = if_there(fs::read_dir(&self.folder)).map_err(failed)? else {
+            return Ok(Vec::new());
         };
         let mut ids = Vec::new();
         for entry in entries {

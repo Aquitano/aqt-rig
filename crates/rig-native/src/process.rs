@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 mod pipes;
 
+use crate::after_colon;
 use pipes::{Now, Pipe, Raw, Stop, Stopped};
 
 /// How long output may stay open after its program ended, since a child such as ssh can keep it.
@@ -148,7 +149,7 @@ pub enum Failure {
 
 /// A program that did not start or did not succeed.
 #[derive(Debug, thiserror::Error)]
-#[error("{}: {failure}{}", shown(.program, .args), after_colon(.output))]
+#[error("{}: {failure}{}", shown(.program, .args), said(.output))]
 pub struct RunError {
     pub program: OsString,
     pub args: Vec<OsString>,
@@ -177,10 +178,8 @@ fn shown(program: &OsStr, args: &[OsString]) -> String {
     std::iter::once(program.to_string_lossy()).chain(args).collect::<Vec<_>>().join(" ")
 }
 
-fn after_colon(output: &Output) -> String {
-    let text = String::from_utf8_lossy(&output.stderr.kept);
-    let text = text.trim();
-    if text.is_empty() { String::new() } else { format!(": {text}") }
+fn said(output: &Output) -> String {
+    after_colon(String::from_utf8_lossy(&output.stderr.kept).trim())
 }
 
 /// Runs a program without input to its end and captures its output. See [`start`].

@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use super::LinkError;
-use crate::atomic::missing;
+use crate::is_missing;
 
 /// Whether a path is a symbolic link or, on Windows, a junction.
 pub fn is_link(info: &Metadata) -> bool {
@@ -41,7 +41,7 @@ pub fn target(path: &Path) -> Result<Option<PathBuf>, LinkError> {
     match fs::symlink_metadata(path) {
         Ok(info) if is_link(&info) => {}
         Ok(_) => return Ok(None),
-        Err(error) if missing(&error) => return Ok(None),
+        Err(error) if is_missing(&error) => return Ok(None),
         Err(error) => return Err(failed(error)),
     }
     let written = fs::read_link(path).map_err(failed)?;
@@ -120,7 +120,7 @@ pub fn in_repo(path: &Path, repo: &Path) -> Result<bool, LinkError> {
     let Some(repo_itself) = identity(repo, true)? else { return Ok(false) };
     let is_folder = match fs::symlink_metadata(path) {
         Ok(info) => info.is_dir(),
-        Err(error) if missing(&error) => false,
+        Err(error) if is_missing(&error) => false,
         Err(error) => return Err(LinkError::io("look at", path)(error)),
     };
     if is_folder {
@@ -150,7 +150,7 @@ pub fn on_the_way(path: &Path, from: &Path, home: &Path) -> Result<(), LinkError
         match fs::symlink_metadata(folder) {
             Ok(info) if is_link(&info) => return Err(LinkError::OnTheWay(display(folder, home))),
             Ok(_) => {}
-            Err(error) if missing(&error) => {}
+            Err(error) if is_missing(&error) => {}
             Err(error) => return Err(LinkError::io("look at", folder)(error)),
         }
     }
@@ -211,7 +211,7 @@ pub(super) struct Identity(u64, u64);
 pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, LinkError> {
     match system::identity(path, follow) {
         Ok(identity) => Ok(Some(identity)),
-        Err(error) if missing(&error) => Ok(None),
+        Err(error) if is_missing(&error) => Ok(None),
         Err(error) => Err(LinkError::io("look at", path)(error)),
     }
 }
@@ -221,7 +221,7 @@ pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, Li
 fn reached(path: &Path) -> Result<Option<Identity>, LinkError> {
     match system::identity(path, true) {
         Ok(identity) => Ok(Some(identity)),
-        Err(error) if missing(&error) || system::leads_nowhere(&error) => Ok(None),
+        Err(error) if is_missing(&error) || system::leads_nowhere(&error) => Ok(None),
         Err(error) => Err(LinkError::io("look at", path)(error)),
     }
 }
@@ -318,7 +318,7 @@ fn follow(path: &Path) -> Result<Walk, LinkError> {
         let next = walk.at.join(&name);
         let info = match fs::symlink_metadata(&next) {
             Ok(info) => info,
-            Err(error) if missing(&error) => {
+            Err(error) if is_missing(&error) => {
                 walk.rest.push_front(name);
                 return Ok(walk);
             }

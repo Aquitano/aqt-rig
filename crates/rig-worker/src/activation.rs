@@ -7,7 +7,8 @@ use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::write_private;
+use rig_native::atomic::{with_suffix, write_private};
+use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use serde::{Deserialize, Serialize};
 
@@ -122,7 +123,7 @@ impl ManagedWorker {
     }
 
     fn record(&self) -> PathBuf {
-        beside(&self.config, ".activation")
+        with_suffix(&self.config, ".activation")
     }
 
     fn read(&self) -> Result<State, Inactive> {
@@ -130,13 +131,8 @@ impl ManagedWorker {
         struct Version {
             version: u64,
         }
-        let data = std::fs::read(self.record()).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                Inactive::Missing
-            } else {
-                Inactive::Unreadable(error)
-            }
-        })?;
+        let data = if_there(std::fs::read(self.record())).map_err(Inactive::Unreadable)?;
+        let data = data.ok_or(Inactive::Missing)?;
         let Version { version } = serde_json::from_slice(&data).map_err(|_| Inactive::Malformed)?;
         if version != VERSION {
             return Err(Inactive::UnknownVersion(version));
@@ -177,13 +173,7 @@ impl Withdrawn {
 /// The lock between a job's start and a withdrawal. It is held briefly, unlike the lock a worker
 /// holds for as long as it runs.
 pub(crate) fn admission_lock(config: &Path) -> Result<Lock, LockError> {
-    Lock::wait(&beside(config, ".admission"))
-}
-
-fn beside(config: &Path, suffix: &str) -> PathBuf {
-    let mut path = config.as_os_str().to_owned();
-    path.push(suffix);
-    path.into()
+    Lock::wait(&with_suffix(config, ".admission"))
 }
 
 fn encode(state: State) -> io::Result<Vec<u8>> {

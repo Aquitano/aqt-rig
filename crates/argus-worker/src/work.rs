@@ -8,7 +8,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rig_native::atomic::make_private_folder;
+use rig_native::atomic::{make_private_folder, with_suffix};
+use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use rig_system::Programs;
 use rig_tools::{Http, Interrupt};
@@ -179,9 +180,7 @@ pub struct Worker {
 impl Worker {
     /// Takes the config's lock, so only one worker runs for it.
     pub fn new(setup: Setup) -> Result<(Self, Stop), StartError> {
-        let mut lock = setup.config.as_os_str().to_owned();
-        lock.push(".lock");
-        let lock = Lock::take(Path::new(&lock))?;
+        let lock = Lock::take(&with_suffix(&setup.config, ".lock"))?;
         let file = FileId::of(&setup.binary).map_err(StartError::Binary)?;
         let (sender, events) = channel();
         let stop = Stop { interrupt: setup.interrupt.clone(), events: sender.clone() };
@@ -390,14 +389,13 @@ impl Worker {
             return;
         }
         self.swept.push(folders.into());
-        let left = match fs::read_dir(folders) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-            left => left.and_then(Iterator::collect::<io::Result<Vec<_>>>),
-        };
-        let swept = left.and_then(|left| {
-            left.iter().try_for_each(|entry| match entry.file_type()?.is_dir() {
-                true => checkout::remove(&entry.path()),
-                false => fs::remove_file(entry.path()),
+        let swept = if_there(fs::read_dir(folders)).and_then(|left| {
+            left.into_iter().flatten().try_for_each(|entry| {
+                let entry = entry?;
+                match entry.file_type()?.is_dir() {
+                    true => checkout::remove(&entry.path()),
+                    false => fs::remove_file(entry.path()),
+                }
             })
         });
         if let Err(error) = swept {

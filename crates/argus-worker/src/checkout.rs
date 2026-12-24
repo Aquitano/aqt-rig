@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rig_native::atomic::make_private_folder;
+use rig_native::if_there;
 use rig_native::links::resolve;
 use rig_worker::Project;
 use rig_worker::protocol::Assignment;
@@ -198,19 +199,11 @@ fn from_repo(repo: &Path, url: &str) -> OsString {
 /// Removes a job folder, also when the job left read-only files or folders in it, as a Go module
 /// cache is.
 pub fn remove(folder: &Path) -> io::Result<()> {
-    if let Err(error) = gone(fs::remove_dir_all(folder)) {
+    if let Err(error) = if_there(fs::remove_dir_all(folder)) {
         make_writable(folder);
-        gone(fs::remove_dir_all(folder)).map_err(|_| error)?;
+        if_there(fs::remove_dir_all(folder)).map_err(|_| error)?;
     }
     Ok(())
-}
-
-fn gone(removed: io::Result<()>) -> io::Result<()> {
-    removed.or_else(
-        |error| {
-            if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) }
-        },
-    )
 }
 
 /// Follows no link, so it changes nothing outside `folder`.

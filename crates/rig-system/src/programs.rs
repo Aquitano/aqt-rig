@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use rig_native::after_colon;
 use rig_native::process::{
     self, Containment, Failure, Input, Limits, RunError, Streams, Terminal, Watch,
 };
@@ -87,10 +88,6 @@ pub enum Why {
     NotStarted,
     #[error("{0}")]
     Other(String),
-}
-
-fn after_colon(text: &str) -> String {
-    if text.is_empty() { String::new() } else { format!(": {text}") }
 }
 
 /// A limit as people read it, such as `2m0s`.

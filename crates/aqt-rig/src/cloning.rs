@@ -2,10 +2,11 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rig_native::if_there;
 use rig_native::process::{Failure as Ended, Watch};
 use rig_sync::{Attendance, may_go_on_as_url, shown_url, start_clone, without_logins};
 use rig_tools::Writer;
@@ -76,10 +77,7 @@ fn remove_cut_off(beside: &Path) -> Result<(), Failure> {
     let failed = |error: io::Error| {
         Failure::new(format!("remove a clone that was cut off at {shown}: {error}"))
     };
-    let entries = match fs::read_dir(beside) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        entries => entries.map_err(failed)?,
-    };
+    let Some(entries) = if_there(fs::read_dir(beside)).map_err(failed)? else { return Ok(()) };
     for entry in entries {
         let name = entry.map_err(failed)?.file_name();
         if name != CLONE {

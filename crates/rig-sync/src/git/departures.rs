@@ -9,6 +9,7 @@ use std::io;
 use std::path::Path;
 
 use rig_native::process::Input;
+use rig_native::{is_missing, os_bytes};
 
 use super::mode::Mode;
 use super::{Git, GitError, Result, With, fields, literal};
@@ -174,7 +175,7 @@ impl<M: Mode> Git<M> {
                 entries.map_err(failed)?.iter().map(fs::DirEntry::file_name).collect();
             names.sort();
             for name in names {
-                self.walk(&path.join(&name_bytes(name)), false, disk)?;
+                self.walk(&path.join(&os_bytes(&name)), false, disk)?;
             }
         } else {
             disk.other.push(path.clone());
@@ -270,26 +271,12 @@ impl<M: Mode> Git<M> {
     }
 }
 
-fn is_missing(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
-}
-
-#[cfg(unix)]
-fn name_bytes(name: OsString) -> Vec<u8> {
-    std::os::unix::ffi::OsStringExt::into_vec(name)
-}
-
-#[cfg(not(unix))]
-fn name_bytes(name: OsString) -> Vec<u8> {
-    name.to_string_lossy().into_owned().into_bytes()
-}
-
 /// A line for git's standard input. Bare, a path that starts with a quote is read as a quoted one,
 /// and one that ends in a carriage return loses it.
 fn quoted(path: &Path) -> Vec<u8> {
-    let bytes = name_bytes(path.as_os_str().to_owned());
+    let bytes = os_bytes(path.as_os_str());
     let mut line = vec![b'"'];
-    for byte in bytes {
+    for &byte in &*bytes {
         match byte {
             b'\\' if cfg!(windows) => line.push(b'/'),
             b'"' | b'\\' => line.extend([b'\\', byte]),

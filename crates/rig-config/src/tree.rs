@@ -4,6 +4,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use rig_native::links::{self, LinkError};
+use rig_native::os_bytes;
 use rig_sync::{RepoPath, SKILL_FILE};
 
 use crate::text::{clean, inside, suggest};
@@ -118,7 +119,7 @@ impl Tree {
     fn names(&self, folder: &[u8]) -> io::Result<BTreeSet<Vec<u8>>> {
         let Some(listed) = &self.commit else {
             let entries = fs::read_dir(local(&self.root, folder))?;
-            return entries.map(|entry| Ok(name_bytes(&entry?.file_name()))).collect();
+            return entries.map(|entry| Ok(os_bytes(&entry?.file_name()).into())).collect();
         };
         let Some((folder, EntryKind::Folder)) = resolve(listed, folder) else {
             return Ok(BTreeSet::new());
@@ -201,16 +202,6 @@ fn local(root: &Path, path: &[u8]) -> PathBuf {
 
 fn parent(path: &[u8]) -> Vec<u8> {
     RepoPath::new(path).parent().map_or_else(|| b".".to_vec(), |folder| folder.as_bytes().into())
-}
-
-#[cfg(unix)]
-fn name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
-    std::os::unix::ffi::OsStrExt::as_bytes(name).into()
-}
-
-#[cfg(not(unix))]
-fn name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
-    name.to_string_lossy().into_owned().into_bytes()
 }
 
 /// Follows the links in a path one name at a time, as a checkout does, and gives the path and kind it

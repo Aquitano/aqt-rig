@@ -8,6 +8,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::ops::Deref;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
+use rig_native::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -435,7 +436,7 @@ pub struct Digest(String);
 
 impl Digest {
     pub fn of(data: &[u8]) -> Self {
-        Self(Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect())
+        Self(hex(&Sha256::digest(data)))
     }
 
     pub fn as_str(&self) -> &str {

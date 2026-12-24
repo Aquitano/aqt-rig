@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::atomic::{ChangeError, Whose, is_temporary, sweep, write_private};
 use crate::lock::{Lock, LockError};
+use crate::{hex, if_there};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -143,11 +144,9 @@ impl StateFolder {
     pub fn save_records(&self, records: &StoreRecords) -> Result<(), StateError> {
         let path = self.records_path(&records.target);
         if records.records.is_empty() && !records.secret && records.moved_to.is_empty() {
-            return match fs::remove_file(&path) {
-                Err(source) if source.kind() != ErrorKind::NotFound => {
-                    Err(StateError::Io { doing: "remove", path, source })
-                }
-                Ok(()) | Err(_) => Ok(()),
+            return match if_there(fs::remove_file(&path)) {
+                Ok(_) => Ok(()),
+                Err(source) => Err(StateError::Io { doing: "remove", path, source }),
             };
         }
         save(path, serde_json::to_string(records))
@@ -157,10 +156,8 @@ impl StateFolder {
     pub fn all_records(&self) -> Result<Listing, StateError> {
         let folder = self.0.join("records");
         let failed = |source| StateError::Io { doing: "list", path: folder.clone(), source };
-        let entries = match fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Listing::default()),
-            Err(error) => return Err(failed(error)),
+        let Some(entries) = if_there(fs::read_dir(&folder)).map_err(failed)? else {
+            return Ok(Listing::default());
         };
         let mut paths = Vec::new();
         for entry in entries {
@@ -286,17 +283,17 @@ impl StateFolder {
     /// The name comes from the target alone, so another target never moves a store's records.
     fn records_path(&self, target: &str) -> PathBuf {
         let sum = Sha256::digest(target.as_bytes());
-        let name: String = sum.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+        let name = hex(&sum[..16]);
         self.0.join("records").join(name)
     }
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, StateError> {
-    match fs::read(path) {
-        Ok(data) => Ok(Some(data)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(StateError::Io { doing: "read", path: path.into(), source }),
-    }
+    if_there(fs::read(path)).map_err(|source| StateError::Io {
+        doing: "read",
+        path: path.into(),
+        source,
+    })
 }
 
 /// The message names no value, since a record can hold a secret.

@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rig_native::is_missing;
 use rig_native::links::{Found, LinkError, Seen, clean, in_home, is_link, on_the_way, reach};
 
 use crate::decide::{Files, Place, ended, in_the_way};
 use crate::outcome::{InTheWay, Outcome, State};
 use crate::render::render;
-use crate::store::missing;
 use crate::target::TargetFile;
 
 /// What each target would hold once a dry run had given back what is of another kind there. The
@@ -52,7 +52,7 @@ impl Restored {
             Ok(info) if is_link(&info) => Err(changed()),
             Ok(info) if info.is_dir() => Ok(Found::RealFolder),
             Ok(_) => Ok(Found::RealFile),
-            Err(error) if missing(&error) => Ok(Found::Nothing),
+            Err(error) if is_missing(&error) => Ok(Found::Nothing),
             Err(source) => Err(LinkError::Io { doing: "look at", path: copy.clone(), source }),
         }
     }

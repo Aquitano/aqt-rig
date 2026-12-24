@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
+use rig_native::{is_missing, os_bytes};
 use serde::Deserialize;
 
 use crate::path::RepoPath;
@@ -60,7 +60,7 @@ impl Scope {
         let manifest = root.join(MANIFEST);
         match fs::read(&manifest) {
             Ok(data) => scope.add_copied(&data)?,
-            Err(error) if absent(&error) => {}
+            Err(error) if is_missing(&error) => {}
             Err(error) => return Err(unreadable(&manifest)(error)),
         }
         for folder in &scope.folders {
@@ -172,7 +172,7 @@ fn skills_in(
         if !entry.file_type().map_err(unreadable(&path))?.is_dir() {
             continue;
         }
-        let folder = dir.join(&name_bytes(&entry.file_name()));
+        let folder = dir.join(&os_bytes(&entry.file_name()));
         if holds_skill_file(&entry.path())? {
             skills.insert(folder);
         } else if depth > 1 {
@@ -197,16 +197,6 @@ fn holds_skill_file(folder: &Path) -> Result<bool, ScopeError> {
         }
     }
     Ok(false)
-}
-
-#[cfg(unix)]
-fn name_bytes(name: &OsStr) -> Vec<u8> {
-    std::os::unix::ffi::OsStrExt::as_bytes(name).into()
-}
-
-#[cfg(not(unix))]
-fn name_bytes(name: &OsStr) -> Vec<u8> {
-    name.to_string_lossy().into_owned().into_bytes()
 }
 
 /// The uncommitted changes, sorted into what may be committed now and what waits.
@@ -282,7 +272,7 @@ enum Seen {
 fn last_change(path: &Path) -> Result<Seen, ScopeError> {
     let found = match fs::symlink_metadata(path) {
         Ok(found) => found,
-        Err(error) if absent(&error) => {
+        Err(error) if is_missing(&error) => {
             let Some(parent) = path.parent() else { return Err(unreadable(path)(error)) };
             return match fs::symlink_metadata(parent) {
                 Ok(parent) => Ok(Seen::ChangedAt(changed_at(path, &parent)?)),
@@ -297,7 +287,7 @@ fn last_change(path: &Path) -> Result<Seen, ScopeError> {
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
             // It went while this ran.
-            Err(error) if absent(&error) => continue,
+            Err(error) if is_missing(&error) => continue,
             Err(error) => return Err(unreadable(&folder)(error)),
         };
         for entry in entries {
@@ -308,7 +298,7 @@ fn last_change(path: &Path) -> Result<Seen, ScopeError> {
             // On Windows a listing can give a folder the time it had before its last change.
             let found = match fs::symlink_metadata(entry.path()) {
                 Ok(found) => found,
-                Err(error) if absent(&error) => continue,
+                Err(error) if is_missing(&error) => continue,
                 Err(error) => return Err(unreadable(&entry.path())(error)),
             };
             newest = newest.max(changed_at(&entry.path(), &found)?);
@@ -322,8 +312,4 @@ fn last_change(path: &Path) -> Result<Seen, ScopeError> {
 
 fn changed_at(path: &Path, found: &fs::Metadata) -> Result<SystemTime, ScopeError> {
     found.modified().map_err(unreadable(path))
-}
-
-fn absent(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use rig_config::Secret;
+use rig_native::after_colon;
 use rig_tools::{Http, Post, SendError};
 use rig_worker::Grant;
 use serde::Deserialize;
@@ -29,10 +30,6 @@ pub enum HubError {
     Send { path: String, source: SendError },
     #[error("{path}: {status}{}", after_colon(.reason))]
     Refused { path: String, status: u16, reason: String },
-}
-
-fn after_colon(text: &str) -> String {
-    if text.is_empty() { String::new() } else { format!(": {text}") }
 }
 
 impl HubError {

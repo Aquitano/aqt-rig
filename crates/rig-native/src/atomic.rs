@@ -7,6 +7,8 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::is_missing;
+
 use tempfile::TempPath;
 
 /// Starts the name of every temporary file, also in a folder of the owner's, so it says whose it is.
@@ -28,7 +30,7 @@ pub enum ChangeError {
 }
 
 /// Ends the name of what is kept beside a file that aqt-rig changed.
-pub(crate) const KEPT: &str = ".pre-aqt-rig";
+pub const KEPT: &str = ".pre-aqt-rig";
 
 /// Creates a folder and what leads to it, for this user alone.
 pub fn make_private_folder(path: &Path) -> io::Result<()> {
@@ -74,7 +76,7 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
     let unlisted = |source| ChangeError::Failed { doing: "list", path: folder.into(), source };
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) if missing(&error) => return Ok(()),
+        Err(error) if is_missing(&error) => return Ok(()),
         Err(error) => return Err(unlisted(error)),
     };
     let mut swept = Ok(());
@@ -159,7 +161,7 @@ pub fn keep_copy(path: &Path, expected: &[u8]) -> Result<PathBuf, ChangeError> {
     let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
     let is_file = match fs::symlink_metadata(path) {
         Ok(info) => info.is_file(),
-        Err(error) if missing(&error) => false,
+        Err(error) if is_missing(&error) => false,
         Err(error) => return Err(failed("look at")(error)),
     };
     if !is_file || !holds(path, Some(expected)).map_err(failed("read"))? {
@@ -185,7 +187,7 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let aside = match moved {
         Ok(aside) => aside.into_temp_path(),
-        Err(error) if missing(&error) => return Ok(()),
+        Err(error) if is_missing(&error) => return Ok(()),
         Err(error) => return Err(failed("remove")(error)),
     };
     let why = match holds(&aside, Some(expected)) {
@@ -283,7 +285,7 @@ fn holds(path: &Path, expected: Option<&[u8]>) -> io::Result<bool> {
     match read {
         Ok(Some(data)) => Ok(expected == Some(data.as_slice())),
         Ok(None) => Ok(false),
-        Err(error) if missing(&error) => Ok(expected.is_none()),
+        Err(error) if is_missing(&error) => Ok(expected.is_none()),
         Err(error) => Err(error),
     }
 }
@@ -292,14 +294,9 @@ fn holds(path: &Path, expected: Option<&[u8]>) -> io::Result<bool> {
 pub(crate) fn occupied(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if missing(&error) => Ok(false),
+        Err(error) if is_missing(&error) => Ok(false),
         Err(error) => Err(error),
     }
-}
-
-/// Whether an error means that a path does not exist, also because a folder on its way is a file.
-pub(crate) fn missing(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// Has `rename` move something to `wanted`, or to `wanted` with -2, -3 and so on added when that is
@@ -322,7 +319,8 @@ pub(crate) fn free_path(
     }
 }
 
-pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+/// The path with something added to its last name.
+pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
     name.into()

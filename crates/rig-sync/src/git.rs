@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
+use rig_native::os_name;
 use rig_native::process::{
     Containment, Failure, Input, Limits, RunError, Running, Streams, Terminal, on_path, start,
 };
@@ -351,7 +352,7 @@ impl<M: Mode> Git<M> {
     fn refused<T>(&self, error: GitError, refusal: impl FnOnce(&str) -> T) -> Result<T> {
         let Some(message) = error.refusal() else { return Err(error) };
         let lock = self.run(["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])?;
-        if Path::new(&os(line(&lock))).symlink_metadata().is_ok() {
+        if Path::new(&os_name(line(&lock))).symlink_metadata().is_ok() {
             return Err(GitError::Busy(message.into()));
         }
         Ok(refusal(message))
@@ -459,7 +460,7 @@ impl<M: Mode> SyncSource for Git<M> {
         let Some(git_dir) = found.strip_prefix(b"true\n\n") else {
             return Err(GitError::NotACheckout(self.root.clone()));
         };
-        let git_dir = PathBuf::from(os(line(git_dir)));
+        let git_dir = PathBuf::from(os_name(line(git_dir)));
         for (file, operation) in OPERATIONS {
             if git_dir.join(file).symlink_metadata().is_ok() {
                 let message = format!("a {operation} is in progress; finish or abort it");
@@ -623,7 +624,7 @@ impl<M: Mode> SyncSource for Git<M> {
     }
 
     fn read(&self, at: &Revision, path: &RepoPath) -> Result<Option<Vec<u8>>> {
-        let object = os(&[at.as_str().as_bytes(), b":", path.as_bytes()].concat());
+        let object = os_name(&[at.as_str().as_bytes(), b":", path.as_bytes()].concat());
         let args = |list: &[&str]| {
             list.iter().map(OsString::from).chain([object.clone()]).collect::<Vec<_>>()
         };
@@ -641,7 +642,7 @@ impl<M: Mode> SyncSource for Git<M> {
             return Ok(Vec::new());
         }
         let args = ["ls-tree", "-z", "-r", "--full-tree", "--end-of-options", at.as_str(), "--"];
-        let folders = folders.iter().map(|folder| os(folder.as_bytes()));
+        let folders = folders.iter().map(|folder| os_name(folder.as_bytes()));
         let output = self.run(args.iter().map(OsString::from).chain(folders))?;
         Ok(fields(&output)
             .filter_map(|entry| {
@@ -734,18 +735,7 @@ fn fields(output: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 /// A pathspec that matches this path alone, never as a pattern.
 fn literal(path: &RepoPath) -> OsString {
-    os(&[b":(literal)", path.as_bytes()].concat())
-}
-
-#[cfg(unix)]
-fn os(bytes: &[u8]) -> OsString {
-    let text: &OsStr = std::os::unix::ffi::OsStrExt::from_bytes(bytes);
-    text.to_owned()
-}
-
-#[cfg(not(unix))]
-fn os(bytes: &[u8]) -> OsString {
-    String::from_utf8_lossy(bytes).into_owned().into()
+    os_name(&[b":(literal)", path.as_bytes()].concat())
 }
 
 fn not_signed(scheduled: bool, error: &GitError) -> ShareCommit {

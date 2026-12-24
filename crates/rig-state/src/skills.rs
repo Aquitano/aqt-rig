@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rig_config::{SkillFolder, Tree, clashing_skills};
+use rig_native::atomic::{KEPT, with_suffix};
+use rig_native::is_missing;
 use rig_native::links::{self, LinkError, Want, canonical, display, same_path, within};
 use rig_native::records::LinkRecord;
 use rig_sync::{RepoPath, SKILL_FILE};
@@ -209,9 +211,7 @@ impl SkillPlan {
         let mut wants = Vec::new();
         for agent in &self.agents {
             let AgentSkills::Decided(skills) = &agent.skills else { continue };
-            let mut backups = agent.path.clone().into_os_string();
-            backups.push(".pre-aqt-rig");
-            let backups = PathBuf::from(backups);
+            let backups = with_suffix(&agent.path, KEPT);
             for skill in skills.iter().filter(|skill| skill.verdict == Verdict::Link) {
                 wants.push(Want {
                     target: display(&skill.path, home),
@@ -388,8 +388,4 @@ fn is_left(record: &LinkRecord) -> bool {
         || record.moved_to.as_ref().is_some_and(
             |copy| !matches!(fs::symlink_metadata(copy), Err(error) if is_missing(&error)),
         )
-}
-
-fn is_missing(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rig_config::{Available, Given, Secret};
 use rig_native::doc;
+use rig_native::if_there;
 use rig_native::process::{Failure, RunError};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
@@ -513,11 +514,7 @@ fn wants_static(rest: &str) -> bool {
 /// The line of the schema's header, the comments before its `# ---` line or first item, whose
 /// decorators say `@currentEnv=$RIG_PROFILE`. Before 0.8.0 it had Varlock read `.env.<profile>`.
 pub fn profile_header(repo: &Path) -> io::Result<Option<usize>> {
-    let schema = match std::fs::read(repo.join(SCHEMA)) {
-        Ok(schema) => schema,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    let Some(schema) = if_there(std::fs::read(repo.join(SCHEMA)))? else { return Ok(None) };
     for (index, line) in String::from_utf8_lossy(&schema).split('\n').enumerate() {
         let line = line.trim();
         let Some(comment) = line.strip_prefix('#').map(str::trim_start) else {

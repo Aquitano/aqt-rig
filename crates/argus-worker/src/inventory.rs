@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use rig_native::{hex, if_there};
 use rig_worker::Agent;
 use rig_worker::protocol::{Inventory, Skill, label};
 use sha1::{Digest, Sha1};
@@ -48,9 +49,8 @@ fn skills(
     log: &Log,
 ) -> Result<Vec<Skill>, InventoryError> {
     let failed = |source| InventoryError::Read { path: folder.into(), source };
-    let entries = match fs::read_dir(folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries.map_err(failed)?,
+    let Some(entries) = if_there(fs::read_dir(folder)).map_err(failed)? else {
+        return Ok(Vec::new());
     };
     let mut skills = Vec::new();
     for entry in entries {
@@ -79,10 +79,7 @@ fn skills(
 /// What `git hash-object` says of a file, `None` when it is missing.
 fn blob(path: &Path, allowed: &Allowed) -> Result<Option<String>, InventoryError> {
     let failed = |source| InventoryError::Read { path: path.into(), source };
-    let info = match fs::metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        info => info.map_err(failed)?,
-    };
+    let Some(info) = if_there(fs::metadata(path)).map_err(failed)? else { return Ok(None) };
     // Opening a pipe would wait for someone who writes to it.
     if !info.is_file() {
         return Err(InventoryError::NotAFile(path.into()));
@@ -106,5 +103,5 @@ fn blob(path: &Path, allowed: &Allowed) -> Result<Option<String>, InventoryError
             Err(error) => return Err(failed(error)),
         }
     }
-    Ok(Some(sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect()))
+    Ok(Some(hex(&sum.finalize())))
 }
