@@ -43,14 +43,8 @@ pub fn specifiers(name: &str, source: &str) -> Result<Vec<Specifier>, String> {
         reader.found.sort_by_key(|specifier| specifier.text.start);
         Ok(reader.found)
     };
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(nesting::stack_for(source).max(STACK))
-            .spawn_scoped(scope, read)
-            .map_err(|error| unread(&error.to_string()))?
-            .join()
-            .unwrap_or_else(|_| Err(unread("its thread ended")))
-    })
+    nesting::on_stack(nesting::stack_for(source).max(STACK), read)
+        .unwrap_or_else(|error| Err(unread(&error.to_string())))
 }
 
 struct Reader<'s> {

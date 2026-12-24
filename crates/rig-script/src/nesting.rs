@@ -1,6 +1,8 @@
 //! Keeps source that is nested without end from overflowing the stack of the parser and of what walks
 //! the tree after it, none of which look at their stack.
 
+use std::{io, thread};
+
 use oxc::ast::AstKind;
 use oxc::ast::ast::Program;
 use oxc::ast_visit::Visit;
@@ -25,6 +27,14 @@ pub fn stack_for(source: &str) -> usize {
         before = byte;
     }
     tokens.saturating_mul(TOKEN_STACK)
+}
+
+/// Runs `read` on a thread with a stack of `size` bytes, or says why it did not end.
+pub fn on_stack<T: Send>(size: usize, read: impl FnOnce() -> T + Send) -> io::Result<T> {
+    thread::scope(|scope| {
+        let reader = thread::Builder::new().stack_size(size).spawn_scoped(scope, read)?;
+        reader.join().map_err(|_| io::Error::other("its thread ended"))
+    })
 }
 
 /// The first place that is nested too deeply.

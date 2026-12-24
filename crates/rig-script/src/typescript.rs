@@ -174,17 +174,9 @@ pub fn strip(
     if purpose == Purpose::Helper || stack <= STACK {
         return strip_here(source, name, language, purpose);
     }
-    let failed = |why: String| Unreadable {
-        line: None,
-        text: format!("{name}: could not get the memory to read it: {why}"),
-    };
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(stack)
-            .spawn_scoped(scope, || strip_here(source, name, language, purpose))
-            .map_err(|error| failed(error.to_string()))?
-            .join()
-            .unwrap_or_else(|_| Err(failed("its thread ended".into())))
+    nesting::on_stack(stack, || strip_here(source, name, language, purpose)).unwrap_or_else(|why| {
+        let text = format!("{name}: could not get the memory to read it: {why}");
+        Err(Unreadable { line: None, text })
     })
 }
 
@@ -206,14 +198,7 @@ pub fn importing_line(name: &str, source: &str, specifier: &str) -> Option<u32> 
         let imports = script.imports.iter().filter(|import| import.specifier == specifier);
         imports.map(|import| import.line).chain(calling_line(source, language, specifier)).min()
     };
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(nesting::stack_for(source).max(STACK))
-            .spawn_scoped(scope, first_line)
-            .ok()?
-            .join()
-            .ok()?
-    })
+    nesting::on_stack(nesting::stack_for(source).max(STACK), first_line).ok()?
 }
 
 /// The line of the first require of `specifier`, or import() of it as a template. The engine that runs
