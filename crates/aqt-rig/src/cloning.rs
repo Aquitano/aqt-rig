@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,19 +17,17 @@ impl Session<'_> {
     /// Clones beside the folder and moves the finished clone there, so one that was cut off never
     /// stands in the way of the next. The caller holds the run lock, so no other clone is at work.
     pub fn clone_repo(&self, url: &OsStr, folder: &Path) -> Result<(), Failure> {
-        let failed = |error: std::io::Error| {
-            Failure::new(format!("clone into {}: {error}", folder.display()))
-        };
+        let failed =
+            |error: io::Error| Failure::new(format!("clone into {}: {error}", folder.display()));
         let mut name = OsString::from(".");
         name.push(folder.file_name().unwrap_or_default());
         name.push(".aqt-rig-clone");
-        let partial = folder.with_file_name(name);
+        let beside = folder.with_file_name(name);
+        let partial = beside.join(CLONE);
         fs::create_dir_all(folder.parent().unwrap_or(folder)).map_err(failed)?;
-        let remove_partial = || match fs::remove_dir_all(&partial) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(error)),
-            Ok(()) | Err(_) => Ok(()),
-        };
-        remove_partial()?;
+        remove_cut_off(&beside)?;
+        let move_in =
+            || fs::rename(&partial, folder).and_then(|()| fs::remove_dir(&beside)).map_err(failed);
         let attendance = match self.is_at_terminal() {
             true => Attendance::Terminal,
             false => Attendance::Unattended,
@@ -46,19 +44,17 @@ impl Session<'_> {
             .and_then(|running| self.machine.interrupt.wait(running));
         live.lock().unwrap_or_else(PoisonError::into_inner).finish();
         let error = match ran {
-            Ok(_) => return fs::rename(&partial, folder).map_err(failed),
+            Ok(_) => return move_in(),
             // git is done, and an ssh that stays for the next connection may hold its output.
-            Err(error) if matches!(error.failure, Ended::OutputHeld) => {
-                return fs::rename(&partial, folder).map_err(failed);
-            }
+            Err(error) if matches!(error.failure, Ended::OutputHeld) => return move_in(),
             Err(error) => error,
         };
         // git writes the index once every file is there, and only a hook of the owner's runs after that.
         // So the clone is whole, and the next init goes on with it.
         if partial.join(".git").join("index").exists() {
-            fs::rename(&partial, folder).map_err(failed)?;
+            move_in()?;
         } else {
-            remove_partial()?;
+            remove_cut_off(&beside)?;
         }
         self.go_on()?;
         let why = shown.text(&error.output.stderr.kept);
@@ -69,6 +65,31 @@ impl Session<'_> {
             why => format!("git clone: {why}"),
         }))
     }
+}
+
+/// The folder that git clones into. The one it is in holds nothing else.
+const CLONE: &str = "clone";
+
+/// Removes what a clone that was cut off left in `beside`. Anything but its folder is someone's own.
+fn remove_cut_off(beside: &Path) -> Result<(), Failure> {
+    let shown = beside.display();
+    let failed = |error: io::Error| {
+        Failure::new(format!("remove a clone that was cut off at {shown}: {error}"))
+    };
+    let entries = match fs::read_dir(beside) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(failed)?,
+    };
+    for entry in entries {
+        let name = entry.map_err(failed)?.file_name();
+        if name != CLONE {
+            let name = name.to_string_lossy();
+            return Err(Failure::new(format!(
+                "aqt-rig clones in {shown} first, and {name} there is not from a clone of its own; move that folder away"
+            )));
+        }
+    }
+    fs::remove_dir_all(beside).map_err(failed)
 }
 
 /// What git prints about a URL, without its login.

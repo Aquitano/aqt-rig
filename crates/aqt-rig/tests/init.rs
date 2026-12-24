@@ -45,11 +45,14 @@ fn a_clone_that_was_cut_off_blocks_no_later_init() {
     let [home, programs, remote] = folders(folder.path());
     let checkout = home.join(".dotfiles");
 
-    let cut_off = r#"/bin/mkdir "$4" && : > "$4/rig.yaml" && kill -9 $PPID"#;
+    let cut_off = r#"/bin/mkdir -p "$4" && : > "$4/rig.yaml" && kill -9 $PPID"#;
     assert_eq!(init(&home, &programs, URL, cut_off).status.code(), None);
     assert!(!checkout.exists());
 
-    let clone = format!(r#"[ "$1" = clone ] && /bin/cp -R '{}' "$4""#, remote.display());
+    let clone = format!(
+        r#"[ "$1" = clone ] && /bin/mkdir -p "${{4%/*}}" && /bin/cp -R '{}' "$4""#,
+        remote.display()
+    );
     let ended = init(&home, &programs, URL, &clone);
     assert!(ended.status.success(), "{ended:?}");
     assert!(checkout.join("rig.ts").exists());
@@ -64,11 +67,23 @@ fn a_clone_that_was_cut_off_blocks_no_later_init() {
 }
 
 #[test]
+fn a_folder_of_the_owner_is_not_taken_for_a_cut_off_clone() {
+    let folder = tempfile::tempdir().unwrap();
+    let [home, programs, _] = folders(folder.path());
+    let mine = home.join("..dotfiles.aqt-rig-clone").join("rig.yaml");
+    fs::create_dir(mine.parent().unwrap()).unwrap();
+    fs::write(&mine, "").unwrap();
+    let ended = init(&home, &programs, URL, "exit 1");
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(said.contains("move that folder away") && mine.exists(), "{ended:?}");
+}
+
+#[test]
 fn a_whole_clone_stays_when_only_its_hook_fails() {
     let folder = tempfile::tempdir().unwrap();
     let [home, programs, remote] = folders(folder.path());
     let hook_fails = format!(
-        r#"[ "$1" = clone ] && /bin/cp -R '{}' "$4" && /bin/mkdir "$4/.git" && : > "$4/.git/index"; echo post-checkout failed >&2; exit 1"#,
+        r#"[ "$1" = clone ] && /bin/mkdir -p "${{4%/*}}" && /bin/cp -R '{}' "$4" && /bin/mkdir "$4/.git" && : > "$4/.git/index"; echo post-checkout failed >&2; exit 1"#,
         remote.display()
     );
     let ended = init(&home, &programs, URL, &hook_fails);
