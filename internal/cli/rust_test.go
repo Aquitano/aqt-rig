@@ -251,7 +251,7 @@ func runHook(args []string, sys cli.System) int {
 	mapper, _ := os.Executable()
 	in := rustInput{
 		Mapper: mapper, Args: args, Version: sys.Version, Home: sys.Home, Dir: sys.Dir, Hostname: sys.Hostname, Now: time.Now().Format(time.RFC3339Nano),
-		Executable: sys.Executable, UID: sys.UID, Linger: sys.LingerDir, Server: "127.0.0.1:1", Root: []byte{}, Env: map[string]string{}, Downloads: map[string]rustAsset{}, Stdin: stdin,
+		Executable: sys.Executable, UID: max(sys.UID, 0), Linger: sys.LingerDir, Server: "127.0.0.1:1", Root: []byte{}, Env: map[string]string{}, Downloads: map[string]rustAsset{}, Stdin: stdin,
 	}
 	for _, entry := range sys.Environ {
 		if name, value, _ := strings.Cut(entry, "="); !strings.HasPrefix(name, "AQT_RIG_") {
