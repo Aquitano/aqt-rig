@@ -835,7 +835,7 @@ func (out Rendering) shownPath(format doc.Format, path doc.Path, named int, rele
 	case named > 0:
 		return path[:min(named, len(path))]
 	case secret:
-		return path[:min(1, len(path))]
+		return nil
 	}
 	return path
 }
