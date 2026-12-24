@@ -49,7 +49,7 @@ A rollback that the timer undoes an hour later is none. So the machine is held f
 
 While the hold is there, sync stops before fetch, upgrades or extensions, and still sends its report. `apply` and `init` refuse and name `resume`, since they would undo the rollback. The worker's separate activation remains unchanged, so this local rollback does not silently authorize an older worker policy. Only `resume` ends it. It brings the checkout back to the saved branch, applies it and removes the hold last. If any of that fails, the hold stays.
 
-The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. `resume` takes back only the files that are exactly as that commit has them, so an edit someone made since stays and is named. While any file still differs from the commit that is checked out, the hold stays too, since sync would publish the difference.
+The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. `resume` takes back only the files that are exactly as that commit has them, so an edit someone made since stays and is named. While any file that git may have written still differs from the commit that is checked out, the hold stays too, since sync would publish the difference.
 
 In the code, every unattended run needs a value that only reading the hold can give, and only when there is none. A damaged hold stops the command rather than being treated as absent.
 

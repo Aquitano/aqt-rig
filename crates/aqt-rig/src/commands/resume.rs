@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use rig_state::{Event, Hold};
-use rig_sync::{Git, Revision, SyncSource, list};
+use rig_sync::{Git, Revision, list};
 use rig_system::Source;
 
 use crate::applying::{Applied, Applying};
@@ -90,18 +90,16 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     }
 }
 
-/// Undoes a checkout to `other` that was cut off. A rollback starts from a clean checkout. So what still
-/// differs is a file git had only half written, or one somebody changed since, and sync would publish it.
+/// Undoes a checkout to `other` that was cut off. A rollback starts from a clean checkout. So a file that
+/// still differs is one git had only half written, or one somebody changed since. Sync would publish it.
 fn undo(git: &Git, other: &Revision) -> Result<(), Failure> {
-    git.undo_partial_checkout(other).map_err(Failure::new)?;
-    let left = git.local_changes().map_err(Failure::new)?;
+    let left = git.undo_partial_checkout(other).map_err(Failure::new)?;
     if left.is_empty() {
         return Ok(());
     }
-    let paths: Vec<_> = left.iter().map(|change| &change.path).collect();
     let text = format!(
         "the rollback was cut off while git changed the checkout, and these files differ from its last commit: {}; put each back with git restore --staged --worktree, or move it away, then run aqt-rig resume again",
-        list(&paths)
+        list(&left)
     );
     Err(Failure::new(text).ending(Exit::NeedsYou))
 }
