@@ -3,7 +3,9 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use rig_apply::Extent;
-use rig_config::{Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree};
+use rig_config::{
+    Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree, expand_home,
+};
 use rig_native::links::resolve;
 use rig_state::{Event, Hold, Journal, Run, RunEnd, RunId};
 use rig_sync::{Git, GitError, Revision, SyncSource, list};
@@ -46,7 +48,9 @@ impl Command for Rollback {
             return Ok(Box::new(preview));
         }
         let applied = apply_historical(run, found, session)?;
-        Ok(Box::new(RolledBack { applied, linked: preview.linked }))
+        let linked = preview.linked.into_iter();
+        let linked = linked.filter_map(|linked| linked.present(&session.home)).collect();
+        Ok(Box::new(RolledBack { applied, linked }))
     }
 }
 
@@ -128,7 +132,7 @@ fn is_whole_on(git: &Git, branch: &str) -> bool {
 #[derive(Serialize)]
 struct Linked {
     source: String,
-    links: Vec<String>,
+    links: Vec<RepoLink>,
     /// Whether the branch has the source. Without it the links lead nowhere until `resume`.
     is_on_branch: bool,
 }
@@ -142,15 +146,23 @@ impl Linked {
     ) -> Result<Vec<Self>, GitError> {
         let Some(head) = git.head()? else { return Ok(Vec::new()) };
         let changed = git.changed(&head, target)?;
-        let mut sources: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut sources: BTreeMap<String, Vec<RepoLink>> = BTreeMap::new();
         for link in links.into_iter().filter(|link| changed.iter().any(|path| link.shows(path))) {
-            sources.entry(link.source).or_default().push(link.name);
+            sources.entry(link.source.clone()).or_default().push(link);
         }
         let linked = sources.into_iter().map(|(source, links)| {
             let is_on_branch = repo.join(&source).exists();
             Self { source, links, is_on_branch }
         });
         Ok(linked.collect())
+    }
+
+    /// Leaves out the links that the home folder does not have, since their condition does not hold here.
+    fn present(self, home: &Path) -> Option<Self> {
+        let is_there =
+            |link: &RepoLink| expand_home(Path::new(&link.target), home).symlink_metadata().is_ok();
+        let links: Vec<_> = self.links.into_iter().filter(is_there).collect();
+        (!links.is_empty()).then_some(Self { links, ..self })
     }
 
     fn tell(&self, screen: &mut Screen) {
@@ -161,7 +173,13 @@ impl Linked {
             format!("the current branch has no {source}")
         };
         let why = "a rollback does not reach this, since links lead into the checkout, where";
-        screen.warn("link", format!("{}: {why} {there}", links.join(", ")));
+        screen.warn(
+            "link",
+            format!(
+                "{}: {why} {there}",
+                links.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            ),
+        );
     }
 }
 

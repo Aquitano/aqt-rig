@@ -256,28 +256,35 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
 fn rollback_names_the_links_whose_content_it_does_not_take_back() {
     let machine = Machine::new();
     let calls = r#"m.link("~/.examplerc", "examplerc"); m.link("~/.same", "same");
-        m.link("~/.old", "old"); m.skills("~/.claude/skills", "skills");"#;
+        m.link("~/.old", "old"); m.skills("~/.claude/skills", "skills");
+        m.when(m.home.is("/elsewhere"), () => { m.link("~/.not-here", "unused"); });"#;
     let skill = machine.repo().join("skills/one");
     fs::create_dir_all(&skill).unwrap();
     fs::write(skill.join("SKILL.md"), "---\nname: one\ndescription: one\n---\n").unwrap();
-    for name in ["examplerc", "same", "old", "skills/one/note"] {
+    for name in ["examplerc", "same", "old", "skills/one/note", "unused"] {
         fs::write(machine.repo().join(name), "content one\n").unwrap();
     }
     machine.commit(calls);
     machine.apply();
     fs::write(machine.repo().join("examplerc"), "content two\n").unwrap();
+    fs::write(machine.repo().join("unused"), "content two\n").unwrap();
     fs::write(skill.join("note"), "content two\n").unwrap();
     machine.commit(calls);
     machine.apply();
     let runs = machine.runs();
     let id = runs[1]["id"].as_str().unwrap();
 
-    let linked = serde_json::json!([
-        { "source": "examplerc", "links": ["~/.examplerc"], "is_on_branch": true },
-        { "source": "skills/one", "links": ["~/.claude/skills/one"], "is_on_branch": true },
-    ]);
+    let linked = [
+        serde_json::json!({ "source": "examplerc", "links": ["~/.examplerc"], "is_on_branch": true }),
+        serde_json::json!({ "source": "skills/one", "links": ["~/.claude/skills/one"], "is_on_branch": true }),
+    ];
     let (code, preview) = machine.json(&["rollback", id, "--dry-run"]);
-    assert_eq!((code, &preview["result"]["linked"]), (Some(0), &linked), "{preview:#}");
+    let named = preview["result"]["linked"].as_array().unwrap();
+    assert_eq!((code, &named[..2]), (Some(0), &linked[..]), "{preview:#}");
+    assert!(
+        named[2]["links"][0].as_str().unwrap().starts_with("~/.not-here (when "),
+        "{preview:#}"
+    );
     let said = |output: Output| {
         assert!(output.status.success(), "{output:?}");
         String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
@@ -299,8 +306,8 @@ fn rollback_names_the_links_whose_content_it_does_not_take_back() {
 
     let text = said(machine.rig(&["rollback", id]));
     names_both(&text);
-    let but = "this machine matches the earlier revision, except what links show: ~/.examplerc, ~/.claude/skills/one";
-    assert!(text.contains(but), "{text}");
+    let but = "this machine matches the earlier revision, except what links show: ~/.examplerc, ~/.claude/skills/one\n";
+    assert!(text.contains(but) && !text.contains(".not-here (when"), "{text}");
     let shown = |name: &str| fs::read_to_string(machine.home().join(name)).unwrap();
     assert_eq!(shown(".examplerc"), "content two\n");
     assert_eq!(shown(".claude/skills/one/note"), "content two\n");
@@ -312,6 +319,27 @@ fn rollback_names_the_links_whose_content_it_does_not_take_back() {
     let (code, answer) = machine.json(&["rollback", id]);
     let gone = serde_json::json!({ "source": "old", "links": ["~/.old"], "is_on_branch": false });
     assert_eq!((code, &answer["result"]["linked"][1]), (Some(0), &gone), "{answer:#}");
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_names_a_link_whose_source_leads_through_a_changed_link() {
+    use std::os::unix::fs::symlink;
+    let machine = Machine::new();
+    let at = |name: &str| machine.repo().join(name);
+    symlink("middle", at("outer")).unwrap();
+    for name in ["one", "two"] {
+        fs::write(at("one"), "one").unwrap();
+        fs::write(at("two"), "two").unwrap();
+        let _ = fs::remove_file(at("middle"));
+        symlink(name, at("middle")).unwrap();
+        machine.commit(r#"m.link("~/.examplerc", "outer");"#);
+        machine.apply();
+    }
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let (code, answer) = machine.json(&["rollback", &id]);
+    let linked = &answer["result"]["linked"][0]["links"];
+    assert_eq!((code, linked), (Some(0), &serde_json::json!(["~/.examplerc"])), "{answer:#}");
 }
 
 #[test]

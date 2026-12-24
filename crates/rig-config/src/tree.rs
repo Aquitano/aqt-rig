@@ -90,10 +90,15 @@ impl Tree {
         }
     }
 
-    /// Where a path of a commit ends once its links are followed.
-    pub(crate) fn followed(&self, path: &str) -> Option<RepoPath> {
-        let listed = self.commit.as_ref()?;
-        resolve(listed, clean(path).as_bytes()).map(|(path, _)| RepoPath::new(path))
+    /// The links of a commit that a path leads through, and where it ends.
+    pub(crate) fn way_of(&self, path: &str) -> Vec<RepoPath> {
+        let mut way = Vec::new();
+        if let Some(listed) = &self.commit
+            && let Some((end, _)) = follow(listed, clean(path).as_bytes(), &mut way)
+        {
+            way.push(end);
+        }
+        way.into_iter().map(RepoPath::new).collect()
     }
 
     pub(crate) fn is_folder(&self, path: &str) -> bool {
@@ -225,6 +230,14 @@ fn resolve<'t>(
     listed: &'t HashMap<Vec<u8>, EntryKind>,
     path: &[u8],
 ) -> Option<(Vec<u8>, &'t EntryKind)> {
+    follow(listed, path, &mut Vec::new())
+}
+
+fn follow<'t>(
+    listed: &'t HashMap<Vec<u8>, EntryKind>,
+    path: &[u8],
+    links_passed: &mut Vec<Vec<u8>>,
+) -> Option<(Vec<u8>, &'t EntryKind)> {
     let names =
         |path: &[u8]| path.split(|b| *b == b'/').rev().map(<[u8]>::to_vec).collect::<Vec<_>>();
     let mut rest = names(path);
@@ -253,6 +266,7 @@ fn resolve<'t>(
                     return None;
                 }
                 rest.extend(names(target));
+                links_passed.push(next);
             }
             found @ (EntryKind::Folder | EntryKind::File | EntryKind::Submodule) => {
                 (at, kind) = (next, found);
