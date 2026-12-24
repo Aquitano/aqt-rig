@@ -110,8 +110,7 @@ fn upgrade_case(dice: &mut Dice) -> Value {
     json!({ "Do": if is_preview { "preview" } else { "upgrade" }, "Managers": [manager], "Ends": ends })
 }
 
-fn self_case(dice: &mut Dice, root: &Path) -> Value {
-    let installs = root.join("installs");
+fn self_case(dice: &mut Dice, installs: &Path) -> Value {
     let listed = |dice: &mut Dice| {
         if dice.hits(8) {
             return failure(dice);
@@ -243,14 +242,16 @@ fn without_parser_words(answer: &Value) -> Value {
 fn upgrades_run_and_say_what_go_does() {
     let mut dice = Dice(11);
     let root = tempfile::tempdir().unwrap();
+    // The folder for temporary files of macOS is behind a link, and a running program knows its real path.
+    let installs = root.path().canonicalize().unwrap().join("installs");
     for release in RELEASES.iter().chain(&["elsewhere"]) {
-        let bin = root.path().join("installs").join(release).join("bin");
+        let bin = installs.join(release).join("bin");
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("aqt-rig"), "").unwrap();
     }
-    fs::remove_dir_all(root.path().join("installs/1.0.0")).unwrap();
+    fs::remove_dir_all(installs.join("1.0.0")).unwrap();
     let mut cases: Vec<_> = (0..UPGRADES).map(|_| upgrade_case(&mut dice)).collect();
-    cases.extend((0..SELF_UPGRADES).map(|_| self_case(&mut dice, root.path())));
+    cases.extend((0..SELF_UPGRADES).map(|_| self_case(&mut dice, &installs)));
     let go = rig_oracle::ask(
         "./internal/upgrade",
         "TestOracleUpgrades",
