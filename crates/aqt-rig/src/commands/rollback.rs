@@ -1,11 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::path::Path;
 
 use rig_apply::Extent;
-use rig_config::{Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, Rig, Tree};
+use rig_config::{Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree};
 use rig_native::links::resolve;
 use rig_state::{Event, Hold, Journal, Run, RunEnd, RunId};
-use rig_sync::{Git, GitError, SyncSource};
+use rig_sync::{Git, GitError, Revision, SyncSource, list};
 use rig_system::read_commit;
 use serde::Serialize;
 
@@ -45,7 +46,7 @@ impl Command for Rollback {
             return Ok(Box::new(preview));
         }
         let applied = apply_historical(run, found, session)?;
-        Ok(Box::new(RolledBack { applied }))
+        Ok(Box::new(RolledBack { applied, linked: preview.linked }))
     }
 }
 
@@ -122,13 +123,59 @@ fn is_whole_on(git: &Git, branch: &str) -> bool {
         && git.local_changes().is_ok_and(|changes| changes.is_empty())
 }
 
+/// Links to one place of the checkout that differs between the target revision and the branch. The
+/// checkout returns to its branch, so a rollback does not reach what they show.
+#[derive(Serialize)]
+struct Linked {
+    source: String,
+    links: Vec<String>,
+    /// Whether the branch has the source. Without it the links lead nowhere until `resume`.
+    is_on_branch: bool,
+}
+
+impl Linked {
+    fn all(
+        links: Vec<RepoLink>,
+        git: &Git,
+        repo: &Path,
+        target: &Revision,
+    ) -> Result<Vec<Self>, GitError> {
+        let Some(head) = git.head()? else { return Ok(Vec::new()) };
+        let changed = git.changed(&head, target)?;
+        let mut sources: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for link in links.into_iter().filter(|link| changed.iter().any(|path| link.shows(path))) {
+            sources.entry(link.source).or_default().push(link.name);
+        }
+        let linked = sources.into_iter().map(|(source, links)| {
+            let is_on_branch = repo.join(&source).exists();
+            Self { source, links, is_on_branch }
+        });
+        Ok(linked.collect())
+    }
+
+    fn tell(&self, screen: &mut Screen) {
+        let Self { source, links, is_on_branch } = self;
+        let there = if *is_on_branch {
+            format!("{source} keeps the content of the current branch")
+        } else {
+            format!("the current branch has no {source}")
+        };
+        let why = "a rollback does not reach this, since links lead into the checkout, where";
+        screen.warn("link", format!("{}: {why} {there}", links.join(", ")));
+    }
+}
+
 struct RolledBack {
     applied: Applied,
+    linked: Vec<Linked>,
 }
 
 impl Outcome for RolledBack {
     fn tell(&self, screen: &mut Screen) {
-        self.applied.tell_end(screen);
+        self.linked.iter().for_each(|linked| linked.tell(screen));
+        let links: Vec<_> = self.linked.iter().flat_map(|linked| &linked.links).collect();
+        let but = (!links.is_empty()).then(|| format!("what links show: {}", list(&links)));
+        self.applied.tell_match(screen, "the earlier revision", but);
         screen.info(
             "rollback",
             "applied the earlier revision locally; sync is held until `aqt-rig resume`",
@@ -136,10 +183,12 @@ impl Outcome for RolledBack {
     }
 
     fn json(&self) -> serde_json::Result<Json> {
+        let linked = serde_json::to_value(&self.linked)?;
         Json::result(&self.applied.json()).map(|json| match json {
             Json::Result(mut value) => {
                 if let Some(object) = value.as_object_mut() {
                     object.insert("rollback".into(), true.into());
+                    object.insert("linked".into(), linked);
                 }
                 Json::Result(value)
             }
@@ -165,6 +214,8 @@ struct Preview {
     unread: Option<String>,
     /// The steps that differ. A rollback neither runs nor undoes one.
     steps: BTreeSet<String>,
+    /// What links show that stays as the branch has it.
+    linked: Vec<Linked>,
     is_supported: bool,
 }
 
@@ -196,8 +247,15 @@ impl Preview {
             obstacles.push(text.into());
         }
         let mut unread = None;
-        let (comparison, steps) = match Self::target(&run, session, repo, &mut obstacles)? {
-            Some(target) => match Self::now(found, session) {
+        let target = Self::target(&run, session, repo, &mut obstacles)?;
+        let linked = match (&target, &run.revision) {
+            (Some((_, links)), Some(revision)) => {
+                Linked::all(links.clone(), &git, repo, revision).map_err(Failure::new)?
+            }
+            (None, _) | (_, None) => Vec::new(),
+        };
+        let (comparison, steps) = match target {
+            Some((target, _)) => match Self::now(found, session) {
                 Ok(now) => (Some(target.compare(&now)), different_steps(&now, &target)),
                 Err(failure) => {
                     session.go_on()?;
@@ -213,7 +271,7 @@ impl Preview {
             );
         }
         let is_supported = obstacles.is_empty();
-        Ok(Self { dry_run: true, run, obstacles, comparison, unread, steps, is_supported })
+        Ok(Self { dry_run: true, run, obstacles, comparison, unread, steps, linked, is_supported })
     }
 
     /// What the checkout declares now for the profile of this machine.
@@ -224,13 +282,13 @@ impl Preview {
         Ok(config.describe(&choice.profile)?)
     }
 
-    /// What the revision of the run declares for its profile.
+    /// What the revision of the run declares for its profile, and the links it makes.
     fn target(
         run: &Run,
         session: &Session<'_>,
-        repo: &std::path::Path,
+        repo: &Path,
         obstacles: &mut Vec<String>,
-    ) -> Result<Option<ProfilePlan>, Failure> {
+    ) -> Result<Option<(ProfilePlan, Vec<RepoLink>)>, Failure> {
         let (Some(revision), Some(profile)) = (&run.revision, &run.profile) else {
             obstacles.push("that run has no revision or no profile to go back to".into());
             return Ok(None);
@@ -241,7 +299,8 @@ impl Preview {
                 let machine = &session.machine;
                 build(&machine.streams.err, folder, &session.home, &machine.interrupt)
             };
-            (pin, Config::read(Tree::of_commit(folder, files), built).describe(profile))
+            let config = Config::read(Tree::of_commit(folder, files), built);
+            (pin, config.describe(profile).and_then(|plan| Ok((plan, config.repo_links(profile)?))))
         });
         session.go_on()?;
         let (pin, plan) = match read {
@@ -278,15 +337,20 @@ impl Outcome for Preview {
         screen.info("rollback", format!("to {revision} with profile {profile}"));
         match &self.comparison {
             None => {}
-            Some(comparison) if comparison.changes.is_empty() => {
-                screen.ok("plan", "it declares what this checkout declares now");
-            }
-            Some(comparison) => {
+            Some(comparison) if !comparison.changes.is_empty() => {
                 for change in &comparison.changes {
                     screen.info("plan", described(change));
                 }
             }
+            Some(_) if self.linked.is_empty() => {
+                screen.ok("plan", "it declares what this checkout declares now");
+            }
+            Some(_) => screen.info(
+                "plan",
+                "it declares what this checkout declares now, but the content behind links differs",
+            ),
         }
+        self.linked.iter().for_each(|linked| linked.tell(screen));
         if let Some(why) = &self.unread {
             let text = "what would change, and which install steps differ, is not known, since the current config cannot be read";
             screen.warn("plan", format!("{text}: {why}"));

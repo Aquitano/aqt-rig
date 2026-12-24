@@ -34,7 +34,8 @@ The ownership records stay the only source for giving a value back. The journal 
 
 - No secret, no value and no hash of either goes into the journal. Neither does the name of a key in a file that holds a secret.
 - A rollback uses the values this machine has today. An older value of a secret is gone.
-- It runs no install step, no undo and no package manager, and starts no service. A target with a changed step is refused. When the current config cannot be read, there is nothing to compare with, so the rollback goes on and says that it does not know which steps differ. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
+- A link leads into the checkout, and that is back on its branch after a rollback. So a linked file and a linked folder, such as a skill, keep the content of the current branch. `rollback` and its `--dry-run` name every link whose content differs between the two revisions.
+- A rollback runs no install step, no undo and no package manager, and starts no service. A target with a changed step is refused. When the current config cannot be read, there is nothing to compare with, so the rollback goes on and says that it does not know which steps differ. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
 - An edit by a person or an app stays, under the same rules as in every apply.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
 
@@ -63,8 +64,8 @@ A later format gets a new version. An aqt-rig that meets a version it does not k
 
 - A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files aside.
 - The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
-- With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before.
-- The binary of the last Go release runs `sync` in each phase of a hold: it stops and moves nothing. It then runs `apply`, Rust resumes, and nothing the owner had is lost.
+- With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before. A worker counts by the process that runs, not only by the file at its path: an upgrade replaces the file while the old process still finishes a claim.
+- The binary of the last Go release runs `sync` in each phase of a hold: it stops and moves nothing. For this the last Go release has to know the hold, which is the old-writer handshake above. One that does not know `rollback.json` syncs, since the checkout is on its branch again. The Go binary then runs `apply`, Rust resumes, and nothing the owner had is lost.
 - The target's signer was removed since, its pin does not fit, or its commit is gone: refused before any change.
 - A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.
 - An edit made during the hold survives the resume.

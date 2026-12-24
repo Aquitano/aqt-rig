@@ -16,7 +16,8 @@ use crate::preference::with_preferences;
 use crate::problem::{ConfigError, Problem, Problems};
 use crate::rig_file::{RIG_FILE, Rig, has_rig_file};
 use crate::skills::{
-    RawSkills, SkillFolder, check_folder, check_names, check_source, read_skills, source_problem,
+    RawSkills, SkillFolder, check_folder, check_names, check_source, last_name, read_skills,
+    source_problem,
 };
 use crate::text::{clean, shell_path, suggest};
 use crate::tree::{Tree, is_local};
@@ -49,6 +50,27 @@ pub(crate) struct Profile {
     pub calls: Vec<Call>,
     skills: Vec<SkillFolder>,
     pub raw_skills: Vec<RawSkills>,
+}
+
+/// A link in the home folder that leads into the checkout, so it shows whatever revision is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoLink {
+    /// As people name it, with its conditions.
+    pub name: String,
+    /// A clean slash path.
+    pub source: String,
+    /// The source with the links of the commit followed.
+    leads_to: RepoPath,
+}
+
+impl RepoLink {
+    /// Whether a change of this path changes what the link shows.
+    pub fn shows(&self, changed: &RepoPath) -> bool {
+        let source = RepoPath::new(self.source.as_str());
+        changed.is_or_is_in(&source)
+            || changed.is_or_is_in(&self.leads_to)
+            || source.is_or_is_in(changed)
+    }
 }
 
 /// What a profile asks of a machine.
@@ -326,6 +348,37 @@ impl Config {
         check_calls(&self.tree, found.os, &found.calls, &mut problems);
         problems.or(())?;
         Ok(ProfilePlan::new(profile, os, found))
+    }
+
+    /// The links of a profile, and those of the skills it gives to agents.
+    pub fn repo_links(&self, profile: &str) -> Result<Vec<RepoLink>, ConfigError> {
+        let (_, found) = self.checked(profile)?;
+        let link = |name, source: &str| {
+            let source = clean(source);
+            let leads_to = self.tree.followed(&source);
+            let leads_to = leads_to.unwrap_or_else(|| RepoPath::new(source.as_str()));
+            RepoLink { name, source, leads_to }
+        };
+        let mut links = Vec::new();
+        for call in &found.calls {
+            if let CallKind::Link(made) = &call.kind {
+                let when: Vec<_> = call.when.iter().map(ToString::to_string).collect();
+                let when = if when.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (when {})", when.join(" and "))
+                };
+                links.push(link(format!("{}{when}", made.target), &made.source));
+            }
+        }
+        for folder in &found.skills {
+            let skills = self.tree.skills(&folder.from).unwrap_or_default();
+            for skill in skills.iter().map(ToString::to_string).filter(|skill| folder.gets(skill)) {
+                let name = format!("{}/{}", folder.dir.trim_end_matches('/'), last_name(&skill));
+                links.push(link(name, &format!("{}/{skill}", folder.from)));
+            }
+        }
+        Ok(links)
     }
 
     fn checked(&self, profile: &str) -> Result<(Os, &Profile), ConfigError> {

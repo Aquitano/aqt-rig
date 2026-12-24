@@ -54,7 +54,7 @@ impl SkillFolder {
     }
 }
 
-fn last_name(path: &str) -> &str {
+pub(crate) fn last_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 

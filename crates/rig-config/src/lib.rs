@@ -28,7 +28,9 @@ pub use call::{
     Site, Step, Undo,
 };
 pub use check::is_variable_name;
-pub use config::{Checked, Choice, ChosenBy, Config, ENTRY_FILE, Plan, Shared, SkillNames};
+pub use config::{
+    Checked, Choice, ChosenBy, Config, ENTRY_FILE, Plan, RepoLink, Shared, SkillNames,
+};
 pub use describe::{
     CallChange, CompareError, PlanComparison, PlannedCall, PlannedKind, ProfileChanges,
     ProfilePlan, compare_plans,
