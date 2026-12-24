@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 
+use rig_config::shell_path;
 use rig_state::{Event, Hold};
-use rig_sync::{Git, Revision, list};
+use rig_sync::{Git, Revision, SyncSource, list};
 use rig_system::Source;
 
 use crate::applying::{Applied, Applying};
@@ -83,22 +84,32 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     }
     if away {
         let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
-        undo(git, &branch)?;
+        stop_for_leftovers(git, &branch, hold)?;
         back_to(git, &hold.branch).map_err(Failure::new)
     } else {
-        undo(git, &target)
+        stop_for_leftovers(git, &target, hold)
     }
 }
 
-/// Undoes a checkout to `other` that was cut off. A rollback starts from a clean checkout. So a file that
-/// still differs is one git had only half written, or one somebody changed since. Sync would publish it.
-fn undo(git: &Git, other: &Revision) -> Result<(), Failure> {
-    let left = git.undo_partial_checkout(other).map_err(Failure::new)?;
+/// Stops when a checkout from the last commit to `other` was cut off and left files behind. Which of them
+/// git wrote and which are an edit made since is not knowable, so the owner decides. Sync would publish
+/// them all.
+fn stop_for_leftovers(git: &Git, other: &Revision, hold: &Hold) -> Result<(), Failure> {
+    let written = git.files_between(other).map_err(Failure::new)?;
+    let mut left: Vec<_> = git.local_changes().map_err(Failure::new)?;
+    left.retain(|change| written.contains(&change.path));
     if left.is_empty() {
         return Ok(());
     }
+    let left: Vec<_> = left.into_iter().map(|change| change.path).collect();
+    let unlock = git.index_lock().map_err(Failure::new)?.map_or_else(String::new, |lock| {
+        format!("make sure that no other git runs there and remove {}; ", lock.display())
+    });
+    // A stash refuses a folder that is a link in one of the commits.
+    let git = format!("git -C {}", shell_path(&hold.repo.to_string_lossy()));
+    let branch = shell_path(&hold.branch);
     let text = format!(
-        "the rollback was cut off while git changed the checkout, and these files differ from its last commit: {}; put each back with git restore --staged --worktree, or move it away, then run aqt-rig resume again",
+        "the rollback was cut off while git changed the checkout, which left {}; an edit you made since can be among them; {unlock}keep them on a branch of their own, then run aqt-rig resume again: {git} checkout -b rollback-leftovers && {git} add --all && {git} commit --allow-empty -m leftovers && {git} checkout --no-overwrite-ignore {branch}",
         list(&left)
     );
     Err(Failure::new(text).ending(Exit::NeedsYou))

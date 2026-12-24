@@ -6,13 +6,13 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rig_native::process::Input;
 use rig_native::{is_missing, os_bytes};
 
 use super::mode::Mode;
-use super::{Git, GitError, Result, With, fields, literal};
+use super::{Git, GitError, Result, With, fields, line, literal, os_name};
 use crate::path::RepoPath;
 use crate::source::Revision;
 
@@ -91,64 +91,29 @@ impl<M: Mode> Git<M> {
         self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
     }
 
-    /// Takes back what a checkout from the last commit to `other` wrote before it was cut off: every file
-    /// that is as `other` has it and not as the last commit does. Git may have written its index too, so
-    /// that forgets those files first. It returns the files the checkout may have written and that still
-    /// differ from the last commit. Any other change is not of the checkout.
-    pub fn undo_partial_checkout(&self, other: &Revision) -> Result<Vec<RepoPath>> {
+    /// The files that a checkout from the last commit to `other`, or back, writes or removes. It leaves
+    /// the folder of a submodule as it is.
+    pub fn files_between(&self, other: &Revision) -> Result<Vec<RepoPath>> {
         let args = ["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id"];
         let ends = ["--end-of-options", "HEAD", other.as_str()];
         let listed = self.run(args.into_iter().chain(ends))?;
-        // Each change has two fields, such as `:100644 160000 <blob> <commit> T` and the path. A checkout
-        // leaves the folder of a submodule as it is.
+        // Each change has two fields, such as `:100644 160000 <blob> <commit> T` and the path.
         let changes: Vec<_> = fields(&listed).collect();
         let (changes, _) = changes.as_chunks::<2>();
-        let is_file =
-            |modes: &[u8]| !modes.split(|b| b" :".contains(b)).any(|mode| mode == b"160000");
-        let paths: Vec<_> = changes
-            .iter()
-            .filter(|[modes, _]| is_file(modes))
-            .map(|[_, path]| RepoPath::new(*path))
-            .collect();
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut disk = OnDisk::default();
-        for path in &paths {
-            self.walk(path, true, &mut disk)?;
-        }
-        let blobs = self.blobs(&disk.regular)?;
-        let on_disk: HashMap<_, _> = disk.regular.iter().zip(blobs).collect();
-        let theirs = self.committed(other.as_str(), &paths)?;
-        let ours = self.committed("HEAD", &paths)?;
-        let is_written = |path: &&RepoPath| {
-            let holds = on_disk.get(path);
-            !disk.other.contains(path)
-                && holds == theirs.get(path).and_then(Option::as_ref)
-                && holds != ours.get(path).and_then(Option::as_ref)
+        let is_file = |mode: &[u8]| mode != b"000000" && mode != b"160000";
+        let has_file = |info: &[u8]| {
+            info.strip_prefix(b":")
+                .is_some_and(|info| info.split(|b| *b == b' ').take(2).any(is_file))
         };
-        let (back, new): (Vec<_>, Vec<_>) =
-            paths.iter().filter(is_written).partition(|path| ours.contains_key(path));
-        let at_head = |command: &'static str, paths: &[&RepoPath]| {
-            if paths.is_empty() {
-                return Ok(());
-            }
-            let input = paths.iter().flat_map(|path| [path.as_bytes(), b"\0"]).collect::<Vec<_>>();
-            let with = With { input: Input::Bytes(input.concat()), ..With::default() };
-            let args = ["--literal-pathspecs", command, "--quiet", "HEAD"];
-            let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-            self.run_with(args.into_iter().chain(from), &with).map(drop)
-        };
-        at_head("reset", &new)?;
-        for path in new {
-            let path = path.local(&self.root);
-            fs::remove_file(&path).map_err(|source| GitError::File { path, source })?;
-        }
-        at_head("checkout", &back)?;
-        let written: BTreeSet<_> = paths.iter().collect();
-        let mut left = self.changes()?;
-        left.retain(|change| written.contains(&change.path));
-        Ok(left.into_iter().map(|change| change.path).collect())
+        let files = changes.iter().filter(|[info, _]| has_file(info));
+        Ok(files.map(|[_, path]| RepoPath::new(*path)).collect())
+    }
+
+    /// The lock that a git command holds on the index, or one that was killed left there.
+    pub fn index_lock(&self) -> Result<Option<PathBuf>> {
+        let lock = self.run(["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])?;
+        let lock = PathBuf::from(os_name(line(&lock)));
+        Ok(lock.symlink_metadata().is_ok().then_some(lock))
     }
 
     /// The files at or under `paths` that differ between the disk and the last commit. A path that

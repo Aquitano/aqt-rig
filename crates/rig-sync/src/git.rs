@@ -287,18 +287,6 @@ impl<M: Mode> Git<M> {
         }
     }
 
-    /// What the index and the worktree have otherwise than the last commit.
-    fn changes(&self) -> Result<Vec<LocalChange>> {
-        let output = self.run(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
-        Ok(fields(&output)
-            .filter(|entry| entry.len() > 3)
-            .map(|entry| LocalChange {
-                path: RepoPath::new(&entry[3..]),
-                staged: entry[0] != b' ' && entry[0] != b'?',
-            })
-            .collect())
-    }
-
     pub(crate) fn resolve(&self, name: &str) -> Result<Revision> {
         let commit = format!("{name}^{{commit}}");
         self.text(["rev-parse", "-q", "--verify", "--end-of-options", &commit]).map(Revision::new)
@@ -363,8 +351,7 @@ impl<M: Mode> Git<M> {
     /// work, which the next run gets past.
     fn refused<T>(&self, error: GitError, refusal: impl FnOnce(&str) -> T) -> Result<T> {
         let Some(message) = error.refusal() else { return Err(error) };
-        let lock = self.run(["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])?;
-        if Path::new(&os_name(line(&lock))).symlink_metadata().is_ok() {
+        if self.index_lock()?.is_some() {
             return Err(GitError::Busy(message.into()));
         }
         Ok(refusal(message))
@@ -502,7 +489,14 @@ impl<M: Mode> SyncSource for Git<M> {
     }
 
     fn local_changes(&self) -> Result<Vec<LocalChange>> {
-        self.changes()
+        let output = self.run(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
+        Ok(fields(&output)
+            .filter(|entry| entry.len() > 3)
+            .map(|entry| LocalChange {
+                path: RepoPath::new(&entry[3..]),
+                staged: entry[0] != b' ' && entry[0] != b'?',
+            })
+            .collect())
     }
 
     fn receive(&self, remote: &Upstream) -> Result<Result<Revision, String>> {

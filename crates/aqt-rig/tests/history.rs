@@ -113,6 +113,29 @@ export default rig({{
         assert_eq!(ended.unwrap().status.code(), None, "{checkout}: {how}");
     }
 
+    /// Runs the commands that `resume` tells the owner to.
+    #[cfg(unix)]
+    fn follow_resume(&self) {
+        let refused = self.rig(&["resume"]);
+        let why = String::from_utf8(refused.stderr).unwrap();
+        assert_eq!(refused.status.code(), Some(3), "{why}");
+        let (_, commands) = why.trim_end().split_once("run aqt-rig resume again: ").unwrap();
+        let settings = [
+            ("user.name", "sample"),
+            ("user.email", "sample@example.org"),
+            ("commit.gpgSign", "false"),
+        ];
+        let mut shell = self.clean(Command::new("sh"));
+        shell.args(["-c", commands]).env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (at, (name, value)) in settings.iter().enumerate() {
+            shell.env(format!("GIT_CONFIG_KEY_{at}"), name);
+            shell.env(format!("GIT_CONFIG_VALUE_{at}"), value);
+        }
+        let ended = shell.output().unwrap();
+        assert!(ended.status.success(), "{commands}: {ended:?}");
+        self.git(&["branch", "-D", "rollback-leftovers"]);
+    }
+
     fn apply(&self) {
         let output = self.rig(&["apply"]);
         assert!(output.status.success(), "{output:?}");
@@ -391,10 +414,9 @@ fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
 #[cfg(unix)]
 #[test]
 fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
-    let half = "\"$git\" show \"$to:rig.ts\" > rig.ts";
     let whole = "\"$git\" \"$@\"";
     for checkout in ["--detach", "main"] {
-        for how in [":", half, whole] {
+        for how in [":", whole] {
             let machine = Machine::new();
             machine.commit(r#"m.text("~/.greeting", "first\n");"#);
             machine.apply();
@@ -424,15 +446,24 @@ fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
 #[cfg(unix)]
 const SKILL: &str = "skills/one/SKILL.md";
 
-/// Two applied revisions of a skill, each with a file that the other does not have.
+/// Two applied revisions of a skill. A program changes its mode, a link its target, and each revision has
+/// a file that the other does not have.
 #[cfg(unix)]
 fn two_revisions_of_a_skill() -> (Machine, String, String) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let machine = Machine::new();
-    fs::create_dir_all(machine.repo().join("skills/one")).unwrap();
-    for (text, own, other) in [("first", "early", "late"), ("second", "late", "early")] {
+    let skill = machine.repo().join("skills/one");
+    fs::create_dir_all(&skill).unwrap();
+    for (text, own, other, mode) in
+        [("first", "early", "late", 0o644), ("second", "late", "early", 0o755)]
+    {
         fs::write(machine.repo().join(SKILL), format!("the {text} version\n")).unwrap();
-        fs::write(machine.repo().join("skills/one").join(own), text).unwrap();
-        let _ = fs::remove_file(machine.repo().join("skills/one").join(other));
+        fs::write(skill.join("run"), "").unwrap();
+        fs::set_permissions(skill.join("run"), fs::Permissions::from_mode(mode)).unwrap();
+        fs::write(skill.join(own), text).unwrap();
+        let _ = fs::remove_file(skill.join(other));
+        let _ = fs::remove_file(skill.join("link"));
+        symlink(own, skill.join("link")).unwrap();
         machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
         machine.apply();
     }
@@ -442,50 +473,124 @@ fn two_revisions_of_a_skill() -> (Machine, String, String) {
     (machine, id, first)
 }
 
+/// Kills a rollback inside the checkout of git, follows what `resume` says, and resumes.
 #[cfg(unix)]
-fn resume_names_the_skill_and_keeps_the_hold(how: &str) {
+fn resume_after_leftovers(how: &str, names: impl Fn(&str) -> String) {
     for checkout in ["--detach", "main"] {
         let (machine, id, _) = two_revisions_of_a_skill();
         machine.cut_off(&["rollback", &id], checkout, how);
+        let left = machine.git(&["status", "--porcelain", "-uall"]);
+        assert_ne!(left, "", "{checkout}: {how}");
         for _ in 0..2 {
             let refused = machine.rig(&["resume"]);
             let why = String::from_utf8(refused.stderr).unwrap();
-            assert_eq!(refused.status.code(), Some(3), "{checkout}: {why}");
-            assert!(why.contains(SKILL), "{checkout}: {why}");
+            assert_eq!(refused.status.code(), Some(3), "{checkout}: {how}: {why}");
+            assert!(why.contains(&names(checkout)) && why.contains("edit you made"), "{why}");
+            let lock = machine.repo().join(".git/index.lock");
+            assert_eq!(why.contains(&format!("remove {}", lock.display())), lock.exists(), "{why}");
         }
+        assert_eq!(machine.git(&["status", "--porcelain", "-uall"]), left, "{checkout}: {how}");
         assert_eq!(machine.rig(&["apply"]).status.code(), Some(3), "{checkout}: the hold is gone");
 
-        machine.git(&["restore", "--staged", "--worktree", SKILL]);
+        let _ = fs::remove_file(machine.repo().join(".git/index.lock"));
+        machine.follow_resume();
         let resumed = machine.rig(&["resume"]);
-        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
-        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}");
+        assert!(resumed.status.success(), "{checkout}: {how}: {resumed:?}");
+        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}: {how}");
+        let skill = machine.repo().join(SKILL);
+        assert_eq!(fs::read_to_string(skill).unwrap(), "the second version\n");
     }
 }
 
+/// The file of a skill that only the revision has that this checkout goes to.
 #[cfg(unix)]
-#[test]
-fn resume_keeps_the_hold_for_a_skill_that_git_had_only_removed() {
-    resume_names_the_skill_and_keeps_the_hold(&format!("rm {SKILL}"));
+fn only_there(checkout: &str) -> &'static str {
+    if checkout == "main" { "skills/one/late" } else { "skills/one/early" }
 }
 
 #[cfg(unix)]
 #[test]
-fn resume_keeps_the_hold_for_a_skill_that_git_had_half_written() {
-    resume_names_the_skill_and_keeps_the_hold(&format!("printf 'the fir' > {SKILL}"));
+fn resume_leaves_a_skill_that_git_had_only_removed_to_the_owner() {
+    resume_after_leftovers(&format!("rm {SKILL}"), |_| SKILL.into());
+    resume_after_leftovers(&format!(": > .git/index.lock; rm {SKILL}"), |_| SKILL.into());
 }
 
 #[cfg(unix)]
 #[test]
-fn resume_undoes_a_checkout_that_had_written_its_index_and_not_moved_head() {
+fn resume_leaves_a_skill_that_git_had_half_written_to_the_owner() {
+    resume_after_leftovers(&format!("printf 'the fir' > {SKILL}"), |_| SKILL.into());
+    resume_after_leftovers(&format!("\"$git\" show \"$to:{SKILL}\" > {SKILL}"), |_| SKILL.into());
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_leaves_a_file_of_the_other_commit_to_the_owner() {
+    let how = r#"for new in early late; do "$git" show "$to:skills/one/$new" > new 2> /dev/null && cp new "skills/one/$new"; done; rm -f new"#;
+    resume_after_leftovers(how, |checkout| only_there(checkout).into());
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_leaves_an_index_that_git_wrote_before_it_moved_head_to_the_owner() {
+    resume_after_leftovers("\"$git\" read-tree -m -u HEAD \"$to\"", |_| SKILL.into());
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_leaves_a_changed_link_or_mode_to_the_owner() {
+    let link = r#"at=$("$git" show "$to:skills/one/link"); rm skills/one/link; ln -s "$at" skills/one/link"#;
+    resume_after_leftovers(link, |_| "skills/one/link".into());
+    let mode =
+        "if [ -x skills/one/run ]; then chmod -x skills/one/run; else chmod +x skills/one/run; fi";
+    resume_after_leftovers(mode, |_| "skills/one/run".into());
+}
+
+/// A path of one commit can lead through a link of the other to a file that git never touched.
+#[cfg(unix)]
+#[test]
+fn resume_keeps_what_a_linked_skill_folder_leads_to() {
+    use std::os::unix::fs::symlink;
     for checkout in ["--detach", "main"] {
-        let (machine, id, _) = two_revisions_of_a_skill();
-        machine.cut_off(&["rollback", &id], checkout, "\"$git\" read-tree -m -u HEAD \"$to\"");
-        assert_ne!(machine.git(&["status", "--porcelain"]), "", "{checkout}");
-        let resumed = machine.rig(&["resume"]);
-        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
-        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}");
-        let skill = machine.repo().join(SKILL);
-        assert_eq!(fs::read_to_string(skill).unwrap(), "the second version\n", "{checkout}");
+        for is_link_first in [true, false] {
+            for is_outside in [true, false] {
+                for how in [":", "\"$git\" \"$@\"", "\"$git\" read-tree -m -u HEAD \"$to\""] {
+                    let machine = Machine::new();
+                    let (one, two) =
+                        (machine.repo().join("skills/one"), machine.repo().join("skills/two"));
+                    let outside = machine.home().join("outside");
+                    for folder in [&two, &outside] {
+                        fs::create_dir_all(folder).unwrap();
+                        fs::write(folder.join("SKILL.md"), "the same\n").unwrap();
+                    }
+                    for (text, is_link) in [("first", is_link_first), ("second", !is_link_first)] {
+                        let _ = fs::remove_file(&one);
+                        let _ = fs::remove_dir_all(&one);
+                        if is_link {
+                            symlink(if is_outside { &*outside } else { Path::new("two") }, &one)
+                                .unwrap();
+                        } else {
+                            fs::create_dir(&one).unwrap();
+                            fs::write(one.join("SKILL.md"), "the same\n").unwrap();
+                        }
+                        machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+                        machine.apply();
+                    }
+                    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+                    machine.cut_off(&["rollback", &id], checkout, how);
+                    if how.contains("read-tree") {
+                        machine.follow_resume();
+                    }
+                    let resumed = machine.rig(&["resume"]);
+                    let case = format!("{checkout} {is_link_first} {is_outside} {how}");
+                    assert!(resumed.status.success(), "{case}: {resumed:?}");
+                    assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{case}");
+                    for folder in [&two, &outside] {
+                        let kept = fs::read_to_string(folder.join("SKILL.md"));
+                        assert_eq!(kept.unwrap(), "the same\n", "{case}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -539,6 +644,32 @@ fn resume_leaves_out_a_submodule_that_differs() {
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     };
     resume_after_a_finished_checkout(point, |_| {});
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_names_a_file_that_became_a_submodule() {
+    let machine = Machine::new();
+    let part = machine.repo().join("part");
+    fs::create_dir(&part).unwrap();
+    machine.git(&["-C", "part", "init", "-q"]);
+    machine.git(&["-C", "part", "commit", "-q", "--allow-empty", "-m", "one"]);
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    fs::remove_dir_all(&part).unwrap();
+    fs::write(&part, "a file\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.apply();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    machine.cut_off(&["rollback", &id], "--detach", "\"$git\" read-tree -m -u HEAD \"$to\"");
+    let refused = machine.rig(&["resume"]);
+    let why = String::from_utf8(refused.stderr).unwrap();
+    assert!(refused.status.code() == Some(3) && why.contains("part"), "{why}");
+    machine.follow_resume();
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(machine.shot()[1..], ["* main", "", "second\n"]);
+    assert_eq!(fs::read_to_string(part).unwrap(), "a file\n");
 }
 
 #[cfg(unix)]
