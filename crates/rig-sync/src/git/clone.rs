@@ -9,9 +9,9 @@ use rig_native::process::{
 use super::{Git, GitError, NETWORK, UNASKED, leave_out_location};
 use crate::engine::Attendance;
 
-/// Starts to clone a repository into a folder that does not exist yet. At a terminal git may ask for a
-/// passphrase, a host key or a login and takes as long as it needs. `watch` gets what it prints. The
-/// hook that a clone ends with does not run: see [`start_clone_hook`].
+/// Starts to clone a repository into a folder that does not exist yet, without its files. At a terminal
+/// git may ask for a passphrase, a host key or a login and takes as long as it needs. `watch` gets what
+/// it prints.
 pub fn start_clone(
     url: &OsStr,
     folder: &Path,
@@ -19,19 +19,34 @@ pub fn start_clone(
     watch: Watch,
 ) -> Result<Running, RunError> {
     let mut git = Command::new("git");
-    git.args(["-c", "core.hooksPath=/dev/null", "clone", "--end-of-options"]).arg(url).arg(folder);
+    git.args(["clone", "--no-checkout", "--end-of-options"]).arg(url).arg(folder);
     begin(git, attendance, watch)
 }
 
-/// Starts the post-checkout hook of a finished clone in the folder that it stays in, as git does at
-/// the end of a clone. A clone without a commit has none.
-pub fn start_clone_hook(
+/// The commit of a new clone, or `None` when the repository has none.
+pub fn cloned_commit(folder: &Path) -> Result<Option<String>, GitError> {
+    Git::new(folder.into(), String::new(), None).ask(["rev-parse", "-q", "--verify", "HEAD"])
+}
+
+/// Starts to write the files of a new clone. No hook runs, since the clone is not where it stays yet.
+pub fn start_clone_files(
     folder: &Path,
     attendance: Attendance,
     watch: Watch,
-) -> Result<Option<Running>, GitError> {
+) -> Result<Running, RunError> {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(["reset", "--hard", "--quiet"]);
+    begin(git, attendance, watch)
+}
+
+/// Starts the post-checkout hook of a clone that is where it stays, as git does at the end of a clone.
+pub fn start_clone_hook(
+    folder: &Path,
+    commit: &str,
+    attendance: Attendance,
+    watch: Watch,
+) -> Result<Running, RunError> {
     let clone = Git::new(folder.into(), String::new(), None);
-    let Some(head) = clone.ask(["rev-parse", "-q", "--verify", "HEAD"])? else { return Ok(None) };
     let mut git = Command::new("git");
     git.arg("-C").arg(folder);
     if clone.ask(["hook", "-h"]).is_ok_and(|help| help.is_none()) {
@@ -39,13 +54,23 @@ pub fn start_clone_hook(
         git.args(["checkout", "--quiet"]);
     } else {
         git.args(["hook", "run", "--ignore-missing", "post-checkout", "--"]);
-        git.args([&*"0".repeat(head.len()), &head, "1"]);
+        git.args([&*"0".repeat(commit.len()), commit, "1"]);
     }
-    begin(git, attendance, watch).map(Some).map_err(|error| GitError::NotRun(error.failure))
+    leave_out_location(&mut git);
+    git.env("GIT_DIR", folder.join(".git"));
+    start_shown(git, attendance, watch)
 }
 
 fn begin(mut git: Command, attendance: Attendance, watch: Watch) -> Result<Running, RunError> {
     leave_out_location(&mut git);
+    start_shown(git, attendance, watch)
+}
+
+fn start_shown(
+    mut git: Command,
+    attendance: Attendance,
+    watch: Watch,
+) -> Result<Running, RunError> {
     let (deadline, terminal, input) = match attendance {
         Attendance::Terminal => (None, Terminal::Shared, Input::Own),
         Attendance::Scheduled | Attendance::Unattended => {
