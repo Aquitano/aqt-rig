@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -275,6 +275,10 @@ fn proxy(environment: &Environment) -> Result<Option<Proxy>, UnusableProxy> {
     let direct = environment.text(&["NO_PROXY", "no_proxy"]).unwrap_or_default();
     for name in direct.split(',').map(str::trim).filter(|name| !name.is_empty()) {
         let name = name.strip_suffix(":443").unwrap_or(name);
+        if let Some(range) = in_range(name) {
+            proxy = range.iter().fold(proxy, |proxy, part| proxy.no_proxy(part));
+            continue;
+        }
         proxy = proxy.no_proxy(name);
         if !name.starts_with(['.', '*']) {
             proxy = proxy.no_proxy(&format!(".{name}"));
@@ -283,6 +287,43 @@ fn proxy(environment: &Environment) -> Result<Option<Proxy>, UnusableProxy> {
     proxy.build().map(Some).map_err(|_| unusable)
 }
 
+/// The patterns of an IPv4 range such as `172.16.0.0/12`, since ureq compares the text of a host.
+fn in_range(name: &str) -> Option<Vec<String>> {
+    let (address, bits) = name.split_once('/')?;
+    let (address, bits): (Ipv4Addr, u32) = (address.parse().ok()?, bits.parse().ok()?);
+    let last = bits.saturating_sub(1) / 8;
+    let octets = address.octets();
+    let (known, rest) = octets.split_at_checked(last as usize)?;
+    let free = 8 * (last + 1) - bits;
+    let first = u32::from(*rest.first()?) >> free << free;
+    let known = known.iter().map(|octet| format!("{octet}.")).collect::<String>();
+    let end = if rest.len() == 1 { "" } else { ".*" };
+    Some((first..first + (1 << free)).map(|octet| format!("{known}{octet}{end}")).collect())
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::in_range;
+
+    #[test]
+    fn a_range_becomes_the_beginnings_of_its_addresses() {
+        assert_eq!(in_range("10.1.2.3/8").unwrap(), ["10.*"]);
+        assert_eq!(
+            in_range("172.16.0.0/14").unwrap(),
+            ["172.16.*", "172.17.*", "172.18.*", "172.19.*"]
+        );
+        assert_eq!(in_range("192.168.7.0/24").unwrap(), ["192.168.7.*"]);
+        assert_eq!(in_range("192.0.2.6/31").unwrap(), ["192.0.2.6", "192.0.2.7"]);
+        assert_eq!(in_range("192.0.2.7/32").unwrap(), ["192.0.2.7"]);
+        assert_eq!(in_range("0.0.0.0/0").unwrap().len(), 256);
+        assert!(
+            ["10.0.0.0/33", "10.0.0.0", "fd00::/8", "x/8"].iter().all(|no| in_range(no).is_none())
+        );
+    }
 }
