@@ -21,6 +21,7 @@ ctrlc = { version = "3.5", features = ["termination"] }
 dialoguer = { version = "0.12.1", default-features = false }
 gethostname = "1.1.0"
 include_dir = "0.7.4"
+notify = "9.0.1"
 rig-apply = { path = "../rig-apply" }
 rig-config = { path = "../rig-config" }
 rig-domain = { path = "../rig-domain" }

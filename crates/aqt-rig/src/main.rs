@@ -8,6 +8,9 @@ const INTERRUPTED: i32 = 130;
 
 fn main() -> ExitCode {
     let mut machine = Machine::of_this_process();
+    if let Some(ended) = aqt_rig::answer_typescript(&machine) {
+        return ended;
+    }
     let (interrupt, asked) = (machine.interrupt.clone(), AtomicBool::new(false));
     let handled = ctrlc::set_handler(move || {
         if asked.swap(true, Ordering::Relaxed) {

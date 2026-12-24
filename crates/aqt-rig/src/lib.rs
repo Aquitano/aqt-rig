@@ -19,6 +19,7 @@ mod editor;
 mod example;
 mod library;
 mod machine;
+mod mapper;
 mod outcome;
 mod releases;
 mod repo_files;
@@ -31,6 +32,7 @@ mod upgrades;
 
 pub use command::{Command, Operands, run};
 pub use machine::{Clock, HandOver, Machine, MakePrograms, Streams};
+pub use mapper::answer_typescript;
 pub use outcome::{Answer, Exit, Failure, Json, Outcome};
 pub use screen::Screen;
 pub use session::Session;

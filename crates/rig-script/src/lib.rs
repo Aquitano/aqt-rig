@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::value::RawValue;
 
-pub use data::supported as is_data_file;
+pub use data::{Refused, supported as is_data_file, to_json};
 use engine::Evaluated;
 use location::{absent, canonical, folder_url, real_path};
 pub use specifiers::{Specifier, specifiers};

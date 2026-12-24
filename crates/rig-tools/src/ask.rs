@@ -68,6 +68,12 @@ impl Http {
         Ok(reply(&answer.map_err(failed)?))
     }
 
+    /// Reads an address without its redirects. A body over `largest` bytes is an error.
+    pub fn read(&self, url: &str, limit: Duration, largest: u64) -> Result<Answer, SendError> {
+        let agent = self.0.as_ref().map_err(|error| *error)?;
+        answer(once(|url| agent.get(url), url, limit)?.call().map_err(failed)?, largest)
+    }
+
     /// Sends over HTTPS, or over HTTP to this machine. `limit` covers all of it, the answer included.
     pub fn post(&self, url: &str, post: &Post<'_>, limit: Duration) -> Result<Reply, SendError> {
         let mut answer = self.send(url, post, limit)?;
@@ -85,9 +91,7 @@ impl Http {
         limit: Duration,
         largest: u64,
     ) -> Result<Answer, SendError> {
-        let mut answer = self.send(url, post, limit)?;
-        let body = answer.body_mut().with_config().limit(largest).read_to_vec().map_err(failed)?;
-        Ok(Answer { status: answer.status(), body })
+        answer(self.send(url, post, limit)?, largest)
     }
 
     fn send(
@@ -134,6 +138,11 @@ fn escaped(url: &str) -> String {
         url.get(host..).and_then(|rest| rest.find(['/', '?'])).map_or(url.len(), |at| host + at);
     let (before, rest) = url.split_at(end);
     format!("{before}{}", utf8_percent_encode(rest, &ESCAPED))
+}
+
+fn answer(mut answer: Response<Body>, largest: u64) -> Result<Answer, SendError> {
+    let body = answer.body_mut().with_config().limit(largest).read_to_vec().map_err(failed)?;
+    Ok(Answer { status: answer.status(), body })
 }
 
 fn reply(answer: &Response<Body>) -> Reply {

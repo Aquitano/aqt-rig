@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rig_config::{RIG_FILE, Tree};
+use rig_native::atomic::stage;
 use rig_native::links;
 use rig_sync::{Git, SKILL_FILE};
 use rig_tools::{CodegenError, Place, SCHEMA, TSCONFIG, Tools};
@@ -27,17 +29,20 @@ const HEADER: &str =
 
 ";
 
-const FOLDER: &str = ".rig";
+pub const FOLDER: &str = ".rig";
 const HELPER_FILE: &str = ".rig/aqt-rig.ts";
-const TYPES_FILE: &str = "varlock-types.ts";
+pub const TYPES_FILE: &str = "varlock-types.ts";
 /// The folder with the schema that asks Varlock for types. A plain `varlock load` never reads it.
 const TYPES_FOLDER: &str = ".rig/varlock";
 const MAPPER: &str = "./.rig/mapper";
 /// Makes this program answer tsc.
-const MAPPER_ARGUMENT: &str = "__map-rig-data";
+pub const MAPPER_ARGUMENT: &str = "__map-rig-data";
+const MAPPER_MANIFEST: &str = ".rig/mapper/package.json";
+/// Stands for the types of the repo. A change to it makes tsc ask for them again.
+pub const MAPPER_INDEX: &str = ".rig/mapper/repo.aqt";
 
 /// Folders whose files no link names.
-const SKIPPED: [&str; 3] = [".git", FOLDER, "node_modules"];
+pub const SKIPPED: [&str; 3] = [".git", FOLDER, "node_modules"];
 /// How many paths an editor can offer without getting slow.
 const MOST_SOURCES: usize = 1000;
 /// How deep the paths go when there are more files than that.
@@ -77,31 +82,28 @@ pub struct Written {
 /// Brings the files in `.rig` up to date. `mapper` is the program tsc may ask.
 pub fn refresh(place: &Place, mapper: &Path) -> Result<Written, EditorError> {
     let repo = &place.repo.path;
-    if uses_mapper(repo) {
+    if uses_mapper(repo, &[]) {
         inside(repo, FOLDER)?;
+        let files = [MAPPER_MANIFEST, MAPPER_INDEX];
+        if let Some(link) = files.iter().find_map(|name| link_on_the_way(repo, name)) {
+            return Err(EditorError::Linked(link));
+        }
         write(repo, HELPER_FILE, &[HEADER, HELPER, STATUS, PLAN, LIVE].concat())?;
         let manifest = manifest(mapper);
-        for (name, text) in [
-            (".rig/mapper/package.json", manifest.as_str()),
-            (
-                ".rig/mapper/repo.aqt",
-                "// TypeScript asks aqt-rig for the current repo types here.\n",
-            ),
-        ] {
-            if let Some(link) = link_on_the_way(repo, name) {
-                return Err(EditorError::Linked(link));
-            }
+        let index = "// TypeScript asks aqt-rig for the current repo types here.\n";
+        for (name, text) in files.into_iter().zip([manifest.as_str(), index]) {
             write(repo, name, text)?;
         }
         return Ok(Written { untyped: None, mapper: Some(manifest.into_bytes()) });
     }
     let (types, text) = std::thread::scope(|threads| {
-        let sources = threads.spawn(|| repository_types(repo));
+        let sources =
+            threads.spawn(|| files(repo).and_then(|files| repository_types(repo, &files)));
         let types = generate(place);
         (types, sources.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     });
     inside(repo, FOLDER)?;
-    write(repo, HELPER_FILE, &whole(&types, &text?))?;
+    write(repo, HELPER_FILE, &whole(&types, &text.map_err(EditorError::List)?))?;
     let untyped = match types {
         ValueTypes::None | ValueTypes::Written => None,
         ValueTypes::Loose(why) => Some(why),
@@ -111,7 +113,8 @@ pub fn refresh(place: &Place, mapper: &Path) -> Result<Written, EditorError> {
 
 /// The helper for a folder that declares no value, such as an install of extensions.
 pub fn helper_of(folder: &Path) -> Result<String, EditorError> {
-    Ok(whole(&ValueTypes::None, &repository_types(folder)?))
+    let types = files(folder).and_then(|files| repository_types(folder, &files));
+    Ok(whole(&ValueTypes::None, &types.map_err(EditorError::List)?))
 }
 
 fn whole(types: &ValueTypes, sources: &str) -> String {
@@ -142,20 +145,30 @@ fn generate(place: &Place) -> ValueTypes {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             Ok(()) | Err(_) => {}
         }
-        let schema = format!(
-            "# Written by aqt-rig for Varlock. Do not edit or commit it.\n# @import(../../.env.schema)\n# @generateTsTypes(path=../{TYPES_FILE}, auto=false, exposeEnv=local, processEnv=strict, importMetaEnv=strict)\n# ---\n"
-        );
-        write(repo, &format!("{TYPES_FOLDER}/{SCHEMA}"), &schema).map_err(io::Error::other)?;
-        Tools::new(place).codegen(&format!("{TYPES_FOLDER}/"))?;
-        fs::metadata(&generated).map(drop).map_err(|error| {
-            let why = format!("varlock codegen wrote no ../{TYPES_FILE}: {error}");
-            io::Error::new(error.kind(), why).into()
-        })
+        generate_in(place, TYPES_FOLDER, &format!("../{TYPES_FILE}")).map(drop)
     };
     match generate() {
         Ok(()) => ValueTypes::Written,
         Err(why) => ValueTypes::Loose(why),
     }
+}
+
+/// Has Varlock write the types to `output`, seen from a folder two below the repo that is aqt-rig's own.
+pub fn generate_in(place: &Place, folder: &str, output: &str) -> Result<String, CodegenError> {
+    let repo = &place.repo.path;
+    // A link here leads into a folder of the owner's, whose .env.schema this one would replace.
+    if fs::symlink_metadata(repo.join(folder)).is_ok_and(|found| !found.is_dir()) {
+        return Err(io::Error::other(format!("{folder} is no folder but a link or a file; remove it, since aqt-rig writes a schema of its own there")).into());
+    }
+    let schema = format!(
+        "# Written by aqt-rig for Varlock. Do not edit or commit it.\n# @import(../../.env.schema)\n# @generateTsTypes(path={output}, auto=false, exposeEnv=local, processEnv=strict, importMetaEnv=strict)\n# ---\n"
+    );
+    write(repo, &format!("{folder}/{SCHEMA}"), &schema).map_err(io::Error::other)?;
+    Tools::new(place).codegen(&format!("{folder}/"))?;
+    fs::read_to_string(repo.join(folder).join(output)).map_err(|error| {
+        let why = format!("varlock codegen wrote no {output}: {error}");
+        io::Error::new(error.kind(), why).into()
+    })
 }
 
 /// Fails when a folder of the repo is a link that leads out of it.
@@ -180,16 +193,30 @@ fn write(repo: &Path, name: &str, text: &str) -> Result<(), EditorError> {
     let written = || -> io::Result<()> {
         let folder = path.parent().unwrap_or(repo);
         make_folder(folder)?;
-        let mut file = tempfile::Builder::new().prefix(".aqt-rig-").tempfile_in(folder)?;
-        file.write_all(text.as_bytes())?;
-        file.persist(&path)?;
-        Ok(())
+        Ok(stage(&path, text.as_bytes(), 0o600)?.persist(&path)?)
     };
     written().map_err(|source| EditorError::Write { file: name.into(), source })
 }
 
-/// Whether tsconfig.json names aqt-rig's content mapper and nothing that could start another one.
-fn uses_mapper(repo: &Path) -> bool {
+/// Whether the repo has the content mapper as this program writes it, with no link that could replace it.
+pub fn has_mapper(repo: &Path, mapper: &Path) -> bool {
+    uses_mapper(repo, &[])
+        && link_on_the_way(repo, MAPPER_MANIFEST).is_none()
+        && fs::read(repo.join(MAPPER_MANIFEST)).is_ok_and(|is| is == manifest(mapper).as_bytes())
+}
+
+/// Makes tsc read the types of the repo again.
+pub fn touch_index(repo: &Path, mapper: &Path) -> io::Result<()> {
+    if !has_mapper(repo, mapper) || link_on_the_way(repo, MAPPER_INDEX).is_some() {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    write(repo, MAPPER_INDEX, &format!("// Repo paths changed. {now}\n")).map_err(io::Error::other)
+}
+
+/// Whether tsconfig.json names aqt-rig's content mapper and nothing that could start another one. When
+/// it lists what the mapper reads, `extensions` have to be among them.
+pub fn uses_mapper(repo: &Path, extensions: &[&str]) -> bool {
     #[derive(Deserialize)]
     struct Project {
         extends: Option<serde_json::Value>,
@@ -208,9 +235,12 @@ fn uses_mapper(repo: &Path) -> bool {
     else {
         return false;
     };
-    let reads_index = |extensions: &Vec<String>| extensions.iter().any(|e| e == ".aqt");
+    let reads_all = |listed: &Vec<String>| {
+        let mut needed = extensions.iter().chain(&[".aqt"]);
+        needed.all(|extension| listed.iter().any(|name| name == extension))
+    };
     references.is_none_or(|references| references.is_empty())
-        && matches!(&mappers[..], [only] if only.package == MAPPER && only.extensions.as_ref().is_none_or(reads_index))
+        && matches!(&mappers[..], [only] if only.package == MAPPER && only.extensions.as_ref().is_none_or(reads_all))
 }
 
 fn manifest(mapper: &Path) -> String {
@@ -236,13 +266,12 @@ struct Repository {
     limited: bool,
 }
 
-fn repository_types(repo: &Path) -> Result<String, EditorError> {
-    let files = files(repo).map_err(EditorError::List)?;
+pub fn repository_types(repo: &Path, files: &[String]) -> io::Result<String> {
     let depths = [usize::MAX].into_iter().chain((1..=DEEPEST).rev());
-    let sources = depths.into_iter().find_map(|depth| Repository::to_depth(&files, depth));
+    let sources = depths.into_iter().find_map(|depth| Repository::to_depth(files, depth));
     let mut sources = sources.unwrap_or(Repository { limited: true, ..Repository::default() });
-    sources.skills = skills(repo, &files);
-    let literal = serde_json::to_string(&sources).map_err(|e| EditorError::List(e.into()))?;
+    sources.skills = skills(repo, files);
+    let literal = serde_json::to_string(&sources)?;
     Ok(format!("\nexport type Repository = {literal};\n"))
 }
 
