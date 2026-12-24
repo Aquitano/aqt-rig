@@ -115,24 +115,30 @@ pub fn quote(text: &str) -> String {
     out
 }
 
-/// A path as a command to copy shows it, in PowerShell on Windows and POSIX sh elsewhere.
+/// A path as a command to copy shows it. One that `shell_word` cannot write is a placeholder.
 pub fn shell_path(path: &str) -> String {
+    shell_word(path).unwrap_or_else(|| "<path>".into())
+}
+
+/// A path as one word of PowerShell on Windows and of POSIX sh elsewhere, or `None` when it has a
+/// character that a person cannot see or copy.
+pub fn shell_word(path: &str) -> Option<String> {
     if !path.chars().all(printable) || path.contains(char::REPLACEMENT_CHARACTER) {
-        return "<path>".into();
+        return None;
     }
     let safe = if cfg!(windows) { "-_./:\\" } else { "-_./:" };
     if !path.is_empty() && path.chars().all(|c| c.is_ascii_alphanumeric() || safe.contains(c)) {
-        return path.into();
+        return Some(path.into());
     }
     if !cfg!(windows) {
-        return format!("'{}'", path.replace('\'', r"'\''"));
+        return Some(format!("'{}'", path.replace('\'', r"'\''")));
     }
     // PowerShell ends a single-quoted text at any of these, and reads two in a row as one.
     let doubled = |c: char| match c {
         '\'' | '\u{2018}'..='\u{201b}' => [Some(c), Some(c)],
         _ => [Some(c), None],
     };
-    format!("'{}'", path.chars().flat_map(doubled).flatten().collect::<String>())
+    Some(format!("'{}'", path.chars().flat_map(doubled).flatten().collect::<String>()))
 }
 
 /// JSON as the Go release writes it, which escapes what HTML and JavaScript read.

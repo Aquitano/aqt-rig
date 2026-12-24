@@ -121,11 +121,10 @@ export default rig({{
         assert_eq!(refused.status.code(), Some(3), "{why}");
         let (_, steps) = why.split_once("do each of these steps:\n").unwrap();
         for step in [steps, steps].iter().flat_map(|steps| steps.lines().map(str::trim)) {
-            if let Some(paths) = step.strip_prefix("move out of the checkout: ") {
-                for (n, path) in paths.split(", ").enumerate() {
-                    let _ =
-                        fs::rename(self.repo().join(path), self.home().join(format!("kept{n}")));
-                }
+            if let Some(path) = step.strip_prefix("move out of the checkout: ") {
+                let path = path.trim_matches('\'');
+                let kept = tempfile::tempdir_in(self.home()).unwrap().keep();
+                let _ = fs::rename(self.repo().join(path), kept.join("it"));
             } else if step.starts_with("git ") {
                 let ended = self.clean(Command::new("sh")).args(["-c", step]).output().unwrap();
                 assert!(ended.status.success(), "{step}: {ended:?}");
@@ -545,7 +544,7 @@ fn two_revisions_of_a_skill() -> (Machine, String, String) {
     let skill = machine.repo().join("skills/one");
     fs::create_dir_all(&skill).unwrap();
     for (text, own, other, mode) in
-        [("first", "early", "late", 0o644), ("second", "late", "early", 0o755)]
+        [("first", "early, too", "late", 0o644), ("second", "late", "early, too", 0o755)]
     {
         fs::write(machine.repo().join(SKILL), format!("the {text} version\n")).unwrap();
         fs::write(skill.join("run"), "").unwrap();
@@ -595,7 +594,7 @@ fn resume_after_leftovers(how: &str, names: impl Fn(&str) -> String) {
 /// The file of a skill that only the revision has that this checkout goes to.
 #[cfg(unix)]
 fn only_there(checkout: &str) -> &'static str {
-    if checkout == "main" { "skills/one/late" } else { "skills/one/early" }
+    if checkout == "main" { "skills/one/late" } else { "skills/one/early, too" }
 }
 
 #[cfg(unix)]
@@ -615,7 +614,7 @@ fn resume_leaves_a_skill_that_git_had_half_written_to_the_owner() {
 #[cfg(unix)]
 #[test]
 fn resume_leaves_a_file_of_the_other_commit_to_the_owner() {
-    let how = r#"for new in early late; do "$git" show "$to:skills/one/$new" > new 2> /dev/null && cp new "skills/one/$new"; done; rm -f new"#;
+    let how = r#"for new in "early, too" late; do "$git" show "$to:skills/one/$new" > new 2> /dev/null && cp new "skills/one/$new"; done; rm -f new"#;
     resume_after_leftovers(how, |checkout| only_there(checkout).into());
 }
 
@@ -765,6 +764,60 @@ fn resume_leaves_out_a_submodule_that_differs() {
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     };
     resume_after_a_finished_checkout(point, |_| {});
+}
+
+/// A shell would read a placeholder such as `<path>` as a file to read and one to empty.
+#[cfg(unix)]
+#[test]
+fn resume_puts_no_name_into_a_command_that_it_cannot_write() {
+    let machine = Machine::new();
+    let odd = machine.repo().join("odd\tname");
+    let plain = machine.repo().join("plain");
+    for text in ["first", "second"] {
+        fs::write(&odd, text).unwrap();
+        fs::write(&plain, text).unwrap();
+        machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+        machine.apply();
+    }
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    machine.cut_off(
+        &["rollback", &id],
+        "--detach",
+        "for name in plain odd*; do echo first > \"$name\"; done",
+    );
+    let why = String::from_utf8(machine.rig(&["resume"]).stderr).unwrap();
+    let commands: Vec<_> = why.lines().filter(|line| line.trim().starts_with("git ")).collect();
+    assert!(commands.len() == 1 && commands[0].ends_with(" -- plain"), "{why}");
+    let by_hand = r#"put back by hand, since no command can show the name: "odd\tname""#;
+    assert!(why.contains(by_hand) && !why.contains('<'), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_steps_of_resume_keep_an_edit_in_a_submodule() {
+    let machine = Machine::new();
+    let part = machine.repo().join("part");
+    fs::write(&part, "a file\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    fs::remove_file(&part).unwrap();
+    fs::create_dir(&part).unwrap();
+    machine.git(&["-C", "part", "init", "-q"]);
+    fs::write(part.join("note"), "as committed\n").unwrap();
+    machine.git(&["-C", "part", "add", "note"]);
+    machine.git(&["-C", "part", "commit", "-qm", "one"]);
+    machine.git(&["config", "-f", ".gitmodules", "submodule.part.path", "part"]);
+    machine.git(&["config", "-f", ".gitmodules", "submodule.part.url", "./part"]);
+    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.git(&["submodule", "--quiet", "absorbgitdirs"]);
+    machine.git(&["config", "submodule.part.active", "true"]);
+    machine.apply();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    machine.cut_off(&["rollback", &id], "--detach", ":");
+    machine.git(&["config", "submodule.recurse", "true"]);
+    fs::write(part.join("note"), "an edit\n").unwrap();
+    machine.follow_resume();
+    assert_eq!(fs::read_to_string(part.join("note")).unwrap(), "an edit\n");
 }
 
 #[cfg(unix)]
