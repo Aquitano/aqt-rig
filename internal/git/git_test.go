@@ -611,7 +611,7 @@ func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
 	if _, after := os.Lstat(dir); err == nil || !errors.Is(seen, fs.ErrNotExist) || !errors.Is(after, fs.ErrNotExist) {
 		t.Fatalf("clone: %v; the repo was there during it: %v, after it: %v", err, seen, after)
 	}
-	if err := os.MkdirAll(filepath.Join(parent, ".repo.aqt-rig-clone", ".git"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(parent, ".repo.aqt-rig-clone", "clone", ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
@@ -620,6 +620,22 @@ func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
 	left, _ := os.ReadDir(parent)
 	if _, err := os.Stat(filepath.Join(dir, "rig.yaml")); err != nil || len(left) != 1 {
 		t.Errorf("the second clone: %v, and %v beside it", err, left)
+	}
+}
+
+// A folder at the place of a cut-off clone that aqt-rig did not make is not removed.
+func TestACloneLeavesAFolderItDidNotMake(t *testing.T) {
+	origin, parent := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	mine := filepath.Join(parent, ".repo.aqt-rig-clone", "rig.yaml")
+	if err := errors.Join(os.Mkdir(filepath.Dir(mine), 0o700), os.WriteFile(mine, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Clone(t.Context(), origin, filepath.Join(parent, "repo"), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "move that folder away") {
+		t.Errorf("clone: %v", err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Error(err)
 	}
 }
 

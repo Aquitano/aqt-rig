@@ -924,9 +924,10 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		defer cancel()
 		env = append(env, quietEnv...)
 	}
-	partial := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone")
-	if err := os.RemoveAll(partial); err != nil {
-		return fmt.Errorf("remove a clone that was cut off: %w", err)
+	beside := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone")
+	partial := filepath.Join(beside, "clone")
+	if err := removeCutOff(beside); err != nil {
+		return err
 	}
 	args := []string{"clone", "--end-of-options", from, partial}
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -941,11 +942,29 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		failed := command.NewError("git", []string{"clone", ShownURL(from), dir}, shown(stderr.String()), err)
 		// git writes the index once every file is checked out, and only the hook runs after that.
 		if _, err := os.Stat(filepath.Join(partial, ".git", "index")); err != nil {
-			return errors.Join(failed, os.RemoveAll(partial))
+			return errors.Join(failed, os.RemoveAll(beside))
 		}
-		return errors.Join(failed, os.Rename(partial, dir))
+		return errors.Join(failed, os.Rename(partial, dir), os.Remove(beside))
 	}
-	return os.Rename(partial, dir)
+	return errors.Join(os.Rename(partial, dir), os.Remove(beside))
+}
+
+// removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
+// else, so anything else there is someone's own.
+func removeCutOff(beside string) error {
+	entries, err := os.ReadDir(beside)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("look for a clone that was cut off: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "clone" {
+			return fmt.Errorf("aqt-rig clones in %s first, and %s there is not from a clone of its own; move that folder away", beside, entry.Name())
+		}
+	}
+	if err := os.RemoveAll(beside); err != nil {
+		return fmt.Errorf("remove a clone that was cut off: %w", err)
+	}
+	return nil
 }
 
 // ShownURL is a URL as output may show it: without the login of an http or https URL, where the name
