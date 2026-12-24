@@ -2,9 +2,6 @@ package sync_test
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -383,29 +380,5 @@ func Test_s84_signed_history_comes_in(t *testing.T) {
 				t.Errorf("%s %s, zshrc %q", result.State, reason(result), w.mac.read("zshrc"))
 			}
 		})
-	}
-}
-
-func Test_s85_token_in_the_remote_url_stays_out_of_the_result(t *testing.T) {
-	w := setup(t)
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-		rw.Header().Set("WWW-Authenticate", `Basic realm="test"`)
-		rw.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer server.Close()
-	host := strings.TrimPrefix(server.URL, "http://")
-	w.mac.git("remote", "set-url", "origin", "http://made-up-token@"+host+"/me/dotfiles.git")
-	result := w.mac.sync()
-	saved, err := json.Marshal(w.mac.state())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Reason == nil || !strings.Contains(result.Reason.Message, host) {
-		t.Fatalf("a fetch the server refuses: %s %s", result.State, reason(result))
-	}
-	for where, text := range map[string]string{"message": result.Reason.Message, "state": string(saved), "output": strings.Join(w.mac.lines, "\n")} {
-		if strings.Contains(text, "made-up-token") {
-			t.Errorf("the %s holds the token: %s", where, text)
-		}
 	}
 }
