@@ -226,8 +226,9 @@ fn answer(question: &Json) -> Json {
     said
 }
 
-/// Go and Rust word an error of the system differently, so only its place counts.
-fn without_system_wording(answer: &mut Json) {
+/// Leaves out what the system says and keeps on its own. Go and Rust word its errors differently, so only
+/// their place counts.
+fn without_system(answer: &mut Json) {
     let error = answer["Error"].as_str().unwrap().to_owned();
     let system =
         ["no such file", "No such file", "ot a directory", "onnection", "dial tcp", "signal"];
@@ -236,6 +237,8 @@ fn without_system_wording(answer: &mut Json) {
             json!(if error.starts_with("check: ") { "check: system" } else { "system" });
     }
     let files = answer["Files"].as_array_mut().unwrap();
+    // A PowerShell of the system keeps how it started in the home folder.
+    files.retain(|file| !file.as_str().unwrap().starts_with("home/.cache/"));
     files.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
 }
 
@@ -250,8 +253,8 @@ fn a_step_does_what_go_does() {
     let mut outcomes = BTreeMap::<String, usize>::new();
     for (question, mut go) in questions.iter().zip(answers) {
         let mut rust = answer(question);
-        without_system_wording(&mut rust);
-        without_system_wording(&mut go);
+        without_system(&mut rust);
+        without_system(&mut go);
         for key in go.as_object().unwrap().keys() {
             assert_eq!(rust[key], go[key], "{key} of {question}\nRust {rust}\nGo {go}");
         }
