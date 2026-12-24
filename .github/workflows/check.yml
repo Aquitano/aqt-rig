@@ -110,7 +110,7 @@ jobs:
       # Go runs a test again when a file it read has another time, and a checkout gives every file a new one.
       - name: Give each file a time that follows from its content
         shell: bash
-        run: git ls-tree -rtz HEAD | perl -0 -ne 'chomp; /^\S+ \S+ (\w{7})\w*\t(.*)/s and utime((hex $1) x 2, $2)'
+        run: git ls-tree -rtz HEAD | perl -0 -ne 'chomp; /^\S+ \S+ (\w{7})\w*\t(.*)/s and utime((hex $1) x 2, $2); END { utime 1, 1, "." }'
       - name: Run the tests that the change affects
         shell: bash
         env:
