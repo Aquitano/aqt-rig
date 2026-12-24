@@ -54,6 +54,10 @@ impl Moment {
         self.at.strftime("%Y%m%dT%H%M%SZ").to_string()
     }
 
+    pub fn in_utc(self) -> Self {
+        Self { offset: Offset::UTC, ..self }
+    }
+
     /// The text without the parts of a second.
     pub fn to_the_second(self) -> String {
         let at = Timestamp::from_second(self.at.as_second());

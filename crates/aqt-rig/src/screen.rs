@@ -74,7 +74,7 @@ impl Screen {
         }
         if let Some(Log { file, now }) = &mut self.log {
             // A log that cannot be written stops no sync.
-            let _ = writeln!(file, "{} {label:<8} {text}", now().to_the_second());
+            let _ = writeln!(file, "{} {label:<8} {text}", now().in_utc().to_the_second());
         }
     }
 
