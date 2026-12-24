@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -745,9 +746,14 @@ func compareCloneHooks(t *testing.T, isOld bool) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, ".git", "seen"))
-	slashed := func(text []byte) string { return strings.ReplaceAll(string(text), `\`, "/") }
-	if expected := strings.ReplaceAll(slashed(want), "/one/repo", "/two/repo"); slashed(got) != expected || !strings.Contains(expected, "/two/repo") {
-		t.Errorf("the hook saw %q, and in a clone by git %q", slashed(got), expected)
+	if !strings.Contains(string(got), "/two/repo/.git") {
+		t.Errorf("the hook saw %q, not the folder that stays", got)
+	}
+	// Windows has several ways to write the folder above.
+	folder := regexp.MustCompile(`\S*/(?:one|two)/repo`)
+	saw := func(seen []byte) string { return folder.ReplaceAllString(string(seen), "REPO") }
+	if saw(got) != saw(want) {
+		t.Errorf("the hook saw %q, and in a clone by git %q", got, want)
 	}
 }
 
