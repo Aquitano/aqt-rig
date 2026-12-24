@@ -108,7 +108,14 @@ impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Object(a), Self::Object(b)) => {
-                a.len() == b.len() && a.iter().all(|(key, value)| get(b, key) == Some(value))
+                // Most often both are in one order.
+                let same_place = |at: usize, key: &String| {
+                    b.get(at).filter(|(name, _)| name == key).map(|(_, value)| value)
+                };
+                a.len() == b.len()
+                    && a.iter().enumerate().all(|(at, (key, value))| {
+                        same_place(at, key).or_else(|| get(b, key)) == Some(value)
+                    })
             }
             (Self::Array(a), Self::Array(b)) => a == b,
             (Self::String(a), Self::String(b)) | (Self::Datetime(a), Self::Datetime(b)) => a == b,
@@ -197,6 +204,14 @@ pub fn overlaps(format: Format, a: &Path, b: &Path) -> bool {
     a.0.iter().zip(&b.0).enumerate().all(|(depth, (a, b))| {
         if git && (depth == 0 || depth == last) { a.eq_ignore_ascii_case(b) } else { a == b }
     })
+}
+
+/// Whether two leaves of one object can still overlap, as they can where names ignore case.
+pub fn overlaps_itself(format: Format) -> bool {
+    match format {
+        Format::Gitconfig => true,
+        Format::Json | Format::Toml | Format::Ini => false,
+    }
 }
 
 /// Why a file could not be read. The message can quote the file, so what holds a secret shows

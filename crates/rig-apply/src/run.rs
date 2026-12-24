@@ -535,6 +535,9 @@ impl Run<'_> {
     fn changed_skills(&self, config: &Config) -> Option<usize> {
         let shared = config.shared().ok()?;
         let root = &self.place.repo.path;
+        if shared.skill_folders.is_empty() && shared.marks.is_empty() {
+            return None;
+        }
         let mut scope = Scope::read(root, shared.skill_folders, shared.marks).ok()?;
         let changed = self.source.changed().ok().filter(|changed| !changed.is_empty())?;
         if let Some(head) = self.source.head() {

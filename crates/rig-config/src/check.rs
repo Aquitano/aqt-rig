@@ -272,8 +272,11 @@ fn check_leaves(parts: &[(&Call, &File)], found: &mut Problems) {
         let mut own = Vec::new();
         let conditional = !call.when.is_empty();
         let seen = if conditional { &mut own } else { &mut on_every_machine };
+        let of_other_parts = seen.len();
         for leaf in file.content.leaves() {
-            for (earlier, by) in seen.iter().filter(|(earlier, _)| clash(format, earlier, &leaf)) {
+            let compared = if doc::overlaps_itself(format) { seen.len() } else { of_other_parts };
+            let compared = seen.iter().take(compared);
+            for (earlier, by) in compared.filter(|(earlier, _)| clash(format, earlier, &leaf)) {
                 let named = |leaf: &Leaf| {
                     if leaf.path.0.is_empty() {
                         "its content".into()

@@ -389,10 +389,14 @@ impl Machine {
 /// Whether text holds path whole or as the start of a longer one, so /tmp/rig holds /tmp/rig/base but
 /// not /tmp/rig-cache.
 fn holds_path(text: &str, path: &str) -> bool {
-    text.match_indices(path).any(|(at, _)| {
-        let next = text[at + path.len()..].chars().next();
-        next.is_none_or(|next| !next.is_alphabetic() && !next.is_numeric() && !"-_.".contains(next))
-    })
+    // A search prepares itself for every text, and hardly one is long enough for a path.
+    text.len() >= path.len()
+        && text.match_indices(path).any(|(at, _)| {
+            let next = text[at + path.len()..].chars().next();
+            next.is_none_or(|next| {
+                !next.is_alphabetic() && !next.is_numeric() && !"-_.".contains(next)
+            })
+        })
 }
 
 #[cfg(test)]

@@ -110,6 +110,30 @@ faster, while job latency stayed within measurement noise.
 | RSS | 11.6 MiB | 4.8 MiB |
 | Binary | 7.6 MB | 3.2 MB |
 
+The direct CLI comparison with Blood was run on the same host on 2026-12-24. Blood was built from
+`refactor/blood-lang-rewrite` at `fe668f78` with Blood 0.0.19, Clang 18 and `--release`. Rust was
+the current release build. Each workload used a fresh disposable repository and home, five
+warmups, then 30 interleaved runs per program. The table gives median and p95 wall time in
+milliseconds, followed by median peak RSS in MiB.
+
+| Workload | Blood ms (p95) | Rust ms (p95) | Blood RSS | Rust RSS |
+|---|---:|---:|---:|---:|
+| `plan` | 7.1 (9.3) | 10.0 (12.1) | 7.5 | 10.9 |
+| no-op `apply` | 18.6 (28.1) | 33.0 (38.6) | 8.1 | 11.8 |
+| changed text and JSON `apply` | 20.2 (30.2) | 36.1 (40.9) | 8.2 | 11.8 |
+| 500-key JSON no-op `apply` | 30.5 (45.9) | 59.8 (69.4) | 9.7 | 13.2 |
+| `status --json` | 14.9 (25.9) | 16.0 (18.6) | 7.9 | 11.7 |
+| `diff --json` | 8.0 (10.2) | 10.6 (12.2) | 7.8 | 11.7 |
+| `sync --dry-run --json` | 57.9 (74.1) | 52.3 (61.5) | 7.9 | 11.8 |
+| local-only `sync --json` | 64.2 (84.5) | 52.8 (57.7) | 8.0 | 11.8 |
+
+This does not satisfy the gate that every command be no slower than Blood. Blood wins the core
+planning, apply and inspection workloads. Rust wins the two sync workloads, and its peak RSS is
+higher in every measured CLI workload. Blood's binary was 6.4 MiB and Rust's was 12.3 MiB. This is
+an exploratory Linux measurement, not evidence for a release cutover. Rust needs profiling and
+optimization before it can claim parity with Blood, while Blood still has the documented Windows
+linking limitation.
+
 `rig-native`:
 
 - Nesting is limited, because the stack is: 128 levels in JSON and 80 in TOML, where a dotted key counts one level for each part. Go allows 10,000. A deeper file is an error and stays as it is.

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
 
 use crate::location::{self, absent, file_path, file_url, folder_url, quoted, real_path};
 use crate::typescript::{self, Import, Language, Purpose, Script};
@@ -11,7 +10,8 @@ use crate::{BuildError, Problem, data};
 pub const ENTRY: &str = "rig.ts";
 const HELPER: &str = ".rig/aqt-rig.ts";
 const HELPER_NAME: &str = "aqt-rig";
-const HELPER_SOURCE: &str = include_str!("../../../internal/rigts/helper.ts");
+/// `helper.ts` without its types, which a test keeps up to date.
+const HELPER_CODE: &str = include_str!("helper.js");
 const LEGACY_LIB: &str = ".rig/lib/";
 const MODULES_FOLDER: &str = "lib";
 const LIBRARY: [&str; 5] = ["agents", "argus", "cliproxy", "git", "t3code"];
@@ -22,8 +22,6 @@ pub struct Graph {
     /// The repo's file URL, with a slash at the end.
     repo: String,
     modules: BTreeMap<String, Module>,
-    /// Every rig.ts needs the helper, so its types go while the engine starts.
-    helper: Option<JoinHandle<Result<Script, BuildError>>>,
     /// The bytes of each file of the repo that an import read.
     files: BTreeMap<String, Vec<u8>>,
     /// Files an import named that are not there.
@@ -44,11 +42,7 @@ impl Module {
 
 impl Graph {
     pub fn new(repo: &Path) -> Self {
-        Self {
-            repo: folder_url(repo),
-            helper: std::thread::Builder::new().spawn(helper_script).ok(),
-            ..Self::default()
-        }
+        Self { repo: folder_url(repo), ..Self::default() }
     }
 
     pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
@@ -222,10 +216,7 @@ impl Graph {
         let url = if name == HELPER { format!("{}{HELPER}", self.repo) } else { self.url_of(name) };
         let path = file_path(&url);
         let script = if name == HELPER {
-            let helper = self.helper.take().map(JoinHandle::join);
-            helper
-                .unwrap_or_else(|| Ok(helper_script()))
-                .map_err(|_| BuildError::engine("its helper did not load"))??
+            Script::written(HELPER_CODE.into())
         } else {
             let bytes = std::fs::read(&path)
                 .map_err(|error| BuildError::config(format!("read {name}: {error}")))?;
@@ -238,10 +229,6 @@ impl Graph {
     fn url_of(&self, name: &str) -> String {
         file_url(&file_path(&self.repo).join(name))
     }
-}
-
-fn helper_script() -> Result<Script, BuildError> {
-    strip(HELPER_SOURCE, HELPER, Language::TypeScript, Purpose::Helper)
 }
 
 fn script_of(name: &str, bytes: &[u8]) -> Result<Script, BuildError> {
@@ -260,16 +247,10 @@ fn script_of(name: &str, bytes: &[u8]) -> Result<Script, BuildError> {
         )));
     }
     let language = if name.ends_with("ts") { Language::TypeScript } else { Language::JavaScript };
-    strip(&String::from_utf8_lossy(bytes), name, language, Purpose::Repo)
-}
-
-fn strip(
-    source: &str,
-    name: &str,
-    language: Language,
-    purpose: Purpose,
-) -> Result<Script, BuildError> {
-    typescript::strip(source, name, language, purpose).map_err(|unreadable| match unreadable.line {
+    let source = String::from_utf8_lossy(bytes);
+    typescript::strip(&source, name, language, Purpose::Repo).map_err(|unreadable| match unreadable
+        .line
+    {
         Some(line) => BuildError::located(unreadable.text, name, line),
         None => BuildError::config(unreadable.text),
     })
@@ -284,4 +265,26 @@ fn refused(url: &str) -> BuildError {
         "aqt-rig: rig.ts may import only .ts, .mts, .js, .mjs, .toml, .yaml, .yml and .json files inside the repo, not {}",
         file_path(url).display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helper_is_helper_ts_without_its_types() {
+        const UPDATE: &str = "AQT_RIG_UPDATE_HELPER";
+        let source = include_str!("../../../internal/rigts/helper.ts").replace("\r\n", "\n");
+        let stripped = typescript::strip(&source, HELPER, Language::TypeScript, Purpose::Helper);
+        let code = stripped.map_err(|unreadable| unreadable.text).expect("read helper.ts").code;
+        if std::env::var_os(UPDATE).is_some() {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/helper.js");
+            std::fs::write(file, code).expect("write helper.js");
+            return;
+        }
+        assert!(
+            code == HELPER_CODE.replace("\r\n", "\n"),
+            "helper.js is out of date; run {UPDATE}=1 cargo test -p rig-script the_helper_is"
+        );
+    }
 }

@@ -356,9 +356,10 @@ impl<'a> Files<'a> {
                 agreed,
             });
         }
+        let mut known: BTreeSet<_> = asked.kept.iter().map(|kept| kept.key.clone()).collect();
         for record in &stored.kept.records {
             let key = key_of(record);
-            if asked.kept.iter().any(|known| known.key == key) {
+            if !known.insert(key.clone()) {
                 continue;
             }
             asked.why.insert(key.clone(), self.why_gone(file, &key, &record.profile));

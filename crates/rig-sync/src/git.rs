@@ -7,7 +7,7 @@ use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use rig_native::process::{
-    Containment, Failure, Input, Limits, RunError, Running, Streams, Terminal, start,
+    Containment, Failure, Input, Limits, RunError, Running, Streams, Terminal, on_path, start,
 };
 
 use crate::engine::Attendance;
@@ -236,7 +236,7 @@ impl<M: Mode> Git<M> {
         args: impl IntoIterator<Item = A>,
         with: &With<'_>,
     ) -> Result<Ran> {
-        let mut git = Command::new("git");
+        let mut git = Command::new(on_path("git"));
         git.arg("-C").arg(&self.root).arg("--no-optional-locks").args(args);
         leave_out_location(&mut git);
         git.envs(UNASKED);

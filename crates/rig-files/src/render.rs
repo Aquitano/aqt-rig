@@ -62,8 +62,11 @@ pub(crate) fn render(known: &Known, file: &TargetFile<'_>) -> Result<Rendering, 
         let filled = match file.format {
             FileFormat::Keys(format) => known.document(part.content).map(|filled| {
                 out.note_leaves(known, part.content);
-                for leaf in doc::leaves(&out.open(filled)) {
-                    fold(format, &mut leaves, leaf);
+                let own = doc::leaves(&out.open(filled));
+                if leaves.is_empty() && !doc::overlaps_itself(format) {
+                    leaves = own;
+                } else {
+                    own.into_iter().for_each(|leaf| fold(format, &mut leaves, leaf));
                 }
             }),
             FileFormat::Text => known.text(part.content).map(|filled| text = out.open(filled)),

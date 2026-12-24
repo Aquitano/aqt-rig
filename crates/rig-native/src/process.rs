@@ -741,6 +741,14 @@ pub fn find(
     })
 }
 
+/// The program `name` in the `PATH` of this process, so that a start does not try one folder after the
+/// other. Windows looks in more places than `PATH`, and there it stays the name.
+pub fn on_path(name: &str) -> OsString {
+    let path = if cfg!(unix) { std::env::var_os("PATH") } else { None };
+    path.and_then(|path| find(name.as_ref(), &path, |_| None))
+        .map_or_else(|| name.into(), PathBuf::into_os_string)
+}
+
 fn runs(path: &Path) -> bool {
     let Ok(info) = fs::metadata(path) else { return false };
     #[cfg(unix)]

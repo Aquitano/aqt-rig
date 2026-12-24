@@ -37,3 +37,7 @@ codegen-units = 1
 lto = "fat"
 panic = "abort"
 strip = true
+
+# The engine runs rig.ts for every command, so it is built for speed and the rest for size.
+[profile.release.package.rquickjs-sys]
+opt-level = 3
