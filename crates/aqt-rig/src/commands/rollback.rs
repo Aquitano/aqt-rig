@@ -288,7 +288,7 @@ impl Outcome for Preview {
             }
         }
         if let Some(why) = &self.unread {
-            let text = "what would change is not known, since the current config cannot be read";
+            let text = "what would change, and which install steps differ, is not known, since the current config cannot be read";
             screen.warn("plan", format!("{text}: {why}"));
         }
         for step in &self.steps {
