@@ -343,13 +343,14 @@ impl Service<'_> {
     /// Stops a running worker first, because Windows replaces no program that runs. Its jobs end with
     /// it.
     fn replace_task(&self, is_placed: bool) -> Result<(), ServiceError> {
+        // A disk without room for the new program must not cost the machine its worker.
+        let staged = if is_placed { None } else { Some(self.stage()?) };
         self.task_call("if ($task) { Stop-ScheduledTask -InputObject $task }")?;
         let lock = with_suffix(self.config, ".lock");
         poll(EXIT_LIMIT, "wait for the previous worker to exit", || {
             Ok(Lock::take(&lock).map(drop)?)
         })?;
-        if !is_placed {
-            let staged = self.stage()?;
+        if let Some(staged) = staged {
             poll(LIMIT, "replace the installed worker", || self.put(&staged))?;
         }
         self.task_call(
@@ -423,8 +424,12 @@ fn poll(
     }
 }
 
+/// PowerShell takes each of these for a single quote, and two in a row for one that is meant.
+const PS_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+
 fn ps_literal(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let twice = |c| std::iter::repeat_n(c, if PS_QUOTES.contains(&c) { 2 } else { 1 });
+    format!("'{}'", text.chars().flat_map(twice).collect::<String>())
 }
 
 fn domain(uid: u32) -> String {
@@ -454,4 +459,14 @@ fn plist(args: &str) -> String {
 </dict></plist>
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ps_literal;
+
+    #[test]
+    fn a_path_with_any_apostrophe_stays_one_argument() {
+        assert_eq!(ps_literal("C:\\O'Neil\\D\u{2019}Arc"), "'C:\\O''Neil\\D\u{2019}\u{2019}Arc'");
+    }
 }

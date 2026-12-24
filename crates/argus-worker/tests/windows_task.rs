@@ -134,4 +134,11 @@ fn a_failed_first_install_unregisters_its_task_and_a_failed_upgrade_keeps_it() {
     manage(home, "second", &tasks, Registration::Install).unwrap_err();
     assert!(*tasks.is_registered.borrow() && tasks.running.borrow().is_some());
     assert_eq!(tasks.placed(), "first", "replaced a worker that could not be stopped");
+
+    tasks.fails_to = None;
+    let staged = format!("{}.new", tasks.installed.display());
+    let _ = fs::remove_file(&staged);
+    fs::create_dir(&staged).unwrap();
+    manage(home, "third", &tasks, Registration::Install).unwrap_err();
+    assert!(tasks.running.borrow().is_some(), "stopped a worker without having another one");
 }
