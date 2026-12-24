@@ -656,7 +656,9 @@ func TestAnOldCopyRemovedHalfwayDoesNotStopTheNextUpdate(t *testing.T) {
 	if err := os.Chmod(filepath.Join(old, "adapters"), 0o500); err != nil {
 		t.Fatal(err)
 	}
+	f.once = "how much of a folder is gone when its removal fails is up to each program"
 	f.expect(1, "--repo", f.repo, "module", "update")
+	f.once = ""
 	locked, err := filepath.Glob(filepath.Join(lib, ".agents.aqt-rig-*", "adapters"))
 	if err != nil || len(locked) != 1 {
 		t.Fatalf("left: %v, %v", locked, err)

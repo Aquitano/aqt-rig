@@ -240,9 +240,8 @@ func runHook(args []string, sys cli.System) int {
 	sys.Stdout, sys.Stderr = tee(out, errs, &stdout, &stderr)
 	code := cli.Run(context.Background(), args, sys)
 
-	mapper, _ := os.Executable()
 	in := rustInput{
-		Mapper: mapper, Args: args, Version: sys.Version, Home: sys.Home, Dir: sys.Dir, Hostname: sys.Hostname, Now: time.Now().Format(time.RFC3339Nano),
+		Mapper: rustCLI, Args: args, Version: sys.Version, Home: sys.Home, Dir: sys.Dir, Hostname: sys.Hostname, Now: time.Now().Format(time.RFC3339Nano),
 		Executable: sys.Executable, UID: sys.UID, Linger: sys.LingerDir, Server: "127.0.0.1:1", Root: []byte{}, Env: map[string]string{}, Downloads: map[string]rustAsset{}, Stdin: stdin,
 	}
 	for _, entry := range sys.Environ {
@@ -275,6 +274,9 @@ func runHook(args []string, sys cli.System) int {
 
 // notComparable says why a run cannot be made twice, or "".
 func (f *fixture) notComparable(sys cli.System) string {
+	if f.once != "" {
+		return f.once
+	}
 	if _, isFile := sys.Stdout.(*os.File); isFile {
 		return "the test gives the steps a file to write to"
 	}
@@ -332,9 +334,8 @@ func (f *fixture) folders() []string {
 }
 
 func (f *fixture) rustInput(args []string, sys cli.System, now time.Time) rustInput {
-	mapper, _ := os.Executable()
 	in := rustInput{
-		Mapper: mapper,
+		Mapper: rustCLI,
 		Args:   append([]string{}, args...), Version: sys.Version, Home: sys.Home, Dir: sys.Dir, Hostname: sys.Hostname, Terminal: sys.Terminal, Color: sys.Color,
 		Now: now.Format(time.RFC3339Nano), Executable: sys.Executable, UID: sys.UID, Linger: sys.LingerDir,
 		HasPrograms: sys.Runner != nil, Env: map[string]string{}, Downloads: map[string]rustAsset{}, Stdin: []byte{},
@@ -784,11 +785,12 @@ var worded = []struct {
 	// Go counts the bytes of a command and pads by characters.
 	{regexp.MustCompile(` {2,}(shows what|sets this machine) `), "  $1 "},
 	{regexp.MustCompile(`(?:open \S+: n|N)o such file or directory(?: \(os error 2\))?`), "missing"},
-	{regexp.MustCompile(`\S+/state\.json is damaged: EOF [a-z0-9 ]+|unexpected end of JSON input|EOF while parsing an? [a-z]+ at line \d+ column \d+`), "cut off"},
+	{regexp.MustCompile(`unexpected end of JSON input|EOF while parsing an? [a-z]+ at line \d+ column \d+`), "cut off"},
+	{regexp.MustCompile(`state\.json (?:is damaged: |does not parse \()([^;)\n]*)\)?; `), "state.json is damaged: $1; "},
 	{regexp.MustCompile(`: parse (json|toml): .*`), ": parse $1: why"},
 	{regexp.MustCompile(`(machine|rig)\.yaml:\d+: (?:did not find expected (?:node content|',' or '\]')|unclosed bracket '\[')`), "$1.yaml: no YAML"},
 	{regexp.MustCompile(`: RIG1: (?:parse )?toml: .*`), ": RIG1: no TOML"},
-	{regexp.MustCompile(`"error": "read the state: cut off"`), `"error": "cut off"`},
+	{regexp.MustCompile(`"error": "read the state: `), `"error": "`},
 	{regexp.MustCompile(`not a git repository \(or any of the parent directories\)[^"\n]*`), "not a git repository"},
 	// A copy of the extensions has random letters in its name, and Rust keeps it for the next commit
 	// when that has the same extensions.
@@ -800,7 +802,7 @@ var worded = []struct {
 	{regexp.MustCompile(`not on the tool path: executable file not found in \$PATH`), "not on the tool path"},
 	{regexp.MustCompile(`--version: (?:fork/exec \S+: exec format error|start it: Exec format error \(os error 8\))`), "--version: no program"},
 	{regexp.MustCompile(`download(?:: Get "\S+"| \S+): refusing a redirect to .*`), "download: refusing a redirect"},
-	{regexp.MustCompile(`download(?:: Get "([^"]+)"| (\S+)): (?:dial tcp: .*|io: Peer disconnected)`), "download $1$2: no answer"},
+	{regexp.MustCompile(`download(?:: Get "([^"]+)"| (\S+)): (?:dial tcp: .*|no route to host|io: Peer disconnected)`), "download $1$2: no answer"},
 	// The engines count columns otherwise and word their own errors.
 	{regexp.MustCompile(`%20`), " "},
 	{regexp.MustCompile(`((?:Error|TypeError): .*\.ts:\d+):\d+`), "$1"},

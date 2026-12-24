@@ -249,7 +249,9 @@ func TestPinKeepsAnEditMadeMeanwhileAndNeverCallsAReleaseMissingOffline(t *testi
 			return next.RoundTrip(r)
 		})}
 	}
+	f.once = "the test edits rig.yaml while Go asks for the release"
 	f.expect(1, "--repo", f.repo, "pin", "0.7.0")
+	f.once = ""
 	if got := mustRead(t, path); got != edited || !strings.Contains(f.err.String(), "rig.yaml changed meanwhile") {
 		t.Errorf("rig.yaml:\n%s\nstderr: %s", got, f.err.String())
 	}

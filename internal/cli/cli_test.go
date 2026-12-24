@@ -44,6 +44,8 @@ type fixture struct {
 	// ctx ends a run as an interrupt does. Without it, nothing interrupts a run.
 	ctx       context.Context
 	configure func(*cli.System)
+	// once says why a run cannot be made a second time by the Rust program.
+	once string
 	// config is what the repo's rig.ts declares.
 	config rigtest.Config
 }

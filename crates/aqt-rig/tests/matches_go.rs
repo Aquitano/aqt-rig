@@ -238,6 +238,10 @@ fn run_once() {
 }
 
 fn main() -> ExitCode {
+    // tsc starts the program of the repo it checks, which is this one here.
+    if let Some(ended) = aqt_rig::answer_typescript(&Machine::of_this_process()) {
+        return ended;
+    }
     if std::env::var_os("AQT_RIG_CLI_ONCE").is_some() {
         run_once();
         return ExitCode::SUCCESS;
