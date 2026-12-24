@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rig_native::atomic::write_private;
+use rig_native::atomic::{with_suffix, write_private};
+use rig_native::if_there;
 use rig_system::{Call, CallError, Programs, Why};
 use rig_worker::{ActivationError, Digest, ManagedWorker, Policy, PolicyError};
 
@@ -156,11 +157,7 @@ impl Service<'_> {
         let installed = self.installed();
         let running =
             fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
-        match fs::read(&installed) {
-            Ok(placed) => Ok(placed == running),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(disk("read the installed worker", &installed)(error)),
-        }
+        Ok(self.found(&installed)?.is_some_and(|placed| placed == running))
     }
 
     fn status(&self) -> Result<(), ServiceError> {
@@ -223,9 +220,7 @@ impl Service<'_> {
     /// sees that another one took its place.
     fn place(&self) -> Result<(), ServiceError> {
         let installed = self.installed();
-        let mut staged = installed.clone().into_os_string();
-        staged.push(".new");
-        let staged = PathBuf::from(staged);
+        let staged = with_suffix(&installed, ".new");
         let program =
             fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
         write_private(&staged, &program).map_err(disk("write", &staged))?;
@@ -260,11 +255,7 @@ impl Service<'_> {
     }
 
     fn found(&self, path: &Path) -> Result<Option<Vec<u8>>, ServiceError> {
-        match fs::read(path) {
-            Ok(found) => Ok(Some(found)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(disk("read", path)(error)),
-        }
+        if_there(fs::read(path)).map_err(disk("read", path))
     }
 
     /// Leaves an active service with an unchanged unit alone: its worker starts again by itself once
@@ -307,7 +298,6 @@ impl Service<'_> {
         Ok(())
     }
 
-    #[cfg(windows)]
     fn install_task(&self) -> Result<(), ServiceError> {
         let was_installed = self.is_installed()?;
         if was_installed && self.task_status().is_ok() {
@@ -326,34 +316,12 @@ impl Service<'_> {
         result
     }
 
-    #[cfg(not(windows))]
-    fn install_task(&self) -> Result<(), ServiceError> {
-        Err(ServiceError::OtherDefinition(self.installed()))
-    }
-
-    #[cfg(windows)]
     fn task_arguments(&self) -> String {
         let managed = if self.is_managed { " --managed" } else { "" };
         let config = self.config.to_string_lossy().replace('"', "\\\"");
         format!("--config \"{config}\"{managed} run")
     }
 
-    #[cfg(not(windows))]
-    fn task_arguments(&self) -> String {
-        String::new()
-    }
-
-    #[cfg(not(windows))]
-    fn task_status(&self) -> Result<(), ServiceError> {
-        Err(ServiceError::OtherDefinition(self.installed()))
-    }
-
-    #[cfg(not(windows))]
-    fn uninstall_task(&self) -> Result<(), ServiceError> {
-        Err(ServiceError::OtherDefinition(self.installed()))
-    }
-
-    #[cfg(windows)]
     fn task_status(&self) -> Result<(), ServiceError> {
         let installed = ps_literal(&self.installed().to_string_lossy());
         let arguments = ps_literal(&self.task_arguments());
@@ -363,7 +331,6 @@ impl Service<'_> {
         self.task_call(&script)
     }
 
-    #[cfg(windows)]
     fn task_exists(&self) -> Result<bool, ServiceError> {
         match self.task_call(&format!(
             "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif (!$task) {{ exit 2 }}"
@@ -374,14 +341,12 @@ impl Service<'_> {
         }
     }
 
-    #[cfg(windows)]
     fn task_stop(&self) -> Result<(), ServiceError> {
         self.task_call(&format!(
             "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif ($task) {{ Stop-ScheduledTask -InputObject $task }}"
         ))
     }
 
-    #[cfg(windows)]
     fn task_install(&self) -> Result<(), ServiceError> {
         let worker = ps_literal(&self.installed().to_string_lossy());
         let arguments = ps_literal(&self.task_arguments());
@@ -391,20 +356,17 @@ impl Service<'_> {
         self.task_call(&script)
     }
 
-    #[cfg(windows)]
     fn uninstall_task(&self) -> Result<(), ServiceError> {
         self.task_call(&format!(
             "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif ($task) {{ Stop-ScheduledTask -InputObject $task; Unregister-ScheduledTask -InputObject $task -Confirm:$false }}"
         ))
     }
 
-    #[cfg(windows)]
     fn task_call(&self, script: &str) -> Result<(), ServiceError> {
         self.call("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script])
     }
 }
 
-#[cfg(windows)]
 fn ps_literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
