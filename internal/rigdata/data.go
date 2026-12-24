@@ -178,7 +178,7 @@ var yamlNumber = regexp.MustCompile(`^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]
 
 func yamlScalar(n *yaml.Node) (*doc.Value, error) {
 	// The YAML reader takes a number too large for a float as text.
-	if n.ShortTag() == "!!str" && n.Style == 0 && yamlNumber.MatchString(n.Value) {
+	if n.ShortTag() == "!!str" && n.Style == 0 && n.Tag != "!" && yamlNumber.MatchString(n.Value) {
 		return nil, &parseError{n.Line, errUnsafeNumber}
 	}
 	switch n.ShortTag() {

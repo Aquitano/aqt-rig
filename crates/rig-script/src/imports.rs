@@ -232,6 +232,10 @@ impl Graph {
 }
 
 fn script_of(name: &str, bytes: &[u8]) -> Result<Script, BuildError> {
+    let source = std::str::from_utf8(bytes).map_err(|_| {
+        let message = "is not UTF-8, so its text would reach the machine changed; save it as UTF-8";
+        BuildError::at_line(Problem { file: name.into(), line: 0, message: message.into() })
+    })?;
     if data::supported(name) {
         let json = data::to_json(name, bytes).map_err(|refused| {
             BuildError::at_line(Problem {
@@ -247,8 +251,7 @@ fn script_of(name: &str, bytes: &[u8]) -> Result<Script, BuildError> {
         )));
     }
     let language = if name.ends_with("ts") { Language::TypeScript } else { Language::JavaScript };
-    let source = String::from_utf8_lossy(bytes);
-    typescript::strip(&source, name, language, Purpose::Repo).map_err(|unreadable| match unreadable
+    typescript::strip(source, name, language, Purpose::Repo).map_err(|unreadable| match unreadable
         .line
     {
         Some(line) => BuildError::located(unreadable.text, name, line),

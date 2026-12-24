@@ -394,7 +394,8 @@ impl Scalar {
         }
         let float = numeric.bytes().all(|byte| byte.is_ascii_digit() || b"+-.eE".contains(&byte));
         match numeric.parse::<f64>() {
-            Ok(number) if float && number.is_finite() => Self::Float(number),
+            // One that is too large is still a number, so it is refused instead of read as text.
+            Ok(number) if float => Self::Float(number.clamp(f64::MIN, f64::MAX)),
             _ => Self::Text,
         }
     }

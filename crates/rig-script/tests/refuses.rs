@@ -163,3 +163,19 @@ fn a_value_that_may_not_be_there_can_be_asked_for() {
         assert!(built.is_ok_and(|built| built.plan.get().contains("~/a")), "{module}");
     }
 }
+
+#[test]
+fn a_file_whose_text_would_change_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = |file: &str| {
+        let rig = format!(
+            "import {{ profile, rig }} from \"aqt-rig\";\nimport a from \"./{file}\";\nexport default rig({{ profiles: {{ lin: profile(\"linux\", (m) => {{ m.json(\"~/a\", {{ a }}); }}) }} }});\n"
+        );
+        std::fs::write(folder.path().join("rig.ts"), rig).unwrap();
+        evaluate(folder.path(), None, &Limits::default(), &mut |_| {}).unwrap_err().to_string()
+    };
+    std::fs::write(folder.path().join("latin1.ts"), b"export default \"caf\xe9\";\n").unwrap();
+    std::fs::write(folder.path().join("large.yaml"), "limit: 1e999\n").unwrap();
+    assert!(rig("latin1.ts").contains("UTF-8"), "{}", rig("latin1.ts"));
+    assert!(rig("large.yaml").contains("safe range"), "{}", rig("large.yaml"));
+}
