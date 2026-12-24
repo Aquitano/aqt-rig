@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rig_config::shell_path;
+use rig_config::shell_word;
 use rig_sync::{AtHead, Git, GitError, RepoPath, Revision, SyncSource};
 
 /// What stands in the checkout at a path.
@@ -68,21 +68,11 @@ pub fn steps(git: &Git, other: &Revision, repo: &Path) -> Result<Option<String>,
     if left.is_empty() {
         return Ok(None);
     }
-    let away: Vec<_> = away
-        .iter()
-        .filter(|path| !away.iter().any(|other| other != *path && path.is_or_is_in(other)))
-        .collect();
-    let named =
-        |paths: &[&RepoPath]| paths.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-    let command = |command: &str, paths: &[RepoPath]| {
-        let paths: Vec<_> = paths.iter().map(|path| shell_path(&path.to_string())).collect();
-        let repo = shell_path(&repo.to_string_lossy());
-        format!("git -C {repo} --literal-pathspecs {command} -- {}", paths.join(" "))
-    };
+    let names: Vec<_> = left.iter().map(|path| format!("{path:?}")).collect();
     let mut lines = vec![
         format!(
             "the rollback was cut off while git changed the checkout, which left: {}",
-            named(&left.iter().collect::<Vec<_>>())
+            names.join(", ")
         ),
         "an edit you made since can be among them, so copy what you want to keep to another folder; then do each of these steps:".into(),
     ];
@@ -90,15 +80,38 @@ pub fn steps(git: &Git, other: &Revision, repo: &Path) -> Result<Option<String>,
         lines
             .push(format!("make sure that no other git runs there, and remove {}", lock.display()));
     }
-    if !away.is_empty() {
-        lines.push(format!("move out of the checkout: {}", named(&away)));
+    for path in &away {
+        if !away.iter().any(|other| other != path && path.is_or_is_in(other)) {
+            let shown = word_of(path).unwrap_or_else(|| format!("{path:?}"));
+            lines.push(format!("move out of the checkout: {shown}"));
+        }
     }
-    if !added.is_empty() {
-        lines.push(command("reset --quiet HEAD", &added));
-    }
-    if !at_head.is_empty() {
-        lines.push(command("restore --source=HEAD --staged --worktree", &at_head));
-    }
+    lines.extend(commands(repo, "reset --quiet HEAD", &added));
+    let restore = "restore --source=HEAD --staged --worktree --no-recurse-submodules";
+    lines.extend(commands(repo, restore, &at_head));
     lines.push("aqt-rig resume".into());
     Ok(Some(lines.join("\n")))
+}
+
+fn word_of(path: &RepoPath) -> Option<String> {
+    str::from_utf8(path.as_bytes()).ok().and_then(shell_word)
+}
+
+/// The command for the paths it can name. For each other one it says what the command would do.
+fn commands(repo: &Path, command: &str, paths: &[RepoPath]) -> Vec<String> {
+    let at = repo.to_str().and_then(shell_word);
+    let (mut words, mut lines) = (Vec::new(), Vec::new());
+    for path in paths {
+        match word_of(path) {
+            Some(word) if at.is_some() => words.push(word),
+            Some(_) | None => lines.push(format!(
+                "put back by hand, since no command can show the name: {path:?}; it needs what git {command} does"
+            )),
+        }
+    }
+    if let Some(at) = at.filter(|_| !words.is_empty()) {
+        let words = words.join(" ");
+        lines.insert(0, format!("git -C {at} --literal-pathspecs {command} -- {words}"));
+    }
+    lines
 }
