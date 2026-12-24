@@ -157,7 +157,9 @@ impl Service<'_> {
         let installed = self.installed();
         let running =
             fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
-        Ok(self.found(&installed)?.is_some_and(|placed| placed == running))
+        let placed = if_there(fs::read(&installed))
+            .map_err(disk("read the installed worker", &installed))?;
+        Ok(placed.is_some_and(|placed| placed == running))
     }
 
     fn status(&self) -> Result<(), ServiceError> {
