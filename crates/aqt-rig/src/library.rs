@@ -6,9 +6,10 @@ use std::fmt::{self, Display, Formatter, Write};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use include_dir::{Dir, include_dir};
-use rig_native::atomic::{ChangeError, rename_new, write_private};
+use rig_native::atomic::{ChangeError, Whose, rename_new, sweep, write_private};
 use rig_script::specifiers;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -339,6 +340,7 @@ fn place_copy(
 /// at them: an old copy goes back when none is in its place, and goes when it is as it was copied. The
 /// caller holds the run lock.
 pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
+    sweep(&repo.join(FOLDER), Whose::Owners, SystemTime::now())?;
     for copied in Manifest::read(repo)?.modules {
         let path = &copied.path;
         let Some(folder) = path.rfind('/').map_or(Some(""), |at| path.get(..at)) else { continue };
