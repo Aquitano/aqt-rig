@@ -315,6 +315,28 @@ fn rollback_runs_no_install_step_and_resume_does() {
 
 #[cfg(unix)]
 #[test]
+fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    let second = machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.apply();
+    let hook = machine.repo().join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let failed = machine.rig(&["rollback", machine.runs()[1]["id"].as_str().unwrap()]);
+    let why = String::from_utf8(failed.stderr).unwrap();
+    assert!(!failed.status.success() && why.contains("aqt-rig resume"), "{why}");
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
     let half = "\"$git\" show \"$to:rig.ts\" > rig.ts";
     let whole = "\"$git\" \"$@\"";

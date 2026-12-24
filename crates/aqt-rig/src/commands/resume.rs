@@ -9,6 +9,7 @@ use rig_system::Source;
 use crate::applying::{Applied, Applying, By};
 use crate::checkout::Checkout;
 use crate::command::Command;
+use crate::commands::rollback::back_to;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
@@ -86,7 +87,7 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     if away {
         let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
         git.undo_partial_checkout(&branch).map_err(Failure::new)?;
-        git.checkout_branch(&hold.branch).map_err(Failure::new)
+        back_to(git, &hold.branch).map_err(Failure::new)
     } else {
         git.undo_partial_checkout(&target).map_err(Failure::new)
     }
