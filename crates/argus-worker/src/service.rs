@@ -314,8 +314,9 @@ impl Service<'_> {
             return Ok(());
         }
         let was_registered = self.task_exists()?;
+        // One that still runs would keep the old definition, since a second start is ignored.
+        self.task_stop()?;
         if !was_installed {
-            self.task_stop()?;
             self.place()?;
         }
         let result = self.task_install();
