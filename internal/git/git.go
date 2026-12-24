@@ -914,8 +914,8 @@ func Init(ctx context.Context, dir, branch string) error {
 // Clone clones from into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone. Its error shows the URL
 // as ShownURL does. git clones into a folder beside dir, which takes its place once it is whole, so a
-// clone that is cut off leaves nothing at dir, and the next one starts over. One whose hook failed is
-// whole, so it stays next to the error.
+// clone that is cut off leaves nothing at dir, and the next one starts over. The post-checkout hook runs
+// after that, so it sees the folder that stays, and a clone whose hook fails stays next to the error.
 func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress io.Writer) error {
 	env := inherited()
 	if terminal == nil {
@@ -929,33 +929,37 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 	if err := removeCutOff(beside); err != nil {
 		return err
 	}
-	args := []string{"clone", "--end-of-options", from, partial}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = env
-	cmd.WaitDelay = command.OutputWait
-	var stderr bytes.Buffer
 	shown := func(text string) string { return command.WithoutLogins(strings.ReplaceAll(text, from, ShownURL(from))) }
-	out := &shownWriter{w: progress, shown: shown}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
-	err := errors.Join(cmd.Run(), out.finish())
-	if !succeeded(err) {
-		failed := command.NewError("git", []string{"clone", ShownURL(from), dir}, shown(stderr.String()), err)
-		// git writes the index once every file is checked out, and only the hook runs after that.
-		if _, err := os.Stat(filepath.Join(partial, ".git", "index")); err != nil {
-			return errors.Join(failed, os.RemoveAll(beside))
+	run := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env, cmd.WaitDelay = env, command.OutputWait
+		var stderr bytes.Buffer
+		out := &shownWriter{w: progress, shown: shown}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
+		if err := errors.Join(cmd.Run(), out.finish()); !succeeded(err) {
+			return command.NewError("git", []string{"clone", ShownURL(from), dir}, shown(stderr.String()), err)
 		}
-		return errors.Join(failed, moveClone(partial, dir))
+		return nil
 	}
-	return moveClone(partial, dir)
-}
-
-// moveClone puts a whole clone in its place. The folder it was in stays when a hook left something there.
-func moveClone(partial, dir string) error {
+	if err := run("-c", "core.hooksPath=/dev/null", "clone", "--end-of-options", from, partial); err != nil {
+		return errors.Join(err, os.RemoveAll(beside))
+	}
 	if err := os.Rename(partial, dir); err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Dir(partial))
-	return nil
+	// A filter of the owner's may have left something there.
+	_ = os.Remove(beside)
+	clone := Repo{Dir: dir}
+	head, err := clone.text(ctx, "rev-parse", "-q", "--verify", "HEAD")
+	if err != nil {
+		// git runs no hook for a clone without a commit.
+		return ctx.Err()
+	}
+	if _, err := clone.run(ctx, "hook", "-h"); ExitCode(err) != 129 {
+		// Git before 2.36 has no command for a hook, and runs this one after every checkout.
+		return run("-C", dir, "checkout", "--quiet")
+	}
+	return run("-C", dir, "hook", "run", "--ignore-missing", "post-checkout", "--", strings.Repeat("0", len(head)), head, "1")
 }
 
 // removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
