@@ -37,7 +37,8 @@ if (!out) {
   process.exit(2);
 }
 const target = `${arch() === "arm64" ? "aarch64" : "x86_64"}-unknown-linux-musl`;
-const built = resolve("target", target, "release", "aqt-rig");
+const targetDir = resolve("target");
+const built = join(targetDir, target, "release", "aqt-rig");
 const scratch = mkdtempSync(join(tmpdir(), "aqt-rig-build-"));
 try {
   build([]);
@@ -63,7 +64,7 @@ function run(program: string, args: Array<string>, env: NodeJS.ProcessEnv = proc
 
 // The names of the functions are in the program only while nothing strips it.
 function build(linker: Array<string>): void {
-  const options = ["--release", "--locked", "--target", target, "-p", "aqt-rig", "--bin", "aqt-rig", "--config", "profile.release.strip=false"];
+  const options = ["--release", "--locked", "--target", target, "--target-dir", targetDir, "-p", "aqt-rig", "--bin", "aqt-rig", "--config", "profile.release.strip=false"];
   run("cargo", ["rustc", ...options, "--", ...linker]);
 }
 
@@ -78,7 +79,9 @@ function functionsRun(program: string): Set<string> {
   mkdirSync(join(home, ".config/aqt-rig"), { recursive: true });
   mkdirSync(join(home, ".agent"));
   writeFileSync(join(home, ".config/aqt-rig/machine.yaml"), `repo: ${repo}\nprofile: main\n`);
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" };
+  // A hook or a rebase sets variables that would point git at the repository it runs in.
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
+  const env: NodeJS.ProcessEnv = { ...Object.fromEntries(inherited), HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" };
   const git = (...args: Array<string>) => run("git", ["-C", repo, "-c", "user.name=build", "-c", "user.email=build@example.org", ...args], env);
   git("init", "-q", "-b", "main");
   git("add", "-A");

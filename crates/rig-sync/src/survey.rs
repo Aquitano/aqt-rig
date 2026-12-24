@@ -178,10 +178,13 @@ impl Git {
                 let (seen, changes) = read_status(&output);
                 Basis { head: seen.head, is_exact: changes.is_empty() }
             }
-            Err(_) => Basis {
-                head: self.head().ok().flatten(),
-                is_exact: self.local_changes().is_ok_and(|changes| changes.is_empty()),
-            },
+            Err(_) => {
+                let head = self.head().ok().flatten();
+                let is_clean = self.local_changes().is_ok_and(|changes| changes.is_empty());
+                // A commit in between would make the changes those of another revision.
+                let is_exact = is_clean && self.head().ok().flatten() == head;
+                Basis { head, is_exact }
+            }
         }
     }
 

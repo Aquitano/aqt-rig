@@ -566,7 +566,7 @@ func shot(t *testing.T, root string) map[string]string {
 		switch {
 		case d.IsDir():
 			found[rel] = mode.String()
-		case mode&fs.ModeSymlink != 0:
+		case links.IsLink(info):
 			target, err := os.Readlink(path)
 			found[rel] = "link to " + target
 			return err
@@ -670,7 +670,7 @@ func copyTree(t *testing.T, from, to string) {
 		if was, ok := unlocked[path]; ok {
 			mode = was
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
+		if links.IsLink(info) {
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err
