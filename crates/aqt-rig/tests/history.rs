@@ -62,7 +62,7 @@ impl Machine {
 
     fn declare(&self, calls: &str) {
         let rig = format!(
-            r#"import {{ exists, profile, rig, shell }} from "aqt-rig";
+            r#"import {{ env, exists, profile, rig, shell }} from "aqt-rig";
 const main = (os) => profile(os, (m) => {{ {calls} }});
 export default rig({{
   profiles: {{ linux: main("linux"), mac: main("mac"), windows: main("windows") }},
@@ -311,6 +311,33 @@ fn rollback_runs_no_install_step_and_resume_does() {
     assert!(!tool.exists());
     assert!(machine.rig(&["resume"]).status.success());
     assert!(tool.exists());
+}
+
+#[test]
+fn rollback_reads_no_value_that_only_an_install_step_uses() {
+    let machine = Machine::new();
+    fs::write(
+        machine.repo().join(".env.schema"),
+        "# @defaultSensitive=false\n# ---\nWHO=someone\n",
+    )
+    .unwrap();
+    let calls = |text: &str| {
+        let step = r#"m.step("tool", { env: { WHO: env.WHO }, check: exists("~/tool"), run: shell`true` });"#;
+        format!(r#"m.text("~/.greeting", "{text}\n"); {step}"#)
+    };
+    machine.commit(&calls("first"));
+    machine.rig(&["apply"]);
+    machine.commit(&calls("second"));
+    machine.rig(&["apply"]);
+    let greeting = || fs::read_to_string(machine.home().join(".greeting")).unwrap();
+    assert_eq!(greeting(), "second\n");
+
+    // A folder there is what no program can read.
+    fs::create_dir(machine.repo().join(".env.local")).unwrap();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let rolled_back = machine.rig(&["rollback", &id]);
+    assert!(rolled_back.status.success(), "{rolled_back:?}");
+    assert_eq!(greeting(), "first\n");
 }
 
 #[cfg(unix)]
