@@ -159,8 +159,10 @@ struct Preview {
     run: Run,
     /// What would refuse this run even with a hold.
     obstacles: Vec<String>,
-    /// `None` when the revision cannot be read.
+    /// `None` when the revision or the current config cannot be read.
     comparison: Option<PlanComparison>,
+    /// Why the current config says nothing. Going back is the way out of one that does not build.
+    unread: Option<String>,
     /// The steps that differ. A rollback neither runs nor undoes one.
     steps: BTreeSet<String>,
     is_supported: bool,
@@ -193,14 +195,16 @@ impl Preview {
             let text = "machine.yaml names signers, and whether one of them still vouches for that revision is not checked yet";
             obstacles.push(text.into());
         }
+        let mut unread = None;
         let (comparison, steps) = match Self::target(&run, session, repo, &mut obstacles)? {
-            Some(target) => {
-                let plan = session.read_config(repo)?;
-                let choice = plan.choose_profile(&found.remembered, session.os())?;
-                let choice = choice.ok_or_else(|| plan.no_default(session.os()))?;
-                let now = plan.describe(&choice.profile)?;
-                (Some(target.compare(&now)), different_steps(&now, &target))
-            }
+            Some(target) => match Self::now(found, session) {
+                Ok(now) => (Some(target.compare(&now)), different_steps(&now, &target)),
+                Err(failure) => {
+                    session.go_on()?;
+                    unread = failure.message;
+                    (None, BTreeSet::new())
+                }
+            },
             None => (None, BTreeSet::new()),
         };
         if !steps.is_empty() {
@@ -209,7 +213,15 @@ impl Preview {
             );
         }
         let is_supported = obstacles.is_empty();
-        Ok(Self { dry_run: true, run, obstacles, comparison, steps, is_supported })
+        Ok(Self { dry_run: true, run, obstacles, comparison, unread, steps, is_supported })
+    }
+
+    /// What the checkout declares now for the profile of this machine.
+    fn now(found: &Checkout, session: &Session<'_>) -> Result<ProfilePlan, Failure> {
+        let config = session.read_config(&found.repo.path)?;
+        let choice = config.choose_profile(&found.remembered, session.os())?;
+        let choice = choice.ok_or_else(|| config.no_default(session.os()))?;
+        Ok(config.describe(&choice.profile)?)
     }
 
     /// What the revision of the run declares for its profile.
@@ -274,6 +286,10 @@ impl Outcome for Preview {
                     screen.info("plan", described(change));
                 }
             }
+        }
+        if let Some(why) = &self.unread {
+            let text = "what would change is not known, since the current config cannot be read";
+            screen.warn("plan", format!("{text}: {why}"));
         }
         for step in &self.steps {
             screen.warn(
