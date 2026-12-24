@@ -16,11 +16,12 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use rig_native::process::Stream;
+use rig_native::process::{Stream, find, tool_path};
 use rig_native::records::StateFolder;
 use rig_state::{Event, Extensions, Moment};
 use rig_system::{
-    ExtensionRun, NodeSearch, Programs, SystemPrograms, has_extension, install_extensions,
+    Call, CallError, ExtensionRun, NodeSearch, Programs, SystemPrograms, has_extension,
+    install_extensions,
 };
 use rig_tools::{Environment, Interrupt};
 use serde_json::{Value, json};
@@ -264,6 +265,33 @@ fn home(home: &Path, on_path: Option<&str>, own: Option<&str>) -> Value {
     json!({ "Home": home, "Own": own.map(|_| own_at) })
 }
 
+/// The programs of a home. Homebrew's folder is first on the tool path of macOS, where a Node would
+/// hide the ones of a case.
+struct WithoutHomebrew {
+    programs: SystemPrograms,
+    path: OsString,
+}
+
+const HOMEBREW: &str = "/opt/homebrew/bin:";
+
+impl WithoutHomebrew {
+    fn new(home: &Path, interrupt: Interrupt) -> Self {
+        let path = tool_path(home, |name| environment().get(name));
+        let path = path.to_str().unwrap().replacen(HOMEBREW, "", 1).into();
+        Self { programs: SystemPrograms::new(home.into(), environment(), interrupt), path }
+    }
+}
+
+impl Programs for WithoutHomebrew {
+    fn find(&self, program: &str) -> Option<PathBuf> {
+        find(program.as_ref(), &self.path, |name| environment().get(name))
+    }
+
+    fn run(&self, call: &Call<'_>) -> Result<Vec<u8>, CallError> {
+        self.programs.run(call)
+    }
+}
+
 fn environment() -> Environment {
     let variables = [("PATH", "/usr/bin:/bin"), ("KEPT", "1"), ("OP_TOKEN", "s3cret")];
     variables
@@ -284,7 +312,7 @@ fn rig_zone() -> jiff::tz::TimeZone {
 #[test]
 fn extensions_start_with_the_node_input_and_variables_of_go() {
     let root = tempfile::tempdir().unwrap();
-    let bare = SystemPrograms::new(root.path().into(), environment(), Interrupt::default());
+    let bare = WithoutHomebrew::new(root.path(), Interrupt::default());
     // The tool path has folders of the system too.
     let has_node = bare.find("node").is_some();
     let (new, old, broken) = ("echo v24.1.0", "echo v20.0.0", "echo no >&2; exit 1");
@@ -313,7 +341,7 @@ fn extensions_start_with_the_node_input_and_variables_of_go() {
     for ((go, go_home), rust_home) in go.iter().zip(&go_homes).zip(&rust_homes) {
         let home = Path::new(rust_home["Home"].as_str().unwrap());
         let folder = StateFolder::of(home);
-        let programs = SystemPrograms::new(home.into(), environment(), Interrupt::default());
+        let programs = WithoutHomebrew::new(home, Interrupt::default());
         let said = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&said);
         let run = ExtensionRun {
@@ -341,7 +369,7 @@ fn extensions_start_with_the_node_input_and_variables_of_go() {
         assert_eq!(rust, go.unwrap_or_else(|| json!([])));
         let log = |home: &str| {
             let log = fs::read_to_string(Path::new(home).join("log")).unwrap_or_default();
-            log.replace(home, "$HOME")
+            log.replace(home, "$HOME").replace(HOMEBREW, "")
         };
         let go_log = log(go_home["Home"].as_str().unwrap());
         assert_eq!(log(home.to_str().unwrap()), go_log);
@@ -362,7 +390,7 @@ fn no_extension_starts_after_an_interrupt() {
     let root = tempfile::tempdir().unwrap();
     let case = home(root.path(), Some("echo v24.1.0"), None);
     let interrupt = Interrupt::default();
-    let programs = SystemPrograms::new(root.path().into(), environment(), interrupt.clone());
+    let programs = WithoutHomebrew::new(root.path(), interrupt.clone());
     let folder = StateFolder::of(root.path());
     let raised = interrupt.clone();
     let run = ExtensionRun {
