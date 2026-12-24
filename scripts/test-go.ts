@@ -19,7 +19,7 @@ import { changedFiles, run } from "./changed.ts";
 const READS_SOURCE = ["internal/rigts", "skills"];
 
 // No Go test reads these. A change to any other file that is not Go affects everything.
-const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^hub\/(src|test|scripts|observer)\/(?!contract\/(status\.ts|report\.schema\.json)$)/, /^hub\/[^/]+\.md$/];
+const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^(crates|\.cargo)\//, /^(Cargo|clippy|rustfmt)\.(toml|lock)$/, /^scripts\/test-rust\.ts$/, /^hub\/(src|test|scripts|observer)\/(?!contract\/(status\.ts|report\.schema\.json)$)/, /^hub\/[^/]+\.md$/];
 
 const { values: options, positionals: goFlags } = parseArgs({
   allowPositionals: true,

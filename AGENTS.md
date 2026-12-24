@@ -8,18 +8,20 @@ Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
 mise run check   # lint, the Go tests with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, the Rust tests, and go vet for Windows and macOS: what CI runs
-mise run test    # the tests a change affects: the packages that differ from origin/main and those that depend on them
+mise run test    # the tests a change affects: the packages and crates that differ from origin/main and those that depend on them
 mise run test-all   # every test again
 mise run sim     # run the numbered sync and apply scenarios without the test cache
 mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
-mise run test-rust   # the Rust tests, which run the Go code as their reference
+mise run test-rust   # only the Rust ones, which run the Go code as their reference
 mise run lint
 mise run lint-rust
 mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
 
-A change is ready when `mise run check` passes. CI picks the same tests on a pull request and runs every test on main. `scripts/test-go.ts` picks them. A file it does not know affects every test, so add a file there only when no test reads it.
+A change is ready when `mise run check` passes. CI picks the same tests on a pull request and runs every test on main. `scripts/test-go.ts` and `scripts/test-rust.ts` pick them. A file they do not know affects every test, so add a file there only when no test reads it.
+
+In a stack of pull requests, macOS and Windows run the Rust tests only on the top one, for everything in the stack. A push to a lower one does not start that run, and the top stays green from its last one. So after such a push, merge the branch up to the top and wait for that run before you merge any of them. When the pull request above closes, the one below becomes the top: push to it or use "Re-run all jobs". "Re-run failed jobs" does not look for the top again.
 
 ## Layout
 
@@ -69,6 +71,7 @@ crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report an
 crates/aqt-rig     Rust: the program, its commands, flags and output. It is built and tested, and not released
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 scripts/test-go.ts  picks the packages a change affects and tests them, here and in CI
+scripts/test-rust.ts  picks the crates a change affects and tests them, here and in CI
 scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
 scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder

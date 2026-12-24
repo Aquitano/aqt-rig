@@ -123,63 +123,107 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then 7z x -orelease release/*.zip; else tar -xzf release/*.tar.gz -C release; fi
           AQT_RIG_TEST_RELEASE="$PWD/release/aqt-rig$(go env GOEXE)" go test -count=1 -v ./test/upgrade
 
-  rust:
-    name: rust (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-          # The tests take longer than the limit there as one job.
-          - os: macos-latest
-            shard: programs
-            packages: -p aqt-rig -p rig-apply
-          - os: macos-latest
-            shard: rest
-            packages: --workspace --exclude aqt-rig --exclude rig-apply
-          # As for Go, the tests of Windows run as several jobs.
-          - os: windows-latest
-            shard: cli
-            packages: -p aqt-rig
-          - os: windows-latest
-            shard: apply
-            packages: -p rig-apply
-          - os: windows-latest
-            shard: sync
-            packages: -p rig-sync
-          - os: windows-latest
-            shard: rest
-            packages: --workspace --exclude aqt-rig --exclude rig-apply --exclude rig-sync
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  # Says which systems the Rust tests need and which crates the change affects.
+  rust-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      systems: ${{ steps.plan.outputs.systems }}
+      scope: ${{ steps.plan.outputs.scope }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+      # macOS and Windows test a stack once, on its top pull request and against everything in it. Main tests all.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_OWN_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          IS_ON_MAIN: ${{ github.base_ref == github.event.repository.default_branch }}
+        run: |
+          systems='["ubuntu-24.04", "macos-latest", "windows-latest"]'
+          scope=--all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            above=0
+            if [ "$IS_OWN_BRANCH" = true ]; then
+              above=$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$GITHUB_HEAD_REF" --state open --json number --jq length) || above=0
+            fi
+            if [ "$above" -gt 0 ]; then systems='["ubuntu-24.04"]'; fi
+            if [ "$above" -gt 0 ] || [ "$IS_ON_MAIN" = true ]; then scope='--since HEAD^1'; fi
+          fi
+          jobs=$(node scripts/test-rust.ts $scope --list)
+          printf '%s\n' "systems=$systems" "scope=$scope" "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
+
+  rust:
+    name: rust (${{ matrix.os }}, ${{ matrix.job }})
+    needs: rust-plan
+    if: needs.rust-plan.outputs.jobs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.rust-plan.outputs.systems) }}
+        job: ${{ fromJSON(needs.rust-plan.outputs.jobs) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # Both only make the cache larger here: no crate is built twice, and nobody debugs these programs.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The folder for temporary files there has a short name, which programs spell in two ways, and a slower drive.
+      - run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+        if: runner.os == 'Windows'
+        shell: bash
       # The Rust tests ask the Go code what it does.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # The lint job runs no Go, so it would save an empty cache for the others.
+          cache: ${{ matrix.job != 'lint' }}
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: rust github:dmno-dev/varlock node npm:typescript
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The jobs of a system share the built dependencies. The lint job saves them.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
             target
-          key: rust-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('mise.toml', 'Cargo.lock') }}
-          restore-keys: rust-${{ matrix.os }}-${{ matrix.shard }}-
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-        if: ${{ !matrix.shard || matrix.shard == 'rest' }}
-      # The folder for temporary files there has a short name, which programs spell in two ways.
-      - run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"; echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-        if: runner.os == 'Windows'
-        shell: bash
-      - run: cargo test ${{ matrix.packages || '--workspace' }} --locked --no-fail-fast
+          key: rust-dependencies-${{ matrix.os }}-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
+      - if: matrix.job == 'lint'
+        run: cargo fmt --check
+      - if: matrix.job == 'lint' && !cancelled()
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.job != 'lint'
+        run: node scripts/test-rust.ts ${{ needs.rust-plan.outputs.scope }} --job ${{ matrix.job }}
         env:
           AQT_RIG_TEST_TSC: "1"
+      - name: Build what the cache keeps
+        if: matrix.job == 'lint' && steps.cache.outputs.cache-hit != 'true'
+        # PowerShell would go on after a failed build.
+        shell: bash
+        run: |
+          cargo test --workspace --locked --no-run
+          cargo clean --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.job == 'lint' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   release-config:
     runs-on: ubuntu-24.04
