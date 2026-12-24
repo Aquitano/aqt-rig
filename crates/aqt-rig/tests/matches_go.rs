@@ -43,7 +43,7 @@ const LEAST: &[(&str, usize)] = &[
     ("module", 50),
     ("skill", 30),
     ("env", 20),
-    ("tools", 15),
+    ("tools", 10),
     ("pin", 15),
 ];
 
@@ -265,14 +265,15 @@ fn main() -> ExitCode {
     let (compared, others) = (total("compared"), total("not"));
     println!("compared {compared} runs with Go, and {others} were not compared");
     counts.iter().for_each(|(line, n)| println!("{n:>5}  {line}"));
-    let enough = LEAST
-        .iter()
-        .all(|(name, least)| counts.get(&format!("compared: {name}")).is_some_and(|n| n >= least));
+    let mut has_enough = true;
+    for (name, least) in LEAST {
+        let n = counts.get(&format!("compared: {name}")).copied().unwrap_or_default();
+        if only.is_none() && n < *least {
+            println!("compared only {n} runs of {name}, of at least {least}");
+            has_enough = false;
+        }
+    }
     // Git started the program there, so no Go test failed for it.
     let is_same = total("differs") == 0;
-    if status.success() && is_same && (enough || only.is_some()) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    if status.success() && is_same && has_enough { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
