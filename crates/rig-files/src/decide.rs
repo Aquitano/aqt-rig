@@ -491,10 +491,6 @@ impl Decided<'_> {
         &self.outcome
     }
 
-    pub fn into_outcome(self) -> Outcome {
-        self.outcome
-    }
-
     /// Writes what was decided and saves the records around it. `passed` learns of each point where
     /// the run may be cut off.
     pub fn apply(self, passed: &mut dyn FnMut(Point)) -> Outcome {

@@ -16,9 +16,8 @@ pub mod validate;
 pub use collect::{Request, Scheduler, SchedulerError, Sources, collect};
 pub use document::{
     Agent, Apply, ApplyState, Commit, Difference, Extensions, Facts, FileDifference, Files, Logs,
-    Machine, NotLinked, NotLinkedWhy, Reason, Repo, Rollback, SCHEMA_VERSION, Sender, Skills,
-    Status, Sync, SyncState, Timer, TimerState, Uncollected, Upgrade, UpgradeState, WaitCounts,
-    Waiting, WaitingFile, json,
+    Machine, NotLinked, NotLinkedWhy, Reason, Repo, Rollback, SCHEMA_VERSION, Skills, Status, Sync,
+    SyncState, Timer, TimerState, Upgrade, UpgradeState, WaitCounts, Waiting, WaitingFile, json,
 };
 pub use health::{Code, Finding, Health, Severity, Verdict, judge};
 pub use record::{held_back, pin_check, sync_log};

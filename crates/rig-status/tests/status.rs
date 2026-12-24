@@ -10,8 +10,8 @@ use std::fs;
 use rig_config::{NamedBy, Os};
 use rig_state::Moment;
 use rig_status::{
-    ApplyState, Facts, Reader, Request, Sender, Sources, Status, SyncState, Uncollected,
-    UpgradeState, Verdict, collect, json, judge, render,
+    ApplyState, Facts, Reader, Request, Sources, Status, SyncState, UpgradeState, Verdict, collect,
+    json, judge, render,
 };
 use serde_json::json;
 use support::{Scratch, assert_is_a_report, machine, moment, rig_ts};
@@ -106,11 +106,4 @@ fn what_a_later_release_wrote_is_said_and_stays_a_valid_report() {
     let said = render(&found, &reader);
     assert!(said.contains("; a later aqt-rig release wrote down why"), "{said}");
     assert_is_a_report(&json(&Status::new(found, now())).unwrap());
-}
-
-#[test]
-fn a_machine_whose_status_failed_still_sends_a_valid_report() {
-    let sender = Sender { id: None, aqt_rig_version: "0.10.0".into() };
-    let report = Uncollected::new(sender, "state.json is <damaged>".into());
-    assert_is_a_report(&json(&report).unwrap());
 }

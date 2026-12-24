@@ -32,27 +32,6 @@ impl Status {
     }
 }
 
-/// The report of a machine whose status could not be collected.
-#[derive(Debug, Serialize)]
-pub struct Uncollected {
-    schema_version: u32,
-    pub machine: Sender,
-    pub error: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Sender {
-    #[serde(serialize_with = "or_empty")]
-    pub id: Option<String>,
-    pub aqt_rig_version: String,
-}
-
-impl Uncollected {
-    pub fn new(machine: Sender, error: String) -> Self {
-        Self { schema_version: SCHEMA_VERSION, machine, error }
-    }
-}
-
 /// Everything a status says but the verdict.
 #[derive(Debug, Serialize)]
 pub struct Facts {
