@@ -182,7 +182,8 @@ func copyTree(t *testing.T, from, to string) {
 			return err
 		}
 		target := filepath.Join(to, rel)
-		info, err := d.Info()
+		// On Windows a listing can give a folder the time it had before its last change.
+		info, err := os.Lstat(path)
 		switch {
 		case err != nil:
 			return err
