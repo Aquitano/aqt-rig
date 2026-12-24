@@ -106,6 +106,10 @@ fn the_proxy_of_the_environment_is_asked_except_for_names_it_leaves_out() {
         assert!(ask(&variables, url).is_empty(), "{direct}");
     }
     assert!(ask(&[("HTTPS_PROXY", &address)], "https://127.0.0.1:1/").is_empty());
+    // No program can connect to 224.0.0.1, which fails at once.
+    let variables = [("HTTPS_PROXY", address.as_str()), ("NO_PROXY", "224.0.0.0/4")];
+    assert!(ask(&variables, "https://224.0.0.1:1/").is_empty());
+    assert_eq!(ask(&variables, "https://192.0.2.1:1/"), ["192.0.2.1:1"]);
 }
 
 #[test]
