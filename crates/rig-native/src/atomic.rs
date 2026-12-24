@@ -1,6 +1,7 @@
 //! Files that are replaced whole, so nobody ever reads half of one, and changes to a file of the
 //! owner that never lose what an app wrote at the same moment.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind, Write};
@@ -81,53 +82,75 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
         Err(error) if missing(&error) => return Ok(()),
         Err(error) => return Err(unlisted(error)),
     };
-    let mut swept = Ok(());
+    let mut names = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(unlisted)?;
+        let name = entry.map_err(unlisted)?.file_name();
         let is_named = match whose {
-            Whose::Ours => is_temporary(&entry.file_name()),
-            Whose::Owners => entry.file_name().as_encoded_bytes().starts_with(TEMPORARY.as_bytes()),
+            Whose::Ours => is_temporary(&name),
+            Whose::Owners => name.as_encoded_bytes().starts_with(TEMPORARY.as_bytes()),
         };
-        if is_named && is_put_back(folder, &entry.file_name())? {
+        if is_named {
+            names.push(name);
+        }
+    }
+    put_back_displaced(folder, &names)?;
+    let mut swept = Ok(());
+    for name in names {
+        // One that is no text cannot say where the owner's file belongs, so that stays.
+        if is_displaced(&name) && name.to_str().is_none() {
             continue;
         }
-        // One that is gone by now is another run's.
-        let Some(info) = is_named.then(|| entry.metadata().ok()).flatten() else { continue };
+        let path = folder.join(name);
+        // One that is gone by now went back or is another run's.
+        let Ok(info) = fs::symlink_metadata(&path) else { continue };
         let is_left = info
             .modified()
             .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > LEFT_AFTER));
         let removed = match whose {
             _ if !is_left => Ok(()),
-            Whose::Ours if info.is_dir() => fs::remove_dir_all(entry.path()),
-            Whose::Ours | Whose::Owners if info.is_file() => fs::remove_file(entry.path()),
+            Whose::Ours if info.is_dir() => fs::remove_dir_all(&path),
+            Whose::Ours | Whose::Owners if info.is_file() => fs::remove_file(&path),
             Whose::Ours | Whose::Owners => Ok(()),
         };
         swept = swept.and(removed.map_err(|source| ChangeError::Failed {
             doing: "remove",
-            path: entry.path(),
+            path,
             source,
         }));
     }
     swept
 }
 
-/// Puts a file back that was moved aside, when nothing took its place.
-fn is_put_back(folder: &Path, name: &OsStr) -> Result<bool, ChangeError> {
-    let bytes = name.as_encoded_bytes();
-    if !bytes.windows(DISPLACED.len()).any(|part| part == DISPLACED.as_bytes()) {
-        return Ok(false);
+/// Whether a temporary file is the owner's, moved there from its place.
+fn is_displaced(name: &OsStr) -> bool {
+    name.as_encoded_bytes().windows(DISPLACED.len()).any(|part| part == DISPLACED.as_bytes())
+}
+
+/// Puts files back that were moved aside, where nothing took their place. Of two for one path, the one
+/// that was saved last goes back.
+fn put_back_displaced(folder: &Path, names: &[OsString]) -> Result<(), ChangeError> {
+    let mut last: BTreeMap<PathBuf, (SystemTime, PathBuf)> = BTreeMap::new();
+    for name in names {
+        let Some((_, path)) = name.to_str().and_then(|name| name.split_once(DISPLACED)) else {
+            continue;
+        };
+        let aside = folder.join(name);
+        let Ok(saved) = fs::symlink_metadata(&aside).and_then(|info| info.modified()) else {
+            continue;
+        };
+        let known = last.entry(folder.join(path)).or_insert_with(|| (saved, aside.clone()));
+        if saved > known.0 {
+            *known = (saved, aside);
+        }
     }
-    // A name that is no text cannot say where the file belongs, so the file stays.
-    let Some((_, path)) = name.to_str().and_then(|name| name.split_once(DISPLACED)) else {
-        return Ok(true);
-    };
-    let (path, aside) = (folder.join(path), folder.join(name));
-    let failed = |source| ChangeError::Failed { doing: "put back", path: aside.clone(), source };
-    if occupied(&path).map_err(failed)? {
-        return Ok(false);
+    for (path, (_, aside)) in last {
+        let failed =
+            |source| ChangeError::Failed { doing: "put back", path: aside.clone(), source };
+        if !occupied(&path).map_err(failed)? {
+            system::rename_new(&aside, &path).map_err(failed)?;
+        }
     }
-    system::rename_new(&aside, &path).map_err(failed)?;
-    Ok(true)
+    Ok(())
 }
 
 /// Ends the temporary name of what was at `path`, so a sweep knows where it belongs.
@@ -167,7 +190,7 @@ pub fn replace_checked(
             }
         });
     }
-    match system::exchange(staged, path) {
+    match system::exchange(staged, path, At::Owners) {
         Exchange::Displaced(old) => match holds(&old, expected) {
             Ok(true) => Ok(()),
             Ok(false) => Err(put_back(old, path, new).unwrap_or_else(raced)),
@@ -241,12 +264,14 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
 /// Swaps `old` back to `path`, where `new` was put a moment ago. An error is a third version that
 /// arrived in between: it stays at the path, and `old` is kept beside it.
 fn put_back(old: TempPath, path: &Path, new: &[u8]) -> Option<ChangeError> {
-    match system::exchange(old, path) {
+    // Only what is the owner's may get a name that a sweep puts back.
+    let at = if holds(path, Some(new)).unwrap_or(false) { At::Ours } else { At::Owners };
+    match system::exchange(old, path, at) {
         Exchange::Displaced(ours) => {
             if holds(&ours, Some(new)).unwrap_or(false) {
                 return None;
             }
-            match system::exchange(ours, path) {
+            match system::exchange(ours, path, At::Owners) {
                 Exchange::Displaced(kept) | Exchange::Failed { staged: kept, .. } => {
                     Some(strand(kept, path))
                 }
@@ -286,6 +311,13 @@ fn strand(old: TempPath, path: &Path) -> ChangeError {
     // TempPath::keep removes the file when it fails.
     std::mem::forget(old);
     ChangeError::Stranded { path: path.into(), kept }
+}
+
+/// Whose version is at a path that is exchanged.
+#[derive(Clone, Copy)]
+enum At {
+    Owners,
+    Ours,
 }
 
 enum Exchange {
@@ -407,13 +439,13 @@ mod system {
     use rustix::io::Errno;
     use tempfile::TempPath;
 
-    use super::{Exchange, occupied};
+    use super::{At, Exchange, occupied};
 
     fn unsupported(error: Errno) -> bool {
         [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error)
     }
 
-    pub fn exchange(staged: TempPath, path: &Path) -> Exchange {
+    pub fn exchange(staged: TempPath, path: &Path, _: At) -> Exchange {
         match rename_with(&staged, path, RenameFlags::EXCHANGE) {
             Ok(()) => Exchange::Displaced(staged),
             Err(error) if unsupported(error) => Exchange::Unsupported(staged),
@@ -465,6 +497,7 @@ mod system {
 mod system {
     #![allow(unsafe_code)]
 
+    use std::ffi::OsString;
     use std::io::{self, ErrorKind};
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
@@ -472,11 +505,11 @@ mod system {
     use tempfile::TempPath;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
-    use super::{Exchange, displaced_suffix};
+    use super::{At, DISPLACED, Exchange, displaced_suffix};
 
     /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
-    pub fn exchange(staged: TempPath, path: &Path) -> Exchange {
-        let displaced = match TempPath::try_from_path(aside_of(&staged, path)) {
+    pub fn exchange(staged: TempPath, path: &Path, at: At) -> Exchange {
+        let displaced = match TempPath::try_from_path(aside_of(&staged, path, at)) {
             Ok(displaced) => displaced,
             Err(source) => return Exchange::Failed { staged, source },
         };
@@ -492,10 +525,15 @@ mod system {
         }
     }
 
-    pub fn aside_of(staged: &Path, path: &Path) -> PathBuf {
-        let mut aside = staged.as_os_str().to_owned();
-        aside.push(displaced_suffix(path));
-        aside.into()
+    /// A name beside `staged`, which may be one of these itself.
+    pub fn aside_of(staged: &Path, path: &Path, at: At) -> PathBuf {
+        let name = staged.file_name().unwrap_or_default().to_string_lossy();
+        let mut aside = OsString::from(name.split(DISPLACED).next().unwrap_or_default());
+        aside.push("~");
+        if matches!(at, At::Owners) {
+            aside.push(displaced_suffix(path));
+        }
+        staged.with_file_name(aside)
     }
 
     /// Renames a file, link or folder to a path that holds nothing.
@@ -584,7 +622,7 @@ mod windows_tests {
     use std::time::{Duration, SystemTime};
 
     use super::system::{aside_of, rename_new};
-    use super::{Whose, stage, sweep};
+    use super::{At, DISPLACED, Whose, stage, sweep};
 
     #[test]
     fn a_kill_between_the_two_renames_of_a_change_loses_no_file() {
@@ -592,12 +630,28 @@ mod windows_tests {
         let path = folder.path().join("settings.json");
         fs::write(&path, "mine").unwrap();
         let staged = stage(&path, b"new", 0o600).unwrap();
-        rename_new(&path, &aside_of(&staged, &path)).unwrap();
+        rename_new(&path, &aside_of(&staged, &path, At::Owners)).unwrap();
         std::mem::forget(staged);
         for later in [Duration::ZERO, Duration::from_mins(11)] {
             sweep(folder.path(), Whose::Owners, SystemTime::now() + later).unwrap();
             assert_eq!(fs::read(&path).unwrap(), b"mine");
         }
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_generated_version_gets_no_name_that_a_sweep_puts_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let staged = stage(&path, b"new", 0o600).unwrap();
+        let first = aside_of(&staged, &path, At::Owners);
+        let owners = aside_of(&first, &path, At::Owners);
+        assert_ne!(first, owners);
+        assert!(owners.to_str().unwrap().ends_with("~.old.settings.json"));
+        assert_eq!(owners.to_str().unwrap().matches(DISPLACED).count(), 1);
+        std::fs::write(aside_of(&first, &path, At::Ours), "generated").unwrap();
+        drop(staged);
+        sweep(folder.path(), Whose::Owners, SystemTime::now() + Duration::from_mins(11)).unwrap();
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 }
