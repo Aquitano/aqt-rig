@@ -15,6 +15,25 @@ use super::{Git, GitError, Result, With, fields, line, literal, os};
 use crate::path::RepoPath;
 use crate::source::Revision;
 
+/// What the last commit has at a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtHead {
+    Nothing,
+    /// A file or a link.
+    File,
+    Submodule,
+}
+
+impl AtHead {
+    fn of(mode: &[u8]) -> Self {
+        match mode {
+            b"000000" => Self::Nothing,
+            b"160000" => Self::Submodule,
+            _ => Self::File,
+        }
+    }
+}
+
 /// A file that is not what the last commit holds at its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Departed {
@@ -90,22 +109,22 @@ impl<M: Mode> Git<M> {
         self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
     }
 
-    /// The files that a checkout from the last commit to `other`, or back, writes or removes. It leaves
-    /// the folder of a submodule as it is.
-    pub fn files_between(&self, other: &Revision) -> Result<Vec<RepoPath>> {
+    /// The files that a checkout from the last commit to `other`, or back, writes or removes, and what
+    /// the last commit has there. It leaves the folder of a submodule as it is.
+    pub fn files_between(&self, other: &Revision) -> Result<BTreeMap<RepoPath, AtHead>> {
         let args = ["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id"];
         let ends = ["--end-of-options", "HEAD", other.as_str()];
         let listed = self.run(args.into_iter().chain(ends))?;
         // Each change has two fields, such as `:100644 160000 <blob> <commit> T` and the path.
         let changes: Vec<_> = fields(&listed).collect();
         let (changes, _) = changes.as_chunks::<2>();
-        let is_file = |mode: &[u8]| mode != b"000000" && mode != b"160000";
-        let has_file = |info: &[u8]| {
-            info.strip_prefix(b":")
-                .is_some_and(|info| info.split(|b| *b == b' ').take(2).any(is_file))
-        };
-        let files = changes.iter().filter(|[info, _]| has_file(info));
-        Ok(files.map(|[_, path]| RepoPath::new(*path)).collect())
+        let files = changes.iter().filter_map(|[info, path]| {
+            let mut modes = info.strip_prefix(b":")?.split(|b| *b == b' ').map(AtHead::of);
+            let (here, there) = (modes.next()?, modes.next()?);
+            let has_file = [here, there].contains(&AtHead::File);
+            has_file.then(|| (RepoPath::new(*path), here))
+        });
+        Ok(files.collect())
     }
 
     /// The lock that a git command holds on the index, or one that was killed left there.

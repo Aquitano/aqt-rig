@@ -113,28 +113,26 @@ export default rig({{
         assert_eq!(ended.unwrap().status.code(), None, "{checkout}: {how}");
     }
 
-    /// Runs the commands that `resume` tells the owner to, on a machine where that happened before.
+    /// Does each step that `resume` prints, twice.
     #[cfg(unix)]
     fn follow_resume(&self) {
-        self.git(&["branch", "rollback-leftovers-1"]);
         let refused = self.rig(&["resume"]);
         let why = String::from_utf8(refused.stderr).unwrap();
         assert_eq!(refused.status.code(), Some(3), "{why}");
-        let (_, commands) = why.trim_end().split_once("run aqt-rig resume again: ").unwrap();
-        let settings = [
-            ("user.name", "sample"),
-            ("user.email", "sample@example.org"),
-            ("commit.gpgSign", "false"),
-        ];
-        let mut shell = self.clean(Command::new("sh"));
-        shell.args(["-ec", commands]).env("GIT_CONFIG_COUNT", settings.len().to_string());
-        for (at, (name, value)) in settings.iter().enumerate() {
-            shell.env(format!("GIT_CONFIG_KEY_{at}"), name);
-            shell.env(format!("GIT_CONFIG_VALUE_{at}"), value);
+        let (_, steps) = why.split_once("do each of these steps:\n").unwrap();
+        for step in [steps, steps].iter().flat_map(|steps| steps.lines().map(str::trim)) {
+            if let Some(paths) = step.strip_prefix("move out of the checkout: ") {
+                for (n, path) in paths.split(", ").enumerate() {
+                    let _ =
+                        fs::rename(self.repo().join(path), self.home().join(format!("kept{n}")));
+                }
+            } else if step.starts_with("git ") {
+                let ended = self.clean(Command::new("sh")).args(["-c", step]).output().unwrap();
+                assert!(ended.status.success(), "{step}: {ended:?}");
+            } else {
+                assert!(step == "aqt-rig resume", "{step}");
+            }
         }
-        let ended = shell.output().unwrap();
-        assert!(ended.status.success(), "{commands}: {ended:?}");
-        self.git(&["branch", "-D", "rollback-leftovers-1", "rollback-leftovers-2"]);
     }
 
     fn apply(&self) {
@@ -607,6 +605,37 @@ fn resume_leaves_a_changed_link_or_mode_to_the_owner() {
     let mode =
         "if [ -x skills/one/run ]; then chmod -x skills/one/run; else chmod +x skills/one/run; fi";
     resume_after_leftovers(mode, |_| "skills/one/run".into());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_steps_of_resume_touch_no_file_that_they_do_not_name() {
+    for checkout in ["--detach", "main"] {
+        let machine = Machine::new();
+        let at = |name: &str| machine.repo().join(name);
+        fs::write(at("draft"), "").unwrap();
+        for (text, ignored) in [("first", ".rig/\n"), ("second", ".rig/\nsecret.env\n")] {
+            fs::write(at(".gitignore"), ignored).unwrap();
+            machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+            machine.apply();
+        }
+        fs::write(at("secret.env"), SECRET).unwrap();
+        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        let how = r#""$git" show "$to:.gitignore" > new; cat new > .gitignore; rm new"#;
+        machine.cut_off(&["rollback", &id], checkout, how);
+        fs::write(at("draft"), "staged\n").unwrap();
+        machine.git(&["add", "draft"]);
+        fs::write(at("draft"), "not staged\n").unwrap();
+
+        machine.follow_resume();
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
+        assert_eq!(fs::read_to_string(at("secret.env")).unwrap(), SECRET, "{checkout}");
+        assert_eq!(fs::read_to_string(at("draft")).unwrap(), "not staged\n", "{checkout}");
+        assert_eq!(machine.git(&["show", ":draft"]), "staged", "{checkout}");
+        assert_eq!(machine.git(&["status", "--porcelain"]), "MM draft", "{checkout}");
+        assert_eq!(machine.git(&["log", "--all", "--format=%s"]), "change\nchange", "{checkout}");
+    }
 }
 
 /// A path of one commit can lead through a link of the other to a file that git never touched.

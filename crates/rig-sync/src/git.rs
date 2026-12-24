@@ -25,7 +25,7 @@ mod departures;
 mod mode;
 
 pub use clone::{cloned_commit, start_clone, start_clone_files, start_clone_hook};
-pub use departures::{Departed, Departure, IgnoreRule};
+pub use departures::{AtHead, Departed, Departure, IgnoreRule};
 use mode::Mode;
 pub use mode::{Live, Plan};
 

@@ -50,7 +50,7 @@ A rollback that the timer undoes an hour later is none. So the machine is held f
 
 While the hold is there, sync stops before fetch, upgrades or extensions, and still sends its report. `apply` and `init` refuse and name `resume`, since they would undo the rollback. The worker's separate activation remains unchanged, so this local rollback does not silently authorize an older worker policy. Only `resume` ends it. It brings the checkout back to the saved branch, applies it and removes the hold last. If any of that fails, the hold stays.
 
-The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. Nothing tells those files from an edit someone made since. So `resume` changes and removes none of them. While git reports a change in a file that differs between the two commits, it names the file, keeps the hold, and says how to keep everything on a branch of its own. Sync would publish the change otherwise. Files that neither commit holds, and submodules, do not count.
+The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. Nothing tells those files from an edit someone made since. So `resume` changes and removes none of them. While git reports a change in a file that differs between the two commits, it names the file, keeps the hold, and prints the steps that put exactly the named files back. They touch no other file and make no commit. Sync would publish the change otherwise. Files that neither commit holds, and submodules, do not count.
 
 In the code, every unattended run needs a value that only reading the hold can give, and only when there is none. A damaged hold stops the command rather than being treated as absent.
 
@@ -62,7 +62,7 @@ A later format gets a new version. An aqt-rig that meets a version it does not k
 
 ## Remaining hardening before release cutover
 
-- A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files aside.
+- A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files back.
 - The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
 - With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before. A worker counts by the process that runs, not only by the file at its path: an upgrade replaces the file while the old process still finishes a claim.
 - The binary of the last Go release runs `sync` in each phase of a hold: it stops and moves nothing. For this the last Go release has to know the hold, which is the old-writer handshake above. One that does not know `rollback.json` syncs, since the checkout is on its branch again. The Go binary then runs `apply`, Rust resumes, and nothing the owner had is lost.
