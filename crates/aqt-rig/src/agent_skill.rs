@@ -7,11 +7,11 @@ use std::path::{Component, Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
 use rig_config::{Release, expand_home, skill_folder_of};
-use rig_native::atomic::ChangeError;
+use rig_native::atomic::{ChangeError, TEMPORARY, private_draft, rename_new, write_private};
 use rig_native::links::{self, LinkError};
 use serde::Serialize;
 
-use crate::repo_files::{Changes, change, make_folder, make_new_folder};
+use crate::repo_files::{change, make_folder};
 
 static SKILL: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../skills/aqt-rig");
 
@@ -59,8 +59,6 @@ pub enum SkillError {
     File { doing: &'static str, path: PathBuf, source: io::Error },
     #[error("update {}: {} is in the way, not a file, so the skill stays as it was", folder.display(), path.display())]
     InTheWay { folder: PathBuf, path: PathBuf },
-    #[error("write {}: {source}", folder.display())]
-    Write { folder: PathBuf, source: ChangeError },
     #[error("update {}: {source}", folder.display())]
     Update { folder: PathBuf, source: ChangeError },
 }
@@ -153,7 +151,7 @@ fn install(
     let (outcome, previous) = match look(&folder, &wanted)? {
         Found::Nothing => {
             make_folder(parent).map_err(SkillError::at("create", parent))?;
-            create(&folder, &wanted)?;
+            create(parent, &folder, &wanted)?;
             (Outcome::Installed, None)
         }
         Found::Foreign => (Outcome::Foreign, None),
@@ -198,20 +196,17 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SkillError> {
     }
 }
 
-/// Makes a folder with every file. A folder with only some of them would count as someone else's, so
-/// a failure removes what it wrote.
-fn create(folder: &Path, wanted: &[(&str, Vec<u8>)]) -> Result<(), SkillError> {
-    make_new_folder(folder).map_err(SkillError::at("create", folder))?;
-    let mut changes = Changes::new(folder);
-    for (name, data) in wanted {
-        if let Err(source) = changes.write((*name).into(), None, data.clone()) {
-            // A file that someone put there meanwhile stays, and so does the folder with it.
-            let _ = changes.undo();
-            let _ = fs::remove_dir(folder);
-            return Err(SkillError::Write { folder: folder.into(), source });
-        }
-    }
-    Ok(())
+/// Makes a folder with every file in one step, since one with only some of them would count as someone
+/// else's.
+fn create(parent: &Path, folder: &Path, wanted: &[(&str, Vec<u8>)]) -> Result<(), SkillError> {
+    let create = || {
+        let draft = private_draft(TEMPORARY, parent)?;
+        let whole = draft.path().join(NAME);
+        make_folder(&whole)?;
+        wanted.iter().try_for_each(|(name, data)| write_private(&whole.join(name), data))?;
+        rename_new(&whole, folder)
+    };
+    create().map_err(SkillError::at("create", folder))
 }
 
 /// Writes [`MAIN`] last, so an update that fails partway leaves the old skill in charge.

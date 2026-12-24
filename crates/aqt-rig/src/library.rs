@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter, Write};
-use std::path::Path;
-use std::{fs, io};
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
-use rig_native::atomic::ChangeError;
+use rig_native::atomic::{ChangeError, rename_new, write_private};
 use rig_script::specifiers;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,7 +16,7 @@ use similar::TextDiff;
 
 use crate::editor;
 use crate::example::EXAMPLE;
-use crate::repo_files::{Changes, link_on_the_way, make_folder, make_new_folder};
+use crate::repo_files::{Changes, link_on_the_way, make_folder};
 
 /// Where the copies of a repo are.
 pub const FOLDER: &str = "lib";
@@ -118,7 +119,13 @@ pub enum CopyError {
     #[error(transparent)]
     Change(#[from] ChangeError),
     #[error("{why}\nundo the partial add: {undo}")]
-    HalfAdded { why: Box<ChangeError>, undo: Box<ChangeError> },
+    HalfAdded { why: Box<Self>, undo: Box<ChangeError> },
+    #[error("{why}\nthe copy is now at {}: {source}", old.display())]
+    Aside { why: Box<Self>, old: PathBuf, source: io::Error },
+    #[error(
+        "an update that was cut off left your copy at {0}: it is not the copy {MANIFEST} lists; move what you need out of it and remove it"
+    )]
+    LeftAside(String),
 }
 
 /// What a copy of a module changed in the repo.
@@ -164,7 +171,7 @@ impl Manifest {
         }
         let data = match fs::read(repo.join(MANIFEST)) {
             Ok(data) => data,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok(Self { data: None, modules: Vec::new() });
             }
             Err(error) => return Err(error.into()),
@@ -202,8 +209,8 @@ pub fn standing(repo: &Path, release: &str) -> Result<Vec<Copy>, ManifestError> 
     let stands = |copied: Copied| {
         let shipped = shipped(&copied.name);
         let state = shipped.as_ref().map_or(Standing::Unknown, |shipped| {
-            let is_edited =
-                read_copy(repo, &copied.path).map_or(true, |own| hash(&own) != copied.hash);
+            let is_edited = !read_copy(repo, &copied.path)
+                .is_ok_and(|own| is_as_copied(&own, &copied, Some(shipped)));
             match (is_edited, hash(shipped) != copied.hash) {
                 (false, false) => Standing::Current,
                 (false, true) => Standing::Behind,
@@ -253,15 +260,6 @@ pub fn add(repo: &Path, name: &str, release: &str) -> Result<Added, CopyError> {
         });
     }
     let Imports { rewritten, untouched } = point_imports(repo, name, &files)?;
-    // It fails when another add made the folder meanwhile, whose copy an undo would take away.
-    let reserved = make_folder(&repo.join(FOLDER)).and_then(|()| make_new_folder(&folder));
-    reserved.map_err(|source| {
-        if source.kind() == io::ErrorKind::AlreadyExists {
-            CopyError::There(name.into())
-        } else {
-            CopyError::File { file: into.clone(), source }
-        }
-    })?;
     let copied = Copied {
         name: name.into(),
         path: into.clone(),
@@ -270,39 +268,127 @@ pub fn add(repo: &Path, name: &str, release: &str) -> Result<Added, CopyError> {
         hash: hash(&files),
     };
     let mut changes = Changes::new(repo);
+    // The copy goes in last: only its folder keeps the next add from starting over after this one was
+    // cut off.
     let write = || {
-        for (file, data) in files {
-            changes.write(format!("{into}/{file}"), None, data)?;
-        }
         for Rewritten { file, was, now } in rewritten {
             changes.write(file, Some(was), now)?;
         }
-        manifest.write(copied, &mut changes)
+        manifest.write(copied, &mut changes)?;
+        place_copy(repo, &into, None, &files)
     };
     match write() {
-        Ok(()) => Ok(Added { files: changes.into_files(), untouched }),
-        Err(why) => {
-            let undone = changes.undo();
-            remove_empty(&folder);
-            match (why, undone) {
-                (CopyError::Change(why), Err(undo)) => {
-                    Err(CopyError::HalfAdded { why: why.into(), undo: undo.into() })
-                }
-                (why, _) => Err(why),
-            }
+        Ok(()) => {
+            let copied = files.keys().map(|file| format!("{into}/{file}"));
+            Ok(Added { files: copied.chain(changes.into_files()).collect(), untouched })
         }
+        Err(why) => Err(match changes.undo() {
+            Ok(()) => why,
+            Err(undo) => CopyError::HalfAdded { why: why.into(), undo: undo.into() },
+        }),
     }
 }
 
-/// Removes a folder and those in it while they hold no file.
-fn remove_empty(folder: &Path) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            remove_empty(&entry.path());
+/// Puts a folder with `files` at `into`, in place of the one there that holds `was`, or where nothing is.
+/// A folder that appeared or changed meanwhile stays. The new one is whole before it takes the place, so
+/// a run that is cut off leaves the old copy or the new one, or the old one beside its place, where
+/// [`finish_cut_off`] finds it.
+fn place_copy(
+    repo: &Path,
+    into: &str,
+    was: Option<&Files>,
+    files: &Files,
+) -> Result<(), CopyError> {
+    let (at, staged, old) = (repo.join(into), beside(repo, into, NEW), beside(repo, into, OLD));
+    let failed = |source| CopyError::File { file: into.into(), source };
+    let place = || {
+        for (file, data) in files {
+            let path = staged.join(file);
+            make_folder(path.parent().unwrap_or(&staged)).map_err(failed)?;
+            write_private(&path, data).map_err(failed)?;
+        }
+        let Some(was) = was else {
+            return rename_new(&staged, &at).map_err(|source| {
+                if source.kind() == ErrorKind::AlreadyExists {
+                    CopyError::There(into.trim_start_matches("lib/").into())
+                } else {
+                    failed(source)
+                }
+            });
+        };
+        fs::rename(&at, &old).map_err(failed)?;
+        let swapped = match files_in(&old) {
+            Ok(now) if hash(&now) == hash(was) => rename_new(&staged, &at).map_err(failed),
+            Ok(_) => Err(CopyError::Edited(into.into())),
+            Err(source) => Err(failed(source)),
+        };
+        swapped.map_err(|why| match rename_new(&old, &at) {
+            Ok(()) => why,
+            Err(source) => CopyError::Aside { why: why.into(), old: old.clone(), source },
+        })
+    };
+    remove_folder(&staged).map_err(failed)?;
+    if let Err(why) = place() {
+        remove_folder(&staged).map_err(failed)?;
+        return Err(why);
+    }
+    if was.is_some() { discard(&old, &staged).map_err(failed) } else { Ok(()) }
+}
+
+/// Puts right what an add or an update that was cut off left beside the copies, before the next one looks
+/// at them: an old copy goes back when none is in its place, and goes when it is as it was copied. The
+/// caller holds the run lock.
+pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
+    for copied in Manifest::read(repo)?.modules {
+        let path = &copied.path;
+        let Some(folder) = path.rfind('/').map_or(Some(""), |at| path.get(..at)) else { continue };
+        if !folder.is_empty() && folder_of_copy(repo, folder).is_err() {
+            continue;
+        }
+        let (staged, old) = (beside(repo, path, NEW), beside(repo, path, OLD));
+        let failed = |source| CopyError::File { file: path.clone(), source };
+        let kept = |source| CopyError::File { file: sibling(path, NEW), source };
+        remove_folder(&staged).map_err(kept)?;
+        if old.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            continue;
+        }
+        let at = repo.join(path);
+        if at.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+            rename_new(&old, &at).map_err(failed)?;
+        } else if files_in(&old).is_ok_and(|files| hash(&files) == copied.hash) {
+            discard(&old, &staged).map_err(kept)?;
+        } else {
+            return Err(CopyError::LeftAside(sibling(path, OLD)));
         }
     }
-    // One with a file in it is not aqt-rig's to remove.
-    let _ = fs::remove_dir(folder);
+    Ok(())
+}
+
+/// Removes an old copy under the name of a staged one, which the next run removes without a look, so a
+/// removal that is cut off leaves no part of the old one that reads as edited.
+fn discard(old: &Path, staged: &Path) -> io::Result<()> {
+    rename_new(old, staged)?;
+    remove_folder(staged)
+}
+
+const NEW: &str = "new";
+const OLD: &str = "old";
+
+/// Where a copy is on its way in or out. The Go program uses the same names.
+fn beside(repo: &Path, into: &str, what: &str) -> PathBuf {
+    repo.join(sibling(into, what))
+}
+
+fn sibling(into: &str, what: &str) -> String {
+    let (folder, name) = into.rfind('/').map_or(("", into), |slash| into.split_at(slash + 1));
+    format!("{folder}.{name}.aqt-rig-{what}")
+}
+
+fn remove_folder(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        Ok(()) | Err(_) => Ok(()),
+    }
 }
 
 /// What the code of a repo becomes once it imports a copy.
@@ -385,26 +471,36 @@ pub fn update(repo: &Path, name: &str, release: &str) -> Result<Vec<String>, Cop
     }
     let copied = manifest.find(name).ok_or_else(|| ManifestError::Unlisted(name.into()))?.clone();
     let files = shipped(name).ok_or_else(|| CopyError::NoModule(name.into()))?;
-    let own = read_copy(repo, &copied.path).ok().filter(|own| hash(own) == copied.hash);
-    let mut own = own.ok_or_else(|| CopyError::Edited(copied.path.clone()))?;
+    let own = read_copy(repo, &copied.path).ok();
+    let own = own.filter(|own| is_as_copied(own, &copied, Some(&files)));
+    let own = own.ok_or_else(|| CopyError::Edited(copied.path.clone()))?;
     let updated = Copied {
         version: release.into(),
         requires: about(name).unwrap_or_default().requires,
         hash: hash(&files),
         ..copied
     };
+    let into = updated.path.clone();
+    let differs = |(file, data): &(&String, &Vec<u8>)| {
+        own.get(*file).is_none_or(|was| with_lf(was) != **data)
+    };
+    let written = files.iter().filter(differs).map(|(file, _)| file);
+    let removed = own.keys().filter(|file| !files.contains_key(*file));
+    let mut changed: Vec<_> = written.chain(removed).map(|file| format!("{into}/{file}")).collect();
+    if !changed.is_empty() {
+        place_copy(repo, &into, Some(&own), &files)?;
+    }
     let mut changes = Changes::new(repo);
-    for (file, data) in files {
-        let was = own.remove(&file);
-        if was.as_ref().is_none_or(|was| with_lf(was) != data) {
-            changes.write(format!("{}/{file}", updated.path), was, data)?;
-        }
-    }
-    for (file, was) in own {
-        changes.remove(format!("{}/{file}", updated.path), was)?;
-    }
     manifest.write(updated, &mut changes)?;
-    Ok(changes.into_files())
+    changed.extend(changes.into_files());
+    Ok(changed)
+}
+
+/// Whether nobody edited a copy. One of the module that ships is not edited either, whatever the
+/// manifest says: an update that was cut off leaves it before it writes the manifest.
+fn is_as_copied(own: &Files, copied: &Copied, shipped: Option<&Files>) -> bool {
+    let own = hash(own);
+    own == copied.hash || shipped.is_some_and(|shipped| hash(shipped) == own)
 }
 
 /// How a copy differs from the module that ships, as a unified diff.
@@ -412,9 +508,7 @@ pub fn difference(repo: &Path, copy: &Copy) -> io::Result<String> {
     let own = match read_copy(repo, &copy.path) {
         Ok(own) => own,
         // A copy that is gone, or that a link leads to, differs in every file.
-        Err(error)
-            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
-        {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Files::new()
         }
         Err(error) => return Err(error),
@@ -466,17 +560,26 @@ fn collect(folder: &Dir<'_>, root: &Path, files: &mut Files) {
     folder.dirs().for_each(|folder| collect(folder, root, files));
 }
 
-/// The files of a copy. One that lies behind a link, or outside the repo, is no folder.
+/// The files of a copy.
 fn read_copy(repo: &Path, path: &str) -> io::Result<Files> {
+    files_in(&folder_of_copy(repo, path)?)
+}
+
+/// A folder of the repo. One that lies behind a link, or outside the repo, is none.
+fn folder_of_copy(repo: &Path, path: &str) -> io::Result<PathBuf> {
     let mut folder = repo.to_path_buf();
     for part in path.split('/') {
         folder.push(part);
         if matches!(part, "" | "." | "..") || !folder.symlink_metadata()?.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
+            return Err(ErrorKind::NotADirectory.into());
         }
     }
+    Ok(folder)
+}
+
+fn files_in(folder: &Path) -> io::Result<Files> {
     let mut files = Files::new();
-    read(&folder, "", &mut files)?;
+    read(folder, "", &mut files)?;
     Ok(files)
 }
 
@@ -536,13 +639,13 @@ mod tests {
         fs::create_dir(&modules).unwrap();
         let code = "import { gitIdentities } from \"aqt-rig/git\";\n";
         fs::write(modules.join("git.ts"), code).unwrap();
-        // The copy is written first, and then no file in this folder can be replaced.
+        // No file in this folder can be replaced.
         fs::set_permissions(&modules, fs::Permissions::from_mode(0o500)).unwrap();
         let added = add(repo.path(), "git", "1.0.0");
         fs::set_permissions(&modules, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(added, Err(CopyError::Change(_))), "{added:?}");
         assert_eq!(fs::read_to_string(modules.join("git.ts")).unwrap(), code);
-        assert_eq!(fs::read_dir(repo.path().join("lib")).unwrap().count(), 0);
+        assert!(!repo.path().join("lib").exists());
     }
 
     #[test]

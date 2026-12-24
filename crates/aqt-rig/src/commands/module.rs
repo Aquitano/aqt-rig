@@ -97,6 +97,8 @@ impl Command for Add {
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let repo = session.repo_to_use("module add")?.repo.path;
+        let _held = session.lock_run()?;
+        library::finish_cut_off(&repo).map_err(Failure::new)?;
         let module = operands.first().map(|name| name.to_string_lossy()).unwrap_or_default();
         let added = library::add(&repo, &module, session.release_name()).map_err(Failure::new)?;
         let library::Added { files, untouched } = added;
@@ -146,6 +148,8 @@ impl Command for Update {
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let repo = session.repo_to_read()?.repo.path;
+        let _held = session.lock_run()?;
+        library::finish_cut_off(&repo).map_err(Failure::new)?;
         let mut copies = standing(&repo, session.release_name()).map_err(Failure::new)?;
         let names: Vec<_> = operands.iter().map(|name| name.to_string_lossy()).collect();
         if let Some(name) = names.iter().find(|name| copies.iter().all(|c| c.name != **name)) {
