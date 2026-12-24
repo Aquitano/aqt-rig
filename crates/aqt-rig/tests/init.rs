@@ -86,7 +86,7 @@ fn a_whole_clone_stays_when_only_its_hook_fails() {
         r#"case " $* " in
 " clone "*) /bin/mkdir -p "${{5%/*}}" && exec /bin/cp -R '{}' "$5";;
 *" rev-parse "*) echo 1234;;
-*" reset --hard "*) exit 0;;
+*" read-tree -m -u HEAD "*) exit 0;;
 *" hook -h "*) exit 129;;
 " -C $HOME/.dotfiles hook run "*" 0000 1234 1 ") echo post-checkout failed >&2; exit 1;;
 *) exit 1;;

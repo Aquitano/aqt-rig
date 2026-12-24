@@ -952,8 +952,8 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		if err != nil {
 			return "", err
 		}
-		// This writes the files without the hook.
-		return head, run("-C", partial, "reset", "--hard", "--quiet")
+		// This writes the files without the hook, and no ref.
+		return head, run("-C", partial, "read-tree", "-m", "-u", "HEAD")
 	}
 	head, err := clone()
 	if err != nil {
