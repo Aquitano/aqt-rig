@@ -12,7 +12,7 @@ use rig_tools::{Interrupt, Place, Writers};
 
 use crate::command::folder;
 use crate::machine::Machine;
-use crate::outcome::Failure;
+use crate::outcome::{Exit, Failure};
 use crate::screen::{Log, Screen};
 
 /// The flags every command takes.
@@ -162,6 +162,17 @@ impl<'m> Session<'m> {
     pub fn rollback_hold(&self) -> Result<Option<Hold>, Failure> {
         Hold::read(&self.state())
             .map_err(|error| Failure::new(format!("read rollback hold: {error}")))
+    }
+
+    /// Fails while a rollback holds this home, since the run would undo it.
+    pub fn refuse_while_held(&self, command: &str) -> Result<(), Failure> {
+        self.rollback_hold()?.map_or(Ok(()), |hold| {
+            let text = format!(
+                "a rollback holds this machine at {}; run aqt-rig resume before {command}",
+                hold.target
+            );
+            Err(Failure::new(text).ending(Exit::NeedsYou))
+        })
     }
 
     pub fn save_rollback_hold(&self, hold: &Hold) -> Result<(), Failure> {

@@ -116,7 +116,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
 | `aqt-rig history` | Lists the last whole-checkout runs recorded on this machine. |
-| `aqt-rig rollback <run-id> [--dry-run]` | Previews or applies an earlier recorded revision locally. A real rollback saves a hold so sync waits for `resume`. |
+| `aqt-rig rollback <run-id> [--dry-run]` | Previews or applies an earlier recorded revision locally. A real rollback saves a hold, so `sync` and `apply` wait for `resume`. |
 | `aqt-rig resume` | Reapplies the current branch and clears a local rollback hold. |
 | `aqt-rig status` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Git and npm file contents stay hidden by default. `--show-content` shows one named file unless aqt-rig marked it sensitive. |

@@ -67,20 +67,67 @@ impl<M: Mode> Git<M> {
         Ok(self.ask(["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.map(Revision::new))
     }
 
-    /// The branch checked out in this worktree.
-    pub fn branch(&self) -> Result<String> {
-        self.text(["symbolic-ref", "--quiet", "--short", "HEAD"])
+    /// The branch that is checked out, or `None` for a detached HEAD.
+    pub fn branch(&self) -> Result<Option<String>> {
+        self.ask(["symbolic-ref", "--quiet", "--short", "HEAD"])
+    }
+
+    /// The commit a branch of this repository is on.
+    pub fn resolve_branch(&self, branch: &str) -> Result<Revision> {
+        self.resolve(&format!("refs/heads/{branch}"))
     }
 
     /// Temporarily checks out a revision without changing any branch ref. Callers must first make
-    /// sure the worktree is clean and restore the branch when they are done.
+    /// sure the worktree is clean and restore the branch when they are done. A file that git ignores and
+    /// the revision holds is this machine's own, so git then refuses and changes nothing.
     pub fn checkout_detached(&self, revision: &Revision) -> Result<()> {
-        self.run(["checkout", "--quiet", "--detach", revision.as_str()]).map(|_| ())
+        self.run(["checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision.as_str()])
+            .map(|_| ())
     }
 
     /// Restores a branch after a temporary detached checkout.
     pub fn checkout_branch(&self, branch: &str) -> Result<()> {
-        self.run(["checkout", "--quiet", branch]).map(|_| ())
+        self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
+    }
+
+    /// Takes back what a checkout from the last commit to `other` wrote before it was cut off: every file
+    /// that is as `other` has it and not as the last commit does.
+    pub fn undo_partial_checkout(&self, other: &Revision) -> Result<()> {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--no-commit-id"];
+        let ends = ["--end-of-options", "HEAD", other.as_str()];
+        let listed = self.run(args.into_iter().chain(ends))?;
+        let paths: Vec<_> = fields(&listed).map(RepoPath::new).collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut disk = OnDisk::default();
+        for path in &paths {
+            self.walk(path, true, &mut disk)?;
+        }
+        let blobs = self.blobs(&disk.regular)?;
+        let on_disk: HashMap<_, _> = disk.regular.iter().zip(blobs).collect();
+        let theirs = self.committed(other.as_str(), &paths)?;
+        let ours = self.committed("HEAD", &paths)?;
+        let is_written = |path: &&RepoPath| {
+            let holds = on_disk.get(path);
+            !disk.other.contains(path)
+                && holds == theirs.get(path).and_then(Option::as_ref)
+                && holds != ours.get(path).and_then(Option::as_ref)
+        };
+        let (back, new): (Vec<_>, Vec<_>) =
+            paths.iter().filter(is_written).partition(|path| ours.contains_key(path));
+        for path in new {
+            let path = path.local(&self.root);
+            fs::remove_file(&path).map_err(|source| GitError::File { path, source })?;
+        }
+        if back.is_empty() {
+            return Ok(());
+        }
+        let input = back.iter().flat_map(|path| [path.as_bytes(), b"\0"]).collect::<Vec<_>>();
+        let with = With { input: Input::Bytes(input.concat()), ..With::default() };
+        let args = ["--literal-pathspecs", "checkout", "--quiet", "HEAD"];
+        let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+        self.run_with(args.into_iter().chain(from), &with).map(drop)
     }
 
     /// The files at or under `paths` that differ between the disk and the last commit. A path that
@@ -90,7 +137,7 @@ impl<M: Mode> Git<M> {
         for path in paths {
             self.walk(path, true, &mut disk)?;
         }
-        let committed = self.committed(paths)?;
+        let committed = self.committed("HEAD", paths)?;
         let blobs = self.blobs(&disk.regular)?;
         let departed = |path: &RepoPath, how| Departed { path: path.clone(), how };
         let mut found: Vec<_> =
@@ -135,13 +182,17 @@ impl<M: Mode> Git<M> {
         Ok(())
     }
 
-    /// The blob of each file the last commit holds at or under `paths`, or `None` for a link or a
-    /// repository there.
-    fn committed(&self, paths: &[RepoPath]) -> Result<BTreeMap<RepoPath, Option<String>>> {
+    /// The blob of each file a commit holds at or under `paths`, or `None` for a link or a repository
+    /// there.
+    fn committed(
+        &self,
+        commit: &str,
+        paths: &[RepoPath],
+    ) -> Result<BTreeMap<RepoPath, Option<String>>> {
         if paths.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let args = ["ls-tree", "-z", "-r", "--end-of-options", "HEAD", "--"].map(OsString::from);
+        let args = ["ls-tree", "-z", "-r", "--end-of-options", commit, "--"].map(OsString::from);
         let output = match self.run(args.into_iter().chain(paths.iter().map(literal))) {
             Ok(output) => output,
             Err(_) if self.head().is_ok_and(|head| head.is_none()) => return Ok(BTreeMap::new()),

@@ -100,7 +100,7 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
-`rollback <run-id>` applies an exact earlier journaled revision on this machine and writes a private rollback hold before changing files. While that hold exists, `sync` stops before fetch or apply. `resume` reapplies the current branch and removes the hold only after a complete run. The hold contains no config values or secrets.
+`rollback <run-id>` applies an exact earlier journaled revision on this machine and writes a private rollback hold before changing files. While that hold exists, `sync` stops before fetch or apply, `apply` and `init` refuse, and `status` shows the hold. `resume` brings the checkout back to its branch, also after a rollback that was killed, reapplies it and removes the hold only after a complete run. The hold contains no config values or secrets.
 
 An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 

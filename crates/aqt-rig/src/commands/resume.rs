@@ -2,8 +2,8 @@ use std::ffi::OsString;
 
 use rig_apply::Extent;
 use rig_config::Rig;
-use rig_state::Event;
-use rig_sync::Git;
+use rig_state::{Event, Hold};
+use rig_sync::{Git, Revision};
 use rig_system::Source;
 
 use crate::applying::{Applied, Applying, By};
@@ -32,21 +32,15 @@ impl Command for Resume {
         }
         let rig = Rig::load(&repo.path).0;
         let source = Git::new(repo.path.clone(), rig.sync.branch.clone(), None);
-        let branch = source.branch().map_err(Failure::new)?;
-        if branch != hold.branch {
-            return Err(Failure::new(format!(
-                "the checkout is on {branch}, but the rollback hold expects {}",
-                hold.branch
-            )));
-        }
+        go_back(&source, &hold)?;
         let config = session.read_config(&repo.path)?;
-        config.describe(&hold.profile).map_err(Failure::new)?;
         let place = session.place(repo);
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
         let report = session.apply(Applying {
             place: &place,
             remembered: &remembered,
-            profile: Some(hold.profile.clone()),
+            // The one of this machine, since the run it went back to may have had another.
+            profile: None,
             source: &source,
             config: Some(config),
             by: By::Hand {
@@ -66,6 +60,35 @@ impl Command for Resume {
             session.clear_rollback_hold()?;
         }
         Ok(Box::new(Resumed { applied, clear }))
+    }
+}
+
+/// Brings the checkout back to its branch when the rollback was cut off before it did. One that someone
+/// moved since stays where it is.
+fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
+    let target = Revision::new(hold.target.clone());
+    let (branch, head) = (git.branch().map_err(Failure::new)?, git.head().map_err(Failure::new)?);
+    let away = match branch {
+        Some(branch) if branch == hold.branch => false,
+        None if hold.is_switching && head.as_ref() == Some(&target) => true,
+        Some(other) => {
+            let text = format!("the checkout is on {other}, and the rollback left {}", hold.branch);
+            return Err(Failure::new(format!("{text}; switch back to it first")));
+        }
+        None => {
+            let text = "the checkout has a detached HEAD, which this rollback did not leave";
+            return Err(Failure::new(format!("{text}; switch back to {} first", hold.branch)));
+        }
+    };
+    if !hold.is_switching {
+        return Ok(());
+    }
+    if away {
+        let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
+        git.undo_partial_checkout(&branch).map_err(Failure::new)?;
+        git.checkout_branch(&hold.branch).map_err(Failure::new)
+    } else {
+        git.undo_partial_checkout(&target).map_err(Failure::new)
     }
 }
 

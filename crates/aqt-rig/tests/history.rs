@@ -80,12 +80,36 @@ export default rig({{
     }
 
     fn rig(&self, args: &[&str]) -> Output {
-        self.clean(Command::new(env!("CARGO_BIN_EXE_aqt-rig")))
+        self.start(args).output().unwrap()
+    }
+
+    fn start(&self, args: &[&str]) -> Command {
+        let mut command = self.clean(Command::new(env!("CARGO_BIN_EXE_aqt-rig")));
+        command
             .args(args)
             .args(["--repo".as_ref(), self.repo().as_os_str()])
-            .current_dir(self.home())
-            .output()
-            .unwrap()
+            .current_dir(self.home());
+        command
+    }
+
+    /// Runs with a git of its own that ends aqt-rig at one point of a checkout.
+    #[cfg(unix)]
+    fn cut_off(&self, args: &[&str], checkout: &str, how: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::var_os("PATH").unwrap();
+        let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
+        let git = git.into_iter().find(|git| git.is_file()).unwrap();
+        let programs = self.home().join("programs");
+        fs::create_dir_all(&programs).unwrap();
+        let script = format!(
+            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) for to; do :; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
+            git.display()
+        );
+        fs::write(programs.join("git"), script).unwrap();
+        fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = [programs].into_iter().chain(std::env::split_paths(&path));
+        let ended = self.start(args).env("PATH", std::env::join_paths(paths).unwrap()).output();
+        assert_eq!(ended.unwrap().status.code(), None, "{checkout}: {how}");
     }
 
     fn apply(&self) {
@@ -196,6 +220,9 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
         let text = fs::read_to_string(entry.unwrap().path()).unwrap();
         assert!(!text.contains(SECRET) && !text.contains("greeting"), "{text}");
     }
+    let before = machine.runs().len();
+    assert!(machine.rig(&["--version", "apply"]).status.success());
+    assert_eq!(machine.runs().len(), before, "it only prints the version");
     let help = machine.rig(&["--help"]);
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("rollback") && help.contains("resume"));
@@ -259,4 +286,58 @@ fn rollback_refuses_to_replay_an_install_step_that_was_not_in_the_target_run() {
     );
     let refused = machine.rig(&["rollback", &id]);
     assert_eq!(refused.status.code(), Some(3));
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
+    let half = "\"$git\" show \"$to:rig.ts\" > rig.ts";
+    let whole = "\"$git\" \"$@\"";
+    for checkout in ["--detach", "main"] {
+        for how in [":", half, whole] {
+            let machine = Machine::new();
+            machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+            machine.apply();
+            let second = machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+            machine.apply();
+            let runs = machine.runs();
+            let id = runs[1]["id"].as_str().unwrap();
+            machine.cut_off(&["rollback", id], checkout, how);
+
+            let status = machine.rig(&["status"]);
+            let status = String::from_utf8(status.stdout).unwrap();
+            assert!(status.contains("aqt-rig resume"), "{checkout}: {how}: {status}");
+            let apply = machine.rig(&["apply"]);
+            let why = String::from_utf8(apply.stderr).unwrap();
+            assert_eq!(apply.status.code(), Some(3), "{checkout}: {how}: {why}");
+            assert!(why.contains("aqt-rig resume"), "{why}");
+
+            let resumed = machine.rig(&["resume"]);
+            assert!(resumed.status.success(), "{checkout}: {how}: {resumed:?}");
+            let shot = [&second, "* main", "", "second\n"];
+            assert_eq!(machine.shot(), shot, "{checkout}: {how}");
+            assert_eq!(machine.rig(&["apply"]).status.code(), Some(0));
+        }
+    }
+}
+
+#[test]
+fn rollback_keeps_an_ignored_file_that_the_earlier_revision_holds() {
+    let machine = Machine::new();
+    let settings = machine.repo().join("settings.local");
+    fs::write(&settings, "shared\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    machine.git(&["rm", "-q", "settings.local"]);
+    fs::write(machine.repo().join(".gitignore"), ".rig/\n*.local\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.apply();
+    fs::write(&settings, "mine\n").unwrap();
+    let runs = machine.runs();
+
+    let refused = machine.rig(&["rollback", runs[1]["id"].as_str().unwrap()]);
+    let why = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success() && why.contains("settings.local"), "{why}");
+    assert_eq!(fs::read_to_string(settings).unwrap(), "mine\n");
+    machine.apply();
 }

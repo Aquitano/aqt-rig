@@ -38,25 +38,10 @@ impl Command for Rollback {
             Failure::new(format!("no run {id} is written down; aqt-rig history lists them"))
         })?;
         let found = session.repo_to_use("rollback")?;
-        if let Some(hold) = session.rollback_hold()? {
-            return Err(Failure::new(format!(
-                "this machine is already held at {}; run `aqt-rig resume` before another rollback",
-                hold.target
-            )));
-        }
+        let _held = if self.dry_run { None } else { Some(session.lock_run()?) };
+        session.refuse_while_held("another rollback")?;
         let preview = Preview::of(run.clone(), &found, session)?;
         if self.dry_run || !preview.obstacles.is_empty() {
-            return Ok(Box::new(preview));
-        }
-        let _held = session.lock_run()?;
-        if let Some(hold) = session.rollback_hold()? {
-            return Err(Failure::new(format!(
-                "this machine is already held at {}; run `aqt-rig resume` before another rollback",
-                hold.target
-            )));
-        }
-        let preview = Preview::of(run.clone(), &found, session)?;
-        if !preview.obstacles.is_empty() {
             return Ok(Box::new(preview));
         }
         let applied = apply_historical(run, found, session)?;
@@ -64,42 +49,36 @@ impl Command for Rollback {
     }
 }
 
-/// Applies the journaled revision while leaving the user's branch and checkout history untouched.
-/// The run lock prevents sync from racing the temporary detached checkout. The hold written before
-/// checkout keeps a later sync from bringing the current branch back until `resume` succeeds.
+/// Applies the revision of a run while the checkout is on it, and brings the checkout back to its branch.
+/// The run lock keeps sync out meanwhile, and the hold keeps the next one from undoing it. The hold is
+/// on disk first, so `resume` can finish from wherever this is cut off.
 fn apply_historical(
     run: Run,
     found: Checkout,
     session: &mut Session<'_>,
 ) -> Result<Applied, Failure> {
-    let revision = run
-        .revision
-        .as_ref()
-        .ok_or_else(|| Failure::new("that run has no revision to roll back to"))?;
-    let repo = found.repo.path.clone();
-    let branch = Rig::load(&repo).0.sync.branch;
-    let git = Git::new(repo.clone(), branch, None);
+    let Checkout { repo, remembered } = found;
+    let (Some(revision), Some(profile)) = (run.revision, run.profile) else {
+        return Err(Failure::new("that run has no revision or no profile to go back to"));
+    };
+    let git = Git::new(repo.path.clone(), Rig::load(&repo.path).0.sync.branch, None);
     let branch = git.branch().map_err(Failure::new)?;
-    let profile = run
-        .profile
-        .clone()
-        .ok_or_else(|| Failure::new("that run has no profile to roll back to"))?;
-    session.save_rollback_hold(&Hold::new(
-        repo.clone(),
-        branch.clone(),
-        revision.to_string(),
-        profile.clone(),
-    ))?;
-    git.checkout_detached(revision).map_err(Failure::new)?;
-    let attempt = (|| {
-        let config = session.read_config(&repo)?;
-        config.describe(&profile).map_err(Failure::new)?;
-        let place = session.place(found.repo.clone());
-        let source = Git::new(repo.clone(), Rig::load(&repo).0.sync.branch, None);
+    let branch = branch.ok_or_else(|| Failure::new("the checkout is on no branch to return to"))?;
+    let target = revision.to_string();
+    let mut hold = Hold::new(repo.path.clone(), branch.clone(), target, profile.clone());
+    session.save_rollback_hold(&hold)?;
+    if let Err(error) = git.checkout_detached(&revision) {
+        // Git changed nothing, so nothing is held.
+        session.clear_rollback_hold()?;
+        return Err(Failure::new(error));
+    }
+    let applied = session.read_config(&repo.path).map(|config| {
+        let place = session.place(repo.clone());
+        let source = Git::new(repo.path.clone(), Rig::load(&repo.path).0.sync.branch, None);
         let report = session.apply(Applying {
             place: &place,
-            remembered: &found.remembered,
-            profile: Some(profile.clone()),
+            remembered: &remembered,
+            profile: Some(profile),
             source: &source,
             config: Some(config),
             by: By::Hand {
@@ -110,17 +89,20 @@ fn apply_historical(
             extent: Extent::Everything,
             dry_run: false,
         });
-        Ok(Applied::new(session, &place, report, false))
-    })();
-    let restored = git.checkout_branch(&branch).map_err(Failure::new);
-    match (attempt, restored) {
-        (Ok(applied), Ok(())) => Ok(applied),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) | (Err(_), Err(error)) => Err(Failure::new(format!(
-            "rollback applied work but could not restore branch {branch}: {}",
-            error.message.as_deref().unwrap_or("unknown error")
-        ))),
+        Applied::new(session, &place, report, false)
+    });
+    git.checkout_branch(&branch).map_err(|error| {
+        Failure::new(format!(
+            "the checkout is not back on {branch}, which aqt-rig resume brings it to: {error}"
+        ))
+    })?;
+    if applied.is_err() {
+        session.clear_rollback_hold()?;
+        return applied;
     }
+    hold.is_switching = false;
+    session.save_rollback_hold(&hold)?;
+    applied
 }
 
 struct RolledBack {

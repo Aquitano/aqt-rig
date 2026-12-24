@@ -1,6 +1,6 @@
 # 0002: History and rollback for one machine
 
-Required 2026-12-23. The run journal, `history`, `rollback --dry-run`, a local rollback hold and `resume` are built, [as below](#what-is-built), only in Rust. The hold is intentionally small. It records the checkout, branch, target revision and profile, and blocks unattended sync until `resume` reapplies the current branch and clears it. This turns the recovery part of [the proposal](../proposals/trust-and-recovery.md#recovery-without-machine-snapshots) into a requirement and says what the code has to hold to.
+Required 2026-12-23. The run journal, `history`, `rollback --dry-run`, a local rollback hold and `resume` are built, [as below](#what-is-built), only in Rust. The hold is intentionally small. It records the checkout, branch, target revision and profile, and whether the checkout is switching, and blocks `sync`, `apply` and `init` until `resume` reapplies the current branch and clears it. This turns the recovery part of [the proposal](../proposals/trust-and-recovery.md#recovery-without-machine-snapshots) into a requirement and says what the code has to hold to.
 
 History counts as done when the commands below exist, their state is saved, and the tests at the end pass.
 
@@ -8,7 +8,7 @@ History counts as done when the commands below exist, their state is saved, and 
 
 `crates/rig-state` keeps the journal in `runs/` of the state folder, one file for each run, and `aqt-rig` writes it for every apply of a whole checkout. A run that repeats the one before it and changed nothing takes its place, so an hourly sync does not push out the last good run. An interrupted run that still saved its result counts as failed.
 
-`rollback <run-id> --dry-run` reads the revision from Git without touching the checkout and shows which calls and steps differ and what would refuse it. It does not check signatures yet, and says so on a machine with `signers`. Without `--dry-run`, a clean checkout with no changed install steps is detached at the recorded commit, the normal Rust engine applies it, and the original branch is restored. The branch and shared history are unchanged. A durable hold is written before the detached checkout, so sync stops until `resume` reapplies the current branch and clears the hold. A target with changed install steps still refuses before any write.
+`rollback <run-id> --dry-run` reads the revision from Git without touching the checkout and shows which calls and steps differ and what would refuse it. It does not check signatures yet, and says so on a machine with `signers`. Without `--dry-run`, a clean checkout with no changed install steps is detached at the recorded commit, the normal Rust engine applies it, and the original branch is restored. The branch and shared history are unchanged. A durable hold is written before the detached checkout, so `sync`, `apply` and `init` stop until `resume` reapplies the current branch and clears the hold. `status` shows the hold. A target with changed install steps still refuses before any write.
 
 ## What people type
 
@@ -47,9 +47,11 @@ A rollback that the timer undoes an hour later is none. So the machine is held f
 3. Switch to a detached checkout at the target and apply files and links through the normal Rust engine.
 4. Restore the original branch. The hold remains until `resume` succeeds.
 
-While the hold is there, sync stops before fetch, upgrades or extensions. The worker's separate activation remains unchanged, so this local rollback does not silently authorize an older worker policy. Only `resume` ends it. It checks the saved branch, applies the current checkout and removes the hold last. If any of that fails, the hold stays.
+While the hold is there, sync stops before fetch, upgrades or extensions, and still sends its report. `apply` and `init` refuse and name `resume`, since they would undo the rollback. The worker's separate activation remains unchanged, so this local rollback does not silently authorize an older worker policy. Only `resume` ends it. It brings the checkout back to the saved branch, applies it and removes the hold last. If any of that fails, the hold stays.
 
-In the code, every unattended run needs a value that only reading the hold can give, and only when there is none. A damaged hold stops the command rather than being treated as absent. The current marker has one atomic state. A later format can add explicit phases once interrupted multi-step recovery needs them.
+The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. `resume` takes back only the files that are exactly as that commit has them, so an edit someone made since stays and is named.
+
+In the code, every unattended run needs a value that only reading the hold can give, and only when there is none. A damaged hold stops the command rather than being treated as absent.
 
 ## An older aqt-rig during a hold
 
