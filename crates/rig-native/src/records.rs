@@ -2,6 +2,7 @@
 //! record file for each store, and `state.json`.
 
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -215,14 +216,19 @@ impl StateFolder {
         Ok(Some(records))
     }
 
+    /// The error for a state file that does not read, with what to do about it.
+    pub fn damaged_state(&self, why: &dyn Display) -> StateError {
+        let reason = format!(
+            "{why}; put a copy of it back, or remove it, after which aqt-rig no longer knows which links and steps are its own"
+        );
+        StateError::Damaged { path: self.state_path(), reason }
+    }
+
     /// Reads the state. A home folder where aqt-rig never ran has an empty one.
     pub fn load(&self) -> Result<State, StateError> {
         let path = self.state_path();
         let Some(data) = read(&path)? else { return Ok(State::default()) };
-        let damaged = |error: serde_json::Error| StateError::Damaged {
-            path: path.clone(),
-            reason: error.to_string(),
-        };
+        let damaged = |error: serde_json::Error| self.damaged_state(&error);
         let mut other: Map<String, Value> = serde_json::from_slice(&data).map_err(damaged)?;
         let mut links = |name| match other.shift_remove(name) {
             None | Some(Value::Null) => Ok(Vec::new()),

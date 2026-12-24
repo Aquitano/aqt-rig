@@ -130,10 +130,8 @@ struct Parts<'a> {
 impl Parts<'_> {
     fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, StateError> {
         let Some(value) = self.raw.get(name) else { return Ok(None) };
-        Option::deserialize(value).map_err(|error| StateError::Damaged {
-            path: self.file(),
-            reason: format!("{name}: {error}"),
-        })
+        Option::deserialize(value)
+            .map_err(|error| self.folder.damaged_state(&format_args!("{name}: {error}")))
     }
 
     fn write<T>(&mut self, name: &str, value: Option<T>) -> Result<(), StateError>
