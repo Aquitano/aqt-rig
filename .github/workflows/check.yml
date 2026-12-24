@@ -86,7 +86,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
+          # The tests take longer than the limit there as one job.
           - os: macos-latest
+            shard: programs
+            packages: -p aqt-rig -p rig-apply
+          - os: macos-latest
+            shard: rest
+            packages: --workspace --exclude aqt-rig --exclude rig-apply
           # As for Go, the tests of Windows run as several jobs.
           - os: windows-latest
             shard: cli
