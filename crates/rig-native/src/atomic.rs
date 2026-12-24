@@ -55,7 +55,8 @@ pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 /// The new file and the old one change places in one step, so a change that lands just before is
 /// found and put back. Two cases have no such step: a file system without an exchange, and a link
 /// on Windows. There the file is compared right before the rename, and a change in between is lost.
-/// So is one that an app writes through a file it opened before the exchange.
+/// So is one that an app writes through a file it opened before the exchange, and on Windows one that
+/// lands between the two renames that its exchange consists of.
 pub fn replace_checked(
     path: &Path,
     expected: Option<&[u8]>,
