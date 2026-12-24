@@ -9,8 +9,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use argus_worker::{Manager, Registration, Service};
+use rig_native::lock::Lock;
 use rig_system::{Call, CallError, Programs, Why};
 use serde_json::json;
 use support::{Hub, Machine, TOKEN, hands_out};
@@ -242,4 +245,32 @@ fn the_program_checks_its_config_and_ends_well_when_it_is_told_to() {
     let said = [output.stdout, output.stderr].concat();
     assert!(output.status.success(), "{}", output.status);
     assert!(!String::from_utf8(said).unwrap().contains(TOKEN));
+}
+
+/// The Task Scheduler can stop conhost without the worker below it.
+#[test]
+fn a_scheduled_worker_ends_with_the_program_that_started_it() {
+    let machine = Machine::new();
+    let hub = Hub::start(hands_out(Vec::new()));
+    machine.write(&hub, &json!({}));
+    let mut host = Command::new("sh")
+        .args(["-c", "\"$0\" --config worker.json service run; exit"])
+        .arg(env!("CARGO_BIN_EXE_argus-worker"))
+        .env("HOME", machine.home())
+        .current_dir(machine.home())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    hub.first("heartbeat");
+    let lock = machine.home().join("worker.json.lock");
+    let is_running = || Lock::take(&lock).is_err();
+    assert!(is_running());
+    host.kill().unwrap();
+    host.wait().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while is_running() {
+        assert!(Instant::now() < end, "the worker outlived its host");
+        thread::sleep(Duration::from_millis(20));
+    }
 }

@@ -6,12 +6,14 @@ use std::io::Write;
 use std::path::{PathBuf, absolute};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::thread;
 
-use argus_worker::{Host, Log, Manager, Registration, Service, Setup, Timing, Worker};
+use argus_worker::{Host, Manager, Registration, Service, Setup, Timing, Worker};
 use clap::{Parser, Subcommand};
 use rig_system::SystemPrograms;
 use rig_tools::{Environment, Http, Interrupt};
 use rig_worker::{Authority, Digest, Gate, ManagedWorker, Policy, Standalone};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// The release that was built.
 const VERSION: &str = match option_env!("ARGUS_WORKER_VERSION") {
@@ -40,7 +42,18 @@ enum Task {
     /// Check the config and the token without contacting the Hub
     Check,
     /// Register the worker as a service of the current user
-    Service { registration: Registration },
+    Service { task: ServiceTask },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ServiceTask {
+    Install,
+    Status,
+    Uninstall,
+    /// Like `run`, and ends with the program that started it. The Task Scheduler can stop conhost
+    /// without the worker below it
+    #[value(hide = true)]
+    Run,
 }
 
 fn main() -> ExitCode {
@@ -54,6 +67,32 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// The program that started this one.
+struct Parent {
+    system: System,
+    id: Pid,
+}
+
+impl Parent {
+    fn find() -> Option<Self> {
+        let mut system = System::new().ok()?;
+        let mut look_up = |id| {
+            let only = ProcessesToUpdate::Some(&[id]);
+            system.refresh_processes_specifics(only, false, ProcessRefreshKind::nothing());
+            system.process(id).map(|found| found.parent())
+        };
+        let id = look_up(sysinfo::get_current_pid().ok()?)??;
+        look_up(id)?;
+        Some(Self { system, id })
+    }
+
+    fn wait(&self) {
+        if let Some(parent) = self.system.process(self.id) {
+            parent.wait();
         }
     }
 }
@@ -73,9 +112,15 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
         let worker = ManagedWorker::new(config.clone());
         Ok(Authority::Managed { worker, binary: Digest::of(&fs::read(&binary)?) })
     };
-    let what = match args.task {
-        Task::Run => {
-            let log: Log = Arc::new(|line| eprintln!("{line}"));
+    let parent = match args.task {
+        Task::Service { task: ServiceTask::Run } => {
+            Some(Parent::find().ok_or("the program that started the worker is gone")?)
+        }
+        Task::Run | Task::Check | Task::Service { .. } => None,
+    };
+    let done = |what| Ok(format!("argus-worker {VERSION}: {what} OK ({})\n", config.display()));
+    let (registration, what) = match args.task {
+        Task::Run | Task::Service { task: ServiceTask::Run } => {
             let (worker, stop) = Worker::new(Setup {
                 authority: authority()?,
                 host: Host::new(home, environment.clone()),
@@ -85,9 +130,16 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
                 timing: Timing::default(),
                 config,
                 binary,
-                log,
+                log: Arc::new(|line| eprintln!("{line}")),
                 interrupt,
             })?;
+            if let Some(parent) = parent {
+                let stop = stop.clone();
+                thread::Builder::new().name("parent".into()).spawn(move || {
+                    parent.wait();
+                    stop.stop();
+                })?;
+            }
             ctrlc::set_handler(move || stop.stop())?;
             worker.run();
             return Ok(String::new());
@@ -98,27 +150,23 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
             } else {
                 Policy::parse(&fs::read(&config)?, &config, &home)?.read_token()?;
             }
-            "check"
+            return done("check");
         }
-        Task::Service { registration } => {
-            let manager = Manager::current().ok_or(
-                "the Rust worker has no service manager for this operating system; start it with `run`, or use the released worker",
-            )?;
-            let service = Service {
-                home: &home,
-                config: &config,
-                binary: &binary,
-                is_managed: args.managed,
-                manager,
-                programs: &programs,
-            };
-            service.manage(registration)?;
-            match registration {
-                Registration::Install => "install",
-                Registration::Status => "status",
-                Registration::Uninstall => "uninstall",
-            }
-        }
+        Task::Service { task: ServiceTask::Install } => (Registration::Install, "install"),
+        Task::Service { task: ServiceTask::Status } => (Registration::Status, "status"),
+        Task::Service { task: ServiceTask::Uninstall } => (Registration::Uninstall, "uninstall"),
     };
-    Ok(format!("argus-worker {VERSION}: {what} OK ({})\n", config.display()))
+    let manager = Manager::current().ok_or(
+        "the Rust worker has no service manager for this operating system; start it with `run`, or use the released worker",
+    )?;
+    let service = Service {
+        home: &home,
+        config: &config,
+        binary: &binary,
+        is_managed: args.managed,
+        manager,
+        programs: &programs,
+    };
+    service.manage(registration)?;
+    done(what)
 }

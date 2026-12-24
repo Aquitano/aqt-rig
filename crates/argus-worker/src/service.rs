@@ -3,18 +3,29 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rig_native::atomic::{with_suffix, write_private};
 use rig_native::if_there;
+use rig_native::lock::{Lock, LockError};
 use rig_system::{Call, CallError, Programs, Why};
 use rig_worker::{ActivationError, Digest, ManagedWorker, Policy, PolicyError};
 
 const NAME: &str = "argus-worker";
 const LIMIT: Duration = Duration::from_secs(30);
+/// How long a stopped worker has to report the jobs that ended with it.
+const EXIT_LIMIT: Duration = Duration::from_mins(2);
+
+/// Runs before every script for the Task Scheduler. A lookup that fails is an error and does not count
+/// as a missing task.
+const TASK: &str = r"$ErrorActionPreference = 'Stop'
+$conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue -ErrorVariable lookup
+if ($lookup -and $lookup[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $lookup[0] }";
 
 /// What to do with the registration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Registration {
     Install,
     Status,
@@ -60,6 +71,12 @@ pub enum ServiceError {
     OtherWorker { installed: PathBuf, running: PathBuf },
     #[error("service missing or out of date: {0}")]
     OtherDefinition(PathBuf),
+    #[error("the worker is not running")]
+    NotRunning,
+    #[error("{what}: {source}")]
+    Waited { what: &'static str, source: Box<ServiceError> },
+    #[error(transparent)]
+    Lock(#[from] LockError),
     #[error(transparent)]
     Call(#[from] CallError),
 }
@@ -221,15 +238,23 @@ impl Service<'_> {
     /// Renames a copy of the program into place. A worker that runs the old file goes on with it, and
     /// sees that another one took its place.
     fn place(&self) -> Result<(), ServiceError> {
+        self.put(&self.stage()?)
+    }
+
+    fn put(&self, staged: &Path) -> Result<(), ServiceError> {
         let installed = self.installed();
-        let staged = with_suffix(&installed, ".new");
+        fs::rename(staged, &installed).map_err(disk("install", &installed))
+    }
+
+    fn stage(&self) -> Result<PathBuf, ServiceError> {
+        let staged = with_suffix(&self.installed(), ".new");
         let program =
             fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
         write_private(&staged, &program).map_err(disk("write", &staged))?;
         #[cfg(unix)]
         fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .map_err(disk("make executable", &staged))?;
-        fs::rename(&staged, &installed).map_err(disk("install", &installed))
+        Ok(staged)
     }
 
     fn uninstall(&self) -> Result<(), ServiceError> {
@@ -301,71 +326,100 @@ impl Service<'_> {
     }
 
     fn install_task(&self) -> Result<(), ServiceError> {
-        let was_installed = self.is_installed()?;
-        if was_installed && self.task_status().is_ok() {
+        let is_placed = self.is_installed()?;
+        if is_placed && self.task_status().is_ok() {
             return Ok(());
         }
         let was_registered = self.task_exists()?;
-        // One that still runs would keep the old definition, since a second start is ignored.
-        self.task_stop()?;
-        if !was_installed {
-            self.place()?;
-        }
-        let result = self.task_install();
+        let result = self.replace_task(is_placed);
         if result.is_err() && !was_registered {
+            // A task left behind would start a worker at the next login. The first error is the one to
+            // report.
             let _ = self.uninstall_task();
         }
         result
     }
 
+    /// Stops a running worker first, because Windows replaces no program that runs. Its jobs end with
+    /// it.
+    fn replace_task(&self, is_placed: bool) -> Result<(), ServiceError> {
+        self.task_call("if ($task) { Stop-ScheduledTask -InputObject $task }")?;
+        let lock = with_suffix(self.config, ".lock");
+        poll(EXIT_LIMIT, "wait for the previous worker to exit", || {
+            Ok(Lock::take(&lock).map(drop)?)
+        })?;
+        if !is_placed {
+            let staged = self.stage()?;
+            poll(LIMIT, "replace the installed worker", || self.put(&staged))?;
+        }
+        self.task_call(
+            r"$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$start = New-ScheduledTaskAction -Execute $conhost -Argument $arguments
+Register-ScheduledTask -TaskName $name -Principal $principal -Trigger $trigger -Settings $settings -Action $start -Force:([bool]$task) | Out-Null
+Start-ScheduledTask -TaskPath '\' -TaskName $name",
+        )?;
+        poll(LIMIT, "wait for the scheduled worker to start", || match Lock::take(&lock) {
+            Err(LockError::Held(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => Err(ServiceError::NotRunning),
+        })
+    }
+
+    /// conhost gives the task of a user who is logged in a console without opening a window.
     fn task_arguments(&self) -> String {
+        let (installed, config) = (self.installed(), self.config.to_string_lossy());
         let managed = if self.is_managed { " --managed" } else { "" };
-        let config = self.config.to_string_lossy().replace('"', "\\\"");
-        format!("--config \"{config}\"{managed} run")
+        format!(
+            "--headless \"{}\" --config \"{config}\"{managed} service run",
+            installed.to_string_lossy()
+        )
     }
 
     fn task_status(&self) -> Result<(), ServiceError> {
-        let installed = ps_literal(&self.installed().to_string_lossy());
-        let arguments = ps_literal(&self.task_arguments());
-        let script = format!(
-            "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif (!$task -or $task.State -ne 'Running' -or $task.Actions[0].Execute -ne {installed} -or $task.Actions[0].Arguments -cne {arguments}) {{ exit 1 }}"
-        );
-        self.task_call(&script)
+        self.task_call("if (!$task -or $task.State -ne 'Running' -or $task.Actions.Execute -ne $conhost -or $task.Actions.Arguments -cne $arguments) { exit 1 }")
     }
 
     fn task_exists(&self) -> Result<bool, ServiceError> {
-        match self.task_call(&format!(
-            "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif (!$task) {{ exit 2 }}"
-        )) {
+        match self.task_call("if (!$task) { exit 2 }") {
             Ok(()) => Ok(true),
             Err(ServiceError::Call(CallError { why: Why::Exit(2), .. })) => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    fn task_stop(&self) -> Result<(), ServiceError> {
-        self.task_call(&format!(
-            "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif ($task) {{ Stop-ScheduledTask -InputObject $task }}"
-        ))
-    }
-
-    fn task_install(&self) -> Result<(), ServiceError> {
-        let worker = ps_literal(&self.installed().to_string_lossy());
-        let arguments = ps_literal(&self.task_arguments());
-        let script = format!(
-            "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name\n$action = New-ScheduledTaskAction -Execute {worker} -Argument {arguments}\n$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user\n$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited\n$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)\nRegister-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -Principal $principal -Trigger $trigger -Settings $settings -Action $action -Force | Out-Null\nStart-ScheduledTask -TaskPath '\\' -TaskName '{NAME}'"
-        );
-        self.task_call(&script)
-    }
-
     fn uninstall_task(&self) -> Result<(), ServiceError> {
-        self.task_call(&format!(
-            "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '{NAME}' -ErrorAction SilentlyContinue\nif ($task) {{ Stop-ScheduledTask -InputObject $task; Unregister-ScheduledTask -InputObject $task -Confirm:$false }}"
-        ))
+        self.task_call(
+            "if ($task) {
+  Stop-ScheduledTask -InputObject $task
+  Unregister-ScheduledTask -InputObject $task -Confirm:$false
+}",
+        )
     }
 
     fn task_call(&self, script: &str) -> Result<(), ServiceError> {
-        self.call("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script])
+        let (name, arguments) = (ps_literal(NAME), ps_literal(&self.task_arguments()));
+        let script = format!("$name={name}\n$arguments={arguments}\n{TASK}\n{script}\n");
+        self.call("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])
+    }
+}
+
+fn poll(
+    limit: Duration,
+    what: &'static str,
+    mut attempt: impl FnMut() -> Result<(), ServiceError>,
+) -> Result<(), ServiceError> {
+    let end = Instant::now() + limit;
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(()),
+            Err(source) if Instant::now() >= end => {
+                return Err(ServiceError::Waited { what, source: Box::new(source) });
+            }
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
