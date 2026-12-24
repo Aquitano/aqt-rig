@@ -37,7 +37,8 @@ pub use known::{
     Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, facts, user,
 };
 pub use machine::{
-    BadId, MACHINES_FILE, Machine, check_id, machine_file, report_token_file, save_report_token,
+    BadId, MACHINES_FILE, Machine, assigned_profiles, check_id, machine_file, report_token_file,
+    save_report_token,
 };
 pub use pin::{Pin, PinCheck, PinError, PinVerdict, RELEASES, Release, SetPinError, with_pin};
 pub use preference::{PREFERENCES_FOLDER, Preference, TooLong, preference_file};

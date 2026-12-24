@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rig_native::doc;
 
-use crate::call::{Condition, Os};
+use crate::call::{CallKind, Condition, Os};
 use crate::config::Plan;
 use crate::value::{Data, Fact, Literal, Reference, Value};
 
@@ -216,12 +216,22 @@ impl Known {
             if matches!(self.decide(&call.when), Decision::DoesNotHold(_)) {
                 continue;
             }
-            for reference in call.references() {
-                let mut missing = self.resolve_reference(reference).missing;
-                // No answer gives a fact that the machine lacks.
-                missing.retain(|name| !name.starts_with("m."));
-                add_new(&mut names, missing);
+            let mut waits = Resolved::from(Value::from(Literal::Null));
+            // Each value is resolved whole, since a fallback waits for nothing while the value before it
+            // is set.
+            match &call.kind {
+                CallKind::File(file) => drop(self.resolve(&file.content).noted_in(&mut waits)),
+                CallKind::Step(step) => step.env.values().for_each(|value| {
+                    self.resolve(value).noted_in(&mut waits);
+                }),
+                CallKind::Link(_) | CallKind::Clean(_) => {}
             }
+            for condition in &call.when {
+                self.resolve_reference(&condition.on).noted_in(&mut waits);
+            }
+            // No answer gives a fact that the machine lacks.
+            waits.missing.retain(|name| !name.starts_with("m."));
+            add_new(&mut names, waits.missing);
         }
         names
     }

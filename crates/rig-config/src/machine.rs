@@ -9,7 +9,7 @@ use crate::problem::{ConfigError, Problem, Problems};
 use crate::repo::expand_home;
 use crate::text::quote;
 use crate::url::check_report_url;
-use crate::yaml::{Entry, Fields, Reader, write};
+use crate::yaml::{self, Entry, Fields, Node, Reader, SyntaxError, write};
 
 /// Assigns profiles to machines by id.
 pub const MACHINES_FILE: &str = "machines.yaml";
@@ -45,14 +45,15 @@ pub fn save_report_token(home: &Path, token: &[u8]) -> io::Result<()> {
     write_settings(&report_token_file(home), token)
 }
 
-/// Only the user may read the file, also in a `~/.config` that others can look into.
+/// Only the user may read the file, also in a `~/.config` that others can look into. A link to it stays,
+/// and the file it leads to is replaced.
 fn write_settings(file: &Path, data: &[u8]) -> io::Result<()> {
     let mut folders = fs::DirBuilder::new();
     folders.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folders, 0o750);
     file.parent().map_or(Ok(()), |folder| folders.create(folder))?;
-    write_private(file, data)
+    write_private(&fs::canonicalize(file).unwrap_or_else(|_| file.into()), data)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -79,6 +80,11 @@ impl Machine {
         let mut found = Problems::default();
         let path = file.to_string_lossy();
         let mut reader = Reader::new(&path, &mut found);
+        // aqt-rig never writes an empty one, so a write that was cut off left it, and the settings it held
+        // are gone.
+        if fs::read(&file).is_ok_and(|data| data.trim_ascii().is_empty()) {
+            reader.add(0, "is empty, so the settings of this machine are lost; write them again, signers and id included, or remove the file and run aqt-rig init");
+        }
         let documents = reader.read(&file);
         let top = reader.settings(documents);
         let keys = ["repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"];
@@ -222,16 +228,29 @@ pub struct Assignment {
 /// Reads machines.yaml entry by entry. A file that does not parse is a problem in `found`, which
 /// stops every machine.
 pub(crate) fn read_assignments(repo: &Path, found: &mut Problems) -> Vec<Assignment> {
-    const ONE_PROFILE: &str = "an entry is a machine id and a profile, with no anchor or alias";
     let file = repo.join(MACHINES_FILE);
     if !file.is_file() {
         return Vec::new();
     }
+    let top = Reader::new(MACHINES_FILE, found).read(&file).and_then(|documents| documents.first);
+    assignments(top.as_ref(), found)
+}
+
+/// The line and the profile of every entry without a problem in what machines.yaml holds. `None` is a
+/// file with no entries at all, such as one with only comments.
+pub fn assigned_profiles(data: &[u8]) -> Result<Option<Vec<(u32, String)>>, SyntaxError> {
+    let top = yaml::parse(data)?.first;
+    let entries = assignments(top.as_ref(), &mut Problems::default()).into_iter();
+    let entries = entries.filter(|entry| entry.problems.is_empty());
+    Ok(top.is_some().then(|| entries.map(|entry| (entry.line, entry.profile)).collect()))
+}
+
+fn assignments(top: Option<&Node>, found: &mut Problems) -> Vec<Assignment> {
+    const ONE_PROFILE: &str = "an entry is a machine id and a profile, with no anchor or alias";
     let mut reader = Reader::new(MACHINES_FILE, found);
-    let top = reader.read(&file).and_then(|documents| documents.first);
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut assignments: Vec<Assignment> = Vec::new();
-    for (key, value) in reader.members(top.as_ref()) {
+    for (key, value) in reader.members(top) {
         let (mut id, line) = (key.name(), key.line);
         let mut problems = Problems::default();
         let mut add = |message: String| problems.0.push(Problem::new(MACHINES_FILE, line, message));
