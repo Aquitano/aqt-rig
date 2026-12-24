@@ -240,7 +240,9 @@ fn main() -> ExitCode {
     let mut enough = true;
     for (kind, name, least) in KINDS {
         let n = compared.iter().filter(|other| **other == kind).count();
-        println!("compared {n} {name} with Go");
+        // The random stories make half of the runs, and Windows does not allow the links they need.
+        let least = if cfg!(windows) { least / 2 } else { least };
+        println!("compared {n} {name} with Go, of at least {least}");
         enough &= n >= least;
     }
     if status.success() && (enough || only.is_some()) {
