@@ -941,7 +941,22 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		}
 		return nil
 	}
-	if err := run("-c", "core.hooksPath=/dev/null", "clone", "--end-of-options", from, partial); err != nil {
+	clone := func() (head string, err error) {
+		if err := run("clone", "--no-checkout", "--end-of-options", from, partial); err != nil {
+			return "", err
+		}
+		head, err = Repo{Dir: partial}.text(ctx, "rev-parse", "-q", "--verify", "HEAD")
+		if ExitCode(err) == 1 {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		// This writes the files without the hook.
+		return head, run("-C", partial, "reset", "--hard", "--quiet")
+	}
+	head, err := clone()
+	if err != nil {
 		return errors.Join(err, os.RemoveAll(beside))
 	}
 	if err := os.Rename(partial, dir); err != nil {
@@ -949,16 +964,12 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 	}
 	// A filter of the owner's may have left something there.
 	_ = os.Remove(beside)
-	clone := Repo{Dir: dir}
-	head, err := clone.text(ctx, "rev-parse", "-q", "--verify", "HEAD")
-	if ExitCode(err) == 1 {
+	if head == "" {
 		// git runs no hook for a clone without a commit.
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if _, err := clone.run(ctx, "hook", "-h"); ExitCode(err) == 1 {
+	env = append(env, "GIT_DIR="+filepath.ToSlash(filepath.Join(dir, ".git")))
+	if _, err := (Repo{Dir: dir}).run(ctx, "hook", "-h"); ExitCode(err) == 1 {
 		// Git before 2.36 has no command for a hook, and runs this one after every checkout.
 		return run("-C", dir, "checkout", "--quiet")
 	}
