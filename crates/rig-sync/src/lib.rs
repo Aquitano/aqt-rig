@@ -21,7 +21,9 @@ mod survey;
 mod trust;
 
 pub use engine::{Attendance, Host, Options, Outgoing, SharedChange, Step, plan, run};
-pub use git::{Departed, Departure, Git, GitError, IgnoreRule, points_elsewhere, start_clone};
+pub use git::{
+    Departed, Departure, Git, GitError, IgnoreRule, may_have_history, points_elsewhere, start_clone,
+};
 pub use login::{may_go_on_as_url, shown_url, without_logins};
 pub use path::RepoPath;
 pub use report::{

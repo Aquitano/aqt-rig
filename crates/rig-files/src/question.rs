@@ -9,6 +9,7 @@ use rig_native::links::{Found, Seen, reach};
 
 use crate::decide::{Files, Place, stays};
 use crate::outcome::{Effect, State};
+use crate::render::render;
 use crate::store::Held;
 use crate::target::TargetFile;
 
@@ -84,9 +85,10 @@ impl Files<'_> {
     }
 
     fn questions_of(&self, file: &TargetFile<'_>) -> Vec<Question> {
-        if !file.renders(self.known) {
-            return Vec::new();
-        }
+        let rendering = match render(self.known, file) {
+            Ok(rendering) if !rendering.is_nothing() => Ok(rendering),
+            Ok(_) | Err(_) => return Vec::new(),
+        };
         let path = file.path(self.home);
         let Ok(place) = self.look(&path) else { return Vec::new() };
         if reach(&path, self.home, self.home, self.repo).is_err() {
@@ -97,7 +99,7 @@ impl Files<'_> {
             let about = About::Place(place.found.clone());
             let subject = Subject::Place { path, seen: place.seen.clone() };
             let is_link = matches!(place.found, Found::OtherLink(_));
-            if is_link && self.decide_at(file, place).outcome.error().is_some() {
+            if is_link && self.decide_at(file, rendering, place).outcome.error().is_some() {
                 return Vec::new();
             }
             return vec![ask(about, subject)];
@@ -105,7 +107,7 @@ impl Files<'_> {
         if self.overwrite.contains(&file.target) {
             return Vec::new();
         }
-        let decided = self.decide_at(file, place);
+        let decided = self.decide_at(file, rendering, place);
         let Some(facts) = &decided.facts else { return Vec::new() };
         if matches!(decided.outcome.state, State::Created) {
             return Vec::new();

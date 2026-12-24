@@ -3,6 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use aqt_rig::Machine;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// What a shell reports for a program that Ctrl-C ended.
 const INTERRUPTED: i32 = 130;
 

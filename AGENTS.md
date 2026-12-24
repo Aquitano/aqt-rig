@@ -68,6 +68,7 @@ crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report an
 crates/aqt-rig     Rust: the program, its commands, flags and output. It is built and tested, and not released
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
+scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI

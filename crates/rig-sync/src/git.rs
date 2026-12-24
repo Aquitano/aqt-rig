@@ -98,7 +98,7 @@ impl fmt::Display for Upstream {
 /// someone only where a hook or a signature may ask, in a run at a terminal.
 #[derive(Clone, Debug)]
 pub struct Git<M = Live> {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     branch: String,
     ssh_keygen: Option<PathBuf>,
     mode: M,
@@ -140,6 +140,17 @@ const OPERATIONS: [(&str, &str); 5] = [
     ("CHERRY_PICK_HEAD", "cherry-pick"),
     ("REVERT_HEAD", "revert"),
 ];
+
+/// Whether git could find a repository from `folder` up, which costs no start of git. A worktree has a
+/// file `.git`, and a folder with a `HEAD` of its own may be a bare repository.
+pub fn may_have_history(folder: &Path) -> bool {
+    std::fs::canonicalize(folder).map_or(true, |folder| {
+        folder.ancestors().any(|above| {
+            [".git/HEAD", "HEAD"].iter().any(|head| above.join(head).symlink_metadata().is_ok())
+                || above.join(".git").is_file()
+        })
+    })
+}
 
 /// How one git command runs.
 struct With<'a> {

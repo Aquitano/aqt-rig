@@ -12,6 +12,9 @@ use super::{
 /// How deep a document may nest. A tree is walked by recursion, and a program has a fixed stack.
 pub(super) const MAX_DEPTH: usize = 128;
 
+/// Up to how many names of an object are compared one by one.
+const FEW: usize = 16;
+
 /// Reads any JSON value. A name that an object holds twice is an error.
 pub fn from_json(data: &[u8]) -> Result<Value, ParseError> {
     read(data, MAX_DEPTH)
@@ -93,6 +96,8 @@ impl<'a> Reader<'a> {
                 let read = |raw| self.value(raw, depth + 1);
                 Value::Array(items.into_iter().map(read).collect::<Result<_, _>>()?)
             }
+            // The scan that found this text checked it, so without an escape it holds what it means.
+            Some(b'"') if !text.contains('\\') => Value::String(text.trim_matches('"').into()),
             Some(b'"') => Value::String(self.scan(text)?),
             Some(b't') => Value::Bool(true),
             Some(b'f') => Value::Bool(false),
@@ -145,7 +150,18 @@ impl<'de> Deserialize<'de> for RawMembers<'de> {
                 let mut members = Vec::new();
                 let mut seen = HashSet::new();
                 while let Some((key, value)) = map.next_entry::<String, &RawValue>()? {
-                    if !seen.insert(key.clone()) {
+                    // Most objects are small, and a set costs more than looking at a few names.
+                    let is_twice = if members.len() < FEW {
+                        members.iter().any(|(known, _)| *known == key)
+                    } else {
+                        if seen.is_empty() {
+                            seen.extend(
+                                members.iter().map(|(known, _): &(String, _)| known.clone()),
+                            );
+                        }
+                        !seen.insert(key.clone())
+                    };
+                    if is_twice {
                         return Err(A::Error::custom("an object holds one name twice"));
                     }
                     members.push((key, value));

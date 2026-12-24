@@ -8,10 +8,8 @@ use crate::typescript::{self, Import, Language, Purpose, Script};
 use crate::{BuildError, Problem, data};
 
 pub const ENTRY: &str = "rig.ts";
-const HELPER: &str = ".rig/aqt-rig.ts";
+pub const HELPER: &str = ".rig/aqt-rig.ts";
 const HELPER_NAME: &str = "aqt-rig";
-/// `helper.ts` without its types, which a test keeps up to date.
-const HELPER_CODE: &str = include_str!("helper.js");
 const LEGACY_LIB: &str = ".rig/lib/";
 const MODULES_FOLDER: &str = "lib";
 const LIBRARY: [&str; 5] = ["agents", "argus", "cliproxy", "git", "t3code"];
@@ -216,7 +214,8 @@ impl Graph {
         let url = if name == HELPER { format!("{}{HELPER}", self.repo) } else { self.url_of(name) };
         let path = file_path(&url);
         let script = if name == HELPER {
-            Script::written(HELPER_CODE.into())
+            // The engine has its bytecode.
+            Script::written(String::new())
         } else {
             let bytes = std::fs::read(&path)
                 .map_err(|error| BuildError::config(format!("read {name}: {error}")))?;
@@ -273,6 +272,9 @@ fn refused(url: &str) -> BuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the build script compiles.
+    const HELPER_CODE: &str = include_str!("helper.js");
 
     #[test]
     fn the_helper_is_helper_ts_without_its_types() {

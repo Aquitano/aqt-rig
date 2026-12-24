@@ -18,8 +18,9 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use rig_sync::{
-    Attendance, Checkout, Code, Git, GitError, History, Host, Options, Published, Report, Revision,
-    Scope, ShareCommit, SharedChange, State, Stopped, SyncSource, Update, Why, plan, run,
+    Attendance, Basis, Checkout, Code, Git, GitError, History, Host, Options, Published, Report,
+    Revision, Scope, ShareCommit, SharedChange, State, Stopped, Surveyed, SyncSource, Update, Why,
+    may_have_history, plan, run,
 };
 use tempfile::TempDir;
 
@@ -776,4 +777,43 @@ fn a_push_that_the_remote_refuses_says_why() {
     let published = world.source().publish(&remote, &head, Attendance::Unattended).unwrap();
     let Published::Refused(why) = published else { panic!("{published:?}") };
     assert!(why.contains("see https://example.org"), "{why}");
+}
+
+#[test]
+fn a_run_starts_from_a_commit_and_whether_the_checkout_holds_just_that() {
+    let world = World::new();
+    let head = Some(world.head());
+    assert_eq!(world.source().basis(), Basis { head: head.clone(), is_exact: true });
+    write(&world.root.join("new"), "");
+    assert_eq!(world.source().basis(), Basis { head: head.clone(), is_exact: false });
+    fs::remove_file(world.root.join("new")).unwrap();
+    // Git reads no branch while a remote has a url without a value.
+    let config = world.root.join(".git/config");
+    let sound = fs::read_to_string(&config).unwrap();
+    write(&config, format!("{sound}[remote \"broken\"]\n\turl\n"));
+    assert_eq!(world.source().basis(), Basis { head: head.clone(), is_exact: true });
+    assert_eq!(world.source().survey().standing.head, head);
+    write(&config, sound);
+    // An index that cannot be read hides what changed and not the commit.
+    write(&world.root.join(".git/index"), "damaged");
+    assert_eq!(world.source().basis(), Basis { head, is_exact: false });
+
+    let empty = tempfile::tempdir().unwrap();
+    let source = || Git::new(empty.path().into(), "main".into(), None);
+    assert_eq!(source().basis(), Basis::default());
+    git(empty.path(), &["init", "-q"]);
+    assert_eq!(source().basis(), Basis { head: None, is_exact: true });
+}
+
+#[test]
+fn git_is_asked_wherever_it_could_find_a_repository() {
+    let world = World::new();
+    let worktree = world.path("worktree");
+    git(&world.root, &["worktree", "add", "-q", worktree.to_str().unwrap()]);
+    let link = world.path("link");
+    std::os::unix::fs::symlink(world.root.join("skills"), &link).unwrap();
+    for folder in [&world.root, &world.root.join("skills/own"), &world.remote, &worktree, &link] {
+        assert!(may_have_history(folder), "{}", folder.display());
+    }
+    assert!(!may_have_history(world.folder.path()));
 }
