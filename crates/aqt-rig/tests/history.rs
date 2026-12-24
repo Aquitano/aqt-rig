@@ -20,6 +20,7 @@ impl Machine {
         let machine = Self { folder: tempfile::tempdir().unwrap() };
         fs::create_dir(machine.repo()).unwrap();
         machine.git(&["init", "-q", "-b", "main"]);
+        machine.git(&["config", "core.autocrlf", "false"]);
         fs::write(machine.repo().join("rig.yaml"), "").unwrap();
         // As the repo that `aqt-rig new` makes has it.
         fs::write(machine.repo().join(".gitignore"), ".rig/\n").unwrap();
