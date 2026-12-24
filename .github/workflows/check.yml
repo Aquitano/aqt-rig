@@ -81,8 +81,13 @@ jobs:
     timeout-minutes: 30
     steps:
       # This drive is faster there than the one of the home folder.
-      - run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
+      - run: echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
         if: runner.os == 'Windows'
+        shell: bash
+      # Only for the sync tests, which resolve their folder first. The others also test the short name of the
+      # usual one, C:\Users\RUNNER~1, which commands have to quote and programs spell in two ways.
+      - run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        if: runner.os == 'Windows' && startsWith(matrix.shard, 'sync')
         shell: bash
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,7 +144,7 @@ jobs:
           (cd bin/argus-release && sha256sum -c argus-checksums.txt)
           image=$(docker compose -f bin/argus-release/argus-compose.yaml config --images)
           test "$image" = "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/argus:v0.0.0"
-          AQT_RIG_TEST_WORKER_PINS=1 go test ./internal/cli -run '^TestArgusAddsPinnedStepsOnlyToParticipatingProfiles$'
+          AQT_RIG_TEST_WORKER_PINS=1 go test -count=1 ./internal/cli -run '^TestArgusAddsPinnedStepsOnlyToParticipatingProfiles$'
       - name: Build the release Hub for both Linux architectures
         run: |
           docker buildx create --driver docker-container --use
