@@ -286,6 +286,18 @@ impl<M: Mode> Git<M> {
         }
     }
 
+    /// What the index and the worktree have otherwise than the last commit.
+    fn changes(&self) -> Result<Vec<LocalChange>> {
+        let output = self.run(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
+        Ok(fields(&output)
+            .filter(|entry| entry.len() > 3)
+            .map(|entry| LocalChange {
+                path: RepoPath::new(&entry[3..]),
+                staged: entry[0] != b' ' && entry[0] != b'?',
+            })
+            .collect())
+    }
+
     pub(crate) fn resolve(&self, name: &str) -> Result<Revision> {
         let commit = format!("{name}^{{commit}}");
         self.text(["rev-parse", "-q", "--verify", "--end-of-options", &commit]).map(Revision::new)
@@ -489,14 +501,7 @@ impl<M: Mode> SyncSource for Git<M> {
     }
 
     fn local_changes(&self) -> Result<Vec<LocalChange>> {
-        let output = self.run(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
-        Ok(fields(&output)
-            .filter(|entry| entry.len() > 3)
-            .map(|entry| LocalChange {
-                path: RepoPath::new(&entry[3..]),
-                staged: entry[0] != b' ' && entry[0] != b'?',
-            })
-            .collect())
+        self.changes()
     }
 
     fn receive(&self, remote: &Upstream) -> Result<Result<Revision, String>> {

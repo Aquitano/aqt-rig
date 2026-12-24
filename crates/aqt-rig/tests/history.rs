@@ -489,6 +489,58 @@ fn resume_undoes_a_checkout_that_had_written_its_index_and_not_moved_head() {
     }
 }
 
+/// Runs two revisions, cuts the rollback to the first off once git is done, and resumes.
+#[cfg(unix)]
+fn resume_after_a_finished_checkout(prepare: impl Fn(&Machine, &str), after: impl Fn(&Machine)) {
+    for checkout in ["--detach", "main"] {
+        let machine = Machine::new();
+        for text in ["first", "second"] {
+            prepare(&machine, text);
+            machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+            machine.apply();
+        }
+        after(&machine);
+        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        machine.cut_off(&["rollback", &id], checkout, "\"$git\" \"$@\"");
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
+        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_leaves_out_files_that_only_the_branch_ignores() {
+    let ignore = |machine: &Machine, text: &str| {
+        let more = if text == "second" { ".env.local\nnode_modules/\n" } else { "" };
+        fs::write(machine.repo().join(".gitignore"), format!(".rig/\n{more}")).unwrap();
+    };
+    resume_after_a_finished_checkout(ignore, |machine| {
+        fs::write(machine.repo().join(".env.local"), "MINE=1\n").unwrap();
+        fs::create_dir(machine.repo().join("node_modules")).unwrap();
+        fs::write(machine.repo().join("node_modules/a.js"), "").unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_leaves_out_a_submodule_that_differs() {
+    let point = |machine: &Machine, _: &str| {
+        let part = machine.repo().join("part");
+        let git = |args: &[&str]| {
+            let args =
+                [&["-C", "part", "-c", "user.name=a", "-c", "user.email=a@example.org"], args];
+            machine.git(&args.concat())
+        };
+        if !part.exists() {
+            fs::create_dir(&part).unwrap();
+            git(&["init", "-q"]);
+        }
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    };
+    resume_after_a_finished_checkout(point, |_| {});
+}
+
 #[cfg(unix)]
 #[test]
 fn resume_reverts_nothing_once_the_checkout_is_back_on_its_branch() {

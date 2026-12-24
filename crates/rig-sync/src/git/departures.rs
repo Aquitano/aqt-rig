@@ -92,14 +92,25 @@ impl<M: Mode> Git<M> {
 
     /// Takes back what a checkout from the last commit to `other` wrote before it was cut off: every file
     /// that is as `other` has it and not as the last commit does. Git may have written its index too, so
-    /// that forgets those files first. What else differs stays, for the caller to name.
-    pub fn undo_partial_checkout(&self, other: &Revision) -> Result<()> {
-        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--no-commit-id"];
+    /// that forgets those files first. It returns the files the checkout may have written and that still
+    /// differ from the last commit. Any other change is not of the checkout.
+    pub fn undo_partial_checkout(&self, other: &Revision) -> Result<Vec<RepoPath>> {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id"];
         let ends = ["--end-of-options", "HEAD", other.as_str()];
         let listed = self.run(args.into_iter().chain(ends))?;
-        let paths: Vec<_> = fields(&listed).map(RepoPath::new).collect();
+        // Each change has two fields, such as `:100644 160000 <blob> <commit> T` and the path. A checkout
+        // leaves the folder of a submodule as it is.
+        let changes: Vec<_> = fields(&listed).collect();
+        let (changes, _) = changes.as_chunks::<2>();
+        let is_file =
+            |modes: &[u8]| !modes.split(|b| b" :".contains(b)).any(|mode| mode == b"160000");
+        let paths: Vec<_> = changes
+            .iter()
+            .filter(|[modes, _]| is_file(modes))
+            .map(|[_, path]| RepoPath::new(*path))
+            .collect();
         if paths.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut disk = OnDisk::default();
         for path in &paths {
@@ -132,7 +143,11 @@ impl<M: Mode> Git<M> {
             let path = path.local(&self.root);
             fs::remove_file(&path).map_err(|source| GitError::File { path, source })?;
         }
-        at_head("checkout", &back)
+        at_head("checkout", &back)?;
+        let written: BTreeSet<_> = paths.iter().collect();
+        let mut left = self.changes()?;
+        left.retain(|change| written.contains(&change.path));
+        Ok(left.into_iter().map(|change| change.path).collect())
     }
 
     /// The files at or under `paths` that differ between the disk and the last commit. A path that
