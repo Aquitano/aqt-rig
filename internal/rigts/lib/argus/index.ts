@@ -15,6 +15,8 @@ export type ArgusOptions = {
   url: `https://${string}` | `http://${"localhost" | "127.0.0.1" | "[::1]"}:${number}`;
   /** Override the bundled worker pins or use an argus-worker already on PATH. */
   release?: WorkerRelease | "path";
+  /** Require the Rust worker's aqt-rig activation record before it may run jobs. */
+  managed?: boolean;
   /** Defaults to the token that aqt-rig init stores for machine reports. */
   tokenFile?: string;
   slots?: number;
@@ -30,10 +32,15 @@ export type ArgusOptions = {
 
 /** Configure a machine and run Argus as a service of the current user. */
 export function argus(m: Machine, options: ArgusOptions) {
-  const { release = bundled, tokenFile = "../aqt-rig/report.token", ...config } = options;
+  const {
+    release = bundled,
+    tokenFile = "../aqt-rig/report.token",
+    managed = false,
+    ...config
+  } = options;
   m.json("~/.config/argus/worker.json", { tokenFile, ...config });
   if (release === "path") {
-    service(m);
+    service(m, "", "", managed);
     return;
   }
   const amd64 = release[`${m.os}_amd64`];
@@ -43,7 +50,7 @@ export function argus(m: Machine, options: ArgusOptions) {
     amd64: () => binary(m, "amd64", amd64),
     arm64: () => binary(m, "arm64", arm64),
   });
-  service(m, amd64.sha256.toLowerCase(), arm64.sha256.toLowerCase());
+  service(m, amd64.sha256.toLowerCase(), arm64.sha256.toLowerCase(), managed);
 }
 
 const folder = ".local/share/argus/workers";
@@ -58,8 +65,9 @@ function binary(m: Machine, arch: Arch, asset: Asset) {
 
 type Action = "status" | "install";
 
-function service(m: Machine, amd64 = "", arm64 = "") {
+function service(m: Machine, amd64 = "", arm64 = "", managed = false) {
   const env = { ARGUS_ARCH: m.arch, ARGUS_AMD64: amd64, ARGUS_ARM64: arm64 };
+  const managedFlag = managed ? "--managed" : "";
   // Rig continues after a failed step. Check the pin before executing a file left at that path.
   // The undo runs the installed copy, which stays in place when the pinned download changes or disappears.
   if (m.os === "windows") {
@@ -71,11 +79,11 @@ if ($sha) {
   $worker = Join-Path $env:HOME "${folder}/$sha/argus-worker.exe"
   if ((Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash -ne $sha) { throw 'Argus worker checksum mismatch' }
 }
-& $worker --config (Join-Path $env:HOME '.config/argus/worker.json') service ${action}
+& $worker ${managedFlag} --config (Join-Path $env:HOME '.config/argus/worker.json') service ${action}
 exit $LASTEXITCODE`;
     const undo = pwsh`
 $ErrorActionPreference = 'Stop'
-& (Join-Path $env:USERPROFILE '${installed}.exe') --config (Join-Path $env:HOME '.config/argus/worker.json') service uninstall
+& (Join-Path $env:USERPROFILE '${installed}.exe') ${managedFlag} --config (Join-Path $env:HOME '.config/argus/worker.json') service uninstall
 exit $LASTEXITCODE`;
     m.step("argus-service", { env, check: run("status"), run: run("install"), undo, strictUndo: true });
   } else {
@@ -89,8 +97,8 @@ if [ -n "$sha" ]; then
   hash=$(${m.os === "mac" ? "shasum -a 256" : "sha256sum"} < "$worker")
   [ "\${hash%% *}" = "$sha" ] || { echo 'Argus worker checksum mismatch' >&2; exit 1; }
 fi
-exec "$worker" --config "$HOME/.config/argus/worker.json" service ${action}`;
-    const undo = shell`exec "$HOME/${installed}" --config "$HOME/.config/argus/worker.json" service uninstall`;
+exec "$worker" ${managedFlag} --config "$HOME/.config/argus/worker.json" service ${action}`;
+    const undo = shell`exec "$HOME/${installed}" ${managedFlag} --config "$HOME/.config/argus/worker.json" service uninstall`;
     m.step("argus-service", { env, check: run("status"), run: run("install"), undo, strictUndo: true });
   }
 }

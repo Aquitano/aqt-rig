@@ -173,6 +173,7 @@ const host = (m: Machine) => argus(m, { url: "https://hub.example", release });
 export default rig({ profiles: {
   lin: profile("linux", host), mac: profile("mac", host), win: profile("windows", host),
   bundled: profile("linux", (m) => argus(m, { url: "https://hub.example" })),
+  managed: profile("linux", (m) => argus(m, { url: "https://hub.example", release, managed: true })),
   local: profile("linux", (m) => argus(m, { url: "https://hub.example", release: "path" })),
   plain: profile("linux", () => {}),
 } });
@@ -192,6 +193,9 @@ export default rig({ profiles: {
 	}
 	if out := f.expect(0, "--repo", f.repo, "plan", "local"); strings.Contains(out, "argus-download") || !strings.Contains(out, "argus-service") {
 		t.Errorf("worker on PATH:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "plan", "managed"); !strings.Contains(out, "--managed") {
+		t.Errorf("managed worker plan does not pass the activation flag:\n%s", out)
 	}
 	if out := f.expect(0, "--repo", f.repo, "plan", "plain"); strings.Contains(out, "argus") {
 		t.Errorf("unexpected worker:\n%s", out)

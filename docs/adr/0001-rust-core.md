@@ -34,6 +34,7 @@ Blood has no usable Windows support for links, which are the core of aqt-rig, so
 | `rig-yaml` | YAML text as events, or an error with a line | Nothing |
 | `rig-script` | `rig.ts`: types removed, imports checked, run in QuickJS | The repo's files, read only |
 | `rig-worker` | The worker policy, its activation and the checks before a job starts | `rig-native` |
+| `argus-worker` | The worker program: its loop, jobs, readings and service | `rig-worker` and the crates for HTTP and programs |
 | `rig-sync` | What may be committed, taken in and pushed, over a `SyncSource` | `rig-native` for Git |
 | `aqt-rig` | Commands and output | All of them |
 | `rig-oracle` | Asks the Go code what it does. Tests only | Go |
@@ -98,6 +99,17 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - No command is slower than Blood's column, measured on one machine in one session, and memory stays under 16 MB.
 - The release builds for every system and processor the Go release has.
 
+The worker benchmark in `scripts/bench-worker.ts` was run on Linux on 2026-12-24 with 20 starts,
+50 `git --version` jobs and 20 seconds idle per worker. Rust used less memory and disk and started
+faster, while job latency stayed within measurement noise.
+
+| Median | Go | Rust |
+|---|---:|---:|
+| Start to first heartbeat | 14.4 ms | 9.6 ms |
+| Job | 26.3 ms | 26.9 ms |
+| RSS | 11.6 MiB | 4.8 MiB |
+| Binary | 7.6 MB | 3.2 MB |
+
 `rig-native`:
 
 - Nesting is limited, because the stack is: 128 levels in JSON and 80 in TOML, where a dotted key counts one level for each part. Go allows 10,000. A deeper file is an error and stays as it is.
@@ -117,6 +129,14 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - A job is refused when the policy or the token changed between the offer and the start.
 - A policy change first marks the active policy as withdrawn on disk. When the power goes right after the new policy is published, the worker can stay suspended until the next apply.
 - The worker remembers the last 1,024 jobs it started and refuses to start one of them again. Go also refuses an older one that still runs.
+
+`argus-worker`:
+
+- A managed worker that aqt-rig suspended keeps sending heartbeats without offers. `--managed` turns the activation on, and nothing publishes one yet.
+- After a job was refused, the worker claims nothing until its next heartbeat, so a changed policy does not use up the queue.
+- A job stays with the Hub and the token that offered it, also while the config names another one.
+- An error text of git leaves out the user part of a URL, and one of the Hub leaves out the token.
+- `service` works with systemd, launchd and the current user's Windows Task Scheduler. Windows service execution still belongs in the platform CI gate.
 
 `rig-yaml` and `rig-script`:
 

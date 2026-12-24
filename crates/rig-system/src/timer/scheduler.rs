@@ -226,9 +226,12 @@ fn from_systemd(written: &str) -> String {
 }
 
 fn plist(name: &str, job: &Job) -> String {
-    let args: String =
-        job.args().iter().map(|arg| format!("\t\t<string>{}</string>\n", escaped(arg))).collect();
-    let (name, seconds) = (escaped(name), job.every.as_secs());
+    let args: String = job
+        .args()
+        .iter()
+        .map(|arg| format!("\t\t<string>{}</string>\n", escape_xml(arg)))
+        .collect();
+    let (name, seconds) = (escape_xml(name), job.every.as_secs());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -253,8 +256,8 @@ fn plist(name: &str, job: &Job) -> String {
 
 /// StartWhenAvailable runs a start the machine missed while it was off.
 fn task(conhost: &str, job: &Job) -> String {
-    let arguments = escaped(&format!("--headless {}", job.args().map(for_windows).join(" ")));
-    let (conhost, minutes) = (escaped(conhost), job.every.as_secs() / 60);
+    let arguments = escape_xml(&format!("--headless {}", job.args().map(for_windows).join(" ")));
+    let (conhost, minutes) = (escape_xml(conhost), job.every.as_secs() / 60);
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -351,7 +354,8 @@ const ESCAPES: [(char, &str); 7] = [
     ('\r', "&#xD;"),
 ];
 
-fn escaped(text: &str) -> String {
+/// Text as it stands inside an XML element.
+pub fn escape_xml(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for letter in text.chars() {
         match ESCAPES.iter().find(|(special, _)| *special == letter) {

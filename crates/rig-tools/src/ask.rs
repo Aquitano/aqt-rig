@@ -38,6 +38,13 @@ pub struct Reply {
     pub location: Option<String>,
 }
 
+/// An answer with its body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: StatusCode,
+    pub body: Vec<u8>,
+}
+
 /// Why there is no answer. It names no address, which can hold a password.
 #[derive(Debug, thiserror::Error)]
 pub enum SendError {
@@ -63,6 +70,32 @@ impl Http {
 
     /// Sends over HTTPS, or over HTTP to this machine. `limit` covers all of it, the answer included.
     pub fn post(&self, url: &str, post: &Post<'_>, limit: Duration) -> Result<Reply, SendError> {
+        let mut answer = self.send(url, post, limit)?;
+        // The status says it all. Whatever goes wrong behind it changes nothing.
+        let _ = answer.body_mut().with_config().limit(ANSWER).read_to_vec();
+        Ok(reply(&answer))
+    }
+
+    /// Sends as [`Http::post`] does, and gives the body of the answer. One over `largest` bytes is an
+    /// error.
+    pub fn exchange(
+        &self,
+        url: &str,
+        post: &Post<'_>,
+        limit: Duration,
+        largest: u64,
+    ) -> Result<Answer, SendError> {
+        let mut answer = self.send(url, post, limit)?;
+        let body = answer.body_mut().with_config().limit(largest).read_to_vec().map_err(failed)?;
+        Ok(Answer { status: answer.status(), body })
+    }
+
+    fn send(
+        &self,
+        url: &str,
+        post: &Post<'_>,
+        limit: Duration,
+    ) -> Result<Response<Body>, SendError> {
         let agent = self.0.as_ref().map_err(|error| *error)?;
         let mut request = once(|url| agent.post(url), url, limit)?;
         for (name, value) in post.headers {
@@ -75,10 +108,7 @@ impl Http {
             bearer.set_sensitive(true);
             request = request.header(header::AUTHORIZATION, bearer);
         }
-        let mut answer = request.send(post.body).map_err(failed)?;
-        // The status says it all. Whatever goes wrong behind it changes nothing.
-        let _ = answer.body_mut().with_config().limit(ANSWER).read_to_vec();
-        Ok(reply(&answer))
+        request.send(post.body).map_err(failed)
     }
 }
 

@@ -33,5 +33,6 @@ pub use self_upgrade::{
 };
 pub use timer::{
     DEFAULT_TIMER_NAME, Host, Job, JobError, SCHEDULED_FLAG, Timer, TimerError, TimerState,
+    escape_xml,
 };
 pub use upgrade::{UNATTENDED_LIMIT, Upgrade, UpgradeError, UpgradeNote, UpgradeStep, is_due};

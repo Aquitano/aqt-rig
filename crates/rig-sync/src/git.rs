@@ -776,7 +776,7 @@ fn holds_ssh_signature(commit: &[u8]) -> bool {
 
 /// Removes what stands before the host in each URL, which can be a token. A URL is taken to end at
 /// a space or a quote, so a password with a slash in it goes too.
-fn without_users(text: &str) -> String {
+pub fn without_users(text: &str) -> String {
     let mut parts = text.split("://");
     let mut clean = parts.next().unwrap_or_default().to_owned();
     for rest in parts {
@@ -788,11 +788,16 @@ fn without_users(text: &str) -> String {
     clean
 }
 
+/// Whether an environment variable would point git at another repository than the one it runs in.
+pub fn points_elsewhere(variable: &str) -> bool {
+    LOCATION.contains(&variable.to_ascii_uppercase().as_str())
+}
+
 /// Takes from git what would point it at another repository, and the service tokens of 1Password.
 fn leave_out_location(git: &mut Command) {
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
-        if LOCATION.contains(&upper.as_str())
+        if points_elsewhere(&upper)
             || ["OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"].contains(&upper.as_str())
         {
             git.env_remove(name);

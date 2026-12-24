@@ -13,6 +13,7 @@ use crate::programs::{Call, CallError, Programs, Why};
 
 mod scheduler;
 
+pub use scheduler::escape_xml;
 use scheduler::{JobFile, Scheduler, is_other_command, show_command};
 
 /// Names the job aqt-rig-sync.

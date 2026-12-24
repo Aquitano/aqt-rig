@@ -21,6 +21,7 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 - A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Its `service install` copies itself to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and the service runs that copy. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
 - The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
 - The worker rereads the config and token between heartbeats. Jobs already running keep their original commands. A missing file leaves the worker waiting. Run `~/.local/share/argus/argus-worker service status` to check registration, or `check` to check the config and token.
+- `managed: true` opts into the Rust worker's local activation record. Rig suspends admission before changing the policy, worker binary or service and publishes a fresh activation only after all three are valid. Leave it unset while using the released Go worker, which does not understand `--managed`.
 
 ## Updates and removal
 

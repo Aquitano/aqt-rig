@@ -20,7 +20,9 @@ mod survey;
 mod trust;
 
 pub use engine::{Attendance, Host, Options, Outgoing, SharedChange, Step, plan, run};
-pub use git::{Departed, Departure, Git, GitError, IgnoreRule, start_clone};
+pub use git::{
+    Departed, Departure, Git, GitError, IgnoreRule, points_elsewhere, start_clone, without_users,
+};
 pub use path::RepoPath;
 pub use report::{
     Code, Committed, Held, Report, Setting, SettingState, State, Stopped, Update, Waiting, Why,
