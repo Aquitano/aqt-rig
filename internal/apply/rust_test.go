@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -279,6 +280,9 @@ func (m *machine) linkPrograms(folder string) {
 	if rustApply == "" {
 		return
 	}
+	if runtime.GOOS == "windows" {
+		m.t.Skip("bash finds its own files from where it is, so a link to it does not run there")
+	}
 	for _, program := range []string{"bash", "git"} {
 		path, err := exec.LookPath(program)
 		if err != nil {
@@ -433,12 +437,14 @@ var worded = []struct {
 }{
 	{regexp.MustCompile(`^interrupted: context canceled$`), "interrupted"},
 	{regexp.MustCompile(`: signal: killed$`), ": cancelled"},
+	// Windows gives a program that was ended the exit status 1.
+	{regexp.MustCompile(`(step slow: undo failed, the next run tries again: )exit status 1$`), "$1cancelled"},
 	{regexp.MustCompile(`(cancelled, so nothing was saved: )(?:EOF|unexpected end of file)$`), "$1 EOF"},
 	{regexp.MustCompile(`^(?:a JSON or TOML target holds a record of another kind|\S+ is still what an earlier profile made it, .*)$`), "of another kind"},
-	{regexp.MustCompile(` on the tool path: executable file not found in \$PATH`), " on the tool path"},
-	{regexp.MustCompile(`(?:open|read|write|lstat|look at|list|remove) (/\S+): (?:[Pp]ermission denied|[Ii]s a directory)(?: \(os error \d+\))?(?: at path "[^"]*")?`), "$1 cannot be used"},
+	{regexp.MustCompile(` on the tool path: executable file not found in (?:\$PATH|%PATH%)`), " on the tool path"},
+	{regexp.MustCompile(`(?:open|read|write|lstat|look at|list|remove) (/\S+|\w:\S+): (?:[Pp]ermission denied|[Ii]s a directory|Incorrect function\.|Access is denied\.)(?: \(os error \d+\))?(?: at path "[^"]*")?`), "$1 cannot be used"},
 	{regexp.MustCompile(`no longer in the profile, and what is at its path is not the link .* forgets it(; what it replaced stays at \S+: \S+ cannot be used)$`), "cannot be looked at, so nothing there changed$1"},
-	{regexp.MustCompile(`(?:open \S+: n|N)o such file or directory(?: \(os error 2\))?$`), "missing"},
+	{regexp.MustCompile(`(?:open \S+: n|N)o such file or directory(?: \(os error 2\))?$|(?:open \S+: )?The system cannot find the (?:file|path) specified\.(?: \(os error \d\))?$`), "missing"},
 	{regexp.MustCompile(`: parse (json|toml): .*`), ": parse $1: why"},
 	// The name of a record, or of the file it is written to first.
 	{regexp.MustCompile(`/aqt-rig/records/\S+`), "/aqt-rig/records/one"},

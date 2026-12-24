@@ -178,6 +178,12 @@ func (f *fixture) runBoth(ctx context.Context, args []string, sys cli.System) in
 			refreshIndexes(folder)
 		}
 	}()
+	for path := range goes {
+		if _, err := os.Stat(path); err != nil && filepath.Base(path) == "job-id" {
+			note("not compared: the first timer of another home gets a random name")
+			return code
+		}
+	}
 	rust, problems := s.runRust(f.t, in)
 	if notRun := []byte("rig.ts: not run, since rig.yaml has a problem"); bytes.Contains(rust.Stdout, notRun) && !bytes.Contains(stdout.Bytes(), notRun) {
 		note("not compared: the test gives Go the plan of a rig.ts that Go would not run")
@@ -351,7 +357,7 @@ func (f *fixture) rustInput(args []string, sys cli.System, now time.Time) rustIn
 	}
 	// Go reads these only from Getenv, where a test sets what it wants.
 	for name := range in.Env {
-		if (strings.HasPrefix(name, "AQT_RIG_") || slices.Contains([]string{"LOGNAME", "LNAME", "USERNAME", "NO_COLOR", "MISE_DATA_DIR", "XDG_DATA_HOME"}, name)) && sys.Getenv(name) == "" {
+		if (strings.HasPrefix(name, "AQT_RIG_") || slices.Contains([]string{"LOGNAME", "LNAME", "USERNAME", "NO_COLOR", "MISE_DATA_DIR", "XDG_DATA_HOME", "LOCALAPPDATA"}, name)) && sys.Getenv(name) == "" {
 			delete(in.Env, name)
 		}
 	}
@@ -784,13 +790,14 @@ var worded = []struct {
 }{
 	{regexp.MustCompile(`interrupted: context canceled`), "interrupted"},
 	{regexp.MustCompile(`"duration_ms": \d+`), `"duration_ms": 0`},
-	{regexp.MustCompile(`git ([a-z-]+)[^\n"]*?: (?:exit status \d+: )?fatal: `), "git $1: fatal: "},
+	{regexp.MustCompile(`git ([a-z-]+)[^\n"]*?: (?:exit status \d+: )?(?:Cloning into '[^']*'\.\.\.\n +)?fatal: `), "git $1: fatal: "},
 	{regexp.MustCompile(`: git rev-parse -q --verify --end-of-options \S+: exit status 1`), ""},
-	{regexp.MustCompile(`(?:mkdir )?(\S+): (?:not a directory|File exists \(os error 17\))`), "$1: no folder"},
+	{regexp.MustCompile(`(?:mkdir )?(\S+): (?:not a directory|File exists \(os error 17\)|Cannot create a file when that file already exists\. \(os error 183\))`), "$1: no folder"},
+	{regexp.MustCompile(`mkdir (\S+): The system cannot find the path specified\.`), "$1: no folder"},
 	// Go counts the bytes of a command and pads by characters.
 	{regexp.MustCompile(` {2,}(shows what|sets this machine) `), "  $1 "},
-	{regexp.MustCompile(`(?:open \S+: n|N)o such file or directory(?: \(os error 2\))?`), "missing"},
-	{regexp.MustCompile(`\S+/state\.json is damaged: EOF [a-z0-9 ]+|unexpected end of JSON input|EOF while parsing an? [a-z]+ at line \d+ column \d+`), "cut off"},
+	{regexp.MustCompile(`(?:open \S+: n|N)o such file or directory(?: \(os error 2\))?|(?:open \S+: )?The system cannot find the (?:file|path) specified\.(?: \(os error \d\))?`), "missing"},
+	{regexp.MustCompile(`\S+[/\\]state\.json is damaged: EOF [a-z0-9 ]+|unexpected end of JSON input|EOF while parsing an? [a-z]+ at line \d+ column \d+`), "cut off"},
 	{regexp.MustCompile(`: parse (json|toml): .*`), ": parse $1: why"},
 	{regexp.MustCompile(`(machine|rig)\.yaml:\d+: (?:did not find expected (?:node content|',' or '\]')|unclosed bracket '\[')`), "$1.yaml: no YAML"},
 	{regexp.MustCompile(`: RIG1: (?:parse )?toml: .*`), ": RIG1: no TOML"},
@@ -803,8 +810,8 @@ var worded = []struct {
 	{regexp.MustCompile(`read the report token: \S+: missing`), "read the report token: missing"},
 	{regexp.MustCompile(`(systemctl [^\n"]*): (?:executable file not found in \$PATH|systemctl is not on the tool path)`), "$1: not found"},
 	{regexp.MustCompile(`read mise ls: [^\n"]*`), "read mise ls: no JSON"},
-	{regexp.MustCompile(`not on the tool path: executable file not found in \$PATH`), "not on the tool path"},
-	{regexp.MustCompile(`--version: (?:fork/exec \S+: exec format error|start it: Exec format error \(os error 8\))`), "--version: no program"},
+	{regexp.MustCompile(`not on the tool path: executable file not found in (?:\$PATH|%PATH%)`), "not on the tool path"},
+	{regexp.MustCompile(`--version: (?:fork/exec \S+: |start it: )(?:exec format error|Exec format error \(os error 8\)|This version of %1 is not compatible .*)`), "--version: no program"},
 	{regexp.MustCompile(`download(?:: Get "\S+"| \S+): refusing a redirect to .*`), "download: refusing a redirect"},
 	{regexp.MustCompile(`download(?:: Get "([^"]+)"| (\S+)): (?:dial tcp: .*|io: Peer disconnected)`), "download $1$2: no answer"},
 	// The engines count columns otherwise and word their own errors.
@@ -885,7 +892,7 @@ func differences(goes, rust map[string]string) string {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if strings.HasSuffix(name, "/ran") {
+		if filepath.Base(name) == "ran" {
 			// The list of the programs a test's own git started, of which Rust may need fewer.
 			continue
 		}
@@ -929,7 +936,7 @@ func (f *fixture) shot(root string) map[string]string {
 			found[path] = "link to " + target
 			return err
 		default:
-			data, err := os.ReadFile(path)
+			data, err := readFile(path)
 			if err != nil {
 				return err
 			}
@@ -1057,9 +1064,11 @@ func mirrored(from, to string) error {
 		}
 	case !info.Mode().IsRegular():
 		return nil
+	case isThere && filepath.Ext(from) == ".lock":
+		return nil
 	case isThere && old.Size() == info.Size() && old.ModTime().Equal(info.ModTime()) && sameContent(from, to):
 	default:
-		data, err := os.ReadFile(from)
+		data, err := readFile(from)
 		if err != nil {
 			return err
 		}
@@ -1080,6 +1089,15 @@ func mirrored(from, to string) error {
 		return err
 	}
 	return os.Chtimes(to, info.ModTime(), info.ModTime())
+}
+
+// readFile takes a lock file for empty that Windows does not let it read, since someone holds it.
+func readFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && runtime.GOOS == "windows" && filepath.Ext(path) == ".lock" {
+		return nil, nil
+	}
+	return data, err
 }
 
 func mirrorEntries(from, to string) error {
