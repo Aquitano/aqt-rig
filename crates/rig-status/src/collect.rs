@@ -1,21 +1,22 @@
 use std::collections::BTreeSet;
 use std::panic::resume_unwind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 
 use rig_config::{Call, CallKind, Choice, Config, Os, Plan, Reference, Rig, facts, user};
 use rig_files::{Files as Generated, TargetFile};
-use rig_native::links::{self, Action};
+use rig_native::links::{self, Action, own_paths};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{
-    AgentSkills, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
+    AgentSkills, Hold, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
 };
 use rig_sync::{Pending, Scope, Survey, Surveyed, Why, config_ahead, pending};
 use rig_tools::{LOCAL, LoadError, Place, Tools, Values, profile_header};
 
 use crate::document::{
     Agent, Apply, Difference, Extensions, Facts, FileDifference, Files, Logs, Machine, NotLinked,
-    NotLinkedWhy, Repo, Skills, Sync, Timer, TimerState, Upgrade, WaitCounts, Waiting, WaitingFile,
+    NotLinkedWhy, Repo, Rollback, Skills, Sync, Timer, TimerState, Upgrade, WaitCounts, Waiting,
+    WaitingFile,
 };
 use crate::record::{pin_check, sync_log};
 
@@ -125,6 +126,14 @@ where
         repo: checkout,
         sync,
         waiting,
+        rollback: match Hold::read(&folder) {
+            Ok(hold) => hold.map(|Hold { target, profile, branch, .. }| Rollback::Held {
+                target,
+                profile,
+                branch,
+            }),
+            Err(error) => Some(Rollback::Unreadable { error: error.to_string() }),
+        },
         apply: Apply::new(state.apply.as_ref(), repo, home),
         files: Files(files),
         skills: Skills(skills),
@@ -277,7 +286,7 @@ fn files(
         state: folder,
         profile: &plan.profile,
         known: &known,
-        links: state.links.iter().map(|link| link.path.clone()).collect::<BTreeSet<PathBuf>>(),
+        links: own_paths(&state.links),
         overwrite: BTreeSet::new(),
         consent: rig_files::Consent::default(),
     };

@@ -9,6 +9,7 @@ use rig_domain::Kept;
 use rig_files::{Address, Comparison, Consent, Difference, Effect, Files, TargetFile, Why};
 use rig_files::{KeyDifference, Values as Content};
 use rig_native::doc::{self, Format};
+use rig_native::links::own_paths;
 use rig_state::load;
 use rig_tools::{Tools, Values, find_unguarded};
 use serde::Serialize;
@@ -105,7 +106,7 @@ fn compare(
         state: &state,
         profile: &plan.profile,
         known: &values.known,
-        links: links.into_iter().map(|link| link.path).collect(),
+        links: own_paths(&links),
         overwrite: BTreeSet::new(),
         consent: Consent::default(),
     };

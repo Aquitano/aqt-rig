@@ -19,6 +19,10 @@ pub struct Hold {
     pub branch: String,
     pub target: String,
     pub profile: String,
+    /// The checkout is about to leave the branch, or did and is not back yet. A rollback that was cut off
+    /// leaves it so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_switching: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -30,8 +34,9 @@ pub enum HoldError {
 }
 
 impl Hold {
+    /// The hold of a rollback that is about to start.
     pub fn new(repo: PathBuf, branch: String, target: String, profile: String) -> Self {
-        Self { version: VERSION, repo, branch, target, profile }
+        Self { version: VERSION, repo, branch, target, profile, is_switching: true }
     }
 
     fn path(state: &StateFolder) -> PathBuf {

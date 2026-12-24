@@ -8,7 +8,8 @@ use rig_sync::{Held, Setting, SettingState, State, list};
 
 use crate::document::{
     Agent, Apply, ApplyState, Difference, Extensions, Facts, FileDifference, Machine, NotLinked,
-    NotLinkedWhy, Repo, Sync, SyncState, Timer, TimerState, Upgrade, UpgradeState, WaitCounts,
+    NotLinkedWhy, Repo, Rollback, Sync, SyncState, Timer, TimerState, Upgrade, UpgradeState,
+    WaitCounts,
 };
 use crate::health::{count, extension_name};
 
@@ -44,6 +45,19 @@ pub fn render(facts: &Facts, reader: &Reader<'_>) -> String {
     match &facts.waiting.0 {
         Ok(counts) => text.waiting(counts, facts.repo.head.is_some()),
         Err(error) => text.line("waiting", &format!("unknown: {error}")),
+    }
+    match &facts.rollback {
+        None => {}
+        Some(Rollback::Held { target, profile, branch }) => {
+            let text_of = format!(
+                "holds this machine at {target} with profile {profile}, so sync and apply wait"
+            );
+            text.line("rollback", &text_of);
+            text.more(&format!("aqt-rig resume follows {branch} again"));
+        }
+        Some(Rollback::Unreadable { error }) => {
+            text.line("rollback", &format!("unknown, so sync and apply wait: {error}"));
+        }
     }
     text.line("apply", &text.apply(&facts.apply));
     match &facts.files.0 {

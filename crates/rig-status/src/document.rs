@@ -60,6 +60,9 @@ pub struct Facts {
     pub repo: Repo,
     pub sync: Sync,
     pub waiting: Waiting,
+    /// Set while a rollback holds the machine at an earlier revision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<Rollback>,
     pub apply: Apply,
     pub files: Files,
     pub skills: Skills,
@@ -110,6 +113,20 @@ impl Serialize for Machine {
         map.serialize_entry("aqt_rig_pin_verdict", &self.pin.verdict)?;
         map.end()
     }
+}
+
+/// What keeps sync and apply from following the checkout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Rollback {
+    Held {
+        target: String,
+        profile: String,
+        /// What `resume` goes back to.
+        branch: String,
+    },
+    /// Nothing runs then either.
+    Unreadable { error: String },
 }
 
 /// The checkout, compared with the remote as of the last fetch.

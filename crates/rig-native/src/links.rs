@@ -1,7 +1,7 @@
 //! Links from the home folder into the repo. A plan says what happens at every path and changes
 //! nothing, and executing it acts only where the path still holds what the plan saw.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -372,6 +372,14 @@ fn moved_skill(want: &Want, target: &Path) -> bool {
         }
         (None, _) | (_, None) => false,
     }
+}
+
+/// The paths of the recorded links that still lead where aqt-rig made them lead. The owner put any other
+/// link there, so a file does not take its place unasked.
+pub fn own_paths(records: &[LinkRecord]) -> BTreeSet<PathBuf> {
+    let paths = records.iter().map(|record| (clean(&record.path), record));
+    let own = paths.filter(|(path, record)| still_made(path, record).unwrap_or(false));
+    own.map(|(path, _)| path).collect()
 }
 
 fn released(path: &Path, record: &LinkRecord) -> Result<Action, LinkError> {
