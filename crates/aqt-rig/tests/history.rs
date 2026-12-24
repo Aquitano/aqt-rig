@@ -103,7 +103,7 @@ export default rig({{
         let programs = self.home().join("programs");
         fs::create_dir_all(&programs).unwrap();
         let script = format!(
-            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) for to; do :; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
+            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) cd \"$2\" || exit 1; for to; do :; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
             git.display()
         );
         fs::write(programs.join("git"), script).unwrap();
@@ -419,6 +419,88 @@ fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
             assert_eq!(machine.rig(&["apply"]).status.code(), Some(0));
         }
     }
+}
+
+#[cfg(unix)]
+const SKILL: &str = "skills/one/SKILL.md";
+
+/// Two applied revisions of a skill, each with a file that the other does not have.
+#[cfg(unix)]
+fn two_revisions_of_a_skill() -> (Machine, String, String) {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.repo().join("skills/one")).unwrap();
+    for (text, own, other) in [("first", "early", "late"), ("second", "late", "early")] {
+        fs::write(machine.repo().join(SKILL), format!("the {text} version\n")).unwrap();
+        fs::write(machine.repo().join("skills/one").join(own), text).unwrap();
+        let _ = fs::remove_file(machine.repo().join("skills/one").join(other));
+        machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+        machine.apply();
+    }
+    let runs = machine.runs();
+    let of = |name: &str| runs[1][name].as_str().unwrap().to_owned();
+    let (id, first) = (of("id"), of("revision"));
+    (machine, id, first)
+}
+
+#[cfg(unix)]
+fn resume_names_the_skill_and_keeps_the_hold(how: &str) {
+    for checkout in ["--detach", "main"] {
+        let (machine, id, _) = two_revisions_of_a_skill();
+        machine.cut_off(&["rollback", &id], checkout, how);
+        for _ in 0..2 {
+            let refused = machine.rig(&["resume"]);
+            let why = String::from_utf8(refused.stderr).unwrap();
+            assert_eq!(refused.status.code(), Some(3), "{checkout}: {why}");
+            assert!(why.contains(SKILL), "{checkout}: {why}");
+        }
+        assert_eq!(machine.rig(&["apply"]).status.code(), Some(3), "{checkout}: the hold is gone");
+
+        machine.git(&["restore", "--staged", "--worktree", SKILL]);
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
+        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_keeps_the_hold_for_a_skill_that_git_had_only_removed() {
+    resume_names_the_skill_and_keeps_the_hold(&format!("rm {SKILL}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_keeps_the_hold_for_a_skill_that_git_had_half_written() {
+    resume_names_the_skill_and_keeps_the_hold(&format!("printf 'the fir' > {SKILL}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_undoes_a_checkout_that_had_written_its_index_and_not_moved_head() {
+    for checkout in ["--detach", "main"] {
+        let (machine, id, _) = two_revisions_of_a_skill();
+        machine.cut_off(&["rollback", &id], checkout, "\"$git\" read-tree -m -u HEAD \"$to\"");
+        assert_ne!(machine.git(&["status", "--porcelain"]), "", "{checkout}");
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {resumed:?}");
+        assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{checkout}");
+        let skill = machine.repo().join(SKILL);
+        assert_eq!(fs::read_to_string(skill).unwrap(), "the second version\n", "{checkout}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_reverts_nothing_once_the_checkout_is_back_on_its_branch() {
+    let (machine, id, first) = two_revisions_of_a_skill();
+    machine.cut_off(&["rollback", &id], "--detach", ":");
+    machine.commit("this is no TypeScript");
+    assert!(!machine.rig(&["resume"]).status.success());
+
+    machine.git(&["checkout", "-q", &first, "--", "rig.ts"]);
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(machine.shot()[1..], ["* main", "M  rig.ts", "first\n"]);
 }
 
 #[test]

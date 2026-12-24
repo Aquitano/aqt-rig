@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use rig_state::{Event, Hold};
-use rig_sync::{Git, Revision};
+use rig_sync::{Git, Revision, SyncSource, list};
 use rig_system::Source;
 
 use crate::applying::{Applied, Applying};
@@ -22,15 +22,25 @@ impl Command for Resume {
 
     fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let _held = session.lock_run()?;
-        let hold = session
+        let mut hold = session
             .rollback_hold()?
             .ok_or_else(|| Failure::new("this machine has no rollback hold"))?;
         let Checkout { repo, remembered } = session.repo_to_use("resume")?;
         if !rig_native::links::same_place(&hold.repo, &repo.path) {
-            return Err(Failure::new("the rollback hold belongs to another config repository"));
+            return Err(Failure::new(format!(
+                "the rollback hold in {} is for the checkout at {}, not {}; move the checkout back there, or write its new path as repo into that file, then run aqt-rig resume again",
+                session.shown(&Hold::path(&session.state())),
+                session.shown(&hold.repo),
+                session.shown(&repo.path)
+            )));
         }
         let source = git_of(&repo.path);
         go_back(&source, &hold)?;
+        // What differs from the branch from here on is the owner's work.
+        if hold.is_switching {
+            hold.is_switching = false;
+            session.save_rollback_hold(&hold)?;
+        }
         let config = session.read_config(&repo.path)?;
         let place = session.place(repo);
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
@@ -73,11 +83,27 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     }
     if away {
         let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
-        git.undo_partial_checkout(&branch).map_err(Failure::new)?;
+        undo(git, &branch)?;
         back_to(git, &hold.branch).map_err(Failure::new)
     } else {
-        git.undo_partial_checkout(&target).map_err(Failure::new)
+        undo(git, &target)
     }
+}
+
+/// Undoes a checkout to `other` that was cut off. A rollback starts from a clean checkout. So what still
+/// differs is a file git had only half written, or one somebody changed since, and sync would publish it.
+fn undo(git: &Git, other: &Revision) -> Result<(), Failure> {
+    git.undo_partial_checkout(other).map_err(Failure::new)?;
+    let left = git.local_changes().map_err(Failure::new)?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<_> = left.iter().map(|change| &change.path).collect();
+    let text = format!(
+        "the rollback was cut off while git changed the checkout, and these files differ from its last commit: {}; put each back with git restore --staged --worktree, or move it away, then run aqt-rig resume again",
+        list(&paths)
+    );
+    Err(Failure::new(text).ending(Exit::NeedsYou))
 }
 
 struct Resumed {
