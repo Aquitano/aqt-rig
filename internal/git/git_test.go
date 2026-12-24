@@ -685,7 +685,8 @@ func TestACloneWhoseHookLeavesAProgramRunningIsKept(t *testing.T) {
 	}
 }
 
-// A hook may write down where the clone is, and tells a clone by the first commit it gets.
+// A hook may write down where the clone is, and tells a clone by the first commit it gets. Git 2.54 and
+// later also run hooks that a setting names.
 func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
 	origin, hooks := t.TempDir(), t.TempDir()
 	gitIn(t, origin, "init", "-q")
@@ -693,26 +694,31 @@ func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitAll(t, origin, "a")
-	hook := "#!/bin/sh\necho \"$1 $2 $3 $(git rev-parse HEAD) $(pwd)\" >> \"$(git rev-parse --show-toplevel)/seen\"\n"
+	line := `echo "$1 $2 $3 $(git rev-parse HEAD) $(pwd) $GIT_DIR" >> "$GIT_DIR/seen"`
+	hook := "#!/bin/sh\n" + line + "\n"
 	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
-	t.Setenv("GIT_CONFIG_VALUE_0", filepath.ToSlash(hooks))
+	settings := [][2]string{{"core.hooksPath", filepath.ToSlash(hooks)}, {"hook.named.event", "post-checkout"}, {"hook.named.command", filepath.ToSlash(filepath.Join(hooks, "post-checkout"))}}
+	t.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(len(settings)))
+	for i, setting := range settings {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
+	}
 	parent := t.TempDir()
 	plain, dir := filepath.Join(parent, "one", "repo"), filepath.Join(parent, "two", "repo")
 	gitIn(t, parent, "clone", "-q", origin, plain)
 	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(filepath.Join(plain, "seen"))
+	want, err := os.ReadFile(filepath.Join(plain, ".git", "seen"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(dir, "seen"))
-	if expected := strings.ReplaceAll(string(want), "/one/repo", "/two/repo"); string(got) != expected || !strings.Contains(expected, "/two/repo") {
-		t.Errorf("the hook saw %q, and in a clone by git %q", got, expected)
+	got, _ := os.ReadFile(filepath.Join(dir, ".git", "seen"))
+	slashed := func(text []byte) string { return strings.ReplaceAll(string(text), `\`, "/") }
+	if expected := strings.ReplaceAll(slashed(want), "/one/repo", "/two/repo"); slashed(got) != expected || !strings.Contains(expected, "/two/repo") {
+		t.Errorf("the hook saw %q, and in a clone by git %q", slashed(got), expected)
 	}
 }
 
