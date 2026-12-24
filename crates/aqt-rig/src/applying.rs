@@ -249,6 +249,11 @@ impl Applied {
 
     /// Says how the apply ended, unless what stopped it says that.
     pub fn tell_end(&self, screen: &mut Screen) {
+        self.tell_match(screen, "the checkout", None);
+    }
+
+    /// Says how the apply ended, against `what` it applied and with one more exception.
+    pub fn tell_match(&self, screen: &mut Screen, what: &str, but: Option<String>) {
         let failed = &self.report.result.failed;
         if self.report.stopped.is_some() {
             return;
@@ -260,11 +265,12 @@ impl Applied {
         } else if self.dry_run {
             screen.ok("done", "dry run, nothing changed");
         } else {
-            match self.exceptions() {
-                None => screen.ok("done", "this machine matches the checkout"),
-                Some(but) => {
-                    screen.warn("done", format!("this machine matches the checkout, except {but}"));
-                }
+            let but: Vec<_> = but.into_iter().chain(self.exceptions()).collect();
+            let matches = format!("this machine matches {what}");
+            if but.is_empty() {
+                screen.ok("done", matches);
+            } else {
+                screen.warn("done", format!("{matches}, except {}", but.join("; and ")));
             }
         }
     }

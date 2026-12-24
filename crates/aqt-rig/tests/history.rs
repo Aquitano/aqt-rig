@@ -252,6 +252,69 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     assert!(help.contains("rollback") && help.contains("resume"));
 }
 
+/// A rollback leaves the checkout on its branch, and a link shows what is there.
+#[test]
+fn rollback_names_the_links_whose_content_it_does_not_take_back() {
+    let machine = Machine::new();
+    let calls = r#"m.link("~/.examplerc", "examplerc"); m.link("~/.same", "same");
+        m.link("~/.old", "old"); m.skills("~/.claude/skills", "skills");"#;
+    let skill = machine.repo().join("skills/one");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "---\nname: one\ndescription: one\n---\n").unwrap();
+    for name in ["examplerc", "same", "old", "skills/one/note"] {
+        fs::write(machine.repo().join(name), "content one\n").unwrap();
+    }
+    machine.commit(calls);
+    machine.apply();
+    fs::write(machine.repo().join("examplerc"), "content two\n").unwrap();
+    fs::write(skill.join("note"), "content two\n").unwrap();
+    machine.commit(calls);
+    machine.apply();
+    let runs = machine.runs();
+    let id = runs[1]["id"].as_str().unwrap();
+
+    let linked = serde_json::json!([
+        { "source": "examplerc", "links": ["~/.examplerc"], "is_on_branch": true },
+        { "source": "skills/one", "links": ["~/.claude/skills/one"], "is_on_branch": true },
+    ]);
+    let (code, preview) = machine.json(&["rollback", id, "--dry-run"]);
+    assert_eq!((code, &preview["result"]["linked"]), (Some(0), &linked), "{preview:#}");
+    let said = |output: Output| {
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+    };
+    let names_both = |text: &str| {
+        for (link, source) in
+            [("~/.examplerc", "examplerc"), ("~/.claude/skills/one", "skills/one")]
+        {
+            let line = format!(
+                "{link}: a rollback does not reach this, since links lead into the checkout, where {source} keeps the content of the current branch"
+            );
+            assert!(text.contains(&line), "{text}");
+        }
+        assert!(!text.contains("~/.same"), "{text}");
+    };
+    let text = said(machine.rig(&["rollback", id, "--dry-run"]));
+    names_both(&text);
+    assert!(!text.contains("declares now\n"), "{text}");
+
+    let text = said(machine.rig(&["rollback", id]));
+    names_both(&text);
+    let but = "this machine matches the earlier revision, except what links show: ~/.examplerc, ~/.claude/skills/one";
+    assert!(text.contains(but), "{text}");
+    let shown = |name: &str| fs::read_to_string(machine.home().join(name)).unwrap();
+    assert_eq!(shown(".examplerc"), "content two\n");
+    assert_eq!(shown(".claude/skills/one/note"), "content two\n");
+    said(machine.rig(&["resume"]));
+
+    machine.git(&["rm", "-q", "old"]);
+    machine.commit(r#"m.link("~/.same", "same");"#);
+    machine.apply();
+    let (code, answer) = machine.json(&["rollback", id]);
+    let gone = serde_json::json!({ "source": "old", "links": ["~/.old"], "is_on_branch": false });
+    assert_eq!((code, &answer["result"]["linked"][1]), (Some(0), &gone), "{answer:#}");
+}
+
 #[test]
 fn what_stands_in_the_way_of_going_back_is_named() {
     let machine = Machine::new();

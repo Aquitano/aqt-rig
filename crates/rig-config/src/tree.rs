@@ -91,6 +91,12 @@ impl Tree {
         }
     }
 
+    /// Where a path of a commit ends once its links are followed.
+    pub(crate) fn followed(&self, path: &str) -> Option<RepoPath> {
+        let listed = self.commit.as_ref()?;
+        resolve(listed, clean(path).as_bytes()).map(|(path, _)| RepoPath::new(path))
+    }
+
     pub(crate) fn is_folder(&self, path: &str) -> bool {
         self.is_folder_at(clean(path).as_bytes())
     }
