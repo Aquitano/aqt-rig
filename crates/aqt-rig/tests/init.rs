@@ -20,7 +20,7 @@ const URL: &str = "https://example.test/rig.git";
 
 fn init(home: &Path, programs: &Path, url: &str, git: &str) -> Output {
     let script = programs.join("git");
-    fs::write(&script, format!("#!/bin/sh\n{git}\n")).unwrap();
+    fs::write(&script, format!("#!/bin/sh\n[ \"$1\" = -c ] && shift 2\n{git}\n")).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_aqt-rig"))
         .args(["init", url, "--no-timer", "--install-tools", "never"])
@@ -83,7 +83,13 @@ fn a_whole_clone_stays_when_only_its_hook_fails() {
     let folder = tempfile::tempdir().unwrap();
     let [home, programs, remote] = folders(folder.path());
     let hook_fails = format!(
-        r#"[ "$1" = clone ] && /bin/mkdir -p "${{4%/*}}" && /bin/cp -R '{}' "$4" && /bin/mkdir "$4/.git" && : > "$4/.git/index"; echo post-checkout failed >&2; exit 1"#,
+        r#"case " $* " in
+" clone "*) /bin/mkdir -p "${{4%/*}}" && exec /bin/cp -R '{}' "$4";;
+*" rev-parse "*) echo 1234;;
+*" hook -h "*) exit 129;;
+" -C $HOME/.dotfiles hook run "*" 0000 1234 1 ") echo post-checkout failed >&2; exit 1;;
+*) exit 1;;
+esac"#,
         remote.display()
     );
     let ended = init(&home, &programs, URL, &hook_fails);

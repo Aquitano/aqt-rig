@@ -314,6 +314,32 @@ fn rollback_runs_no_install_step_and_resume_does() {
 }
 
 #[test]
+fn a_current_config_that_does_not_build_is_no_obstacle_to_going_back() {
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.apply();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    machine.commit("this is no TypeScript");
+
+    let preview = machine.rig(&["rollback", &id, "--dry-run"]);
+    let said = String::from_utf8([preview.stdout, preview.stderr].concat()).unwrap();
+    assert!(
+        preview.status.success() && said.contains("the current config cannot be read"),
+        "{said}"
+    );
+    let rolled_back = machine.rig(&["rollback", &id]);
+    assert!(rolled_back.status.success(), "{rolled_back:?}");
+    let greeting = || fs::read_to_string(machine.home().join(".greeting")).unwrap();
+    assert_eq!(greeting(), "first\n");
+    assert!(!machine.rig(&["resume"]).status.success());
+    machine.commit(r#"m.text("~/.greeting", "third\n");"#);
+    assert!(machine.rig(&["resume"]).status.success());
+    assert_eq!(greeting(), "third\n");
+}
+
+#[test]
 fn rollback_reads_no_value_that_only_an_install_step_uses() {
     let machine = Machine::new();
     fs::write(
