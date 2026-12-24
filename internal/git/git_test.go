@@ -688,6 +688,17 @@ func TestACloneWhoseHookLeavesAProgramRunningIsKept(t *testing.T) {
 // A hook may write down where the clone is, and tells a clone by the first commit it gets. Git 2.54 and
 // later also run hooks that a setting names.
 func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
+	t.Run("the installed git", func(t *testing.T) { compareCloneHooks(t, false) })
+	t.Run("a git without a hook command", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("a shell script cannot stand in for git there")
+		}
+		compareCloneHooks(t, true)
+	})
+}
+
+func compareCloneHooks(t *testing.T, isOld bool) {
+	t.Helper()
 	origin, hooks := t.TempDir(), t.TempDir()
 	gitIn(t, origin, "init", "-q")
 	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
@@ -700,6 +711,19 @@ func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := [][2]string{{"core.hooksPath", filepath.ToSlash(hooks)}, {"hook.named.event", "post-checkout"}, {"hook.named.command", filepath.ToSlash(filepath.Join(hooks, "post-checkout"))}}
+	if isOld {
+		settings = settings[:1]
+		installed, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := "#!/bin/sh\ncase \" $* \" in *' hook '*) exit 1;; esac\nexec '" + installed + "' \"$@\"\n"
+		programs := t.TempDir()
+		if err := os.WriteFile(filepath.Join(programs, "git"), []byte(old), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", programs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	t.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(len(settings)))
 	for i, setting := range settings {
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
