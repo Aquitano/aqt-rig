@@ -2,7 +2,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use rig_apply::Extent;
 use rig_config::{
     ChosenBy, Config, ENTRY_FILE, MACHINES_FILE, Machine as Remembered, NamedBy, Repo, Rig, Secret,
     check_id, check_report_url, machine_file, report_token_file, save_report_token,
@@ -168,18 +167,14 @@ impl Init {
         session.warn_of_other_home();
         let source = Git::new(repo.path.clone(), pinned.sync.branch, None);
         let report = session.apply(Applying {
-            place: &place,
-            remembered: &remembered,
             profile: Some(profile.clone()),
-            source: &source,
             config: Some(config),
             by: By::Hand {
                 command: Event::Init,
                 replace_in_the_way: self.replace_in_the_way,
                 overwrite: Vec::new(),
             },
-            extent: Extent::Everything,
-            dry_run: false,
+            ..Applying::by_hand(Event::Init, &place, &remembered, &source)
         });
         match &report.stopped {
             Some(stopped) => Err(stopped.into()),

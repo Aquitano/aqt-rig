@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use rig_apply::Extent;
 use rig_config::{Config, ConfigError, Machine as Remembered, Rig};
 use rig_state::{ApplyResult, Event, update};
 use rig_sync::Git;
@@ -81,14 +80,11 @@ impl Apply {
         }
         let source = Git::new(place.repo.path.clone(), rig.sync.branch, None);
         let report = session.apply(Applying {
-            place: &place,
-            remembered: &remembered,
             profile: Some(profile),
-            source: &source,
             config: Some(config),
             by: By::Hand { command: Event::Apply, replace_in_the_way: false, overwrite },
-            extent: Extent::Everything,
             dry_run,
+            ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
         session.follow_release(&place.repo.path, dry_run);
         let applied = Applied::new(session, &place, report, dry_run);

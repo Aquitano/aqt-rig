@@ -1,16 +1,15 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use rig_apply::Extent;
 use rig_config::{Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, Rig, Tree};
 use rig_native::links::resolve;
 use rig_state::{Event, Hold, Journal, Run, RunEnd, RunId};
-use rig_sync::{Git, SyncSource};
+use rig_sync::SyncSource;
 use rig_system::read_commit;
 use serde::Serialize;
 
-use crate::applying::{Applied, Applying, By};
-use crate::checkout::{Checkout, build};
+use crate::applying::{Applied, ApplyJson, Applying};
+use crate::checkout::{Checkout, build, git_of};
 use crate::command::{Command, Operands};
 use crate::commands::plan::described;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
@@ -61,7 +60,7 @@ fn apply_historical(
     let (Some(revision), Some(profile)) = (run.revision, run.profile) else {
         return Err(Failure::new("that run has no revision or no profile to go back to"));
     };
-    let git = Git::new(repo.path.clone(), Rig::load(&repo.path).0.sync.branch, None);
+    let git = git_of(&repo.path);
     let branch = git.branch().map_err(Failure::new)?;
     let branch = branch.ok_or_else(|| Failure::new("the checkout is on no branch to return to"))?;
     let target = revision.to_string();
@@ -74,20 +73,11 @@ fn apply_historical(
     }
     let applied = session.read_config(&repo.path).map(|config| {
         let place = session.place(repo.clone());
-        let source = Git::new(repo.path.clone(), Rig::load(&repo.path).0.sync.branch, None);
+        let source = git_of(&repo.path);
         let report = session.apply(Applying {
-            place: &place,
-            remembered: &remembered,
             profile: Some(profile),
-            source: &source,
             config: Some(config),
-            by: By::Hand {
-                command: Event::Apply,
-                replace_in_the_way: false,
-                overwrite: Vec::new(),
-            },
-            extent: Extent::Everything,
-            dry_run: false,
+            ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
         Applied::new(session, &place, report, false)
     });
@@ -119,15 +109,13 @@ impl Outcome for RolledBack {
     }
 
     fn json(&self) -> serde_json::Result<Json> {
-        Json::result(&self.applied.json()).map(|json| match json {
-            Json::Result(mut value) => {
-                if let Some(object) = value.as_object_mut() {
-                    object.insert("rollback".into(), true.into());
-                }
-                Json::Result(value)
-            }
-            other @ (Json::Nothing | Json::Document(_) | Json::Printed) => other,
-        })
+        #[derive(Serialize)]
+        struct Done<'a> {
+            #[serde(flatten)]
+            applied: ApplyJson<'a>,
+            rollback: bool,
+        }
+        Json::result(&Done { applied: self.applied.json(), rollback: true })
     }
 
     fn end(&self) -> Result<Exit, Failure> {
@@ -167,7 +155,7 @@ impl Preview {
                 run.repo.as_ref().map_or("an unknown folder".into(), |at| session.shown(at));
             obstacles.push(format!("that run applied another checkout, {other}"));
         }
-        let git = Git::new(repo.clone(), Rig::load(repo).0.sync.branch, None);
+        let git = git_of(repo);
         let changes = git.local_changes().map_err(Failure::new)?;
         if !changes.is_empty() {
             obstacles.push(format!("the checkout has {} local change(s)", changes.len()));

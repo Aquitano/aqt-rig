@@ -10,6 +10,7 @@ use rig_config::{
 };
 use rig_native::links::clean;
 use rig_script::{BuildError, Built, Limits, evaluate};
+use rig_sync::Git;
 use rig_system::ensure_hook;
 use rig_tools::{Interrupt, Place, Writer};
 
@@ -21,6 +22,11 @@ use crate::session::Session;
 pub struct Checkout {
     pub repo: Repo,
     pub remembered: Remembered,
+}
+
+/// Git in a checkout, with the branch that its rig.yaml names.
+pub fn git_of(repo: &Path) -> Git {
+    Git::new(repo.into(), Rig::load(repo).0.sync.branch, None)
 }
 
 impl Session<'_> {

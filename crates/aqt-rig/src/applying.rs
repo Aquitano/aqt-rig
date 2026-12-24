@@ -39,6 +39,20 @@ pub enum By {
     Hand { command: Event, replace_in_the_way: bool, overwrite: Vec<String> },
 }
 
+impl<'a> Applying<'a> {
+    /// A whole apply that someone asked for, which replaces nothing in the way unasked.
+    pub fn by_hand(
+        command: Event,
+        place: &'a Place,
+        remembered: &'a Remembered,
+        source: &'a Git,
+    ) -> Self {
+        let by = By::Hand { command, replace_in_the_way: false, overwrite: Vec::new() };
+        let extent = Extent::Everything;
+        Self { place, remembered, profile: None, source, config: None, by, extent, dry_run: false }
+    }
+}
+
 impl Session<'_> {
     pub fn apply(&mut self, applying: Applying<'_>) -> Report {
         let Applying { place, remembered, profile, source, mut config, by, extent, dry_run } =

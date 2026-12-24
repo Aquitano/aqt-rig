@@ -1,13 +1,11 @@
 use std::ffi::OsString;
 
-use rig_apply::Extent;
-use rig_config::Rig;
 use rig_state::{Event, Hold};
 use rig_sync::{Git, Revision};
 use rig_system::Source;
 
-use crate::applying::{Applied, Applying, By};
-use crate::checkout::Checkout;
+use crate::applying::{Applied, Applying};
+use crate::checkout::{Checkout, git_of};
 use crate::command::Command;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
@@ -30,26 +28,15 @@ impl Command for Resume {
         if !rig_config::same_folder(&hold.repo, &repo.path) {
             return Err(Failure::new("the rollback hold belongs to another config repository"));
         }
-        let rig = Rig::load(&repo.path).0;
-        let source = Git::new(repo.path.clone(), rig.sync.branch.clone(), None);
+        let source = git_of(&repo.path);
         go_back(&source, &hold)?;
         let config = session.read_config(&repo.path)?;
         let place = session.place(repo);
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
+        // The profile is the one of this machine, since the run it went back to may have had another.
         let report = session.apply(Applying {
-            place: &place,
-            remembered: &remembered,
-            // The one of this machine, since the run it went back to may have had another.
-            profile: None,
-            source: &source,
             config: Some(config),
-            by: By::Hand {
-                command: Event::Apply,
-                replace_in_the_way: false,
-                overwrite: Vec::new(),
-            },
-            extent: Extent::Everything,
-            dry_run: false,
+            ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
         let applied = Applied::new(session, &place, report, false);
         let clear = applied.report.stopped.is_none()
