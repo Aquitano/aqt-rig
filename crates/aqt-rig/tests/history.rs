@@ -113,9 +113,10 @@ export default rig({{
         assert_eq!(ended.unwrap().status.code(), None, "{checkout}: {how}");
     }
 
-    /// Runs the commands that `resume` tells the owner to.
+    /// Runs the commands that `resume` tells the owner to, on a machine where that happened before.
     #[cfg(unix)]
     fn follow_resume(&self) {
+        self.git(&["branch", "rollback-leftovers-1"]);
         let refused = self.rig(&["resume"]);
         let why = String::from_utf8(refused.stderr).unwrap();
         assert_eq!(refused.status.code(), Some(3), "{why}");
@@ -126,14 +127,14 @@ export default rig({{
             ("commit.gpgSign", "false"),
         ];
         let mut shell = self.clean(Command::new("sh"));
-        shell.args(["-c", commands]).env("GIT_CONFIG_COUNT", settings.len().to_string());
+        shell.args(["-ec", commands]).env("GIT_CONFIG_COUNT", settings.len().to_string());
         for (at, (name, value)) in settings.iter().enumerate() {
             shell.env(format!("GIT_CONFIG_KEY_{at}"), name);
             shell.env(format!("GIT_CONFIG_VALUE_{at}"), value);
         }
         let ended = shell.output().unwrap();
         assert!(ended.status.success(), "{commands}: {ended:?}");
-        self.git(&["branch", "-D", "rollback-leftovers"]);
+        self.git(&["branch", "-D", "rollback-leftovers-1", "rollback-leftovers-2"]);
     }
 
     fn apply(&self) {
