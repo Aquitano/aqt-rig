@@ -134,6 +134,7 @@ impl Entry {
 }
 
 const OPERANDS: &str = "operands";
+const VERSION: &str = "version";
 const HELP: &str = "help";
 
 /// The command an argument list names, from the root on.
@@ -280,7 +281,7 @@ fn read_switch(text: &str) -> Option<bool> {
 
 fn define() -> clap::Command {
     let help = Arg::new(HELP).long(HELP).short('h').global(true).action(ArgAction::SetTrue);
-    let version = Arg::new("version").long("version").short('v').action(ArgAction::SetTrue);
+    let version = Arg::new(VERSION).long(VERSION).short('v').action(ArgAction::SetTrue);
     let root = ROOT.define().args([help, version].map(as_go_reads_it));
     <Flags as clap::Args>::augment_args(root).mut_args(as_go_reads_it)
 }
@@ -344,6 +345,8 @@ struct Line {
     matches: ArgMatches,
     operands: Vec<OsString>,
     wants_help: bool,
+    /// Asked before the name of a command, which then does not run.
+    wants_version: bool,
 }
 
 impl Line {
@@ -361,7 +364,8 @@ impl Line {
         let operands = leaf.try_get_many::<OsString>(OPERANDS).ok().flatten();
         Ok(Self {
             operands: operands.into_iter().flatten().cloned().collect(),
-            wants_help: leaf.get_one::<bool>(HELP).copied().unwrap_or_default(),
+            wants_help: leaf.get_flag(HELP),
+            wants_version: matches.get_flag(VERSION),
             matches: leaf.clone(),
             named,
             flags,
@@ -387,10 +391,8 @@ impl Line {
     }
 
     fn run(self, session: &mut Session<'_>) -> Answer {
-        let is_root = self.named.0.len() == 1;
-        let wants_version = || self.matches.get_one::<bool>("version") == Some(&true);
         let entry = self.named.entry();
-        if is_root && !self.wants_help && wants_version() {
+        if self.wants_version && !self.wants_help {
             let text = format!("aqt-rig version {}\n", session.machine.version);
             return Ok(Box::new(Text(text)));
         }

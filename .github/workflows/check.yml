@@ -85,11 +85,26 @@ jobs:
           AQT_RIG_TEST_TSC: "1"
 
   rust:
-    name: rust (${{ matrix.os }})
+    name: rust (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+          - os: macos-latest
+          # As for Go, the tests of Windows run as several jobs.
+          - os: windows-latest
+            shard: cli
+            packages: -p aqt-rig
+          - os: windows-latest
+            shard: apply
+            packages: -p rig-apply
+          - os: windows-latest
+            shard: sync
+            packages: -p rig-sync
+          - os: windows-latest
+            shard: rest
+            packages: --workspace --exclude aqt-rig --exclude rig-apply --exclude rig-sync
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -108,11 +123,16 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: rust-${{ matrix.os }}-${{ hashFiles('mise.toml', 'Cargo.lock') }}
-          restore-keys: rust-${{ matrix.os }}-
+          key: rust-${{ matrix.os }}-${{ matrix.shard }}-${{ hashFiles('mise.toml', 'Cargo.lock') }}
+          restore-keys: rust-${{ matrix.os }}-${{ matrix.shard }}-
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+        if: ${{ !matrix.shard || matrix.shard == 'rest' }}
+      # The folder for temporary files there has a short name, which programs spell in two ways.
+      - run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"; echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        if: runner.os == 'Windows'
+        shell: bash
+      - run: cargo test ${{ matrix.packages || '--workspace' }} --locked --no-fail-fast
 
   upgrade:
     name: upgrade (${{ matrix.os }})

@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -353,7 +355,11 @@ func (f *fixture) rustInput(args []string, sys cli.System, now time.Time) rustIn
 			delete(in.Env, name)
 		}
 	}
-	maps.Copy(in.Env, f.env)
+	for name, value := range f.env {
+		// Windows starts a process with Path, which is the PATH a test sets.
+		maps.DeleteFunc(in.Env, func(other, _ string) bool { return runtime.GOOS == "windows" && strings.EqualFold(other, name) })
+		in.Env[name] = value
+	}
 	toolNames := map[secrets.Tool]string{secrets.Varlock: "varlock", secrets.TypeScript: "typescript", secrets.Node: "node"}
 	packings := map[secrets.Packing]string{secrets.TarGz: "tar-gz", secrets.Zip: "zip"}
 	for tool, asset := range sys.Downloads {
@@ -923,7 +929,7 @@ func (f *fixture) shot(root string) map[string]string {
 			return fs.SkipDir
 		case d.IsDir():
 			found[plainOutput(path)] = mode
-		case info.Mode()&fs.ModeSymlink != 0:
+		case links.IsLink(info):
 			target, err := os.Readlink(path)
 			found[path] = "link to " + target
 			return err
@@ -1031,7 +1037,7 @@ func mirrored(from, to string) error {
 		isThere = false
 	}
 	switch {
-	case info.Mode()&fs.ModeSymlink != 0:
+	case links.IsLink(info):
 		target, err := os.Readlink(from)
 		if err != nil {
 			return err
