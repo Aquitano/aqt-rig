@@ -136,6 +136,8 @@ pub struct Attended<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
     Everything,
+    /// Runs no step and undoes none. Their records stay as they are.
+    WithoutSteps,
     /// Only the files edited key by key, so a key an app changed is put back. It saves no result.
     Settings,
 }
@@ -363,7 +365,7 @@ impl Run<'_> {
         }
         let plan = plan?;
         match self.extent {
-            Extent::Everything => {
+            Extent::Everything | Extent::WithoutSteps => {
                 self.everything(&config, &plan)?;
                 self.go_on()?;
                 self.skill_links(&config, &plan.profile)?;
@@ -410,7 +412,7 @@ impl Run<'_> {
                 let what = "settings unchanged until each file matches HEAD";
                 self.out.say(Level::Warn, "held", format!("{why}; {what}"));
             }
-            Extent::Everything => {
+            Extent::Everything | Extent::WithoutSteps => {
                 let what = "skills only until each file matches HEAD";
                 self.out.say(Level::Warn, "held", format!("{why}; {what}"));
                 self.go_on()?;
@@ -437,7 +439,9 @@ impl Run<'_> {
         let values = self.values(plan)?;
         let verdicts = plan.calls.iter().map(|call| values.known.decide(&call.when)).collect();
         let calls = Calls { plan, config, values: &values, verdicts, files, overwrite };
-        self.undo_released(&calls)?;
+        if self.extent != Extent::WithoutSteps {
+            self.undo_released(&calls)?;
+        }
         self.settle_kind_changes(&calls)?;
         self.plan_and_ask(&calls)?;
         self.make_calls(&calls)?;
@@ -458,6 +462,9 @@ impl Run<'_> {
                     if written.insert(&file.target) {
                         self.file_call(calls, call, &file.target);
                     }
+                }
+                CallKind::Step(step) if self.extent == Extent::WithoutSteps => {
+                    self.out.say(Level::Info, "step", format!("{}: not looked at", step.name));
                 }
                 CallKind::Step(step) => self.step_call(calls, call, step, verdict),
                 CallKind::Clean(clean) => self.clean_call(calls, call, clean, verdict)?,

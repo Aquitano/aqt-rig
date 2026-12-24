@@ -86,7 +86,7 @@ fn apply_historical(
                 replace_in_the_way: false,
                 overwrite: Vec::new(),
             },
-            extent: Extent::Everything,
+            extent: Extent::WithoutSteps,
             dry_run: false,
         });
         Applied::new(session, &place, report, false)

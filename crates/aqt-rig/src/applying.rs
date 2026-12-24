@@ -43,7 +43,7 @@ impl Session<'_> {
     pub fn apply(&mut self, applying: Applying<'_>) -> Report {
         let Applying { place, remembered, profile, source, mut config, by, extent, dry_run } =
             applying;
-        let is_kept = !dry_run && extent == Extent::Everything;
+        let is_kept = !dry_run && extent != Extent::Settings;
         let basis = match place.repo.is_chosen() {
             true if is_kept => source.basis(),
             true => Basis { head: source.head().ok().flatten(), is_exact: false },

@@ -289,6 +289,30 @@ fn rollback_refuses_to_replay_an_install_step_that_was_not_in_the_target_run() {
     assert_eq!(refused.status.code(), Some(3));
 }
 
+#[test]
+fn rollback_runs_no_install_step_and_resume_does() {
+    let machine = Machine::new();
+    let calls = |text: &str| {
+        let step =
+            r#"m.step("tool", { check: exists("~/tool"), run: shell`echo ran >> "$HOME/tool"` });"#;
+        format!(r#"m.text("~/.greeting", "{text}\n"); {step}"#)
+    };
+    machine.commit(&calls("first"));
+    machine.apply();
+    machine.commit(&calls("second"));
+    machine.apply();
+    let tool = machine.home().join("tool");
+    fs::remove_file(&tool).unwrap();
+
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let rolled_back = machine.rig(&["rollback", &id]);
+    assert!(rolled_back.status.success(), "{rolled_back:?}");
+    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "first\n");
+    assert!(!tool.exists());
+    assert!(machine.rig(&["resume"]).status.success());
+    assert!(tool.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {

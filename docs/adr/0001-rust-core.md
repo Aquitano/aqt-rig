@@ -40,16 +40,16 @@ This is a replacement. During the migration Go is only what the Rust code is com
 | Write and give-back rule | `engine` | `rig-domain` | #204 |
 | Files, links, records, lock, processes | `doc`, `links`, `lock`, `command` | `rig-native` | #206 |
 | Worker policy, activation, protocol | the config and protocol in `worker` | `rig-worker` | #207 |
-| Worker program: its service, the loop that claims and runs jobs, Git, telemetry | the rest of `worker`, `cmd/argus-worker` | None yet | The next pull request on the stack |
+| Worker program: its service, the loop that claims and runs jobs, Git, telemetry | the rest of `worker`, `cmd/argus-worker` | `argus-worker` | #213 |
 | `rig.ts` and data files | `rigts`, `rigdata` | `rig-script`, `rig-yaml` | #208 |
 | Sync | `sync`, `git` | `rig-sync` | #211 |
-| Config, values, generated files, state, steps | `config`, `values`, `generated`, `state`, `skills`, `secrets`, `steps` | `rig-config`, `rig-files`, `rig-state`, `rig-tools` | Built, on top of sync |
-| Apply | `apply` | `rig-apply` | Built, on top of sync |
-| Status, validation, timer, hook, extensions, report, upgrades | `status`, `validate`, `timer`, `hook`, `extensions`, `report`, `upgrade` | `rig-status`, `rig-system` | Built, on top of sync |
-| Commands | `cli`, `cmd/aqt-rig` | `aqt-rig` | Built, on top of sync |
-| History and rollback | None | None yet | [Decision 0002](0002-history-and-rollback.md), after the parts above |
+| Config, values, generated files, state, steps | `config`, `values`, `generated`, `state`, `skills`, `secrets`, `steps` | `rig-config`, `rig-files`, `rig-state`, `rig-tools` | #212 |
+| Apply | `apply` | `rig-apply` | #212 |
+| Status, validation, timer, hook, extensions, report, upgrades | `status`, `validate`, `timer`, `hook`, `extensions`, `report`, `upgrade` | `rig-status`, `rig-system` | #212 |
+| Commands | `cli`, `cmd/aqt-rig` | `aqt-rig` | #212 |
+| History and rollback | None | `rig-state`, `aqt-rig` | #214, with what is left in [decision 0002](0002-history-and-rollback.md) |
 
-`rig-worker` is a library. It decides and it speaks the protocol, and no Rust program uses it yet, so the worker is not replaced. That takes a program that installs, starts, stops and upgrades as a service, runs the loop against Argus, passes its tests on Linux, macOS and Windows, and is measured against the Go worker.
+`rig-worker` decides and speaks the protocol, and the program `argus-worker` runs on it. The Go worker stays the released one until the new one passes its tests on Linux, macOS and Windows and against Argus.
 
 Most scenarios are still Go tests that run the Rust program beside the Go one. They move to Rust before the Go code goes, or its removal would take the proof with it. `rig-oracle` goes in the same release.
 
