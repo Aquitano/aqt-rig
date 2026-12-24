@@ -154,7 +154,8 @@ fn question(random: &mut Random) -> Json {
     if random.chance(2) {
         files[".env.local"] = json!(random.pick(&locals));
     }
-    if random.chance(8) {
+    let is_one_file = cfg!(target_os = "macos") && files[".env.local"].is_string();
+    if random.chance(8) && !is_one_file {
         files[".ENV.local"] = json!("A=1");
     }
     let git = match random.below(5) {
