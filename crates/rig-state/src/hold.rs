@@ -1,7 +1,7 @@
 //! The small durable marker that keeps sync from undoing a local rollback.
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::path::PathBuf;
 
 use rig_native::atomic::write_private;

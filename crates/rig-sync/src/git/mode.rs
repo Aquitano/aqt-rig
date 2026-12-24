@@ -137,7 +137,8 @@ impl Mode for Live {
             for (path, content) in files {
                 let input = With { input: Input::Bytes(content.clone()), ..With::default() };
                 let blob = trimmed(&git.run_with(["hash-object", "-w", "--stdin"], &input)?);
-                let entry = os_name(&[format!("100644,{blob},").as_bytes(), path.as_bytes()].concat());
+                let entry =
+                    os_name(&[format!("100644,{blob},").as_bytes(), path.as_bytes()].concat());
                 run(&["update-index".as_ref(), "--add".as_ref(), "--cacheinfo".as_ref(), &entry])?;
             }
             Ok(())

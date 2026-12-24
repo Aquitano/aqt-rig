@@ -5,10 +5,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use rig_config::{
-    Machine as Remembered, NamedBy, Repo, Rig, has_rig_file, report_token_file, same_folder,
-};
-use rig_native::links::clean;
+use rig_config::{Machine as Remembered, NamedBy, Repo, Rig, has_rig_file, report_token_file};
+use rig_native::links::{clean, same_place};
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::{Stream, Watch};
 use rig_state::{Event, ReportResult, load, update};
@@ -70,7 +68,7 @@ impl Session<'_> {
                 Err(_) => checkout.clone(),
             },
         };
-        let path = (target == checkout || same_folder(&target, &checkout)).then_some(target)?;
+        let path = (target == checkout || same_place(&target, &checkout)).then_some(target)?;
         Some(Repo { path, named_by: NamedBy::Machine, skipped: None })
     }
 

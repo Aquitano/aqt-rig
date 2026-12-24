@@ -1,9 +1,9 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex_lite::Regex;
-use rig_config::same_folder;
-use rig_native::links::is_link;
+use rig_native::links::{link_on_the_way, same_place};
 use rig_tools::{Mapper, SCHEMA, TSCONFIG, Tool, Tools, TypeCheckError};
 use serde::Deserialize;
 
@@ -63,49 +63,51 @@ pub fn check(tools: &Tools<'_>, editor: &EditorTypes<'_>, are_values_unread: boo
     }
 }
 
-const PACKAGE: &str = "./.rig/mapper";
+const MAPPER: &str = "./.rig/mapper";
+pub const MAPPER_MANIFEST: &str = ".rig/mapper/package.json";
 
-/// What decides which content mappers tsc starts. Two of the same key are an error, since tsc could
-/// read the other one.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Project {
-    extends: Option<serde_json::Value>,
-    references: Option<Vec<serde_json::Value>>,
-    #[serde(rename = "contentMappers")]
-    mappers: Option<Vec<Registration>>,
-}
-
-#[derive(Deserialize)]
-struct Registration {
-    package: String,
-    extensions: Option<Vec<String>>,
-}
-
-/// tsc may start every mapper the project names or none. So there may be only aqt-rig's own, in the
-/// words aqt-rig wrote it, `manifest`, and not behind a link.
+/// tsc may start every mapper the project names or none, so there may be only aqt-rig's own.
 fn mapper(repo: &Path, manifest: Option<&[u8]>) -> Mapper {
-    let is_own = || {
-        let project = std::fs::read(repo.join(TSCONFIG)).ok()?;
-        let project: Project = serde_json::from_slice(&project).ok()?;
-        let [mapper] = project.mappers.as_deref()? else { return None };
-        let reads_index = |extensions: &Vec<String>| extensions.iter().any(|e| e == ".aqt");
-        let is_alone = project.extends.is_none()
-            && project.references.is_none_or(|references| references.is_empty())
-            && mapper.package == PACKAGE
-            && mapper.extensions.as_ref().is_none_or(reads_index);
-        let mut path = repo.to_path_buf();
-        for part in [".rig", "mapper", "package.json"] {
-            path.push(part);
-            let info = path.symlink_metadata().ok()?;
-            if is_link(&info) {
-                return None;
-            }
-        }
-        let written = std::fs::read(path).ok()?;
-        Some(is_alone && manifest == Some(written.as_slice()))
+    let is_own = manifest.is_some_and(|manifest| is_own_mapper(repo, manifest));
+    if is_own { Mapper::Own } else { Mapper::Refused }
+}
+
+/// Whether the repo has aqt-rig's content mapper alone, in the words aqt-rig wrote it, `manifest`, and
+/// not behind a link.
+pub fn is_own_mapper(repo: &Path, manifest: &[u8]) -> bool {
+    uses_mapper(repo, &[])
+        && link_on_the_way(repo, MAPPER_MANIFEST).is_none()
+        && fs::read(repo.join(MAPPER_MANIFEST)).is_ok_and(|written| written == manifest)
+}
+
+/// Whether tsconfig.json names aqt-rig's content mapper and nothing that could start another one. When
+/// it lists what the mapper reads, `extensions` have to be among them.
+pub fn uses_mapper(repo: &Path, extensions: &[&str]) -> bool {
+    // Two of the same key are an error, since tsc could read the other one.
+    #[derive(Deserialize)]
+    struct Project {
+        extends: Option<serde_json::Value>,
+        references: Option<Vec<serde_json::Value>>,
+        #[serde(rename = "contentMappers")]
+        mappers: Option<Vec<Registration>>,
+    }
+    #[derive(Deserialize)]
+    struct Registration {
+        package: String,
+        extensions: Option<Vec<String>>,
+    }
+    let Ok(project) = fs::read(repo.join(TSCONFIG)) else { return false };
+    let Ok(Project { extends: None, references, mappers: Some(mappers) }) =
+        serde_json::from_slice(&project)
+    else {
+        return false;
     };
-    if is_own() == Some(true) { Mapper::Own } else { Mapper::Refused }
+    let reads_all = |listed: &Vec<String>| {
+        let mut needed = extensions.iter().chain(&[".aqt"]);
+        needed.all(|extension| listed.iter().any(|name| name == extension))
+    };
+    references.is_none_or(|references| references.is_empty())
+        && matches!(&mappers[..], [only] if only.package == MAPPER && only.extensions.as_ref().is_none_or(reads_all))
 }
 
 #[expect(clippy::expect_used, reason = "the pattern is constant")]
@@ -155,7 +157,7 @@ fn is_in_legacy_library(file: &Path, repo: &Path) -> bool {
         folder.and_then(Path::file_name).is_some_and(|found| found.eq_ignore_ascii_case(name))
     };
     file.ancestors().skip(1).any(|folder| {
-        named(Some(folder), "lib") && named(folder.parent(), ".rig") && same_folder(folder, &legacy)
+        named(Some(folder), "lib") && named(folder.parent(), ".rig") && same_place(folder, &legacy)
     })
 }
 
@@ -174,8 +176,6 @@ fn in_repo(repo: &Path, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     /// tsc starts what the package.json of a mapper names, so nothing but aqt-rig's own may be there.

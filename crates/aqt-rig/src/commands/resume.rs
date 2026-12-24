@@ -25,7 +25,7 @@ impl Command for Resume {
             .rollback_hold()?
             .ok_or_else(|| Failure::new("this machine has no rollback hold"))?;
         let Checkout { repo, remembered } = session.repo_to_use("resume")?;
-        if !rig_config::same_folder(&hold.repo, &repo.path) {
+        if !rig_native::links::same_place(&hold.repo, &repo.path) {
             return Err(Failure::new("the rollback hold belongs to another config repository"));
         }
         let source = git_of(&repo.path);

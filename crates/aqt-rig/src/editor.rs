@@ -11,13 +11,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rig_config::{RIG_FILE, Tree};
 use rig_native::atomic::stage;
 use rig_native::if_there;
-use rig_native::links;
+use rig_native::links::{self, link_on_the_way};
+use rig_status::validate::{MAPPER_MANIFEST, is_own_mapper, uses_mapper};
 use rig_sync::{Git, SKILL_FILE, may_have_history};
-use rig_tools::{CodegenError, Place, SCHEMA, TSCONFIG, Tools};
-use serde::{Deserialize, Serialize};
+use rig_tools::{CodegenError, Place, SCHEMA, Tools};
+use serde::Serialize;
 use serde_json::json;
 
-use crate::repo_files::{link_on_the_way, make_folder};
+use crate::repo_files::make_folder;
 
 const HELPER: &str = include_str!("../../../internal/rigts/helper.ts");
 const STATUS: &str = include_str!("../../../internal/rigts/status.ts");
@@ -35,10 +36,8 @@ const HELPER_FILE: &str = ".rig/aqt-rig.ts";
 pub const TYPES_FILE: &str = "varlock-types.ts";
 /// The folder with the schema that asks Varlock for types. A plain `varlock load` never reads it.
 const TYPES_FOLDER: &str = ".rig/varlock";
-const MAPPER: &str = "./.rig/mapper";
 /// Makes this program answer tsc.
 pub const MAPPER_ARGUMENT: &str = "__map-rig-data";
-const MAPPER_MANIFEST: &str = ".rig/mapper/package.json";
 /// Stands for the types of the repo. A change to it makes tsc ask for them again.
 pub const MAPPER_INDEX: &str = ".rig/mapper/repo.aqt";
 
@@ -198,9 +197,7 @@ fn write(repo: &Path, name: &str, text: &str) -> Result<(), EditorError> {
 
 /// Whether the repo has the content mapper as this program writes it, with no link that could replace it.
 pub fn has_mapper(repo: &Path, mapper: &Path) -> bool {
-    uses_mapper(repo, &[])
-        && link_on_the_way(repo, MAPPER_MANIFEST).is_none()
-        && fs::read(repo.join(MAPPER_MANIFEST)).is_ok_and(|is| is == manifest(mapper).as_bytes())
+    is_own_mapper(repo, manifest(mapper).as_bytes())
 }
 
 /// Makes tsc read the types of the repo again.
@@ -210,35 +207,6 @@ pub fn touch_index(repo: &Path, mapper: &Path) -> io::Result<()> {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     write(repo, MAPPER_INDEX, &format!("// Repo paths changed. {now}\n")).map_err(io::Error::other)
-}
-
-/// Whether tsconfig.json names aqt-rig's content mapper and nothing that could start another one. When
-/// it lists what the mapper reads, `extensions` have to be among them.
-pub fn uses_mapper(repo: &Path, extensions: &[&str]) -> bool {
-    #[derive(Deserialize)]
-    struct Project {
-        extends: Option<serde_json::Value>,
-        references: Option<Vec<serde_json::Value>>,
-        #[serde(rename = "contentMappers")]
-        mappers: Option<Vec<Registration>>,
-    }
-    #[derive(Deserialize)]
-    struct Registration {
-        package: String,
-        extensions: Option<Vec<String>>,
-    }
-    let Ok(project) = fs::read(repo.join(TSCONFIG)) else { return false };
-    let Ok(Project { extends: None, references, mappers: Some(mappers) }) =
-        serde_json::from_slice(&project)
-    else {
-        return false;
-    };
-    let reads_all = |listed: &Vec<String>| {
-        let mut needed = extensions.iter().chain(&[".aqt"]);
-        needed.all(|extension| listed.iter().any(|name| name == extension))
-    };
-    references.is_none_or(|references| references.is_empty())
-        && matches!(&mappers[..], [only] if only.package == MAPPER && only.extensions.as_ref().is_none_or(reads_all))
 }
 
 fn manifest(mapper: &Path) -> String {

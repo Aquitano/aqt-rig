@@ -43,7 +43,7 @@ pub use machine::{
 pub use pin::{Pin, PinCheck, PinError, PinVerdict, RELEASES, Release, SetPinError, with_pin};
 pub use preference::{PREFERENCES_FOLDER, Preference, TooLong, preference_file};
 pub use problem::{ConfigError, Problem, Problems};
-pub use repo::{FindRepoError, NamedBy, Repo, Search, expand_home, same_folder};
+pub use repo::{FindRepoError, NamedBy, Repo, Search, expand_home};
 pub use rig_file::{Manager, Period, RIG_FILE, Rig, SyncSettings, UpgradeSettings, has_rig_file};
 pub use skills::{SkillFolder, clashing_skills, skill_folder_of};
 pub use text::{Pattern, escape_html, quote, shell_path, suggest};

@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rig_config::same_folder;
-use rig_native::links::same_path;
+use rig_native::links::{same_path, same_place};
 use rig_native::records::path_text;
 use rig_sync::{
     Code, Committed, RepoPath, Report, Setting, State as SyncState, Stopped, Update, Waiting,
@@ -228,7 +227,7 @@ impl SyncRecord {
     /// The release the last sync of the checkout `repo` held for.
     pub fn wanted_for(&self, repo: &Path) -> Option<String> {
         let wanted = self.wanted()?;
-        let is_here = |of: &PathBuf| same_path(of, repo) || same_folder(of, repo);
+        let is_here = |of: &PathBuf| same_path(of, repo) || same_place(of, repo);
         wanted.repo.as_ref().is_none_or(is_here).then_some(wanted.release)
     }
 

@@ -18,8 +18,8 @@ mod paths;
 
 use paths::{Identity, identity, inside, linkable, make_folder, parent, remove_link};
 pub use paths::{
-    canonical, clean, display, in_home, in_repo, is_link, located, make, on_the_way, reach,
-    resolve, same_path, target, within,
+    canonical, clean, display, in_home, in_repo, is_link, link_on_the_way, located, make,
+    on_the_way, reach, resolve, same_path, same_place, target, within,
 };
 
 #[derive(Debug, thiserror::Error)]

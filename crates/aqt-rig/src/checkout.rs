@@ -6,9 +6,9 @@ use std::sync::{Arc, PoisonError};
 use rig_apply::{Level, is_held_by_pin};
 use rig_config::{
     Config, FindRepoError, Machine as Remembered, PinCheck, Plan, Release, Repo, Rig, Search, Tree,
-    quote, same_folder, shell_path,
+    quote, shell_path,
 };
-use rig_native::links::clean;
+use rig_native::links::{clean, same_place};
 use rig_script::{BuildError, Built, Limits, evaluate};
 use rig_sync::Git;
 use rig_system::ensure_hook;
@@ -103,7 +103,7 @@ impl Session<'_> {
             }
             FindRepoError::NoRigFile { .. } | FindRepoError::None { .. } => error.into(),
         })?;
-        if let Some(skipped) = repo.skipped.as_ref().filter(|at| !same_folder(at, &repo.path)) {
+        if let Some(skipped) = repo.skipped.as_ref().filter(|at| !same_place(at, &repo.path)) {
             self.screen.note(
                 Level::Warn,
                 "repo",

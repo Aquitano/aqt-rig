@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use rig_config::{Os, Repo, same_folder, shell_path};
-use rig_native::links::{self, clean};
+use rig_config::{Os, Repo, shell_path};
+use rig_native::links::{self, clean, same_place};
 use rig_native::lock::Lock;
 use rig_native::records::StateFolder;
 use rig_state::{Hold, Moment};
@@ -90,7 +90,7 @@ impl<'m> Session<'m> {
     /// and whatever a step changes outside `HOME`.
     pub fn is_own_home(&self) -> bool {
         let own = &self.machine.home;
-        clean(&self.home) == clean(own) || same_folder(&self.home, own)
+        clean(&self.home) == clean(own) || same_place(&self.home, own)
     }
 
     /// The `--home` that a command to copy needs, or nothing when this shell works on that home anyway.

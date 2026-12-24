@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rig_config::{MACHINES_FILE, NamedBy, Repo};
+use rig_status::validate::uses_mapper;
 use rig_sync::{Git, SKILL_FILE};
 use rig_tools::{CodegenError, Interrupt, Place, SCHEMA};
 
@@ -14,7 +15,7 @@ use super::names::Names;
 use super::schemas::AgentSchemas;
 use super::slashed;
 use crate::editor::{
-    FOLDER, MAPPER_INDEX, TYPES_FILE, files, generate_in, has_mapper, repository_types, uses_mapper,
+    FOLDER, MAPPER_INDEX, TYPES_FILE, files, generate_in, has_mapper, repository_types,
 };
 use crate::machine::Machine;
 

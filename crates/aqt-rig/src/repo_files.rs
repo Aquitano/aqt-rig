@@ -15,29 +15,18 @@ pub fn make_folder(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-/// The first part of a slash path of the repo that is neither a folder nor a file of its own, such as
-/// a link that could lead out of the repo.
-pub fn link_on_the_way(repo: &Path, name: &str) -> Option<String> {
-    let ends = name.match_indices('/').map(|(at, _)| at).chain([name.len()]);
-    let mut parts = ends.filter_map(|end| name.get(..end));
-    parts
-        .find(|part| {
-            let found = repo.join(part).symlink_metadata();
-            found.is_ok_and(|found| !found.is_dir() && !found.is_file())
-        })
-        .map(str::to_owned)
-}
-
 /// Files that are written together. Each is written only while it holds what the caller read there.
 pub struct Changes<'r> {
     repo: &'r Path,
     made: Vec<Change>,
 }
 
-struct Change {
-    file: String,
-    was: Option<Vec<u8>>,
-    now: Vec<u8>,
+pub struct Change {
+    /// A slash path in the repo.
+    pub file: String,
+    /// What the file holds, and `None` is no file.
+    pub was: Option<Vec<u8>>,
+    pub now: Vec<u8>,
 }
 
 impl<'r> Changes<'r> {
@@ -45,15 +34,9 @@ impl<'r> Changes<'r> {
         Self { repo, made: Vec::new() }
     }
 
-    /// Writes a file, given as a slash path. `was` is what it holds, and `None` is no file.
-    pub fn write(
-        &mut self,
-        file: String,
-        was: Option<Vec<u8>>,
-        now: Vec<u8>,
-    ) -> Result<(), ChangeError> {
-        put(&self.repo.join(&file), was.as_deref(), &now)?;
-        self.made.push(Change { file, was, now });
+    pub fn write(&mut self, change: Change) -> Result<(), ChangeError> {
+        put(&self.repo.join(&change.file), change.was.as_deref(), &change.now)?;
+        self.made.push(change);
         Ok(())
     }
 
@@ -101,7 +84,11 @@ mod tests {
 
     use std::fs;
 
-    use super::Changes;
+    use super::{Change, Changes};
+
+    fn change(file: &str, was: Option<&[u8]>, now: &[u8]) -> Change {
+        Change { file: file.into(), was: was.map(Into::into), now: now.into() }
+    }
 
     #[test]
     fn a_file_someone_changed_meanwhile_keeps_what_they_wrote() {
@@ -109,13 +96,13 @@ mod tests {
         let path = |name: &str| repo.path().join(name);
         fs::write(path("mine"), "edited").unwrap();
         let mut changes = Changes::new(repo.path());
-        assert!(changes.write("mine".into(), Some(b"read".into()), b"new".into()).is_err());
-        assert!(changes.write("mine".into(), None, b"new".into()).is_err());
+        assert!(changes.write(change("mine", Some(b"read"), b"new")).is_err());
+        assert!(changes.write(change("mine", None, b"new")).is_err());
         assert_eq!(fs::read(path("mine")).unwrap(), b"edited");
 
         fs::write(path("old"), "old").unwrap();
-        changes.write("old".into(), Some(b"old".into()), b"new".into()).unwrap();
-        changes.write("sub/new".into(), None, b"new".into()).unwrap();
+        changes.write(change("old", Some(b"old"), b"new")).unwrap();
+        changes.write(change("sub/new", None, b"new")).unwrap();
         fs::write(path("sub/new"), "edited").unwrap();
         assert!(changes.undo().is_err());
         assert_eq!(fs::read(path("old")).unwrap(), b"old");

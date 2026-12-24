@@ -20,6 +20,7 @@ use rig_tools::{
 use serde::Serialize;
 
 use types::Types;
+pub use types::{MAPPER_MANIFEST, is_own_mapper, uses_mapper};
 use values::Checked;
 
 /// One thing that is wrong in the config.

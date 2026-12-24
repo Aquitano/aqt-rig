@@ -83,6 +83,24 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     matches!(relative(a, b, ignore_case), Some(rest) if rest.as_os_str() == ".")
 }
 
+/// Whether both paths lead to one file or folder that exists.
+pub fn same_place(a: &Path, b: &Path) -> bool {
+    matches!((resolve(a), resolve(b)), (Ok(a), Ok(b)) if same_path(&a, &b))
+}
+
+/// The first part of `path`, a slash path in `root`, that is there and neither a folder nor a file of
+/// its own, such as a link that could lead out of `root`.
+pub fn link_on_the_way(root: &Path, path: &str) -> Option<String> {
+    let ends = path.match_indices('/').map(|(at, _)| at).chain([path.len()]);
+    let mut parts = ends.filter_map(|end| path.get(..end));
+    parts
+        .find(|part| {
+            let found = root.join(part).symlink_metadata();
+            found.is_ok_and(|found| !found.is_dir() && !found.is_file())
+        })
+        .map(str::to_owned)
+}
+
 /// Whether `path` is `folder` or inside it, as both are spelled.
 pub fn within(path: &Path, folder: &Path) -> bool {
     inside(folder, path).is_some()

@@ -5,6 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use rig_config::{Pin, Release};
+use rig_native::links::link_on_the_way;
 use serde::Deserialize;
 
 use super::Problem;
@@ -93,18 +94,6 @@ impl Copied {
         }
         wrong
     }
-}
-
-/// The first part of `path` that is neither a folder nor a file of its own.
-fn link_on_the_way(repo: &Path, path: &str) -> Option<String> {
-    let ends = path.match_indices('/').map(|(at, _)| at).chain([path.len()]);
-    for prefix in ends.filter_map(|end| path.get(..end)) {
-        let info = repo.join(prefix).symlink_metadata().ok()?;
-        if !info.is_dir() && !info.is_file() {
-            return Some(prefix.into());
-        }
-    }
-    None
 }
 
 /// Lists each file of an extension that imports `aqt-rig` by its bare name. tsc finds that name

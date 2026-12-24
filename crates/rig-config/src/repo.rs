@@ -134,14 +134,8 @@ impl Search<'_> {
             Some(repo) => (expand_home(repo, self.home), NamedBy::Machine),
             None => (self.home.join(".dotfiles"), NamedBy::Dotfiles),
         };
-        if same_folder(folder, &remembered) { named_by } else { NamedBy::Folder }
+        if links::same_place(folder, &remembered) { named_by } else { NamedBy::Folder }
     }
-}
-
-/// Whether two paths lead to one folder that exists.
-pub fn same_folder(a: &Path, b: &Path) -> bool {
-    let (a, b) = (links::resolve(a), links::resolve(b));
-    a.is_ok_and(|a| b.is_ok_and(|b| links::same_path(&a, &b)))
 }
 
 /// Gives a path that starts with `~` its place in the home folder.

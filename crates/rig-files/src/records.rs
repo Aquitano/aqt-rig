@@ -8,7 +8,7 @@ use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
 use rig_native::doc::{self, Format, from_typed, to_typed};
 use rig_native::hex;
-use rig_native::links::{located, resolve, same_path};
+use rig_native::links::{located, same_place};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -78,7 +78,7 @@ impl Files<'_> {
             // Most have the same name, and the disk is slow to ask about every pair.
             let declared = of_its_format().any(|declared| declared.target == file.target) || {
                 let path = file.path(self.home);
-                of_its_format().any(|declared| same_file(&declared.path(self.home), &path))
+                of_its_format().any(|declared| same_place(&declared.path(self.home), &path))
             };
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
@@ -111,7 +111,7 @@ impl Files<'_> {
         let listing = self.state.all_records()?;
         Ok(listing.read.into_iter().find(|records| {
             records.target != file.target
-                && same_file(&expand_home(Path::new(&records.target), self.home), &path)
+                && same_place(&expand_home(Path::new(&records.target), self.home), &path)
         }))
     }
 
@@ -168,10 +168,6 @@ fn format_named(name: &str) -> Option<FileFormat> {
         .into_iter()
         .chain([FileFormat::Text])
         .find(|format| format.to_string() == name)
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((resolve(a), resolve(b)), (Ok(a), Ok(b)) if same_path(&a, &b))
 }
 
 /// An address in the order its record is saved in.

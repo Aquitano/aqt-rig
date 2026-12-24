@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use include_dir::{Dir, include_dir};
 use rig_native::atomic::{ChangeError, Whose, rename_new, sweep, write_private};
+use rig_native::links::link_on_the_way;
 use rig_native::{hex, if_there, is_missing};
 use rig_script::specifiers;
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ use similar::TextDiff;
 
 use crate::editor;
 use crate::example::EXAMPLE;
-use crate::repo_files::{Changes, link_on_the_way, make_folder};
+use crate::repo_files::{Change, Changes, make_folder};
 
 /// Where the copies of a repo are.
 pub const FOLDER: &str = "lib";
@@ -198,7 +199,8 @@ impl Manifest {
         modules.push(copied);
         modules.sort_by(|a, b| a.name.cmp(&b.name));
         let text = rig_status::json(&Written { modules }).map_err(ManifestError::Parse)? + "\n";
-        Ok(changes.write(MANIFEST.into(), data, text.into_bytes())?)
+        let change = Change { file: MANIFEST.into(), was: data, now: text.into_bytes() };
+        Ok(changes.write(change)?)
     }
 }
 
@@ -269,8 +271,8 @@ pub fn add(repo: &Path, name: &str, release: &str) -> Result<Added, CopyError> {
     // The copy goes in last: only its folder keeps the next add from starting over after this one was
     // cut off.
     let write = || {
-        for Rewritten { file, was, now } in rewritten {
-            changes.write(file, Some(was), now)?;
+        for change in rewritten {
+            changes.write(change)?;
         }
         manifest.write(copied, &mut changes)?;
         place_copy(repo, &into, None, &files)
@@ -389,14 +391,8 @@ fn remove_folder(path: &Path) -> io::Result<()> {
 
 /// What the code of a repo becomes once it imports a copy.
 struct Imports {
-    rewritten: Vec<Rewritten>,
+    rewritten: Vec<Change>,
     untouched: Vec<String>,
-}
-
-struct Rewritten {
-    file: String,
-    was: Vec<u8>,
-    now: Vec<u8>,
 }
 
 fn point_imports(repo: &Path, name: &str, files: &Files) -> Result<Imports, CopyError> {
@@ -434,7 +430,7 @@ fn point_imports(repo: &Path, name: &str, files: &Files) -> Result<Imports, Copy
         if matches!(source, std::borrow::Cow::Owned(_)) {
             return Err(CopyError::Code(format!("{file}: it is not UTF-8")));
         }
-        found.rewritten.push(Rewritten { file, was, now: now.into_bytes() });
+        found.rewritten.push(Change { file, was: Some(was), now: now.into_bytes() });
     }
     Ok(found)
 }
