@@ -305,7 +305,8 @@ fn last_change(path: &Path) -> Result<Seen, ScopeError> {
             if entry.file_name() == ".git" {
                 return Ok(Seen::NestedRepo);
             }
-            let found = match entry.metadata() {
+            // On Windows a listing can give a folder the time it had before its last change.
+            let found = match fs::symlink_metadata(entry.path()) {
                 Ok(found) => found,
                 Err(error) if absent(&error) => continue,
                 Err(error) => return Err(unreadable(&entry.path())(error)),
