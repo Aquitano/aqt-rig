@@ -438,7 +438,7 @@ var worded = []struct {
 	{regexp.MustCompile(`^interrupted: context canceled$`), "interrupted"},
 	{regexp.MustCompile(`: signal: killed$`), ": cancelled"},
 	// Windows gives a program that was ended the exit status 1.
-	{regexp.MustCompile(`(slow: undo failed, the next run tries again: )exit status 1$`), "$1cancelled"},
+	{regexp.MustCompile(`(slow: undo failed, the next run tries again: )exit status 1$`), "${1}cancelled"},
 	{regexp.MustCompile(`(cancelled, so nothing was saved: )(?:EOF|unexpected end of file)$`), "$1 EOF"},
 	{regexp.MustCompile(`^(?:a JSON or TOML target holds a record of another kind|\S+ is still what an earlier profile made it, .*)$`), "of another kind"},
 	{regexp.MustCompile(` on the tool path: executable file not found in (?:\$PATH|%PATH%)`), " on the tool path"},
