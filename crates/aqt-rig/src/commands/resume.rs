@@ -105,11 +105,16 @@ fn stop_for_leftovers(git: &Git, other: &Revision, hold: &Hold) -> Result<(), Fa
     let unlock = git.index_lock().map_err(Failure::new)?.map_or_else(String::new, |lock| {
         format!("make sure that no other git runs there and remove {}; ", lock.display())
     });
+    // On a branch that exists, the first command would fail and the commit land on the current one.
+    let mut n = 1;
+    while git.resolve_branch(&format!("rollback-leftovers-{n}")).is_ok() {
+        n += 1;
+    }
     // A stash refuses a folder that is a link in one of the commits.
     let git = format!("git -C {}", shell_path(&hold.repo.to_string_lossy()));
     let branch = shell_path(&hold.branch);
     let text = format!(
-        "the rollback was cut off while git changed the checkout, which left {}; an edit you made since can be among them; {unlock}keep them on a branch of their own, then run aqt-rig resume again: {git} checkout -b rollback-leftovers && {git} add --all && {git} commit --allow-empty -m leftovers && {git} checkout --no-overwrite-ignore {branch}",
+        "the rollback was cut off while git changed the checkout, which left {}; an edit you made since can be among them; {unlock}keep every change of the checkout on a branch of its own, then run aqt-rig resume again: {git} checkout -b rollback-leftovers-{n}; {git} add --all; {git} commit --allow-empty -m leftovers; {git} checkout --no-overwrite-ignore {branch}",
         list(&left)
     );
     Err(Failure::new(text).ending(Exit::NeedsYou))
