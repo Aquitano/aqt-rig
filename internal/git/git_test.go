@@ -685,6 +685,37 @@ func TestACloneWhoseHookLeavesAProgramRunningIsKept(t *testing.T) {
 	}
 }
 
+// A hook may write down where the clone is, and tells a clone by the first commit it gets.
+func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
+	origin, hooks := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	hook := "#!/bin/sh\necho \"$1 $2 $3 $(git rev-parse HEAD) $(pwd)\" >> \"$(git rev-parse --show-toplevel)/seen\"\n"
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", filepath.ToSlash(hooks))
+	parent := t.TempDir()
+	plain, dir := filepath.Join(parent, "one", "repo"), filepath.Join(parent, "two", "repo")
+	gitIn(t, parent, "clone", "-q", origin, plain)
+	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(plain, "seen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "seen"))
+	if expected := strings.ReplaceAll(string(want), "/one/repo", "/two/repo"); string(got) != expected || !strings.Contains(expected, "/two/repo") {
+		t.Errorf("the hook saw %q, and in a clone by git %q", got, expected)
+	}
+}
+
 // git exits with the code of a post-checkout hook that fails, such as the one of git-lfs where it is
 // not installed. The clone is whole, so the next init finds it. One that could not check out is not.
 func TestACloneStaysWhenOnlyItsHookFails(t *testing.T) {
