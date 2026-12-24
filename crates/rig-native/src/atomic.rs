@@ -109,10 +109,9 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
 /// replaced. A file keeps its mode, and a new one gets 0600, or 0700 in place of a link to a script.
 ///
 /// The new file and the old one change places in one step, so a change that lands just before is
-/// found and put back. Two cases have no such step: a file system without an exchange, and a link
-/// on Windows. There the file is compared right before the rename, and a change in between is lost.
-/// So is one that an app writes through a file it opened before the exchange, and on Windows one that
-/// lands between the two renames that its exchange consists of.
+/// found and put back. Windows takes two steps, and a change that lands between them stays. Some file
+/// systems have no exchange. There the file is compared right before the rename, and a change in
+/// between is lost. So is one that an app writes through a file it opened before the exchange.
 pub fn replace_checked(
     path: &Path,
     expected: Option<&[u8]>,
@@ -141,6 +140,7 @@ pub fn replace_checked(
             Ok(false) => Err(put_back(old, path, new).unwrap_or_else(raced)),
             Err(source) => Err(put_back(old, path, new).unwrap_or_else(|| failed("read")(source))),
         },
+        #[cfg(unix)]
         Exchange::Unsupported(staged) => {
             if !holds(path, expected).map_err(failed("read"))? {
                 return Err(raced());
@@ -151,6 +151,13 @@ pub fn replace_checked(
             Ok(false) => Err(raced()),
             Ok(true) | Err(_) => Err(failed("replace")(source)),
         },
+        #[cfg(windows)]
+        Exchange::Overtaken { displaced, .. } => {
+            let is_replaced =
+                occupied(path).unwrap_or(false) && holds(&displaced, expected).unwrap_or(false);
+            let kept = if is_replaced { None } else { restore(displaced, path) };
+            Err(kept.unwrap_or_else(raced))
+        }
     }
 }
 
@@ -206,12 +213,28 @@ fn put_back(old: TempPath, path: &Path, new: &[u8]) -> Option<ChangeError> {
                 return None;
             }
             match system::exchange(ours, path) {
-                Exchange::Displaced(kept)
-                | Exchange::Unsupported(kept)
-                | Exchange::Failed { staged: kept, .. } => Some(strand(kept, path)),
+                Exchange::Displaced(kept) | Exchange::Failed { staged: kept, .. } => {
+                    Some(strand(kept, path))
+                }
+                #[cfg(unix)]
+                Exchange::Unsupported(kept) => Some(strand(kept, path)),
+                #[cfg(windows)]
+                Exchange::Overtaken { staged, displaced } => {
+                    strand(displaced, path);
+                    Some(strand(staged, path))
+                }
             }
         }
-        Exchange::Unsupported(old) | Exchange::Failed { staged: old, .. } => restore(old, path),
+        #[cfg(unix)]
+        Exchange::Unsupported(old) => restore(old, path),
+        Exchange::Failed { staged: old, .. } => restore(old, path),
+        #[cfg(windows)]
+        Exchange::Overtaken { staged: old, displaced } => {
+            if !holds(&displaced, Some(new)).unwrap_or(false) {
+                strand(displaced, path);
+            }
+            restore(old, path)
+        }
     }
 }
 
@@ -234,12 +257,13 @@ fn strand(old: TempPath, path: &Path) -> ChangeError {
 enum Exchange {
     /// What was at the path, now beside it.
     Displaced(TempPath),
+    #[cfg(unix)]
     Unsupported(TempPath),
+    /// Something else came to the path once `displaced` was moved away from it.
+    #[cfg(windows)]
+    Overtaken { staged: TempPath, displaced: TempPath },
     /// Both files are where they were.
-    Failed {
-        staged: TempPath,
-        source: io::Error,
-    },
+    Failed { staged: TempPath, source: io::Error },
 }
 
 /// Writes `data` to a file beside `path`, for a caller that then renames it there. It is on disk when
@@ -407,62 +431,31 @@ mod system {
 mod system {
     #![allow(unsafe_code)]
 
-    use std::fs;
     use std::io::{self, ErrorKind};
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use std::ptr::null;
 
     use tempfile::TempPath;
-    use windows_sys::Win32::Foundation::ERROR_UNABLE_TO_MOVE_REPLACEMENT_2;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
-    };
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
     use super::{Exchange, with_suffix};
 
+    /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
     pub fn exchange(staged: TempPath, path: &Path) -> Exchange {
-        // Windows does not say whether ReplaceFile replaces a link or what it leads to.
-        match fs::symlink_metadata(path) {
-            Ok(info) if info.file_type().is_symlink() => return Exchange::Unsupported(staged),
-            Ok(_) => {}
+        let displaced = match TempPath::try_from_path(with_suffix(&staged, ".old")) {
+            Ok(displaced) => displaced,
             Err(source) => return Exchange::Failed { staged, source },
+        };
+        if let Err(source) = rename_new(path, &displaced) {
+            return Exchange::Failed { staged, source };
         }
-        let aside = with_suffix(&staged, ".old");
-        match replace(path, &staged, &aside) {
-            Ok(()) => match TempPath::try_from_path(&aside) {
-                Ok(displaced) => Exchange::Displaced(displaced),
-                Err(source) => Exchange::Failed { staged, source },
-            },
-            Err(source) => {
-                if source.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32)
-                    && rename_new(&aside, path).is_err()
-                {
-                    let source = io::Error::other(format!(
-                        "{source}; what was there is in {}",
-                        aside.display()
-                    ));
-                    return Exchange::Failed { staged, source };
-                }
+        match rename_new(&staged, path) {
+            Ok(()) => Exchange::Displaced(displaced),
+            Err(source) if rename_new(&displaced, path).is_ok() => {
                 Exchange::Failed { staged, source }
             }
+            Err(_) => Exchange::Overtaken { staged, displaced },
         }
-    }
-
-    fn replace(path: &Path, staged: &Path, aside: &Path) -> io::Result<()> {
-        let (path, staged, aside) = (wide(path)?, wide(staged)?, wide(aside)?);
-        // SAFETY: the three names end in a zero and outlive the call.
-        let done = unsafe {
-            ReplaceFileW(
-                path.as_ptr(),
-                staged.as_ptr(),
-                aside.as_ptr(),
-                REPLACEFILE_IGNORE_MERGE_ERRORS,
-                null(),
-                null(),
-            )
-        };
-        if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 
     /// Renames a file, link or folder to a path that holds nothing.
