@@ -575,7 +575,7 @@ fn resume_after_leftovers(how: &str, names: impl Fn(&str) -> String) {
             let why = String::from_utf8(refused.stderr).unwrap();
             assert_eq!(refused.status.code(), Some(3), "{checkout}: {how}: {why}");
             assert!(why.contains(&names(checkout)) && why.contains("edit you made"), "{why}");
-            let lock = machine.repo().join(".git/index.lock");
+            let lock = machine.repo().canonicalize().unwrap().join(".git/index.lock");
             assert_eq!(why.contains(&format!("remove {}", lock.display())), lock.exists(), "{why}");
         }
         assert_eq!(machine.git(&["status", "--porcelain", "-uall"]), left, "{checkout}: {how}");
