@@ -99,13 +99,17 @@ impl<'p> Tools<'p> {
         state.path().join("tools").join(tool.name()).join(tool.version())
     }
 
+    fn program(&self, tool: Tool, named: &str) -> PathBuf {
+        let mut program = self.folder(tool);
+        program.extend(named.split('/'));
+        program
+    }
+
     /// aqt-rig's own copy of a tool, where its download for this system puts it.
     pub fn own(&self, tool: Tool) -> PathBuf {
         let asset = tool.download_for(&self.platform);
         let named = || format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
-        let mut own = self.folder(tool);
-        own.extend(asset.map_or_else(named, |asset| asset.program).split('/'));
-        own
+        self.program(tool, &asset.map_or_else(named, |asset| asset.program))
     }
 
     /// Whether aqt-rig's own copy is there and starts. A broken one is downloaded again.
@@ -181,7 +185,7 @@ impl<'p> Tools<'p> {
     pub fn install(&self, http: &Http, tool: Tool, asset: &Asset) -> Result<(), InstallError> {
         self.unpacked(http, tool, asset)
             .and_then(|()| {
-                let program = self.folder(tool).join(&asset.program);
+                let program = self.program(tool, &asset.program);
                 let Err(error) = self.version(&program, &self.search_path()) else { return Ok(()) };
                 fs::remove_dir_all(self.folder(tool))?;
                 Err(WhyNotInstalled::Start { error, needs: self.system_needs(tool) })
