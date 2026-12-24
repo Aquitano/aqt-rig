@@ -1,5 +1,6 @@
 //! The phases of a run: what holds it back, the calls, the skill links, and the result it saves.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::panic::resume_unwind;
@@ -436,7 +437,11 @@ impl Run<'_> {
         self.go_on()?;
         self.links.planned = !self.is_preview;
         self.recorded_links()?;
-        let values = self.values(plan)?;
+        let mut used = Cow::Borrowed(plan);
+        if self.extent == Extent::WithoutSteps {
+            used.to_mut().calls.retain(|call| !matches!(call.kind, CallKind::Step(_)));
+        }
+        let values = self.values(&used)?;
         let verdicts = plan.calls.iter().map(|call| values.known.decide(&call.when)).collect();
         let calls = Calls { plan, config, values: &values, verdicts, files, overwrite };
         if self.extent != Extent::WithoutSteps {
