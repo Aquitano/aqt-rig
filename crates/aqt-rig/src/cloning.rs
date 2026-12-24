@@ -6,8 +6,10 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rig_native::process::{Failure as Ended, Watch};
-use rig_sync::{Attendance, may_go_on_as_url, shown_url, start_clone, without_logins};
+use rig_native::process::{Failure as Ended, RunError, Running, Watch};
+use rig_sync::{
+    Attendance, may_go_on_as_url, shown_url, start_clone, start_clone_hook, without_logins,
+};
 use rig_tools::Writer;
 
 use crate::outcome::Failure;
@@ -15,7 +17,8 @@ use crate::session::Session;
 
 impl Session<'_> {
     /// Clones beside the folder and moves the finished clone there, so one that was cut off never
-    /// stands in the way of the next. The caller holds the run lock, so no other clone is at work.
+    /// stands in the way of the next. The caller holds the run lock, so no other clone is at work. The
+    /// hook runs last, so it sees the folder that stays, and a clone whose hook fails stays too.
     pub fn clone_repo(&self, url: &OsStr, folder: &Path) -> Result<(), Failure> {
         let failed =
             |error: io::Error| Failure::new(format!("clone into {}: {error}", folder.display()));
@@ -26,12 +29,6 @@ impl Session<'_> {
         let partial = beside.join(CLONE);
         fs::create_dir_all(folder.parent().unwrap_or(folder)).map_err(failed)?;
         remove_cut_off(&beside)?;
-        let move_in = || {
-            fs::rename(&partial, folder).map_err(failed)?;
-            // It stays when a hook left something there.
-            let _ = fs::remove_dir(&beside);
-            Ok(())
-        };
         let attendance = match self.is_at_terminal() {
             true => Attendance::Terminal,
             false => Attendance::Unattended,
@@ -44,30 +41,30 @@ impl Session<'_> {
         let watch: Watch = Arc::new(move |_, text| {
             to.lock().unwrap_or_else(PoisonError::into_inner).show(text);
         });
-        let ran = start_clone(url, &partial, attendance, watch)
-            .and_then(|running| self.machine.interrupt.wait(running));
-        live.lock().unwrap_or_else(PoisonError::into_inner).finish();
-        let error = match ran {
-            Ok(_) => return move_in(),
-            // git is done, and an ssh that stays for the next connection may hold its output.
-            Err(error) if matches!(error.failure, Ended::OutputHeld) => return move_in(),
-            Err(error) => error,
+        let ended = |started: Result<Running, RunError>| {
+            let ran = started.and_then(|running| self.machine.interrupt.wait(running));
+            live.lock().unwrap_or_else(PoisonError::into_inner).finish();
+            match ran {
+                Ok(_) => Ok(()),
+                // git is done, and an ssh that stays for the next connection may hold its output.
+                Err(error) if matches!(error.failure, Ended::OutputHeld) => Ok(()),
+                Err(error) => {
+                    self.go_on()?;
+                    Err(shown.failure(&error))
+                }
+            }
         };
-        // git writes the index once every file is there, and only a hook of the owner's runs after that.
-        // So the clone is whole, and the next init goes on with it.
-        if partial.join(".git").join("index").exists() {
-            move_in()?;
-        } else {
+        if let Err(failure) = ended(start_clone(url, &partial, attendance, watch.clone())) {
             remove_cut_off(&beside)?;
+            return Err(failure);
         }
-        self.go_on()?;
-        let why = shown.text(&error.output.stderr.kept);
-        let why = why.lines().filter(|line| !line.starts_with("Cloning into "));
-        let why = why.collect::<Vec<_>>().join("\n");
-        Err(Failure::new(match why.trim() {
-            "" => format!("git clone: {}", error.failure),
-            why => format!("git clone: {why}"),
-        }))
+        fs::rename(&partial, folder).map_err(failed)?;
+        // It stays when a filter of the owner's left something there.
+        let _ = fs::remove_dir(&beside);
+        match start_clone_hook(folder, attendance, watch).map_err(Failure::new)? {
+            Some(hook) => ended(Ok(hook)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -111,6 +108,16 @@ impl Shown {
 
     fn text(&self, text: &[u8]) -> String {
         without_logins(&String::from_utf8_lossy(text).replace(&self.url, &self.as_shown))
+    }
+
+    fn failure(&self, error: &RunError) -> Failure {
+        let why = self.text(&error.output.stderr.kept);
+        let why = why.lines().filter(|line| !line.starts_with("Cloning into "));
+        let why = why.collect::<Vec<_>>().join("\n");
+        Failure::new(match why.trim() {
+            "" => format!("git clone: {}", error.failure),
+            why => format!("git clone: {why}"),
+        })
     }
 }
 
