@@ -68,7 +68,7 @@ fn never_loses_a_save(start: Option<&str>, change: impl Fn(&Path) -> Result<(), 
     }
     eprintln!("{races} of 600 rounds met the app's save");
     // Windows replaces a file in two steps, and a save between them is lost.
-    assert!(lost <= 6, "{lost} saves were lost");
+    assert!(lost <= 2, "{lost} saves were lost");
     drop(fs::remove_file(&app_file));
     assert_eq!(names(home.path()), ["settings.json"], "a temporary file was left behind");
 }
