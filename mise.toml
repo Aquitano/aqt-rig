@@ -9,8 +9,12 @@ node = "26.14.0"
 "npm:typescript" = "7.1.2"
 
 [tasks.test]
-description = "Run every Go test"
+description = "Run the Go tests that a change affects: Go skips a package that passed with the same code and files"
 run = "go test ./..."
+
+[tasks.test-all]
+description = "Run every Go test, also those that passed before"
+run = "go test -count=1 ./..."
 
 [tasks.sim]
 description = "Run the numbered sync and apply scenarios in fresh temporary folders"
@@ -43,7 +47,7 @@ env = { GOOS = "darwin" }
 run = "go vet ./..."
 
 [tasks.check]
-description = "What CI runs: lint, every test with the Node and tsc tests on, and go vet for Windows and macOS"
+description = "What CI runs: lint, the affected tests with the Node and tsc tests on, and go vet for Windows and macOS"
 depends = ["lint", "vet-windows", "vet-macos"]
 env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
 run = "go test ./..."

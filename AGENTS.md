@@ -7,8 +7,9 @@ A Go command-line tool that makes a machine match a private config repository an
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
-mise run test
+mise run check   # lint, the tests with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
+mise run test    # the tests a change affects: Go skips a package that passed with the same code and files
+mise run test-all   # every test again
 mise run sim     # run the numbered sync and apply scenarios without the test cache
 mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
 mise run lint
@@ -16,7 +17,7 @@ mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
 
-A change is ready when `mise run check` passes.
+A change is ready when `mise run check` passes. CI skips the same packages on a pull request, from the results of the last run on main. It runs every test on main, and when `go.mod`, `go.sum`, `mise.toml` or `check.yml` changed.
 
 ## Layout
 
