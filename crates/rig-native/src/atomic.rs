@@ -13,6 +13,8 @@ use tempfile::TempPath;
 pub const TEMPORARY: &str = ".aqt-rig-tmp-";
 /// What Go releases before 0.12 began them with. Other programs may do so too.
 const EARLIER_TEMPORARY: &str = ".tmp-";
+/// Stands between the name of a temporary file and the name of the owner's file that was moved there.
+const DISPLACED: &str = ".old.";
 /// No run writes a file for this long, so an older temporary one is what a run that was cut off left.
 const LEFT_AFTER: Duration = Duration::from_mins(10);
 
@@ -69,7 +71,9 @@ pub(crate) fn is_temporary(name: &OsStr) -> bool {
     [TEMPORARY, EARLIER_TEMPORARY].iter().any(|prefix| name.starts_with(prefix.as_bytes()))
 }
 
-/// Removes what runs that were cut off left in a folder. It can hold a secret.
+/// Removes what runs that were cut off left in a folder. It can hold a secret. A file of the owner's
+/// that was moved aside, and whose place is empty, goes back there whatever its age: it is the only
+/// copy. The caller holds the run lock, so no change is half done.
 pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeError> {
     let unlisted = |source| ChangeError::Failed { doing: "list", path: folder.into(), source };
     let entries = match fs::read_dir(folder) {
@@ -84,6 +88,9 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
             Whose::Ours => is_temporary(&entry.file_name()),
             Whose::Owners => entry.file_name().as_encoded_bytes().starts_with(TEMPORARY.as_bytes()),
         };
+        if is_named && is_put_back(folder, &entry.file_name())? {
+            continue;
+        }
         // One that is gone by now is another run's.
         let Some(info) = is_named.then(|| entry.metadata().ok()).flatten() else { continue };
         let is_left = info
@@ -102,6 +109,32 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
         }));
     }
     swept
+}
+
+/// Puts a file back that was moved aside, when nothing took its place.
+fn is_put_back(folder: &Path, name: &OsStr) -> Result<bool, ChangeError> {
+    let bytes = name.as_encoded_bytes();
+    if !bytes.windows(DISPLACED.len()).any(|part| part == DISPLACED.as_bytes()) {
+        return Ok(false);
+    }
+    // A name that is no text cannot say where the file belongs, so the file stays.
+    let Some((_, path)) = name.to_str().and_then(|name| name.split_once(DISPLACED)) else {
+        return Ok(true);
+    };
+    let (path, aside) = (folder.join(path), folder.join(name));
+    let failed = |source| ChangeError::Failed { doing: "put back", path: aside.clone(), source };
+    if occupied(&path).map_err(failed)? {
+        return Ok(false);
+    }
+    system::rename_new(&aside, &path).map_err(failed)?;
+    Ok(true)
+}
+
+/// Ends the temporary name of what was at `path`, so a sweep knows where it belongs.
+fn displaced_suffix(path: &Path) -> OsString {
+    let mut suffix = OsString::from(DISPLACED);
+    suffix.push(path.file_name().unwrap_or_default());
+    suffix
 }
 
 /// Replaces the file at `path` with `new` while it holds `expected`, where `None` is a path that
@@ -190,6 +223,7 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
     }
     let moved = tempfile::Builder::new()
         .prefix(TEMPORARY)
+        .suffix(&displaced_suffix(path))
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let aside = match moved {
         Ok(aside) => aside.into_temp_path(),
@@ -433,16 +467,16 @@ mod system {
 
     use std::io::{self, ErrorKind};
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use tempfile::TempPath;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
-    use super::{Exchange, with_suffix};
+    use super::{Exchange, displaced_suffix};
 
     /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
     pub fn exchange(staged: TempPath, path: &Path) -> Exchange {
-        let displaced = match TempPath::try_from_path(with_suffix(&staged, ".old")) {
+        let displaced = match TempPath::try_from_path(aside_of(&staged, path)) {
             Ok(displaced) => displaced,
             Err(source) => return Exchange::Failed { staged, source },
         };
@@ -456,6 +490,12 @@ mod system {
             }
             Err(_) => Exchange::Overtaken { staged, displaced },
         }
+    }
+
+    pub fn aside_of(staged: &Path, path: &Path) -> PathBuf {
+        let mut aside = staged.as_os_str().to_owned();
+        aside.push(displaced_suffix(path));
+        aside.into()
     }
 
     /// Renames a file, link or folder to a path that holds nothing.
@@ -533,5 +573,31 @@ mod tests {
             assert!(kept.is_ok_and(|text| text == "saved"), "round {round}: {removed:?}");
         }
         assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1, "a temporary file was left");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    use super::system::{aside_of, rename_new};
+    use super::{Whose, stage, sweep};
+
+    #[test]
+    fn a_kill_between_the_two_renames_of_a_change_loses_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        fs::write(&path, "mine").unwrap();
+        let staged = stage(&path, b"new", 0o600).unwrap();
+        rename_new(&path, &aside_of(&staged, &path)).unwrap();
+        std::mem::forget(staged);
+        for later in [Duration::ZERO, Duration::from_mins(11)] {
+            sweep(folder.path(), Whose::Owners, SystemTime::now() + later).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"mine");
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

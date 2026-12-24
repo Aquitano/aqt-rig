@@ -132,6 +132,22 @@ fn a_file_keeps_its_mode_and_a_link_gives_only_its_execute_bit() {
     assert_eq!(mode(&keep_copy(&at("script"), b"new").unwrap()), 0o755);
 }
 
+/// A run that is killed between the two steps of a change on Windows, or of a removal anywhere, leaves
+/// the owner's file under this name alone, with the time it was last saved.
+#[test]
+fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    fs::write(at(".aqt-rig-tmp-a.old.settings.json"), "mine").unwrap();
+    fs::write(at(".aqt-rig-tmp-b.old.taken.json"), "earlier").unwrap();
+    fs::write(at("taken.json"), "now").unwrap();
+    let later = SystemTime::now() + Duration::from_mins(11);
+    sweep(folder.path(), Whose::Owners, later).unwrap();
+    assert_eq!(names(folder.path()), ["settings.json", "taken.json"]);
+    assert_eq!(fs::read(at("settings.json")).unwrap(), b"mine");
+    assert_eq!(fs::read(at("taken.json")).unwrap(), b"now");
+}
+
 #[test]
 fn only_what_a_run_that_was_cut_off_left_is_swept() {
     let folder = tempfile::tempdir().unwrap();
