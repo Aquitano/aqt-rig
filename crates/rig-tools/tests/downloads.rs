@@ -95,8 +95,11 @@ fn the_proxy_of_the_environment_is_asked_except_for_names_it_leaves_out() {
     };
     let url = "https://tools.invalid/x";
     assert_eq!(ask(&[("HTTPS_PROXY", &address)], url), ["tools.invalid:443"]);
-    let full = format!("http://{address}");
-    assert_eq!(ask(&[("HTTPS_PROXY", ""), ("https_proxy", &full)], url), ["tools.invalid:443"]);
+    // Windows has one variable for both names.
+    if cfg!(unix) {
+        let full = format!("http://{address}");
+        assert_eq!(ask(&[("HTTPS_PROXY", ""), ("https_proxy", &full)], url), ["tools.invalid:443"]);
+    }
     assert!(ask(&[("HTTP_PROXY", &address)], url).is_empty());
     for direct in ["tools.invalid", " x , invalid", ".invalid", "*", "tools.invalid:443"] {
         let variables = [("HTTPS_PROXY", address.as_str()), ("NO_PROXY", direct)];
@@ -126,7 +129,10 @@ fn no_download_goes_around_a_proxy_that_is_unusable() {
         let error = http.found(&address, &Interrupt::default()).unwrap_err();
         assert!(matches!(error, FetchError::Proxy { .. }), "{error}");
         let shown = format!("{error} {error:?}");
-        assert!(shown.contains("https_proxy") && !shown.contains("s3cret"), "{shown}");
+        assert!(
+            shown.to_lowercase().contains("https_proxy") && !shown.contains("s3cret"),
+            "{shown}"
+        );
     }
     assert!(server.asked().is_empty());
 }
