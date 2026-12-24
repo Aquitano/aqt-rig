@@ -65,6 +65,13 @@ pub enum FetchError {
     Interrupted,
 }
 
+impl FetchError {
+    /// Whether a server answered that it has nothing at the address.
+    pub fn is_not_there(&self) -> bool {
+        matches!(self, Self::Status { status: StatusCode::NOT_FOUND, .. })
+    }
+}
+
 impl Http {
     /// Trusts what the system trusts, and uses the proxy `environment` names. When that proxy is
     /// unusable every download fails, rather than going around it.
@@ -146,10 +153,16 @@ impl Http {
         }
     }
 
-    /// Reads a script that nothing pins.
-    pub(crate) fn script(&self, url: &str, interrupt: &Interrupt) -> Result<Vec<u8>, FetchError> {
+    /// Reads a script that nothing pins, within `limit` when it is shorter than that of a download.
+    pub(crate) fn script(
+        &self,
+        url: &str,
+        limit: Option<Duration>,
+        interrupt: &Interrupt,
+    ) -> Result<Vec<u8>, FetchError> {
         let mut script = Vec::new();
-        self.transfer(url, DOWNLOAD, true, interrupt, |bytes| {
+        let limit = limit.map_or(DOWNLOAD, |limit| limit.min(DOWNLOAD));
+        self.transfer(url, limit, true, interrupt, |bytes| {
             script.extend_from_slice(bytes);
             if script.len() as u64 > LARGEST {
                 return Err(FetchError::TooLarge(url.into()));

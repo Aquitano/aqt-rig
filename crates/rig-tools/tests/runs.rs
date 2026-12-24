@@ -387,3 +387,13 @@ fn a_tool_is_installed_where_go_keeps_it_and_only_when_it_starts() {
     assert!(error.contains("no libatomic"), "{error}");
     assert_eq!(names(), 0);
 }
+
+#[test]
+fn a_check_that_a_signal_ended_says_nothing_about_its_step() {
+    let scratch = Scratch::new();
+    let limits = StepLimits::from(&Audience::Unattended);
+    let ran =
+        run(&scratch.with_path(), &no_http(), limits, &bash("kill -9 $$"), &bash("touch ran"));
+    assert!(matches!(ran, Outcome::CheckFailed(StepError::Cut(_))), "{ran:?}");
+    assert!(!scratch.repo().join("ran").exists());
+}

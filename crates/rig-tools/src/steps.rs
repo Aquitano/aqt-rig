@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rig_config::{Action, Command, Download, Exposed, Known, Shell, Waits, Withheld, expand_home};
-use rig_native::atomic::make_private_folder;
+use rig_native::atomic::{TEMPORARY, make_private_folder};
 use rig_native::links::{self, LinkError};
 use rig_native::process::{Failure, RunError, Sink, Stream, Streams};
 use sha2::{Digest, Sha256};
@@ -90,6 +90,8 @@ pub enum StepError {
     CannotTell(&'static str),
     #[error("{}", exit_status(*.0))]
     Exited(ExitStatus),
+    #[error("it did not run to its end: {}", exit_status(*.0))]
+    Cut(ExitStatus),
     #[error("stopped after {0:?}")]
     Stopped(Duration),
     #[error(transparent)]
@@ -118,7 +120,7 @@ impl StepError {
     /// Whether a program was started before this went wrong.
     fn after_start(&self) -> bool {
         match self {
-            Self::Exited(_) | Self::Stopped(_) => true,
+            Self::Exited(_) | Self::Cut(_) | Self::Stopped(_) => true,
             Self::NotRun(failure) => !matches!(failure, Failure::Start(_) | Failure::Contain(_)),
             Self::NoBash
             | Self::NoPowerShell
@@ -333,9 +335,11 @@ impl Runner<'_> {
                 match self.command(step.check, &step.env, self.limits.check, Streams::default()) {
                     Ok(()) => Ok(Checked::Passed),
                     Err(error) if self.ended_early(&error) => Err(error),
-                    Err(StepError::Exited(status)) => {
-                        looked(false, Why::Exited(status.code().unwrap_or(-1)))
-                    }
+                    Err(StepError::Exited(status)) => match status.code() {
+                        Some(code) => looked(false, Why::Exited(code)),
+                        // A signal ended it, such as the system's when memory runs out.
+                        None => Err(StepError::Cut(status)),
+                    },
                     Err(error) => looked(false, Why::CheckFailed(error.to_string())),
                 }
             }
@@ -359,6 +363,7 @@ impl Runner<'_> {
         streams: Streams,
     ) -> Result<(), StepError> {
         let how = How { limit, streams, capture: false };
+        let began = Instant::now();
         match action {
             Action::Command(Command { shell: Shell::Bash, text }) => {
                 self.start(&self.bash()?, &["-c".as_ref(), text.as_ref()], env, how)
@@ -374,7 +379,7 @@ impl Runner<'_> {
                 self.start(&self.bash()?, &[self.in_repo(path).as_os_str()], env, how)
             }
             Action::Installer(url) => {
-                let script = self.http.script(url, &self.place.interrupt);
+                let script = self.http.script(url, limit, &self.place.interrupt);
                 let script =
                     script.map_err(|source| StepError::Installer { url: url.clone(), source })?;
                 let temporary = std::env::temp_dir();
@@ -387,7 +392,9 @@ impl Runner<'_> {
                         url: url.clone(),
                         source: FetchError::Save { url: temporary.display().to_string(), source },
                     })?;
-                self.start(&self.bash()?, &[file.as_os_str()], env, how)
+                // The limit is one for the download and the run.
+                let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
+                self.start(&self.bash()?, &[file.as_os_str()], env, How { limit, ..how })
             }
             Action::Download(file) => self.download(file),
             Action::IsLink(_) | Action::Exists(_) | Action::OnPath(_) | Action::Unchanged(_) => {
@@ -487,7 +494,7 @@ impl Runner<'_> {
         let folder = path.parent().unwrap_or(&self.place.home);
         make_private_folder(folder).map_err(StepError::io(folder))?;
         let mut temporary = tempfile::Builder::new()
-            .prefix(".download-")
+            .prefix(TEMPORARY)
             .tempfile_in(folder)
             .map_err(StepError::io(folder))?;
         let expected = Expected { url: &file.url, sha256: &file.sha256, size: None };
