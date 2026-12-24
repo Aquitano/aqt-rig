@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rig_native::process::{Failure, Output, RunError};
+use rig_sync::may_have_history;
 
 use crate::place::{How, Place};
 use crate::varlock::LOCAL;
@@ -61,6 +62,9 @@ pub enum GuardError {
 
 /// Finds `.env.local` files on disk that git tracks or would add. Outside a checkout there are none.
 pub fn find_unguarded(place: &Place) -> Result<Vec<Unguarded>, GuardError> {
+    if !may_have_history(&place.repo.path) {
+        return Ok(Vec::new());
+    }
     let pattern = format!(":(literal,icase){LOCAL}");
     let listed = ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--"];
     let listed = listed.into_iter().chain([pattern.as_str()]).collect::<Vec<_>>();

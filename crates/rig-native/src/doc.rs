@@ -120,6 +120,7 @@ impl PartialEq for Value {
             (Self::Array(a), Self::Array(b)) => a == b,
             (Self::String(a), Self::String(b)) | (Self::Datetime(a), Self::Datetime(b)) => a == b,
             (Self::Bytes(a), Self::Bytes(b)) => a == b,
+            (Self::Integer(a), Self::Integer(b)) if a.text == b.text => true,
             (Self::Integer(a), Self::Integer(b)) => match (integer(&a.text), integer(&b.text)) {
                 (Some(a), Some(b)) => a == b,
                 (None, _) | (_, None) => a.text == b.text,

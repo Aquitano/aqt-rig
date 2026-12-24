@@ -68,13 +68,16 @@ impl<'a> Files<'a> {
     /// target has to be applied first, since it goes back before anything of the new kind is made.
     pub fn decide(&self, file: &TargetFile<'_>) -> Decided<'a> {
         let path = file.path(self.home);
-        let (unwanted, waits) = match render(self.known, file) {
-            Ok(rendering) => (rendering.is_nothing(), Vec::new()),
+        let rendering = match render(self.known, file) {
             Err(NotRendered::Exposes(names)) => {
                 return ended(file, path, State::BrokenRendering(names.into()));
             }
-            Err(NotRendered::Waits(names)) => (false, names),
-            Err(NotRendered::Broken { .. }) => (false, Vec::new()),
+            rendering => rendering,
+        };
+        let (unwanted, waits) = match &rendering {
+            Ok(rendering) => (rendering.is_nothing(), Vec::new()),
+            Err(NotRendered::Waits(names)) => (false, names.clone()),
+            Err(NotRendered::Exposes(_) | NotRendered::Broken { .. }) => (false, Vec::new()),
         };
         let place = match self.look(&path) {
             Ok(place) => place,
@@ -96,10 +99,10 @@ impl<'a> Files<'a> {
         }
         if unwanted && !matches!(place.found, Found::Nothing | Found::RealFile) {
             // A folder or a link is not what aqt-rig wrote. It stays unread, and the records go.
-            return self.decide_at(file, Place { found: Found::Nothing, ..place });
+            return self.decide_at(file, rendering, Place { found: Found::Nothing, ..place });
         }
         if !stays(&place.found) || waits.is_empty() && self.consent.covers(&place) {
-            return self.decide_at(file, place);
+            return self.decide_at(file, rendering, place);
         }
         let refused = match in_repo(&path, self.repo) {
             Ok(false) => None,
@@ -109,7 +112,7 @@ impl<'a> Files<'a> {
         let found = place.found.clone();
         let is_link = matches!(found, Found::OtherLink(_));
         let if_replaced =
-            (is_link && waits.is_empty()).then(|| self.decide_at(file, place).outcome);
+            (is_link && waits.is_empty()).then(|| self.decide_at(file, rendering, place).outcome);
         in_the_way(file, path, InTheWay { found, waits, refused, if_replaced })
     }
 
@@ -120,9 +123,14 @@ impl<'a> Files<'a> {
     }
 
     /// Decides a file whose target is free, or whose link or folder there may be replaced.
-    pub(crate) fn decide_at(&self, file: &TargetFile<'_>, place: Place) -> Decided<'a> {
+    pub(crate) fn decide_at(
+        &self,
+        file: &TargetFile<'_>,
+        rendering: Result<Rendering, NotRendered>,
+        place: Place,
+    ) -> Decided<'a> {
         let (path, found) = (place.path.clone(), place.found.clone());
-        match self.try_decide_at(file, place) {
+        match self.try_decide_at(file, rendering, place) {
             Ok(decided) => decided,
             Err(state) => {
                 let mut decided = ended(file, path, state);
@@ -132,8 +140,13 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn try_decide_at(&self, file: &TargetFile<'_>, place: Place) -> Result<Decided<'a>, State> {
-        let rendering = render(self.known, file).map_err(|error| match error {
+    fn try_decide_at(
+        &self,
+        file: &TargetFile<'_>,
+        rendering: Result<Rendering, NotRendered>,
+        place: Place,
+    ) -> Result<Decided<'a>, State> {
+        let rendering = rendering.map_err(|error| match error {
             NotRendered::Exposes(names) => State::BrokenRendering(names.into()),
             NotRendered::Waits(names) => State::NeedsValues(names),
             NotRendered::Broken { error, format, secret } => {

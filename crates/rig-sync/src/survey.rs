@@ -3,7 +3,7 @@ use std::path::Path;
 use std::thread;
 use std::time::SystemTime;
 
-use crate::git::{Git, GitError};
+use crate::git::{Git, GitError, may_have_history};
 use crate::path::RepoPath;
 use crate::scope::{MANIFEST, Pending, Scope, ScopeError, sort_changes};
 use crate::source::{Distance, LocalChange, Revision, SyncSource};
@@ -122,6 +122,8 @@ impl Surveyed for Git {
                 let (seen, changes) = read_status(&output);
                 (Ok(seen), Ok(changes))
             }
+            // Without a repository there is no branch either.
+            Err(error) if !may_have_history(&self.root) => (Ok(Seen::default()), Err(error)),
             // An index that cannot be read says nothing about the branch.
             Err(error) => (self.seen_without_index(), Err(error)),
         };
@@ -165,14 +167,21 @@ struct Seen {
 }
 
 impl Git {
-    /// Asks both with one command. An index that cannot be read says nothing about the commit.
+    /// Asks both with one command. That one fails on an index or a remote that cannot be read, which
+    /// says nothing about the commit.
     pub fn basis(&self) -> Basis {
+        if !may_have_history(&self.root) {
+            return Basis::default();
+        }
         match self.run(BASIS) {
             Ok(output) => {
                 let (seen, changes) = read_status(&output);
                 Basis { head: seen.head, is_exact: changes.is_empty() }
             }
-            Err(_) => Basis { head: self.head().ok().flatten(), is_exact: false },
+            Err(_) => Basis {
+                head: self.head().ok().flatten(),
+                is_exact: self.local_changes().is_ok_and(|changes| changes.is_empty()),
+            },
         }
     }
 

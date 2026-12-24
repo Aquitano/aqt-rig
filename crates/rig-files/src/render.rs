@@ -117,11 +117,6 @@ impl TargetFile<'_> {
             Err(NotRendered::Waits(_) | NotRendered::Broken { .. }) | Ok(_) => None,
         }
     }
-
-    /// Whether a part of the file holds here and nothing keeps it from being written.
-    pub(crate) fn renders(&self, known: &Known) -> bool {
-        render(known, self).is_ok_and(|rendering| !rendering.is_nothing())
-    }
 }
 
 impl Rendering {

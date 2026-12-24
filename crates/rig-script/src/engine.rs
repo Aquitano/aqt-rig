@@ -8,7 +8,7 @@ use std::sync::{Arc, atomic};
 use std::time::Instant;
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
-use rquickjs::context::{EvalOptions, intrinsic};
+use rquickjs::context::intrinsic;
 use rquickjs::convert::Coerced;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -18,7 +18,7 @@ use rquickjs::{
     Persistent, Promise, Runtime, Value,
 };
 
-use crate::imports::{ENTRY, Graph};
+use crate::imports::{ENTRY, Graph, HELPER};
 use crate::location::quoted;
 use crate::typescript::{self, IMPORT_LINE, Position};
 use crate::{BuildError, Limits, Reason, date};
@@ -30,9 +30,27 @@ const CALL_STACK: usize = LARGEST_STACK / 10_000;
 /// What the parser and the engine's own functions need beyond the calls of JavaScript.
 const SPARE_STACK: usize = typescript::STACK + (2 << 20);
 
-const OWN_PRELUDE: &str = include_str!("prelude.js");
-const PRELUDE: &str = include_str!("../../../internal/rigts/prelude.js");
-const DESCRIBE: &str = include_str!("../../../internal/rigts/describe.js");
+/// A module of aqt-rig itself, as the build script compiled it.
+struct Compiled(&'static [u8]);
+
+macro_rules! compiled {
+    ($file:literal) => {
+        Compiled(include_bytes!(concat!(env!("OUT_DIR"), "/", $file)))
+    };
+}
+
+const HELPER_CODE: Compiled = compiled!("helper.bin");
+const OWN_PRELUDE: Compiled = compiled!("quickjs.bin");
+const PRELUDE: Compiled = compiled!("prelude.bin");
+const DESCRIBE: Compiled = compiled!("describe.bin");
+
+impl Compiled {
+    #[allow(unsafe_code)]
+    fn declare<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Module<'js, Declared>> {
+        // SAFETY: only `compiled!` makes one, from what the build script wrote with this engine.
+        unsafe { Module::load(ctx.clone(), self.0) }
+    }
+}
 
 type Globals = (
     intrinsic::Date,
@@ -185,7 +203,11 @@ impl Loader for Shared {
             .map(|loaded| (loaded.url.clone(), loaded.path.clone(), loaded.code().to_owned()));
         // The graph is free again here, since the engine reads it for the stack of an error.
         let (url, path, code) = loaded.map_err(|refusal| self.refuse(ctx, refusal))?;
-        let module = Module::declare(ctx.clone(), name, code)?;
+        let module = if name == HELPER {
+            HELPER_CODE.declare(ctx)?
+        } else {
+            Module::declare(ctx.clone(), name, code)?
+        };
         let meta = module.meta()?;
         meta.set("url", url)?;
         meta.set("filename", path.to_string_lossy().as_ref())?;
@@ -264,11 +286,11 @@ impl<'js> Run<'js> {
         })
     }
 
-    /// Runs one of aqt-rig's own scripts, whose name no file of the repo can have.
-    fn script(&self, name: &str, text: &str) -> Step<'js, Function<'js>> {
-        let mut options = EvalOptions::default();
-        options.filename = Some(format!("/aqt-rig/{name}"));
-        self.caught(self.ctx.eval_with_options(text, options))
+    /// Runs one of aqt-rig's own scripts, and gives its function.
+    fn script(&self, script: &Compiled) -> Step<'js, Function<'js>> {
+        let (module, done) = self.caught(script.declare(&self.ctx).and_then(Module::eval))?;
+        self.settled(&done)?;
+        self.caught(module.get("default"))
     }
 
     fn jobs(&self) -> Step<'js, ()> {
@@ -280,13 +302,13 @@ impl<'js> Run<'js> {
 
     fn plan(&self, print: impl Fn(String) + 'static) -> Step<'js, String> {
         let host = self.caught(self.host())?;
-        let own: Object = self.caught(self.script("quickjs.js", OWN_PRELUDE)?.call((host,)))?;
+        let own: Object = self.caught(self.script(&OWN_PRELUDE)?.call((host,)))?;
         let stack_of: Function = self.caught(own.get("stackOf"))?;
         self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
         let sites: Function = self.caught(own.get("sites"))?;
         let print = self
             .caught(Function::new(self.ctx.clone(), move |line: Coerced<String>| print(line.0)))?;
-        self.caught(self.script("prelude.js", PRELUDE)?.call::<_, ()>((print, sites.clone())))?;
+        self.caught(self.script(&PRELUDE)?.call::<_, ()>((print, sites.clone())))?;
 
         let entry =
             self.caught(self.shared.clone().resolve(&self.ctx, "", &format!("./{ENTRY}"), None))?;
@@ -295,7 +317,7 @@ impl<'js> Run<'js> {
         self.jobs()?;
         self.settled(&done)?;
 
-        let describe = self.script("describe.js", DESCRIBE)?;
+        let describe = self.script(&DESCRIBE)?;
         let plan: Value = self.caught(describe.call((self.caught(entry.namespace())?, sites)))?;
         self.jobs()?;
         let Some(plan) = plan.into_function() else {

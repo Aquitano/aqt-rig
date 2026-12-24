@@ -12,6 +12,7 @@ flate2 = "1.1.11"
 percent-encoding = "2.3.2"
 rig-config = { path = "../rig-config" }
 rig-native = { path = "../rig-native" }
+rig-sync = { path = "../rig-sync" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

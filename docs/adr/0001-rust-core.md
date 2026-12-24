@@ -110,29 +110,32 @@ faster, while job latency stayed within measurement noise.
 | RSS | 11.6 MiB | 4.8 MiB |
 | Binary | 7.6 MB | 3.2 MB |
 
-The direct CLI comparison with Blood was run on the same host on 2026-12-24. Blood was built from
-`refactor/blood-lang-rewrite` at `fe668f78` with Blood 0.0.19, Clang 18 and `--release`. Rust was
-the current release build. Each workload used a fresh disposable repository and home, five
-warmups, then 30 interleaved runs per program. The table gives median and p95 wall time in
-milliseconds, followed by median peak RSS in MiB.
+The direct CLI comparison with Blood was run on one x86-64 Linux host on 2026-12-24. Blood was built
+from `refactor/blood-lang-rewrite` at `fe668f78` with Blood 0.0.19, Clang 18 and `--release`. Rust
+was the static program that `scripts/build-rust-linux.ts` builds. Each workload used a fresh
+disposable repository and home on disk, five warmups, then 30 interleaved runs per program. Both
+programs were fresh copies on that disk, because peak RSS moves by up to 3 MiB with how the kernel
+caches the file of a program. The table gives median and p95 wall time in milliseconds, followed by median peak RSS in MiB.
 
 | Workload | Blood ms (p95) | Rust ms (p95) | Blood RSS | Rust RSS |
 |---|---:|---:|---:|---:|
-| `plan` | 7.1 (9.3) | 10.0 (12.1) | 7.5 | 10.9 |
-| no-op `apply` | 18.6 (28.1) | 33.0 (38.6) | 8.1 | 11.8 |
-| changed text and JSON `apply` | 20.2 (30.2) | 36.1 (40.9) | 8.2 | 11.8 |
-| 500-key JSON no-op `apply` | 30.5 (45.9) | 59.8 (69.4) | 9.7 | 13.2 |
-| `status --json` | 14.9 (25.9) | 16.0 (18.6) | 7.9 | 11.7 |
-| `diff --json` | 8.0 (10.2) | 10.6 (12.2) | 7.8 | 11.7 |
-| `sync --dry-run --json` | 57.9 (74.1) | 52.3 (61.5) | 7.9 | 11.8 |
-| local-only `sync --json` | 64.2 (84.5) | 52.8 (57.7) | 8.0 | 11.8 |
+| `plan` | 6.1 (7.1) | 4.5 (5.4) | 8.1 | 6.0 |
+| no-op `apply` | 19.0 (29.3) | 11.0 (12.5) | 8.6 | 7.1 |
+| changed text and JSON `apply` | 23.0 (32.4) | 13.6 (15.6) | 8.5 | 7.3 |
+| 500-key JSON no-op `apply` | 30.0 (39.3) | 22.5 (27.0) | 10.2 | 10.3 |
+| `status --json` | 15.2 (23.1) | 10.5 (12.3) | 8.2 | 7.6 |
+| `diff --json` | 7.1 (8.8) | 5.7 (7.0) | 8.2 | 6.8 |
+| `sync --dry-run --json` | 57.2 (76.7) | 43.1 (50.0) | 8.2 | 7.4 |
+| local-only `sync --json` | 61.4 (86.8) | 46.6 (51.9) | 8.2 | 7.7 |
 
-This does not satisfy the gate that every command be no slower than Blood. Blood wins the core
-planning, apply and inspection workloads. Rust wins the two sync workloads, and its peak RSS is
-higher in every measured CLI workload. Blood's binary was 6.4 MiB and Rust's was 12.3 MiB. This is
-an exploratory Linux measurement, not evidence for a release cutover. Rust needs profiling and
-optimization before it can claim parity with Blood, while Blood still has the documented Windows
-linking limitation.
+Rust passes the speed and memory gate in these workloads on this host. Its peak RSS is lower in seven
+of them and about equal with 500 keys. Three limits remain:
+
+- Rust uses more processor time than Blood in `status`, both `sync` workloads and an `apply` inside a
+  git repository, about 10 to 100 percent, though each ends sooner.
+- The Rust program is 12.8 MiB and Blood's is 6.4 MiB.
+- The other commands, Windows, macOS and arm64 were not measured, and no release or CI job runs the
+  build script yet.
 
 `rig-native`:
 

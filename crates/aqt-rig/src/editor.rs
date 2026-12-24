@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use rig_config::{RIG_FILE, Tree};
 use rig_native::links;
-use rig_sync::{Git, SKILL_FILE};
+use rig_sync::{Git, SKILL_FILE, may_have_history};
 use rig_tools::{CodegenError, Place, SCHEMA, TSCONFIG, Tools};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -300,8 +300,9 @@ pub fn files(repo: &Path) -> io::Result<Vec<String>> {
             && repo.join(file).symlink_metadata().is_ok()
     };
     // Outside a checkout, such as in an install of extensions, git lists nothing.
-    if let Ok(listed) =
-        Git::new(repo.into(), String::new(), None).question(&listed, &[], Vec::new())
+    if may_have_history(repo)
+        && let Ok(listed) =
+            Git::new(repo.into(), String::new(), None).question(&listed, &[], Vec::new())
     {
         let files = listed.split(|b| *b == 0).filter_map(|file| str::from_utf8(file).ok());
         return Ok(files.filter(is_shown).map(str::to_owned).collect());

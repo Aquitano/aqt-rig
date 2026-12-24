@@ -8,6 +8,7 @@ use rig_native::links::{Found, LinkError, Seen, clean, in_home, is_link, on_the_
 
 use crate::decide::{Files, Place, ended, in_the_way};
 use crate::outcome::{InTheWay, Outcome, State};
+use crate::render::render;
 use crate::store::missing;
 use crate::target::TargetFile;
 
@@ -107,8 +108,13 @@ impl Files<'_> {
             Ok(seen) => seen,
             Err(error) => return ended(file, at, State::Unreadable(error.into())).outcome,
         };
-        let mut outcome =
-            self.decide_at(file, Place { path: at, found, seen, content, freed }).outcome;
+        let mut outcome = self
+            .decide_at(
+                file,
+                render(self.known, file),
+                Place { path: at, found, seen, content, freed },
+            )
+            .outcome;
         outcome.path = file.path(self.home);
         outcome
     }
