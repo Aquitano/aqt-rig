@@ -142,5 +142,11 @@ fn main() -> ExitCode {
     let dry = compared.iter().filter(|kind| **kind == DRY_RUN).count();
     let real = compared.len() - dry;
     println!("compared {real} syncs and {dry} dry runs with Go");
-    if status.success() && real > 100 && dry > 30 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    // Go runs its random syncs, which are most of the dry ones, only on Unix.
+    let least_dry = if cfg!(windows) { 10 } else { 30 };
+    if status.success() && real > 100 && dry > least_dry {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
