@@ -39,6 +39,8 @@ pub fn start_clone_files(
     begin(git, attendance, watch)
 }
 
+const RUN_HOOK: &str = r#"alias.run-hook=!f() { hook="$(git rev-parse --git-path hooks)/post-checkout"; [ ! -x "$hook" ] || "$hook" "$@"; }; f"#;
+
 /// Starts the post-checkout hook of a clone that is where it stays, as git does at the end of a clone.
 pub fn start_clone_hook(
     folder: &Path,
@@ -50,12 +52,12 @@ pub fn start_clone_hook(
     let mut git = Command::new("git");
     git.arg("-C").arg(folder);
     if clone.ask(["hook", "-h"]).is_ok_and(|help| help.is_none()) {
-        // Git before 2.36 has no command for a hook, and runs this one after every checkout.
-        git.args(["checkout", "--quiet"]);
+        // Git before 2.36 has no command for a hook. Its shell knows how to start one on Windows too.
+        git.args(["-c", RUN_HOOK, "run-hook"]);
     } else {
         git.args(["hook", "run", "--ignore-missing", "post-checkout", "--"]);
-        git.args([&*"0".repeat(commit.len()), commit, "1"]);
     }
+    git.args([&*"0".repeat(commit.len()), commit, "1"]);
     leave_out_location(&mut git);
     git.env("GIT_DIR", folder.join(".git"));
     start_shown(git, attendance, watch)

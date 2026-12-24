@@ -969,11 +969,12 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		return nil
 	}
 	env = append(env, "GIT_DIR="+filepath.ToSlash(filepath.Join(dir, ".git")))
+	runHook := []string{"-C", dir, "hook", "run", "--ignore-missing", "post-checkout", "--"}
 	if _, err := (Repo{Dir: dir}).run(ctx, "hook", "-h"); ExitCode(err) == 1 {
-		// Git before 2.36 has no command for a hook, and runs this one after every checkout.
-		return run("-C", dir, "checkout", "--quiet")
+		// Git before 2.36 has no command for a hook. Its shell knows how to start one on Windows too.
+		runHook = []string{"-C", dir, "-c", `alias.run-hook=!f() { hook="$(git rev-parse --git-path hooks)/post-checkout"; [ ! -x "$hook" ] || "$hook" "$@"; }; f`, "run-hook"}
 	}
-	return run("-C", dir, "hook", "run", "--ignore-missing", "post-checkout", "--", strings.Repeat("0", len(head)), head, "1")
+	return run(append(runHook, strings.Repeat("0", len(head)), head, "1")...)
 }
 
 // removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
