@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A newer run of a pull request stops the older one. On main every run is alone in its group.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   hub:
     runs-on: ubuntu-24.04
