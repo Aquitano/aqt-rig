@@ -11,6 +11,7 @@ use rig_native::process::{
 };
 
 use crate::engine::Attendance;
+use crate::login::without_logins;
 use crate::path::RepoPath;
 use crate::report::Code;
 use crate::source::{
@@ -774,20 +775,6 @@ fn holds_ssh_signature(commit: &[u8]) -> bool {
         && signatures.all(|value| value.starts_with(b" -----BEGIN SSH SIGNATURE-----"))
 }
 
-/// Removes what stands before the host in each URL, which can be a token. A URL is taken to end at
-/// a space or a quote, so a password with a slash in it goes too.
-pub fn without_users(text: &str) -> String {
-    let mut parts = text.split("://");
-    let mut clean = parts.next().unwrap_or_default().to_owned();
-    for rest in parts {
-        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'));
-        let host = rest[..end.unwrap_or(rest.len())].rfind('@').map_or(0, |at| at + 1);
-        clean.push_str("://");
-        clean.push_str(&rest[host..]);
-    }
-    clean
-}
-
 /// Whether an environment variable would point git at another repository than the one it runs in.
 pub fn points_elsewhere(variable: &str) -> bool {
     LOCATION.contains(&variable.to_ascii_uppercase().as_str())
@@ -835,6 +822,6 @@ fn run_git(git: Command, with: &With<'_>) -> Result<Ran> {
             | Failure::Wait(_)) => return Err(GitError::NotRun(failure)),
         },
     };
-    let said = without_users(String::from_utf8_lossy(&output.stderr.kept).trim());
+    let said = without_logins(String::from_utf8_lossy(&output.stderr.kept).trim());
     Ok(Ran { command, code, stdout: output.stdout.kept, said })
 }

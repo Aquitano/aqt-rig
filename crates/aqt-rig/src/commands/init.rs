@@ -8,7 +8,7 @@ use rig_config::{
     check_id, check_report_url, machine_file, report_token_file, save_report_token,
 };
 use rig_state::Event;
-use rig_sync::Git;
+use rig_sync::{Git, shown_url};
 use rig_tools::Tools;
 use serde::Serialize;
 
@@ -105,6 +105,7 @@ impl Command for Init {
         // Whoever starts init chooses the repo, and init makes it this machine's checkout.
         let repo = Repo { path, named_by: NamedBy::Machine, skipped: None };
         let held = session.lock_run()?;
+        session.refuse_while_held("another init")?;
         let remembered = self.fleet.save(session)?;
         let (reported, before) = (repo.clone(), remembered.clone());
         session.afterwards(move |session| session.after_init(&reported, &before));
@@ -135,7 +136,9 @@ impl Init {
             if repo.path.try_exists().map_err(|error| Failure::new(format!("{shown}: {error}")))? {
                 session.screen.info("repo", format!("{shown} exists, so nothing is cloned"));
             } else {
-                session.screen.info("clone", format!("{} into {shown}", url.to_string_lossy()));
+                session
+                    .screen
+                    .info("clone", format!("{} into {shown}", shown_url(&url.to_string_lossy())));
                 session.clone_repo(url, &repo.path)?;
             }
         }

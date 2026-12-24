@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rig_native::process::{self, Containment, Failure, Input, Limits, RunError, Streams, Terminal};
-use rig_sync::{points_elsewhere, without_users};
+use rig_sync::{points_elsewhere, without_logins};
 use rig_tools::{Environment, Interrupt};
 
 const GIT_LIMIT: Duration = Duration::from_mins(1);
@@ -125,7 +125,7 @@ impl Host {
     ) -> Result<Vec<u8>, GitError> {
         let words = args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>().join(" ");
         let failed = |code, why: String| {
-            let text = without_users(&format!("git {words}: {why}"));
+            let text = without_logins(&format!("git {words}: {why}"));
             GitError::Failed { code, text }
         };
         let program = self
