@@ -77,6 +77,8 @@ Current `init` trusts the first clone, a manual `git pull` bypasses sync verific
 
 ## Recovery without machine snapshots
 
+[Decision 0002](../adr/0002-history-and-rollback.md) makes this part a requirement, and holds where the two differ.
+
 Keep a bounded local list of recent runs, initially the last 30. Store the exact source, profile, binary version, trust basis, changed addresses, waits, refusals and completion state. Record only non-sensitive metadata. Identify an incomplete run separately from a fully applied revision. A prior run is a pointer to a declaration. It cannot reconstruct old secrets, installed packages, external side effects or every historical file.
 
 Today users can revert Git commits and apply them fleet-wide. The following **proposed** commands cover a different case. A desktop needs an earlier known-good profile while the other machines stay current.
