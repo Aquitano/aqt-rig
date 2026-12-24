@@ -28,14 +28,15 @@ pub fn cloned_commit(folder: &Path) -> Result<Option<String>, GitError> {
     Git::new(folder.into(), String::new(), None).ask(["rev-parse", "-q", "--verify", "HEAD"])
 }
 
-/// Starts to write the files of a new clone. No hook runs, since the clone is not where it stays yet.
+/// Starts to write the files of a new clone, and no ref. The checkout hook does not run, since the clone
+/// is not where it stays yet.
 pub fn start_clone_files(
     folder: &Path,
     attendance: Attendance,
     watch: Watch,
 ) -> Result<Running, RunError> {
     let mut git = Command::new("git");
-    git.arg("-C").arg(folder).args(["reset", "--hard", "--quiet"]);
+    git.arg("-C").arg(folder).args(["read-tree", "-m", "-u", "HEAD"]);
     begin(git, attendance, watch)
 }
 
