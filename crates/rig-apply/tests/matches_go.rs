@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write, stdin, stdout};
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use rig_apply::{Attendance, Attended, Env, Extent, Level, Options, Point, Questions, Report, run};
 use rig_config::{Config, Machine, NamedBy, Os, Repo, Secret, Tree};
+use rig_native::process;
 use rig_script::{Built, Limits, evaluate};
 use rig_state::Moment;
 use rig_sync::Git;
@@ -123,10 +124,9 @@ fn apply_once() {
     let mut line = String::new();
     stdin().lock().read_line(&mut line).unwrap();
     let mut input: Input = serde_json::from_str(&line).unwrap();
-    let mut variables: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-    variables.remove(&OsString::from("LOGNAME"));
-    variables.extend(input.env.iter().map(|(name, value)| (name.into(), value.into())));
-    let environment: Environment = variables.into_iter().collect();
+    let inherited = std::env::vars_os().filter(|(name, _)| name != "LOGNAME");
+    let set: Vec<_> = input.env.iter().map(|(n, value)| (n.as_str(), OsStr::new(value))).collect();
+    let environment: Environment = process::environment(inherited, &set).into_iter().collect();
     let named_by = if input.not_chosen { NamedBy::Folder } else { NamedBy::Flag };
     let place = Place {
         home: input.home.clone(),

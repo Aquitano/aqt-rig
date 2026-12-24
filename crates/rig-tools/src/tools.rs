@@ -103,7 +103,9 @@ impl<'p> Tools<'p> {
     pub fn own(&self, tool: Tool) -> PathBuf {
         let asset = tool.download_for(&self.platform);
         let named = || format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
-        self.folder(tool).join(asset.map_or_else(named, |asset| asset.program))
+        let mut own = self.folder(tool);
+        own.extend(asset.map_or_else(named, |asset| asset.program).split('/'));
+        own
     }
 
     /// Whether aqt-rig's own copy is there and starts. A broken one is downloaded again.
