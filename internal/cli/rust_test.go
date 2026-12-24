@@ -810,7 +810,7 @@ var worded = []struct {
 	{regexp.MustCompile(`(extensions/|"folder": ")[0-9a-f]{40}-\w+`), "${1}copy"},
 	{regexp.MustCompile(`failed: check: `), "failed: "},
 	{regexp.MustCompile(`read the report token: \S+: missing`), "read the report token: missing"},
-	{regexp.MustCompile(`(systemctl [^\n"]*): (?:executable file not found in \$PATH|systemctl is not on the tool path)`), "$1: not found"},
+	{regexp.MustCompile(`((?:systemctl|launchctl|schtasks) [^\n"]*): (?:executable file not found in (?:\$PATH|%PATH%)|(?:systemctl|launchctl|schtasks) is not on the tool path)`), "$1: not found"},
 	{regexp.MustCompile(`read mise ls: [^\n"]*`), "read mise ls: no JSON"},
 	{regexp.MustCompile(`not on the tool path: executable file not found in (?:\$PATH|%PATH%)`), "not on the tool path"},
 	{regexp.MustCompile(`--version: (?:fork/exec \S+: |start it: )(?:exec format error|Exec format error \(os error 8\)|This version of %1 is not compatible .*)`), "--version: no program"},
