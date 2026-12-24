@@ -34,7 +34,7 @@ The ownership records stay the only source for giving a value back. The journal 
 
 - No secret, no value and no hash of either goes into the journal. Neither does the name of a key in a file that holds a secret.
 - A rollback uses the values this machine has today. An older value of a secret is gone.
-- It runs no changed install step, no undo and no package manager. A target with a changed step is refused. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
+- It runs no install step, no undo and no package manager, and starts no service. A target with a changed step is refused. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
 - An edit by a person or an app stays, under the same rules as in every apply.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
 

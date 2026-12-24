@@ -328,7 +328,8 @@ impl Commits {
             while path.last().is_some_and(|b| b"\r\n".contains(b)) {
                 path.pop();
             }
-            Ok(RepoPath::new(path).local(Path::new("")))
+            // Git for Windows writes slashes.
+            Ok(RepoPath::new(path).local(Path::new("")).components().collect())
         };
         let (hooks, shared) = thread::scope(|threads| {
             let hooks = threads.spawn(|| path(&["--git-path", "hooks"]));

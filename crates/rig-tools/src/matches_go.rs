@@ -259,6 +259,10 @@ fn told_apart(mut unpacked: Unpacked) -> Unpacked {
     if !unpacked.error.is_empty() && !unpacked.error.starts_with("the download holds") {
         unpacked.error = "failed".into();
     }
+    if cfg!(windows) {
+        // Go also carries over that a file is read-only.
+        unpacked.files.iter_mut().for_each(|file| *file = file.replacen(" 444 ", " 666 ", 1));
+    }
     unpacked.files.sort();
     unpacked
 }

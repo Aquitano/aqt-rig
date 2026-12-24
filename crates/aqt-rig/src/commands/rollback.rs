@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
+use rig_apply::Extent;
 use rig_config::{Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, Rig, Tree};
 use rig_native::links::resolve;
 use rig_state::{Event, Hold, Journal, Run, RunEnd, RunId};
-use rig_sync::SyncSource;
+use rig_sync::{Git, GitError, SyncSource};
 use rig_system::read_commit;
 use serde::Serialize;
 
@@ -67,9 +68,13 @@ fn apply_historical(
     let mut hold = Hold::new(repo.path.clone(), branch.clone(), target, profile.clone());
     session.save_rollback_hold(&hold)?;
     if let Err(error) = git.checkout_detached(&revision) {
-        // Git changed nothing, so nothing is held.
-        session.clear_rollback_hold()?;
-        return Err(Failure::new(error));
+        if is_whole_on(&git, &branch) {
+            session.clear_rollback_hold()?;
+            return Err(Failure::new(error));
+        }
+        return Err(Failure::new(format!(
+            "the checkout may have moved before this failed; run aqt-rig resume to bring it back to {branch}: {error}"
+        )));
     }
     let applied = session.read_config(&repo.path).map(|config| {
         let place = session.place(repo.clone());
@@ -77,11 +82,12 @@ fn apply_historical(
         let report = session.apply(Applying {
             profile: Some(profile),
             config: Some(config),
+            extent: Extent::WithoutSteps,
             ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
         Applied::new(session, &place, report, false)
     });
-    git.checkout_branch(&branch).map_err(|error| {
+    back_to(&git, &branch).map_err(|error| {
         Failure::new(format!(
             "the checkout is not back on {branch}, which aqt-rig resume brings it to: {error}"
         ))
@@ -93,6 +99,19 @@ fn apply_historical(
     hold.is_switching = false;
     session.save_rollback_hold(&hold)?;
     applied
+}
+
+/// Checks out the branch. Git fails for a hook of the owner's too, which runs once the files are there.
+pub fn back_to(git: &Git, branch: &str) -> Result<(), GitError> {
+    match git.checkout_branch(branch) {
+        Err(_) if is_whole_on(git, branch) => Ok(()),
+        done => done,
+    }
+}
+
+fn is_whole_on(git: &Git, branch: &str) -> bool {
+    git.branch().is_ok_and(|on| on.as_deref() == Some(branch))
+        && git.local_changes().is_ok_and(|changes| changes.is_empty())
 }
 
 struct RolledBack {

@@ -82,7 +82,7 @@ impl Run<'_> {
             }
             if !matches!(stored, Ok(Some(_))) {
                 self.call_item(call, item::Action::Skip, Reason::ConditionFalse, Vec::new());
-                if self.extent == Extent::Everything {
+                if self.extent != Extent::Settings {
                     let text = format!("{target}: skipped, since no part of it holds here");
                     self.out.say(Level::Info, "file", text);
                 }
@@ -167,7 +167,7 @@ impl Run<'_> {
             | State::Unreadable(_) => {}
         }
         self.out.item(Item::of_file(&outcome, self.is_preview));
-        if self.extent == Extent::Everything || text != UP_TO_DATE {
+        if self.extent != Extent::Settings || text != UP_TO_DATE {
             self.out.say(level, "file", format!("{}: {text}", outcome.target));
         }
         if level == Level::Fail {
