@@ -140,7 +140,6 @@ linking limitation.
 - TOML, INI or git config text that is not UTF-8 is an error. Go replaces the bytes or writes them on.
 - A JSON object whose first key is `$serde_json::private::RawValue` is refused.
 - A link found already in place gets no record when its path or its source is not UTF-8, since the state file holds text.
-- A program that succeeded while something it started keeps its output open counts as a success when that something was to end with it. Go reports a failure after five seconds.
 - A link found already in place is looked at once more before it gets a record. Go records it without looking.
 - A dead link that aqt-rig recorded is released, also when a profile cleans its folder, so what it replaced comes back. Go removes the link and forgets the copy.
 - A dead link is left alone when what it leads to is back by the time it would be removed.
@@ -159,12 +158,16 @@ linking limitation.
 - A managed worker that aqt-rig suspended keeps sending heartbeats without offers. `--managed` turns the activation on, and nothing publishes one yet.
 - After a job was refused, the worker claims nothing until its next heartbeat, so a changed policy does not use up the queue.
 - A job stays with the Hub and the token that offered it, also while the config names another one.
-- An error text of git leaves out the user part of a URL, and one of the Hub leaves out the token.
+- An error text of the Hub leaves out the token.
 - `service` works with systemd, launchd and the current user's Windows Task Scheduler. Windows service execution still belongs in the platform CI gate.
 
 `aqt-rig`:
 
-- The state folder has a journal of the last runs in `runs/`. Go neither reads nor removes it. [Decision 0002](0002-history-and-rollback.md) says what it is for.
+- The state folder has a journal of the last runs in `runs/`, and `rollback.json` while a rollback holds the machine. Go neither reads nor removes them. [Decision 0002](0002-history-and-rollback.md) says what they are for.
+
+`rig-files`:
+
+- Once a key is no longer declared, Go names only the keys above it that `rig.ts` wrote, once for all the keys below. Rust names every key of a file that never held a secret, and no key of another file.
 
 `rig-yaml` and `rig-script`:
 
@@ -181,7 +184,6 @@ linking limitation.
 
 - Git that aqt-rig runs on its own gets a process group of its own, so Ctrl-C ends the sync between two git calls and never git while it holds a lock. A commit that may ask for a passphrase keeps the terminal.
 - At its deadline git ends together with everything it started. Go ends only git.
-- An error of git leaves out everything before the host of a URL up to the last @ of the text without spaces, so a password with a slash in it goes too.
 
 `rig-config`:
 
