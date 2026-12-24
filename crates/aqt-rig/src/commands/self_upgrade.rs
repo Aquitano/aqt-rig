@@ -61,12 +61,8 @@ impl Command for SelfUpgrade {
         let wanted = match named {
             Some(named) => {
                 if running.as_ref() != Some(&named) {
-                    let sums = format!("{RELEASES}/download/v{named}/checksums.txt");
-                    session.machine.http().found(&sums, &interrupt).map_err(|error| {
-                        Failure::new(format!(
-                            "aqt-rig {named} has no release, so nothing is installed: {error}"
-                        ))
-                    })?;
+                    let released = session.check_released(&named);
+                    released.map_err(|why| Failure::new(format!("nothing is installed: {why}")))?;
                 }
                 named
             }

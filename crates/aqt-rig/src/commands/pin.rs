@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 
-use rig_config::{Pin as Wanted, RELEASES, RIG_FILE, Release, Rig, with_pin};
+use rig_config::{Pin as Wanted, RIG_FILE, Release, Rig, with_pin};
 use serde::Serialize;
 
 use crate::command::{Command, Operands};
@@ -42,12 +42,9 @@ impl Command for Pin {
             return Ok(Box::new(Pinned { pin, release, was, end: End::Same }));
         }
         let pinned = with_pin(&data, &pin).map_err(Failure::new)?;
-        let sums = format!("{RELEASES}/download/v{release}/checksums.txt");
-        let found = session.machine.http().found(&sums, &session.machine.interrupt);
+        let released = session.check_released(&release);
         session.go_on()?;
-        found.map_err(|error| {
-            Failure::new(format!("aqt-rig {release} has no release, so nothing is pinned: {error}"))
-        })?;
+        released.map_err(|error| Failure::new(format!("nothing is pinned: {error}")))?;
         if self.dry_run {
             return Ok(Box::new(Pinned { pin, release, was, end: End::Would }));
         }

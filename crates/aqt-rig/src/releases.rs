@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rig_config::{Os, Pin, Release};
+use rig_config::{Os, Pin, RELEASES, Release};
 use rig_native::lock::LockError;
 use rig_native::records::StateFolder;
 use rig_state::{SelfUpgradeFailure, WantedRelease, load, update};
@@ -11,6 +11,19 @@ use rig_system::{Installed, Programs, SELF_LIMIT, SELF_RETRY, SelfUpgrade, SelfU
 use crate::session::Session;
 
 impl Session<'_> {
+    /// Fails unless the release exists, and says whether there is none or nobody could be asked.
+    pub fn check_released(&self, release: &Release) -> Result<(), String> {
+        let sums = format!("{RELEASES}/download/v{release}/checksums.txt");
+        let found = self.machine.http().found(&sums, &self.machine.interrupt);
+        found.map_err(|error| {
+            if error.is_not_there() {
+                format!("aqt-rig {release} has no release: {error}")
+            } else {
+                format!("cannot tell whether aqt-rig {release} is released: {error}")
+            }
+        })
+    }
+
     /// Installs of aqt-rig through mise, for the program at `executable`.
     pub fn self_upgrade<'a>(
         &self,
