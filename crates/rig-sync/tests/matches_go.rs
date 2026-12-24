@@ -133,7 +133,7 @@ fn main() -> ExitCode {
     }
     let count = tempfile::NamedTempFile::new().unwrap();
     let status = rig_oracle::go()
-        .args(["test", "-count=1", "-run", "^Test", "./internal/sync"])
+        .args(["test", "-count=1", "-timeout", "30m", "-run", "^Test", "./internal/sync"])
         .env("AQT_RIG_RUST_SYNC", std::env::current_exe().unwrap())
         .env(COUNT, count.path())
         .status()

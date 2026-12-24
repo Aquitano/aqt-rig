@@ -4,9 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked};
+use rig_native::atomic::{ChangeError, Whose, keep_copy, remove_checked, replace_checked, sweep};
 
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
@@ -130,4 +130,25 @@ fn a_file_keeps_its_mode_and_a_link_gives_only_its_execute_bit() {
     }
     assert_eq!(fs::read(at("text")).unwrap(), b"text", "the link's source was written");
     assert_eq!(mode(&keep_copy(&at("script"), b"new").unwrap()), 0o755);
+}
+
+#[test]
+fn only_what_a_run_that_was_cut_off_left_is_swept() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = [".aqt-rig-tmp-a", ".tmp-b", "settings.json", "settings.json.pre-aqt-rig"];
+    let fill = || {
+        for name in all {
+            fs::write(folder.path().join(name), "").unwrap();
+        }
+        fs::create_dir_all(folder.path().join(".aqt-rig-tmp-folder")).unwrap();
+    };
+    fill();
+    sweep(folder.path(), Whose::Ours, SystemTime::now()).unwrap();
+    assert_eq!(names(folder.path()).len(), 5, "a run that goes on may still write there");
+    let later = SystemTime::now() + Duration::from_mins(11);
+    sweep(folder.path(), Whose::Owners, later).unwrap();
+    assert_eq!(names(folder.path()), [&[".aqt-rig-tmp-folder"], &all[1..]].concat());
+    fill();
+    sweep(folder.path(), Whose::Ours, later).unwrap();
+    assert_eq!(names(folder.path()), &all[2..]);
 }

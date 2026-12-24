@@ -179,6 +179,7 @@ pub(crate) struct Kept {
     pub key: doc::Path,
     /// As the records name it. A file written whole has one address, whatever they call it.
     pub address: Vec<String>,
+    pub named: usize,
     pub profile: String,
 }
 
@@ -206,13 +207,14 @@ impl Journal<doc::Path, Held> for FileJournal<'_> {
                 file.moved_to = to.to_string_lossy().into_owned();
             }
         }
-        for Kept { key, address, profile } in &self.addresses {
+        for Kept { key, address, named, profile } in &self.addresses {
             let Some(record) = records.get(key) else { continue };
             let raw = |held: &Option<Held>| held.as_ref().map(encoded).transpose();
             let encode = || {
                 Ok(records::Record {
                     enforced: record.enforced,
                     address: address.clone(),
+                    named: *named,
                     before: raw(&record.before)?,
                     base: raw(&record.base)?,
                     pending: raw(&record.pending)?,

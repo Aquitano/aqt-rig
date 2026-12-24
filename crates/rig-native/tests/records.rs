@@ -20,6 +20,7 @@ fn stores() -> Vec<StoreRecords> {
                   pending: Option<&str>| Record {
         enforced: base == Some("1.50"),
         address: address.iter().map(ToString::to_string).collect(),
+        named: 0,
         before: before.and_then(raw),
         base: base.and_then(raw),
         pending: pending.and_then(raw),

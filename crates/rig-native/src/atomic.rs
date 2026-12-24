@@ -1,12 +1,20 @@
 //! Files that are replaced whole, so nobody ever reads half of one, and changes to a file of the
 //! owner that never lose what an app wrote at the same moment.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use tempfile::TempPath;
+
+/// Starts the name of every temporary file, also in a folder of the owner's, so it says whose it is.
+pub const TEMPORARY: &str = ".aqt-rig-tmp-";
+/// What Go releases before 0.12 began them with. Other programs may do so too.
+const EARLIER_TEMPORARY: &str = ".tmp-";
+/// No run writes a file for this long, so an older temporary one is what a run that was cut off left.
+const LEFT_AFTER: Duration = Duration::from_mins(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChangeError {
@@ -18,6 +26,9 @@ pub enum ChangeError {
     #[error("{doing} {path}: {source}")]
     Failed { doing: &'static str, path: PathBuf, source: io::Error },
 }
+
+/// Ends the name of what is kept beside a file that aqt-rig changed.
+pub(crate) const KEPT: &str = ".pre-aqt-rig";
 
 /// Creates a folder and what leads to it, for this user alone.
 pub fn make_private_folder(path: &Path) -> io::Result<()> {
@@ -39,13 +50,58 @@ pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDi
 
 /// Replaces a file of aqt-rig's own. It is on disk when this returns, for this user alone.
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let folder = folder_of(path);
-    make_private_folder(folder)?;
-    let mut file = tempfile::Builder::new().prefix(".tmp-").tempfile_in(folder)?;
-    file.write_all(data)?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
+    make_private_folder(folder_of(path))?;
+    Ok(stage(path, data, 0o600)?.persist(path)?)
+}
+
+/// Whose folder is swept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// Every temporary file and folder in it is aqt-rig's.
+    Ours,
+    /// Only a file whose name says that it is aqt-rig's may go.
+    Owners,
+}
+
+/// Whether a file in a folder of aqt-rig's own is a temporary one.
+pub(crate) fn is_temporary(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    [TEMPORARY, EARLIER_TEMPORARY].iter().any(|prefix| name.starts_with(prefix.as_bytes()))
+}
+
+/// Removes what runs that were cut off left in a folder. It can hold a secret.
+pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeError> {
+    let unlisted = |source| ChangeError::Failed { doing: "list", path: folder.into(), source };
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if missing(&error) => return Ok(()),
+        Err(error) => return Err(unlisted(error)),
+    };
+    let mut swept = Ok(());
+    for entry in entries {
+        let entry = entry.map_err(unlisted)?;
+        let is_named = match whose {
+            Whose::Ours => is_temporary(&entry.file_name()),
+            Whose::Owners => entry.file_name().as_encoded_bytes().starts_with(TEMPORARY.as_bytes()),
+        };
+        // One that is gone by now is another run's.
+        let Some(info) = is_named.then(|| entry.metadata().ok()).flatten() else { continue };
+        let is_left = info
+            .modified()
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > LEFT_AFTER));
+        let removed = match whose {
+            _ if !is_left => Ok(()),
+            Whose::Ours if info.is_dir() => fs::remove_dir_all(entry.path()),
+            Whose::Ours | Whose::Owners if info.is_file() => fs::remove_file(entry.path()),
+            Whose::Ours | Whose::Owners => Ok(()),
+        };
+        swept = swept.and(removed.map_err(|source| ChangeError::Failed {
+            doing: "remove",
+            path: entry.path(),
+            source,
+        }));
+    }
+    swept
 }
 
 /// Replaces the file at `path` with `new` while it holds `expected`, where `None` is a path that
@@ -110,7 +166,7 @@ pub fn keep_copy(path: &Path, expected: &[u8]) -> Result<PathBuf, ChangeError> {
         return Err(ChangeError::Raced(path.into()));
     }
     let staged = stage(path, expected, replaced_mode(path)).map_err(failed("copy"))?;
-    free_path(&with_suffix(path, ".pre-aqt-rig"), |to| system::rename_new(&staged, to))
+    free_path(&with_suffix(path, KEPT), |to| system::rename_new(&staged, to))
         .map_err(failed("copy"))
 }
 
@@ -125,7 +181,7 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
         return Err(ChangeError::Raced(path.into()));
     }
     let moved = tempfile::Builder::new()
-        .prefix(".tmp-")
+        .prefix(TEMPORARY)
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let aside = match moved {
         Ok(aside) => aside.into_temp_path(),
@@ -165,8 +221,10 @@ fn restore(old: TempPath, path: &Path) -> Option<ChangeError> {
     }
 }
 
+/// Keeps `old` under a name that no sweep takes for a temporary file.
 fn strand(old: TempPath, path: &Path) -> ChangeError {
-    let kept = old.to_path_buf();
+    let kept = free_path(&with_suffix(path, KEPT), |to| system::rename_new(&old, to));
+    let kept = kept.unwrap_or_else(|_| old.to_path_buf());
     // TempPath::keep removes the file when it fails.
     std::mem::forget(old);
     ChangeError::Stranded { path: path.into(), kept }
@@ -183,9 +241,10 @@ enum Exchange {
     },
 }
 
-/// Writes `data` to a file beside `path` that is on disk when this returns.
-fn stage(path: &Path, data: &[u8], mode: u32) -> io::Result<TempPath> {
-    let mut file = tempfile::Builder::new().prefix(".tmp-").tempfile_in(folder_of(path))?;
+/// Writes `data` to a file beside `path`, for a caller that then renames it there. It is on disk when
+/// this returns.
+pub fn stage(path: &Path, data: &[u8], mode: u32) -> io::Result<TempPath> {
+    let mut file = tempfile::Builder::new().prefix(TEMPORARY).tempfile_in(folder_of(path))?;
     file.write_all(data)?;
     #[cfg(unix)]
     file.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;

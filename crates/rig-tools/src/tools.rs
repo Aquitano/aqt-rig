@@ -3,9 +3,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use rig_native::atomic::{make_private_folder, private_draft};
+use rig_native::atomic::{TEMPORARY, Whose, make_private_folder, private_draft, sweep};
 use rig_native::process::RunError;
 use rig_native::records::StateFolder;
 
@@ -191,10 +191,11 @@ impl<'p> Tools<'p> {
         let folder = self.folder(tool);
         let beside = folder.parent().unwrap_or(&folder);
         make_private_folder(beside)?;
-        let mut download = tempfile::Builder::new().prefix(".download-").tempfile_in(beside)?;
+        sweep(beside, Whose::Ours, SystemTime::now()).map_err(io::Error::other)?;
+        let mut download = tempfile::Builder::new().prefix(TEMPORARY).tempfile_in(beside)?;
         let expected = Expected { url: &asset.url, sha256: &asset.sha256, size: Some(asset.size) };
         http.fetch(expected, &self.place.interrupt, download.as_file_mut())?;
-        let staging = private_draft(".install-", beside)?;
+        let staging = private_draft(TEMPORARY, beside)?;
         let unpacked = staging.path().join("unpacked");
         make_private_folder(&unpacked)?;
         unpack(download.path(), asset.packing, &unpacked, &asset.program)?;

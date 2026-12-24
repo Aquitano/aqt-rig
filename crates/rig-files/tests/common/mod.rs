@@ -428,20 +428,34 @@ pub fn from_go(go: &Json) -> Json {
     })
 }
 
+/// Whether an address of Go says what one of Rust does. Go names only the keys that `rig.ts` wrote once
+/// they are no longer declared, and says so once for all the keys below. Rust names every key of a file
+/// that never held a secret, and none of another.
+fn stands_for(go: &Json, rust: &Json) -> bool {
+    let is_same = |name: &str| match name {
+        "path" if rust["path"].is_null() => true,
+        "path" if go["why"] != 0 => {
+            let keys = |address: &Json| items(&address["path"]).cloned().collect::<Vec<_>>();
+            keys(rust).starts_with(&keys(go))
+        }
+        "recorded" | "hidden" | "want" | "holds" if rust["path"].is_null() => true,
+        _ => go[name] == rust[name],
+    };
+    let names = go.as_object().into_iter().chain(rust.as_object()).flat_map(|of| of.keys());
+    names.into_iter().all(|name| is_same(name))
+}
+
 /// Takes the names of keys out of Go's answer where the Rust answer withholds them, and says how
 /// often it did.
 pub fn withhold(go: &mut Json, rust: &Json) -> usize {
     let mut withheld = 0;
     let mut names = |go: &mut Json, rust: &Json| {
         let (Some(go), Some(rust)) = (go.as_array_mut(), rust.as_array()) else { return };
-        for (go, rust) in go.iter_mut().zip(rust) {
-            if rust["path"].is_null() && !go["path"].is_null() {
-                for name in ["recorded", "hidden", "want", "holds"] {
-                    go.as_object_mut().unwrap().shift_remove(name);
-                }
-                go["path"] = Json::Null;
-                withheld += 1;
-            }
+        let is_told = rust.iter().all(|rust| go.iter().any(|go| stands_for(go, rust)))
+            && go.iter().all(|go| rust.iter().any(|rust| stands_for(go, rust)));
+        if is_told {
+            withheld += rust.iter().filter(|rust| rust["path"].is_null()).count();
+            go.clone_from(rust);
         }
     };
     // Go also asks about a value of a file whose parts cannot be written into it, where a yes does

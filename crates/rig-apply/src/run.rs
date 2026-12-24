@@ -8,9 +8,11 @@ use std::sync::PoisonError;
 use std::thread::{self, ScopedJoinHandle};
 
 use rig_config::{
-    CallKind, Config, ConfigError, Decision, Known, MACHINES_FILE, Machine, Os, Plan, facts, user,
+    CallKind, Config, ConfigError, Decision, Known, MACHINES_FILE, Machine, Os, Plan, expand_home,
+    facts, machine_file, user,
 };
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
+use rig_native::atomic::{Whose, sweep};
 use rig_native::links::{self, LinkError};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, update};
@@ -283,6 +285,9 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         links: Links::default(),
         skills: Skills::default(),
     };
+    if !dry_run {
+        run.sweep(now());
+    }
     let stopped = run.phases(os, machine, profile, config).err();
     run.finish(stopped, now())
 }
@@ -298,6 +303,30 @@ impl Run<'_> {
 
     pub fn is_unattended(&self) -> bool {
         matches!(self.attendance, Attendance::Unattended)
+    }
+
+    /// Removes what a run that was cut off left half written.
+    fn sweep(&mut self, now: Moment) {
+        let Place { home, repo, .. } = self.place;
+        let reached = |target: &str| {
+            let path = expand_home(Path::new(target), home);
+            let is_kept_out = matches!(links::in_home(&path, home), Ok(false))
+                || matches!(
+                    links::reach(&path, home, home, &repo.path),
+                    Err(LinkError::InRepo | LinkError::OnTheWay(_))
+                );
+            // What cannot be looked at cannot be swept either, and that says why.
+            (!is_kept_out).then_some(path)
+        };
+        let state = self.state.sweep(now.time(), reached);
+        // A token can be half written there.
+        let settings = machine_file(home)
+            .parent()
+            .map_or(Ok(()), |folder| sweep(folder, Whose::Owners, now.time()));
+        for error in [state, settings].into_iter().filter_map(Result::err) {
+            let text = format!("a temporary file of a run that was cut off stays: {error}");
+            self.out.say(Level::Warn, "cleanup", text);
+        }
     }
 
     /// What a dry run would do, or what a run did.

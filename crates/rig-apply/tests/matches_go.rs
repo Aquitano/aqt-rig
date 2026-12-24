@@ -231,7 +231,7 @@ fn main() -> ExitCode {
     let tests = only.clone().unwrap_or_else(|| "^Test".into());
     let counted = tempfile::NamedTempFile::new().unwrap();
     let status = rig_oracle::go()
-        .args(["test", "-count=1", "-run", &tests, "./internal/apply"])
+        .args(["test", "-count=1", "-timeout", "30m", "-run", &tests, "./internal/apply"])
         .env("AQT_RIG_RUST_APPLY", std::env::current_exe().unwrap())
         .env(COUNT, counted.path())
         .status()

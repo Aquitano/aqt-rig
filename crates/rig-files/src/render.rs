@@ -1,6 +1,6 @@
 //! What the parts of a file want on this machine, folded into one value.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rig_config::{Decision, Exposed, FileFormat, Filled, Known, Mode, Value, Waits};
 use rig_native::doc::{self, DocError, Format, Leaf};
@@ -14,6 +14,7 @@ pub(crate) struct Rendering {
     pub secret: bool,
     secret_leaves: Vec<doc::Path>,
     modes: BTreeMap<doc::Path, Mode>,
+    named: BTreeMap<doc::Path, usize>,
 }
 
 pub(crate) enum Wants {
@@ -43,6 +44,7 @@ pub(crate) fn render(known: &Known, file: &TargetFile<'_>) -> Result<Rendering, 
         secret: false,
         secret_leaves: Vec::new(),
         modes: BTreeMap::new(),
+        named: BTreeMap::new(),
     };
     let (mut exposed, mut missing) = (Vec::new(), Vec::new());
     let (mut leaves, mut text, mut held) = (Vec::new(), String::new(), false);
@@ -61,8 +63,8 @@ pub(crate) fn render(known: &Known, file: &TargetFile<'_>) -> Result<Rendering, 
         }
         let filled = match file.format {
             FileFormat::Keys(format) => known.document(part.content).map(|filled| {
-                out.note_leaves(known, part.content);
                 let own = doc::leaves(&out.open(filled));
+                out.note_leaves(known, part.content, &own);
                 if leaves.is_empty() && !doc::overlaps_itself(format) {
                     leaves = own;
                 } else {
@@ -135,8 +137,17 @@ impl Rendering {
         }
     }
 
-    fn note_leaves(&mut self, known: &Known, content: &Value) {
-        for leaf in content.leaves() {
+    /// Notes what a part says of its keys, whose values on this machine are `filled`.
+    fn note_leaves(&mut self, known: &Known, content: &Value, filled: &[Leaf]) {
+        let written = content.leaves();
+        let names: BTreeSet<_> = written.iter().map(|leaf| &leaf.path.0[..]).collect();
+        for Leaf { path, .. } in filled {
+            let is_written =
+                |keys: &usize| path.0.get(..*keys).is_some_and(|keys| names.contains(keys));
+            let named = (1..=path.0.len()).rev().find(is_written).unwrap_or(0);
+            self.named.insert(path.clone(), named);
+        }
+        for leaf in written {
             if matches!(known.document(&leaf.value), Ok(Filled::Secret(_))) {
                 self.secret_leaves.push(leaf.path.clone());
             }
@@ -151,6 +162,11 @@ impl Rendering {
     /// The mode of a key, or `None` for one that only a value of the machine brought.
     pub fn mode(&self, key: &doc::Path) -> Option<&Mode> {
         self.modes.get(key)
+    }
+
+    /// How many keys of a path `rig.ts` wrote itself. The ones below come from an object of this machine.
+    pub fn named(&self, path: &doc::Path) -> usize {
+        self.named.get(path).copied().unwrap_or(0)
     }
 
     /// Whether a write at the address puts a value there that comes from a secret.

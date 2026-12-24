@@ -345,6 +345,7 @@ impl<'a> Files<'a> {
             let agreed = self.consent.value(&file.target, &key).cloned();
             asked.kept.push(Kept {
                 address: key.0.clone(),
+                named: rendering.named(&key),
                 profile: self.profile.into(),
                 key: key.clone(),
             });
@@ -366,6 +367,7 @@ impl<'a> Files<'a> {
             asked.kept.push(Kept {
                 key: key.clone(),
                 address: record.address.clone(),
+                named: record.named,
                 profile: record.profile.clone(),
             });
             let intent = Intent::Release(release_of(file.format, rendering, &key));

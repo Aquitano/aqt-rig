@@ -1,16 +1,18 @@
 //! What aqt-rig remembers of one home folder, in the files the Go program reads and writes too: a
 //! record file for each store, and `state.json`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::write_private;
+use crate::atomic::{ChangeError, Whose, is_temporary, sweep, write_private};
 use crate::lock::{Lock, LockError};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +56,10 @@ pub struct Record {
     pub enforced: bool,
     #[serde(default, deserialize_with = "list", serialize_with = "list_or_null")]
     pub address: Vec<String>,
+    /// How many keys of the address `rig.ts` wrote itself. Those below come from an object of this
+    /// machine, so they may be secret. An earlier release saved none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub named: usize,
     #[serde(default, deserialize_with = "raw", skip_serializing_if = "Option::is_none")]
     pub before: Option<Box<RawValue>>,
     #[serde(default, deserialize_with = "raw", skip_serializing_if = "Option::is_none")]
@@ -159,7 +165,7 @@ impl StateFolder {
         for entry in entries {
             let entry = entry.map_err(failed)?;
             let is_file = entry.file_type().map_err(failed)?.is_file();
-            if is_file && !entry.file_name().as_encoded_bytes().starts_with(b".tmp-") {
+            if is_file && !is_temporary(&entry.file_name()) {
                 paths.push(entry.path());
             }
         }
@@ -173,6 +179,30 @@ impl StateFolder {
             }
         }
         Ok(listing)
+    }
+
+    /// Removes the temporary files of runs that were cut off, in this folder and beside every file that
+    /// has records. A write saves the records first, so there is none it does not find. `reached` gives
+    /// the path of a target that aqt-rig may act on.
+    pub fn sweep(
+        &self,
+        now: SystemTime,
+        reached: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Result<(), ChangeError> {
+        let own = [self.0.clone(), self.0.join("records"), self.0.join("runs")];
+        let mut swept = Ok(());
+        for folder in &own {
+            swept = swept.and(sweep(folder, Whose::Ours, now));
+        }
+        // A record that does not read is told where it is needed.
+        let stores = self.all_records().unwrap_or_default().read;
+        let files = stores.iter().filter_map(|store| reached(&store.target));
+        let folders: BTreeSet<_> =
+            files.filter_map(|file| file.parent().map(Path::to_path_buf)).collect();
+        for folder in &folders {
+            swept = swept.and(sweep(folder, Whose::Owners, now));
+        }
+        swept
     }
 
     fn listed(&self, path: &Path) -> Result<Option<StoreRecords>, StateError> {
@@ -309,6 +339,10 @@ fn escaped_as_go(text: &str) -> String {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Vec<T>, D::Error> {
