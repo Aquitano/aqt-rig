@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rig_native::process::{Failure as Ended, RunError, Running, Watch};
 use rig_sync::{
-    Attendance, may_go_on_as_url, shown_url, start_clone, start_clone_hook, without_logins,
+    Attendance, cloned_commit, may_go_on_as_url, shown_url, start_clone, start_clone_files,
+    start_clone_hook, without_logins,
 };
 use rig_tools::Writer;
 
@@ -54,17 +55,28 @@ impl Session<'_> {
                 }
             }
         };
-        if let Err(failure) = ended(start_clone(url, &partial, attendance, watch.clone())) {
-            remove_cut_off(&beside)?;
-            return Err(failure);
-        }
+        let cloned = || {
+            ended(start_clone(url, &partial, attendance, watch.clone()))?;
+            let commit = cloned_commit(&partial).map_err(Failure::new)?;
+            if commit.is_some() {
+                ended(start_clone_files(&partial, attendance, watch.clone()))?;
+            }
+            Ok(commit)
+        };
+        let commit = match cloned() {
+            Ok(commit) => commit,
+            Err(failure) => {
+                remove_cut_off(&beside)?;
+                return Err(failure);
+            }
+        };
         fs::rename(&partial, folder).map_err(failed)?;
         // It stays when a filter of the owner's left something there.
         let _ = fs::remove_dir(&beside);
-        match start_clone_hook(folder, attendance, watch).map_err(Failure::new)? {
-            Some(hook) => ended(Ok(hook)),
-            None => Ok(()),
-        }
+        // Git runs no hook for a clone without a commit.
+        commit.map_or(Ok(()), |commit| {
+            ended(start_clone_hook(folder, &commit, attendance, watch.clone()))
+        })
     }
 }
 

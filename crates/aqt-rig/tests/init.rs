@@ -20,7 +20,7 @@ const URL: &str = "https://example.test/rig.git";
 
 fn init(home: &Path, programs: &Path, url: &str, git: &str) -> Output {
     let script = programs.join("git");
-    fs::write(&script, format!("#!/bin/sh\n[ \"$1\" = -c ] && shift 2\n{git}\n")).unwrap();
+    fs::write(&script, format!("#!/bin/sh\n{git}\n")).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_aqt-rig"))
         .args(["init", url, "--no-timer", "--install-tools", "never"])
@@ -45,12 +45,12 @@ fn a_clone_that_was_cut_off_blocks_no_later_init() {
     let [home, programs, remote] = folders(folder.path());
     let checkout = home.join(".dotfiles");
 
-    let cut_off = r#"/bin/mkdir -p "$4" && : > "$4/rig.yaml" && kill -9 $PPID"#;
+    let cut_off = r#"/bin/mkdir -p "$5" && : > "$5/rig.yaml" && kill -9 $PPID"#;
     assert_eq!(init(&home, &programs, URL, cut_off).status.code(), None);
     assert!(!checkout.exists());
 
     let clone = format!(
-        r#"[ "$1" = clone ] && /bin/mkdir -p "${{4%/*}}" && /bin/cp -R '{}' "$4""#,
+        r#"[ "$1" = clone ] && /bin/mkdir -p "${{5%/*}}" && /bin/cp -R '{}' "$5""#,
         remote.display()
     );
     let ended = init(&home, &programs, URL, &clone);
@@ -84,8 +84,9 @@ fn a_whole_clone_stays_when_only_its_hook_fails() {
     let [home, programs, remote] = folders(folder.path());
     let hook_fails = format!(
         r#"case " $* " in
-" clone "*) /bin/mkdir -p "${{4%/*}}" && exec /bin/cp -R '{}' "$4";;
+" clone "*) /bin/mkdir -p "${{5%/*}}" && exec /bin/cp -R '{}' "$5";;
 *" rev-parse "*) echo 1234;;
+*" reset --hard "*) exit 0;;
 *" hook -h "*) exit 129;;
 " -C $HOME/.dotfiles hook run "*" 0000 1234 1 ") echo post-checkout failed >&2; exit 1;;
 *) exit 1;;
@@ -103,7 +104,7 @@ fn no_login_of_the_url_is_shown() {
     let folder = tempfile::tempdir().unwrap();
     let [home, programs, _] = folders(folder.path());
     for url in ["https://me:s3cret@example.test/rig.git", "ssh://git:s3cret@example.test/rig.git"] {
-        let git = r#"echo "fatal: could not read from '$3'" >&2; exit 128"#;
+        let git = r#"echo "fatal: could not read from '$4'" >&2; exit 128"#;
         let ended = init(&home, &programs, url, git);
         let said = [ended.stdout, ended.stderr].concat();
         let said = String::from_utf8_lossy(&said);

@@ -22,8 +22,8 @@ mod trust;
 
 pub use engine::{Attendance, Host, Options, Outgoing, SharedChange, Step, plan, run};
 pub use git::{
-    Departed, Departure, Git, GitError, IgnoreRule, may_have_history, points_elsewhere,
-    start_clone, start_clone_hook,
+    Departed, Departure, Git, GitError, IgnoreRule, cloned_commit, may_have_history,
+    points_elsewhere, start_clone, start_clone_files, start_clone_hook,
 };
 pub use login::{may_go_on_as_url, shown_url, without_logins};
 pub use path::RepoPath;
