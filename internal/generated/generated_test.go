@@ -933,3 +933,48 @@ func TestADryRunNamesTheCopyAfterTheFileALinkReplacedMovesBack(t *testing.T) {
 		t.Errorf("the dry run names the copy %q, want %q", got.Copy, home+".pre-aqt-rig")
 	}
 }
+
+// An app that saves the file while aqt-rig copies it or flushes the new content keeps what it
+// saved: the run is a race, and the next one starts from the app's file.
+func TestAChangeWhileTheNewContentIsFlushedIsKept(t *testing.T) {
+	const own, saved = `{"app": 1}`, `{"app": 1, "new": true}`
+	for name, start := range map[string]func(m *machine, home string){
+		"a file before its first write": func(m *machine, _ string) { m.edit("~/.claude/settings.json", own) },
+		"nothing there":                 func(*machine, string) {},
+		"a folder a yes replaces": func(m *machine, home string) {
+			mkdir(m.t, home)
+			m.agreeToReplace(m.files()[:1])
+		},
+		"a link to a folder a yes replaces": func(m *machine, home string) {
+			mkdir(m.t, filepath.Dir(home))
+			symlink(m.t, m.t.TempDir(), home)
+			m.agreeToReplace(m.files()[:1])
+		},
+		"a link into the repo": func(m *machine, home string) {
+			writeLive(m.t, filepath.Join(m.repo, "settings.json"), own)
+			mkdir(m.t, filepath.Dir(home))
+			symlink(m.t, filepath.Join(m.repo, "settings.json"), home)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			home := m.target("~/.claude/settings.json")
+			start(m, home)
+			generated.BeforeReplace(t, func() {
+				if err := os.RemoveAll(home); err != nil {
+					t.Fatal(err)
+				}
+				m.edit("~/.claude/settings.json", saved)
+			})
+			got := generated.Apply(m.env(), m.files()[:1])[0]
+			if got.State != generated.Raced || got.Written || got.Copy != "" || m.live("~/.claude/settings.json") != saved {
+				t.Fatalf("%v, written %v, copy %q, the file holds %s", got.State, got.Written, got.Copy, m.live("~/.claude/settings.json"))
+			}
+			generated.BeforeReplace(t, func() {})
+			got = generated.Apply(m.env(), m.files()[:1])[0]
+			if copied, err := os.ReadFile(got.Copy); err != nil || string(copied) != saved || m.settings()["new"] != true {
+				t.Errorf("the next run copied %q (%v) and left %v", copied, err, m.settings())
+			}
+		})
+	}
+}

@@ -218,6 +218,9 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if r.before.Apply != nil {
 		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
+	if !opts.DryRun {
+		r.sweep()
+	}
 	err = r.run()
 	if err != nil {
 		r.gap(GapStopped)
@@ -253,6 +256,17 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	reached(engine.Based)
 	r.report.Saved = result
 	return r.report, err
+}
+
+// sweep removes what a run that was cut off left half written.
+func (r *run) sweep() {
+	err := r.store.Sweep(r.env.Now(), func(target string) (string, bool) {
+		path := config.ExpandHome(target, r.env.Home)
+		return path, links.InHome(path, r.env.Home) && links.Reach(path, r.env.Home, r.env.Repo) == nil
+	})
+	if err != nil {
+		r.print(Warn, "cleanup", "a temporary file of a run that was cut off stays: "+err.Error())
+	}
 }
 
 func (r *run) run() error {

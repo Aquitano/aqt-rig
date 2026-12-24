@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -41,14 +42,30 @@ type Error struct {
 	Err    error
 }
 
-// NewError is the Error of name run with args, which ended in err after writing stderr.
+// NewError is the Error of name run with args, which ended in err after writing stderr. It holds no
+// login of a URL, since an Error reaches output, the state and the report.
 func NewError(name string, args []string, stderr string, err error) *Error {
 	code := -1
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
 	}
-	return &Error{Name: name, Args: args, Code: code, Stderr: strings.TrimSpace(stderr), Err: err}
+	shown := make([]string, len(args))
+	for i, arg := range args {
+		shown[i] = WithoutLogins(arg)
+	}
+	return &Error{Name: name, Args: shown, Code: code, Stderr: strings.TrimSpace(WithoutLogins(stderr)), Err: err}
+}
+
+var (
+	httpLogin   = regexp.MustCompile(`(?i)(https?://)[^\s'"/]*@`)
+	urlPassword = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s'"/:@]*):[^\s'"/]*@`)
+)
+
+// WithoutLogins is text without the login of each http or https URL in it, where the name alone can
+// be a token, and without the password of any other.
+func WithoutLogins(text string) string {
+	return urlPassword.ReplaceAllString(httpLogin.ReplaceAllString(text, "$1"), "$1@")
 }
 
 func (e *Error) Error() string {
@@ -70,7 +87,11 @@ func Exited(err error) bool {
 // Real runs programs from the home folder, found on the extended tool path, so a timer finds
 // mise and Homebrew where a terminal does.
 func Real(home string, getenv func(string) string, environ []string) Runner {
-	path := ToolPath(home, getenv)
+	return RealIn(home, ToolPath(home, getenv), getenv, environ)
+}
+
+// RealIn is Real from the folder dir, with path as the tool path.
+func RealIn(dir, path string, getenv func(string) string, environ []string) Runner {
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		program, err := find(name, path, getenv)
 		if err != nil {
@@ -78,7 +99,7 @@ func Real(home string, getenv func(string) string, environ []string) Runner {
 		}
 		for attempt := 1; ; attempt++ {
 			cmd := exec.CommandContext(ctx, program, args...)
-			cmd.Dir = home
+			cmd.Dir = dir
 			cmd.Env = WithEnv(environ, map[string]string{"PATH": path})
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -129,15 +150,20 @@ func find(name, path string, getenv func(string) string) (string, error) {
 }
 
 // Exec runs cmd, made by exec.CommandContext from ctx. When ctx has a deadline, its end stops
-// every process cmd started, also while a child still holds the output after cmd exited, and
-// the wait for output stops OutputWait after cmd ends. Without a deadline cmd runs as it is: a
-// process group of its own would lose Ctrl-C and the terminal.
+// every process cmd started, also while a child still holds the output after cmd exited. Without a
+// deadline cmd runs as it is: a process group of its own would lose Ctrl-C and the terminal. Either
+// way the wait for output stops OutputWait after cmd ends, and a child that still holds it then,
+// such as a service cmd started, does not make a cmd that succeeded fail.
 func Exec(ctx context.Context, cmd *exec.Cmd) error {
-	if _, bound := ctx.Deadline(); !bound {
-		return cmd.Run()
-	}
 	cmd.WaitDelay = OutputWait
-	return runTree(ctx, cmd, false)
+	run := cmd.Run
+	if _, bound := ctx.Deadline(); bound {
+		run = func() error { return runTree(ctx, cmd, false) }
+	}
+	if err := run(); !errors.Is(err, exec.ErrWaitDelay) {
+		return err
+	}
+	return nil
 }
 
 // ExecContained runs cmd like Exec with a deadline, and once cmd exits, however it exits, it ends

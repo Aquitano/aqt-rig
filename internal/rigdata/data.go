@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"unicode/utf8"
@@ -172,7 +173,14 @@ func yamlObject(n *yaml.Node) (*doc.Value, error) {
 	return out, nil
 }
 
+// yamlNumber is a decimal number of YAML's core schema.
+var yamlNumber = regexp.MustCompile(`^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$`)
+
 func yamlScalar(n *yaml.Node) (*doc.Value, error) {
+	// The YAML reader takes a number too large for a float as text.
+	if n.ShortTag() == "!!str" && n.Style == 0 && yamlNumber.MatchString(n.Value) {
+		return nil, &parseError{n.Line, errUnsafeNumber}
+	}
 	switch n.ShortTag() {
 	case "!!str", "!!timestamp":
 		return &doc.Value{Kind: doc.String, Text: n.Value}, nil

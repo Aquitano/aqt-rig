@@ -3,11 +3,13 @@ package rigts
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A save while rig.ts runs must not give the old result the new file's hash.
@@ -126,5 +128,78 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
 	if err != nil || !strings.Contains(empty, `"skills":{}`) {
 		t.Errorf("Helper of a repo without skills: %v", err)
+	}
+}
+
+// A worktree has its index in the git folder of the main checkout. A mapper an editor stopped while
+// Varlock ran leaves its folder, which the next one removes.
+func TestTheMapperWatchesTheIndexOfAWorktreeAndRemovesOldFolders(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run(parent, "init", "-q", "main")
+	run(filepath.Join(parent, "main"), "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "a")
+	repo := filepath.Join(parent, "tree")
+	run(filepath.Join(parent, "main"), "worktree", "add", "-q", repo)
+	stopped, running := filepath.Join(repo, ".rig", "types-1"), filepath.Join(repo, ".rig", "types-2")
+	for _, dir := range []string{stopped, running} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(stopped, at, at); err != nil {
+		t.Fatal(err)
+	}
+	project := editorProject(repo)
+	if project.Close != nil {
+		defer project.Close()
+	}
+	removeOldTypes(repo)
+	for _, dir := range []string{stopped, running} {
+		if _, err := os.Stat(dir); (err == nil) != (dir == running) {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	index := slices.IndexFunc(project.Watched, func(name string) bool { return strings.HasSuffix(name, "/index") })
+	if index < 0 {
+		t.Fatalf("no index in %v", project.Watched)
+	}
+	if _, err := os.Stat(filepath.FromSlash(project.Watched[index])); err != nil {
+		t.Errorf("the mapper watches an index that is not there: %v", err)
+	}
+}
+
+// While add and update work, the owner or another run may put files where the copy goes.
+func TestACopyNeverTakesThePlaceOfFilesThatAppearedMeanwhile(t *testing.T) {
+	t.Parallel()
+	mine := filepath.Join("lib", "agents", "mine.ts")
+	shipped := map[string][]byte{"index.ts": []byte("shipped")}
+	for name, was := range map[string]map[string][]byte{"add": nil, "update": {"index.ts": []byte("older")}} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "lib", "agents"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, mine), []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = placeCopy(root, "lib/agents", was, shipped)
+		data, _ := os.ReadFile(filepath.Join(dir, mine))
+		left, _ := os.ReadDir(filepath.Join(dir, "lib"))
+		if err == nil || string(data) != "mine" || len(left) != 1 {
+			t.Errorf("%s: %v; the file holds %q, and lib %v", name, err, data, left)
+		}
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
 	}
 }

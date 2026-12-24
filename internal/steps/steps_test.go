@@ -3,6 +3,7 @@ package steps_test
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -314,5 +315,33 @@ func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
 	}
 	if _, found := command.Find("aqt-rig-test-tool", os.Getenv("PATH"), os.Getenv); found {
 		t.Error("the tool was found without the tool path")
+	}
+}
+
+// A check a signal ended said nothing, so the step does not run on it.
+func TestACheckThatASignalEndsIsNoNo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no signals")
+	}
+	r, dir := runner(t)
+	if got := run(r, steps.Step{Name: "tool", Check: sh("kill -9 $$"), Run: sh("touch ran")}, false); got.Outcome != steps.Failed || exists(filepath.Join(dir, "ran")) {
+		t.Errorf("outcome %v, %v; the step ran: %v", got.Outcome, got.Err, exists(filepath.Join(dir, "ran")))
+	}
+}
+
+func TestAnInstallerThatIsNeverSentFailsAtTheDeadline(t *testing.T) {
+	r, _ := runner(t)
+	r.Limits = steps.Limits{Step: 200 * time.Millisecond}
+	r.Download = func(ctx context.Context, _ string) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, errors.New("the download had no deadline")
+		}
+	}
+	step := steps.Step{Name: "tool", Check: sh("false"), Run: steps.Action{Kind: config.Installer, Arg: "https://example.test/install.sh"}}
+	if got := run(r, step, false); got.Outcome != steps.Failed || !errors.Is(got.Err, context.DeadlineExceeded) {
+		t.Errorf("outcome %v, %v", got.Outcome, got.Err)
 	}
 }

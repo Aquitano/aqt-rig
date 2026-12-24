@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/rigdata"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
@@ -18,14 +20,18 @@ import (
 func editorProject(repo string) rigdata.Project {
 	ctx, cancel := context.WithTimeout(context.Background(), secrets.TypeCheckTimeout)
 	defer cancel()
-	project := rigdata.Project{Watched: watchedFiles(repo, nil, false)}
+	index := ""
+	if git.InWorkTree(ctx, repo) {
+		index, _ = git.Repo{Dir: repo}.IndexFile(ctx)
+	}
+	project := rigdata.Project{Watched: watchedFiles(repo, index, nil, false)}
 	files, closeProject, err := editorFiles(ctx, repo)
 	if err != nil {
 		project.Err = fmt.Errorf("list the files of the repo: %w", err)
 		return project
 	}
 	project.Close = closeProject
-	project.Watched = watchedFiles(repo, files, closeProject != nil)
+	project.Watched = watchedFiles(repo, index, files, closeProject != nil)
 	home := os.Getenv("AQT_RIG_HOME")
 	if home == "" {
 		home, err = os.UserHomeDir()
@@ -57,9 +63,10 @@ func editorProject(repo string) rigdata.Project {
 }
 
 // watchedFiles are the files that make TypeScript open the project again when they change. The
-// directory watcher reports files that come and go, so only contents matter while it runs.
-func watchedFiles(repo string, files []string, watcher bool) []string {
-	names := []string{rigdata.Index, secrets.Schema, ".git/index", ".gitignore"}
+// directory watcher reports files that come and go, so only contents matter while it runs. index is
+// the absolute path of git's index, or "" outside a checkout.
+func watchedFiles(repo, index string, files []string, watcher bool) []string {
+	names := []string{rigdata.Index, secrets.Schema, ".gitignore"}
 	if !watcher {
 		names = append(names, config.MachinesFile)
 	}
@@ -73,7 +80,21 @@ func watchedFiles(repo string, files []string, watcher bool) []string {
 	for i, name := range names {
 		names[i] = filepath.ToSlash(filepath.Join(repo, filepath.FromSlash(name)))
 	}
+	if index != "" {
+		names = append(names, filepath.ToSlash(index))
+	}
 	return names
+}
+
+// removeOldTypes removes the folders of mappers that were stopped while Varlock ran, as an editor
+// stops one when it closes. One that is newer than Varlock may run belongs to another mapper.
+func removeOldTypes(repo string) {
+	old, _ := filepath.Glob(filepath.Join(repo, ".rig", "types-*"))
+	for _, dir := range old {
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && time.Since(info.ModTime()) > 2*secrets.TypeCheckTimeout {
+			_ = os.RemoveAll(dir)
+		}
+	}
 }
 
 func watchContents(name string) bool {
@@ -84,6 +105,7 @@ func watchContents(name string) bool {
 // Varlock writes only to a private scratch directory while producing the schema.
 // The same relative import as the legacy helper keeps schema imports repo-relative.
 func editorSchema(ctx context.Context, tools secrets.Tools) (string, error) {
+	removeOldTypes(tools.Repo)
 	dir, err := os.MkdirTemp(filepath.Join(tools.Repo, ".rig"), "types-")
 	if err != nil {
 		return "", err

@@ -22,6 +22,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
@@ -364,10 +365,7 @@ func present(files []file) bool {
 }
 
 func write(f file) error {
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(f.path, f.data, 0o600)
+	return state.WriteFile(f.path, f.data)
 }
 
 // exists reads the answer of a command that exits 0 when a job exists and with one of the

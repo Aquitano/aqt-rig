@@ -277,6 +277,34 @@ func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
 	}
 }
 
+// A command that is killed cannot stop the child that runs rig.ts for it, so the child stops itself.
+func TestTheChildEndsWithTheCommandThatStartedIt(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "while (true) {}\n")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, self, "__evaluate-rig-ts", repo)
+	parent, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := parent.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err == nil || ctx.Err() != nil {
+		t.Errorf("the child ended with %v, stopped by the test: %v", err, ctx.Err())
+	}
+}
+
 // A rig.ts may catch the failed import of a file that does not parse, throws, or imports a file
 // that is missing or throws, and then build.
 func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
@@ -552,6 +580,8 @@ func TestBuildRefusesData(t *testing.T) {
 		{"./base/prefs.yml", "anchors and aliases", []string{"base/prefs.yml", "a: &a 1\nb: *a\n"}},
 		{"./base/many.yml", "RIG1", []string{"base/many.yml", "---\na: 1\n---\na: 2\n"}},
 		{"./base/prefs.json", "base/prefs.json:2", []string{"base/prefs.json", "{\ninvalid}"}},
+		{"./base/large.yaml", "base/large.yaml:2", []string{"base/large.yaml", "a: \"1e400\"\nb: -1e400\n"}},
+		{"./base/latin.ts", "base/latin.ts: is not UTF-8", []string{"base/latin.ts", "export const a = \"caf\xe9\"\n"}},
 		{"./base/large.json", "safe range", []string{"base/large.json", "9007199254740993"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -590,5 +620,25 @@ func TestTheMapperIsNeverWrittenThroughALink(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("wrote outside the repo: %v", entries)
+	}
+	if helper, err := os.ReadFile(filepath.Join(repo, rigts.HelperFile)); err != nil || len(helper) != 0 {
+		t.Errorf("the helper names a mapper that was not written: %d bytes, %v", len(helper), err)
+	}
+}
+
+// aqt-rig keeps a .env.schema of its own in .rig/varlock. A link there would have it replace the
+// owner's.
+func TestTheSchemaOfTheRepoIsNeverWrittenThroughALinkInRig(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, ".env.schema", "EDITOR=vi\n")
+	write(t, repo, ".rig/aqt-rig.ts", "")
+	if err := os.Symlink("..", filepath.Join(repo, ".rig", "varlock")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	schema, err := os.ReadFile(filepath.Join(repo, ".env.schema"))
+	if err != nil || string(schema) != "EDITOR=vi\n" || types.Loose == nil || !strings.Contains(types.Loose.Error(), ".rig/varlock is no folder") {
+		t.Errorf(".env.schema holds %q (%v), and the types say %v", schema, err, types.Loose)
 	}
 }

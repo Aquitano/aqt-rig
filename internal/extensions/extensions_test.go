@@ -223,6 +223,44 @@ func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
 	}
 }
 
+// A commit that changes no extension keeps the install, and what a run that was cut off left beside
+// it goes with the next run.
+func TestAnInstallStaysWhileItsFilesDoAndLeavesNothingBeside(t *testing.T) {
+	repo, store := installedExtension(t)
+	folder := installedFolder(t, store)
+	commit := func(file, text string) string {
+		t.Helper()
+		write(t, repo, file, text)
+		git(t, repo, "add", "-A")
+		git(t, repo, "commit", "-qm", file)
+		return git(t, repo, "rev-parse", "HEAD")
+	}
+	install := func(head string) string {
+		t.Helper()
+		left := filepath.Join(extensions.Dir(store), ".install-1")
+		write(t, left, "index.ts", "")
+		if err := extensions.Install(context.Background(), store, repo); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(left); err == nil {
+			t.Error("what a cut-off install left is still there")
+		}
+		if st, err := store.Load(); err != nil || st.Extensions.Commit != head {
+			t.Errorf("state: %+v (%v), want commit %s", st.Extensions, err, head)
+		}
+		return installedFolder(t, store)
+	}
+	head := commit("other", "1\n")
+	for range 2 {
+		if got := install(head); got != folder {
+			t.Errorf("a commit of another file moved the install to %s", got)
+		}
+	}
+	if got := install(commit("extensions/changelog/index.ts", "// new\n")); got == folder || read(t, filepath.Join(got, "extensions", "changelog", "index.ts")) != "// new\n" {
+		t.Errorf("a commit of an extension left the install as it was: %s", got)
+	}
+}
+
 // A file whose name holds a line break fails the install, and the previous install stays.
 func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 	if runtime.GOOS == "windows" {

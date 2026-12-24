@@ -6,6 +6,8 @@ package extensions
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -41,7 +43,7 @@ const Entry = "index.ts"
 // without index.ts, holds helpers that extensions import.
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// Dir holds the install: one folder per install, named after its commit, laid out as the repo is, with
+// Dir holds the install: one folder per install, named after the commit it was made from, laid out as the repo is, with
 // extensions/ and .rig/aqt-rig.ts, so relative imports resolve as they do in an editor.
 func Dir(store state.Store) string {
 	return filepath.Join(store.Dir(), "extensions")
@@ -66,15 +68,12 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if err != nil {
 		return err
 	}
-	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(ctx, filepath.Join(Dir(store), st.Extensions.Folder)) {
-		return nil
+	current := st.Extensions != nil && helperIsCurrent(ctx, filepath.Join(Dir(store), st.Extensions.Folder))
+	if current && st.Extensions.Commit == head {
+		return removeOthers(Dir(store), st.Extensions.Folder)
 	}
-	data, committed, err := r.Show(ctx, head, "rig.yaml")
-	if err != nil || !committed {
+	if loads, err := configLoads(ctx, r, head); !loads || err != nil {
 		return err
-	}
-	if _, err := config.ParseRig(data); err != nil {
-		return fmt.Errorf("rig.yaml at %s: %w", head, err)
 	}
 	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
 	if err != nil {
@@ -83,21 +82,48 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if len(entries) == 0 {
 		return remove(store, st)
 	}
-	folder, err := unpack(ctx, r, head, entries, Dir(store))
-	if err != nil {
+	installed := state.Extensions{Commit: head, Files: filesOf(entries)}
+	if current && st.Extensions.Files == installed.Files {
+		installed.Folder = st.Extensions.Folder
+	} else if installed.Folder, err = unpack(ctx, r, head, entries, Dir(store)); err != nil {
 		return fmt.Errorf("install the extensions of %s: %w", head, err)
 	}
-	err = store.Update(func(st *state.State) {
-		installed := &state.Extensions{Commit: head, Folder: folder}
+	return record(store, installed)
+}
+
+// record saves the install in the state, and then removes every other one.
+func record(store state.Store, installed state.Extensions) error {
+	err := store.Update(func(st *state.State) {
 		if st.Extensions != nil {
 			installed.Failed = st.Extensions.Failed
 		}
-		st.Extensions = installed
+		st.Extensions = &installed
 	})
 	if err != nil {
 		return err
 	}
-	return removeOthers(Dir(store), folder)
+	return removeOthers(Dir(store), installed.Folder)
+}
+
+// configLoads says whether the commit has a rig.yaml, and fails for one that does not load.
+func configLoads(ctx context.Context, r git.Repo, head string) (bool, error) {
+	data, committed, err := r.Show(ctx, head, "rig.yaml")
+	if err != nil || !committed {
+		return false, err
+	}
+	if _, err := config.ParseRig(data); err != nil {
+		return false, fmt.Errorf("rig.yaml at %s: %w", head, err)
+	}
+	return true, nil
+}
+
+// filesOf is a hash of the path, mode and git object of each entry.
+func filesOf(entries []git.TreeEntry) string {
+	sum := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(sum, "%s %s %s\x00", e.Mode, e.Object, e.Path)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // HasExtension says the commit HEAD of repo is on has an extension, extensions/<name>/index.ts.

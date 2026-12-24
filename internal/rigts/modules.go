@@ -222,22 +222,18 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	if err != nil {
 		return Added{}, err
 	}
-	if err := reserveCopy(root, into, module); err != nil {
-		return Added{}, err
-	}
 	files := shippedFiles(module)
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		done.Files = append(done.Files, path.Join(into, file))
+	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, undoAdd(root, into, rewrites, done.Files))
+			err = errors.Join(err, undoAdd(root, manifest, rewrites, done.Files))
 			done = Added{}
 		}
 	}()
-	for _, file := range slices.Sorted(maps.Keys(files)) {
-		if err := writeInRoot(root, path.Join(into, file), files[file], 0o600); err != nil {
-			return done, err
-		}
-		done.Files = append(done.Files, path.Join(into, file))
-	}
+	// The copy goes in last: only its folder keeps the next add from starting over after this one
+	// was cut off.
 	for _, file := range slices.Sorted(maps.Keys(rewrites)) {
 		if err := writeInRoot(root, file, rewrites[file].data, rewrites[file].perm); err != nil {
 			return done, err
@@ -250,7 +246,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	}
 	done.Files = append(done.Files, ModulesManifest)
 	done.Untouched = untouched
-	return done, nil
+	return done, placeCopy(root, into, nil, files)
 }
 
 func thereAlready(manifest Manifest, into, module string) error {
@@ -260,23 +256,112 @@ func thereAlready(manifest Manifest, into, module string) error {
 	return fmt.Errorf("%s is there already; aqt-rig module update %s updates it", into, module)
 }
 
-// reserveCopy makes the folder of the copy, and fails when it is there, so the undo of a failed
-// add removes only a folder this add made, never one another add made meanwhile.
-func reserveCopy(root *os.Root, into, module string) error {
-	if err := root.MkdirAll(ModulesFolder, 0o750); err != nil {
+// placeCopy puts a folder with files at into, in place of the folder there, which holds was, or where
+// nothing is when was is nil. A folder that appeared there or changed meanwhile stays. The new folder is whole
+// before it takes the place, so a run that is cut off leaves the old copy or the new one, or the old
+// one beside its place, where FinishCutOff finds it.
+func placeCopy(root *os.Root, into string, was, files map[string][]byte) error {
+	staged, old := beside(into, "new"), beside(into, "old")
+	if err := root.RemoveAll(staged); err != nil {
 		return err
 	}
-	err := root.Mkdir(into, 0o750)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("%s is there already; aqt-rig module update %s updates it", into, module)
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		if err := writeInRoot(root, path.Join(staged, file), files[file], 0o600); err != nil {
+			return errors.Join(err, root.RemoveAll(staged))
+		}
 	}
-	return err
+	if was == nil {
+		// A folder does not take the place of one that holds something.
+		if err := root.Rename(staged, into); err != nil {
+			return errors.Join(err, root.RemoveAll(staged))
+		}
+		return nil
+	}
+	if err := root.Rename(into, old); err != nil {
+		return errors.Join(err, root.RemoveAll(staged))
+	}
+	now, err := moduleFiles(root.FS(), old)
+	if err == nil && hashFiles(now) != hashFiles(was) {
+		err = fmt.Errorf("%s changed meanwhile, so it stays as it is", into)
+	}
+	if err == nil {
+		err = root.Rename(staged, into)
+	}
+	if err == nil {
+		return discard(root, old, staged)
+	}
+	if back := root.Rename(old, into); back != nil {
+		err = errors.Join(err, fmt.Errorf("the copy is now at %s: %w", old, back))
+	}
+	return errors.Join(err, root.RemoveAll(staged))
+}
+
+// FinishCutOff puts right what an add or an update that was cut off left beside the copies in repo,
+// before the next one looks at them: an old copy goes back when none is in its place, and goes when
+// it is as it was copied. The caller keeps every other add and update out.
+func FinishCutOff(repo string) (err error) {
+	manifest, root, err := openCopies(repo)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	for _, c := range manifest.Modules {
+		if !fs.ValidPath(c.Path) || linkOnPath(root, c.Path) != "" {
+			continue
+		}
+		if err := finishCopy(root, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func finishCopy(root *os.Root, c CopiedModule) error {
+	staged, old := beside(c.Path, "new"), beside(c.Path, "old")
+	if err := root.RemoveAll(staged); err != nil {
+		return err
+	}
+	if _, err := root.Lstat(old); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if _, err := root.Lstat(c.Path); errors.Is(err, fs.ErrNotExist) {
+		return root.Rename(old, c.Path)
+	}
+	files, err := moduleFiles(root.FS(), old)
+	if err == nil && hashFiles(files) != c.Hash {
+		err = fmt.Errorf("it is not the copy %s lists; move what you need out of it and remove it", ModulesManifest)
+	}
+	if err != nil {
+		return fmt.Errorf("an update that was cut off left your copy at %s: %w", old, err)
+	}
+	return discard(root, old, staged)
+}
+
+// discard removes the old copy under the name of a staged one, which the next run removes without a
+// look, so a removal that is cut off does not leave a part of old that reads as edited.
+func discard(root *os.Root, old, staged string) error {
+	if err := root.Rename(old, staged); err != nil {
+		return err
+	}
+	return root.RemoveAll(staged)
+}
+
+func beside(into, what string) string {
+	return path.Join(path.Dir(into), "."+path.Base(into)+".aqt-rig-"+what)
 }
 
 // undoAdd puts the repo back as Add found it after a write failed partway, so a second add starts
-// over: it removes the copy, which did not exist before, and writes back each import it rewrote.
-func undoAdd(root *os.Root, into string, rewrites map[string]rewrite, written []string) error {
-	errs := []error{root.RemoveAll(into)}
+// over: it writes back the manifest and each import it rewrote.
+func undoAdd(root *os.Root, before Manifest, rewrites map[string]rewrite, written []string) error {
+	var errs []error
+	if before.Modules != nil {
+		errs = append(errs, writeInRoot(root, ModulesManifest, before.bytes(), 0o600))
+	} else if err := root.Remove(ModulesManifest); !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
 	for _, file := range written {
 		if r, ok := rewrites[file]; ok {
 			errs = append(errs, writeInRoot(root, file, r.was, r.perm))
@@ -640,14 +725,20 @@ func edited(root *os.Root, c CopiedModule) bool {
 }
 
 // pristineCopy reads the files of a copy once, and fails for one the repo edited, so what an
-// update removes is what it checked.
+// update removes is what it checked. A copy of the module this aqt-rig ships is not edited either,
+// whatever the manifest says: an update that was cut off leaves one before it writes the manifest.
 func pristineCopy(root *os.Root, c CopiedModule) (map[string][]byte, error) {
 	edited := fmt.Errorf("%s is edited, so module update leaves it as it is", c.Path)
 	if !fs.ValidPath(c.Path) || linkOnPath(root, c.Path) != "" {
 		return nil, edited
 	}
 	files, err := moduleFiles(root.FS(), c.Path)
-	if err != nil || hashFiles(files) != c.Hash {
+	if err != nil {
+		return nil, edited
+	}
+	hash := hashFiles(files)
+	_, ships := library[c.Name]
+	if hash != c.Hash && (!ships || hash != hashFiles(shippedFiles(c.Name))) {
 		return nil, edited
 	}
 	return files, nil
@@ -686,19 +777,18 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 			if holds(old, file, files[file]) {
 				continue
 			}
-			if err := writeInRoot(root, path.Join(c.Path, file), files[file], 0o600); err != nil {
-				return done, err
-			}
 			updated.Files = append(updated.Files, path.Join(c.Path, file))
 		}
 		for _, file := range slices.Sorted(maps.Keys(old)) {
 			if _, kept := files[file]; kept {
 				continue
 			}
-			if err := root.Remove(path.Join(c.Path, file)); err != nil {
+			updated.Files = append(updated.Files, path.Join(c.Path, file))
+		}
+		if len(updated.Files) > 0 {
+			if err := placeCopy(root, c.Path, old, files); err != nil {
 				return done, err
 			}
-			updated.Files = append(updated.Files, path.Join(c.Path, file))
 		}
 		c.Version, c.Requires, c.Hash = version, shippedModule(name).Requires, hashFiles(files)
 		manifest = manifest.with(c)

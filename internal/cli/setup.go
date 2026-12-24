@@ -279,7 +279,7 @@ func checkout(ctx context.Context, sys *System, p printer, repo string, args []s
 	case len(args) == 0:
 		return fmt.Errorf("there is no checkout at %s; give the URL of the config repository to clone it there", repo)
 	}
-	p.line(apply.Info, "clone", args[0]+" into "+repo)
+	p.line(apply.Info, "clone", git.ShownURL(args[0])+" into "+repo)
 	var terminal io.Reader
 	if sys.Terminal {
 		terminal = sys.Stdin

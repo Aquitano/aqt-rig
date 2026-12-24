@@ -562,6 +562,114 @@ func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *test
 	}
 }
 
+// An add or an update that was cut off left the copy out of its place, or in it without its line in
+// the manifest. The next one finishes it.
+func TestTheNextRunFinishesAnAddOrUpdateThatWasCutOff(t *testing.T) {
+	older := func(t *testing.T, f *fixture) (lib, shipped string) {
+		t.Helper()
+		f.expect(0, "--repo", f.repo, "module", "add", "agents")
+		lib = filepath.Join(f.repo, "lib")
+		shipped = moduleHash(t, filepath.Join(lib, "agents"))
+		f.write(f.repo, "lib/agents/gone.ts", "export const gone = 1;\n")
+		copiedFromAnOlderRelease(t, f)
+		return lib, shipped
+	}
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, cutOff := range map[string]func(t *testing.T, f *fixture) (shipped string, next []string){
+		"an update before the new copy is in place": func(t *testing.T, f *fixture) (string, []string) {
+			t.Helper()
+			lib, shipped := older(t, f)
+			must(t, os.Rename(filepath.Join(lib, "agents"), filepath.Join(lib, ".agents.aqt-rig-old")))
+			return shipped, []string{"module", "update"}
+		},
+		"an update before its line in the manifest": func(t *testing.T, f *fixture) (string, []string) {
+			t.Helper()
+			lib, shipped := older(t, f)
+			must(t, os.CopyFS(filepath.Join(lib, ".agents.aqt-rig-old"), os.DirFS(filepath.Join(lib, "agents"))))
+			must(t, os.Remove(filepath.Join(lib, "agents", "gone.ts")))
+			return shipped, []string{"module", "update"}
+		},
+		"an add before its copy is in place": func(t *testing.T, f *fixture) (string, []string) {
+			t.Helper()
+			f.expect(0, "--repo", f.repo, "module", "add", "agents")
+			shipped := moduleHash(t, filepath.Join(f.repo, "lib", "agents"))
+			must(t, os.Rename(filepath.Join(f.repo, "lib", "agents"), filepath.Join(f.repo, "lib", ".agents.aqt-rig-new")))
+			return shipped, []string{"module", "add", "agents"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := exampleBeforeAdd(t)
+			shipped, next := cutOff(t, f)
+			f.expect(0, append([]string{"--repo", f.repo}, next...)...)
+			manifest := readManifest(t, f.repo)
+			entries, err := os.ReadDir(filepath.Join(f.repo, "lib"))
+			if err != nil || len(entries) != 2 || len(manifest) != 1 || manifest[0].Hash != shipped || moduleHash(t, filepath.Join(f.repo, "lib", "agents")) != shipped {
+				t.Errorf("lib holds %v (%v), and the manifest %+v, want %s", entries, err, manifest, shipped)
+			}
+			if module := mustRead(t, filepath.Join(f.repo, "modules", "agents.ts")); !strings.Contains(module, `from "../lib/agents/index.ts"`) {
+				t.Errorf("modules/agents.ts does not import the copy:\n%s", module)
+			}
+		})
+	}
+}
+
+// An edit saved right before an update that was cut off is in the copy that was moved aside.
+func TestAnEditInACopyThatWasMovedAsideIsKept(t *testing.T) {
+	f := exampleBeforeAdd(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
+	lib := filepath.Join(f.repo, "lib")
+	f.write(f.repo, "lib/agents/mine.ts", "export const mine = 1;\n")
+	if err := os.Rename(filepath.Join(lib, "agents"), filepath.Join(lib, ".agents.aqt-rig-old")); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(3, "--repo", f.repo, "module", "update")
+	if got := mustRead(t, filepath.Join(lib, "agents", "mine.ts")); got != "export const mine = 1;\n" {
+		t.Errorf("mine.ts holds %q", got)
+	}
+	// With a copy in its place again, the one moved aside is named and stays.
+	if err := os.CopyFS(filepath.Join(lib, ".agents.aqt-rig-old"), os.DirFS(filepath.Join(lib, "agents"))); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(1, "--repo", f.repo, "module", "update")
+	if _, err := os.Stat(filepath.Join(lib, ".agents.aqt-rig-old", "mine.ts")); err != nil || !strings.Contains(f.err.String(), "lib/.agents.aqt-rig-old") {
+		t.Errorf("%v\n%s", err, f.err.String())
+	}
+}
+
+// What is left of an old copy whose removal stopped halfway does not read as an edited one.
+func TestAnOldCopyRemovedHalfwayDoesNotStopTheNextUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot delete from")
+	}
+	f := exampleBeforeAdd(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
+	lib := filepath.Join(f.repo, "lib")
+	old := filepath.Join(lib, ".agents.aqt-rig-old")
+	if err := os.CopyFS(old, os.DirFS(filepath.Join(lib, "agents"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(old, "adapters"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(1, "--repo", f.repo, "module", "update")
+	locked, err := filepath.Glob(filepath.Join(lib, ".agents.aqt-rig-*", "adapters"))
+	if err != nil || len(locked) != 1 {
+		t.Fatalf("left: %v, %v", locked, err)
+	}
+	if err := os.Chmod(locked[0], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(0, "--repo", f.repo, "module", "update")
+	if entries, err := os.ReadDir(lib); err != nil || len(entries) != 2 {
+		t.Errorf("lib holds %v, %v", entries, err)
+	}
+}
+
 func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")

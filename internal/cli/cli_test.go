@@ -268,6 +268,33 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	}
 }
 
+// The owner pointed a link aqt-rig made at a file of their own. diff says, as apply does, that it is
+// in the way of the file that takes its place.
+func TestDiffSeesALinkTheOwnerPointedElsewhereInTheWay(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	link := filepath.Join(f.home, ".tool.conf")
+	f.write(f.repo, "base/tool.conf", "x\n")
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.tool.conf", "tool.conf"}}})
+	f.write(f.home, "own.conf", "mine\n")
+	f.expect(0, "--repo", f.repo, "apply")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.home, "own.conf"), link); err != nil {
+		t.Fatal(err)
+	}
+	f.setModule(rigtest.Module{Dir: "base", Files: []rigtest.File{{Target: "~/.tool.conf", Text: []any{"new\n"}}}})
+	f.run("--repo", f.repo, "diff")
+	if out := f.out.String() + f.err.String(); strings.Contains(out, "~/.tool.conf: not generated") || !strings.Contains(out, "in the way") {
+		t.Errorf("diff:\n%s", out)
+	}
+	f.run("--repo", f.repo, "apply")
+	if data, err := os.ReadFile(link); err != nil || string(data) != "mine\n" {
+		t.Errorf("apply left %q (%v)", data, err)
+	}
+}
+
 // A file written key by key shows, leaf by leaf, what apply would write and what it keeps, never a
 // sensitive value, and nothing of the keys the profile does not set.
 func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {

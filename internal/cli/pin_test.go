@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -223,5 +224,40 @@ func TestPinWritesTheReleaseIntoRigYAMLAndKeepsTheRest(t *testing.T) {
 	f.expect(2, "--repo", f.repo, "pin")
 	if read() != pinned {
 		t.Errorf("a refused pin wrote rig.yaml:\n%s", read())
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// While pin asks whether the release exists, the owner may save rig.yaml, and the machine may have
+// no connection.
+func TestPinKeepsAnEditMadeMeanwhileAndNeverCallsAReleaseMissingOffline(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	path := filepath.Join(f.repo, "rig.yaml")
+	edited := mustRead(t, path) + "# mine\n"
+	online := releases(t, "0.7.0")
+	f.configure = func(sys *cli.System) {
+		online(sys)
+		next := sys.HTTP.Transport
+		sys.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+				return nil, err
+			}
+			return next.RoundTrip(r)
+		})}
+	}
+	f.expect(1, "--repo", f.repo, "pin", "0.7.0")
+	if got := mustRead(t, path); got != edited || !strings.Contains(f.err.String(), "rig.yaml changed meanwhile") {
+		t.Errorf("rig.yaml:\n%s\nstderr: %s", got, f.err.String())
+	}
+	f.configure = func(sys *cli.System) {
+		sys.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("no route to host") })}
+	}
+	f.expect(1, "--repo", f.repo, "pin", "0.7.0")
+	if said := f.err.String(); strings.Contains(said, "has no release") || !strings.Contains(said, "cannot tell whether aqt-rig 0.7.0 is released") {
+		t.Errorf("offline: %s", said)
 	}
 }
