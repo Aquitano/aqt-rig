@@ -14,9 +14,11 @@ use rig_config::{Problems, RIG_FILE, Rig};
 use rig_native::atomic::make_private_folder;
 use rig_native::process::{Stream, Watch};
 use rig_native::records::{StateError, StateFolder};
-use rig_state::{Event, ExtensionFailure, Extensions, Moment, Remembered};
+use rig_state::{Event, ExtensionFailure, Moment, Remembered};
 
-use crate::commits::{CommitError, Commits, private_draft, write_file};
+use sha2::{Digest, Sha256};
+
+use crate::commits::{CommitError, Commits, Entry, private_draft, write_file};
 use crate::programs::{Call, CallError, Programs, Why};
 
 /// Holds the extensions of a repo, one folder each.
@@ -106,44 +108,49 @@ pub fn install_extensions(
     let Some((commits, head)) = Commits::checked_out(repo).map_err(failed)? else { return Ok(()) };
     let at = installs(folder);
     let installed = rig_state::load(folder)?.extensions;
-    let is_whole = installed.as_ref().is_some_and(|installed| {
+    let whole = installed.filter(|installed| {
         let install = at.join(&installed.folder);
         fs::read_to_string(install.join(HELPER))
             .is_ok_and(|text| helper(&install).is_ok_and(|now| now == text))
     });
-    let before = installed.map(|installed| installed.commit).filter(|_| is_whole);
-    if before.as_ref() == Some(&head) {
-        return Ok(());
+    if let Some(installed) = whole.as_ref().filter(|installed| installed.commit == head) {
+        return remove_others(&at, &installed.folder);
     }
-    let listed = commits.listed(&head, &[RIG_FILE, EXTENSIONS_FOLDER]).map_err(failed)?;
-    let mut listed = listed.into_iter();
-    let (rig, tree) = (listed.next().flatten(), listed.next().flatten());
-    let Some(rig) = rig else { return Ok(()) };
-    let data = commits.objects(&[&rig]).map_err(failed)?.remove(&rig);
+    let rig = commits.entries(&head, Some(RIG_FILE)).map_err(failed)?;
+    let Some(rig) = rig.first() else { return Ok(()) };
+    let data = commits.contents([rig]).map_err(failed)?.remove(&rig.object);
     let data = data.ok_or_else(|| failed(CommitError::NoContent(RIG_FILE.into())))?;
     let (_, problems) = Rig::parse(&data);
     if !problems.is_empty() {
         return Err(ExtensionError::Config { commit: head, problems });
     }
-    if tree.is_none() {
+    let entries = commits.entries(&head, Some(EXTENSIONS_FOLDER)).map_err(failed)?;
+    if entries.is_empty() {
         return remove(folder);
     }
-    let names: Vec<_> = before.map(|at| format!("{at}:{EXTENSIONS_FOLDER}")).into_iter().collect();
-    let tree_before = commits.look(&names).map_err(failed)?.into_iter().next().flatten();
-    if tree == tree_before {
-        return Ok(rig_state::update(folder, |state| {
-            if let Some(installed) = &mut state.extensions {
-                installed.commit = head;
-            }
-        })?);
-    }
-    let install = unpack(&commits, &head, &at, helper)
-        .map_err(|source| ExtensionError::Install { commit: head.clone(), source })?;
-    rig_state::update(folder, |state| match &mut state.extensions {
-        Some(installed) => (installed.commit, installed.folder) = (head, install.clone()),
-        None => state.extensions = Some(Extensions::new(head, &install)),
+    let files = sum_of(&entries);
+    let install = match whole.filter(|installed| installed.files == files) {
+        Some(installed) => installed.folder,
+        None => unpack(&commits, &head, &entries, &at, helper)
+            .map_err(|source| ExtensionError::Install { commit: head.clone(), source })?,
+    };
+    rig_state::update(folder, |state| {
+        let installed = state.extensions.get_or_insert_default();
+        (installed.commit, installed.files) = (head, files);
+        installed.folder.clone_from(&install);
     })?;
     remove_others(&at, &install)
+}
+
+/// A hash of the mode, object and path of each entry, as the Go program makes it.
+fn sum_of(entries: &[Entry]) -> String {
+    let mut sum = Sha256::new();
+    for Entry { kind, object, path } in entries {
+        sum.update(format!("{} {object} ", kind.mode()));
+        sum.update(path.as_bytes());
+        sum.update([0]);
+    }
+    sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Writes an install beside the live one and returns the name of its folder. The live one stays whole
@@ -151,14 +158,14 @@ pub fn install_extensions(
 fn unpack(
     commits: &Commits,
     head: &str,
+    entries: &[Entry],
     at: &Path,
     helper: &dyn Fn(&Path) -> Result<String, String>,
 ) -> Result<String, InstallError> {
     const PREFIX: &str = ".install-";
     make_private_folder(at)?;
-    let entries = commits.entries(head, Some(EXTENSIONS_FOLDER))?;
     let draft = private_draft(PREFIX).tempdir_in(at)?;
-    commits.write_files(&entries, draft.path())?;
+    commits.write_files(entries, draft.path())?;
     let text = helper(draft.path()).map_err(InstallError::Helper)?;
     write_file(&draft.path().join(HELPER), text.as_bytes(), false)?;
     let name = draft.path().file_name().unwrap_or_default().to_string_lossy();

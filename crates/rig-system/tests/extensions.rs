@@ -165,7 +165,11 @@ fn each_commit_installs_what_go_installs_and_the_same_folder_is_never_installed_
     install_extensions(&folder, &repo, &helper).unwrap();
     let folders = || homes.each_ref().map(|home| installed(&StateFolder::of(home)).unwrap().0);
     let before = folders();
-    install_extensions(&StateFolder::of(&homes[0]), &repo, &helper).unwrap();
+    let taken_over = StateFolder::of(&homes[0]);
+    let left = taken_over.path().join("extensions").join("left by a run that was cut off");
+    fs::create_dir(&left).unwrap();
+    install_extensions(&taken_over, &repo, &helper).unwrap();
+    assert!(!left.exists());
     ask(&repo, &homes[1], one);
     assert_eq!(folders(), before);
 }

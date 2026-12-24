@@ -238,7 +238,7 @@ fn a_push_is_checked_and_refused_as_go_does() {
     assert!(seen.len() == 6 && seen.values().all(|seen| *seen >= 5), "{seen:?}");
 }
 
-/// Clones whose hook is missing, current, old, someone else's, a link, and moved by core.hooksPath.
+/// Clones whose hook is missing, current, old, someone else's, not executable, a link, and moved by core.hooksPath.
 fn clones(root: &Path) -> Vec<PathBuf> {
     let earlier = "#!/bin/sh\n# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.\nold\n";
     let changed = HOOK_SCRIPT.replace("exit 0", "exit 7").replace('\n', "\r\n");
@@ -263,9 +263,14 @@ fn clones(root: &Path) -> Vec<PathBuf> {
     for (at, hook) in hooks.into_iter().enumerate() {
         let (_, folder) = clone(&format!("hook {at}"));
         if let Some(hook) = hook {
-            fs::write(folder.join("pre-push"), hook).unwrap();
+            let path = folder.join("pre-push");
+            fs::write(&path, hook).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
+    let (_, folder) = clone("not executable");
+    fs::write(folder.join("pre-push"), HOOK_SCRIPT).unwrap();
+    fs::set_permissions(folder.join("pre-push"), fs::Permissions::from_mode(0o644)).unwrap();
     let (_, folder) = clone("dead link");
     symlink(root.join("written-through"), folder.join("pre-push")).unwrap();
     let (moved, _) = clone("outside");
@@ -320,6 +325,7 @@ fn both_programs_write_the_same_hook_and_take_over_each_others() {
             "installed",
             "foreign",
             "foreign",
+            "installed",
             "foreign",
             "outside",
             "installed",
@@ -365,4 +371,21 @@ fn only_a_missing_or_too_old_aqt_rig_lets_an_unchecked_push_through() {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(run(), Some(push));
     }
+}
+
+#[test]
+fn a_push_whose_rig_yaml_git_lost_is_refused() {
+    let repo = tempfile::tempdir().unwrap();
+    let repo = repo.path();
+    git(repo, &["init", "-q", "-b", "main"], b"");
+    let commit = "commit refs/heads/main\ncommitter a <a@example.test> 1 +0000\ndata 1\nx\nM 100644 inline rig.yaml\ndata 9\nrig: 1.0\n\n";
+    git(repo, &["fast-import", "--quiet"], commit.as_bytes());
+    let object = git(repo, &["rev-parse", "HEAD:rig.yaml"], b"");
+    let (start, rest) = object.split_at(2);
+    fs::remove_file(repo.join(".git/objects").join(start).join(rest)).unwrap();
+    let head = git(repo, &["rev-parse", "HEAD"], b"");
+    let refs = format!("refs/heads/main {head} refs/heads/main {}\n", "0".repeat(40));
+    let refused = check_push(repo, "origin", refs.as_bytes(), &mut |_| Ok(Vec::new()));
+    let error = refused.unwrap_err().to_string();
+    assert!(error.contains("git has no content for rig.yaml"), "{error}");
 }

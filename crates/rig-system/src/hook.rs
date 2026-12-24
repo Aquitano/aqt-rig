@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, BufRead, ErrorKind, Write};
+use std::io::{self, BufRead, ErrorKind};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use rig_config::{CommitFile, ENTRY_FILE, EntryKind, PREFERENCES_FOLDER, Problems, RIG_FILE, Rig};
+use rig_native::atomic::{rename_new, stage};
 use rig_native::links::{LinkError, canonical, resolve, within};
 use rig_script::is_data_file;
 use rig_sync::{RepoPath, SKILL_FILE};
@@ -92,14 +93,18 @@ pub enum HookError {
     Git(#[from] CommitError),
     #[error(transparent)]
     Link(#[from] LinkError),
+    #[error("write {}: it changed while aqt-rig wrote its own", .0.display())]
+    Changed(PathBuf),
     #[error("{doing} {}: {source}", path.display())]
     Io { doing: &'static str, path: PathBuf, source: io::Error },
 }
 
 /// What is at the path of the hook.
+#[derive(PartialEq, Eq)]
 enum Found {
     Nothing,
-    /// A hook of aqt-rig's with other text, such as an older one.
+    /// A hook of aqt-rig's with other text, such as an older one, or one that git skips since it is not
+    /// executable.
     Old,
     Current,
     /// Someone else's. A link is one, also to aqt-rig's own text or to nothing.
@@ -110,54 +115,52 @@ enum Found {
 pub fn ensure_hook(repo: &Path) -> Result<Hook, HookError> {
     let (folder, git) = Commits::around(repo).hooks_folder()?;
     let path = folder.join("pre-push");
-    let is_new = match inspect(&path)? {
+    let found = inspect(&path)?;
+    match found {
         Found::Current => return Ok(Hook { place: HookPlace::Unchanged, path }),
         Found::Foreign => return Ok(Hook { place: HookPlace::Foreign, path }),
-        Found::Old => false,
-        Found::Nothing => true,
-    };
+        Found::Old | Found::Nothing => {}
+    }
     if !within(&canonical(&folder)?, &canonical(&git)?) {
         return Ok(Hook { place: HookPlace::Outside, path });
     }
-    write(&folder, &path, is_new).map_err(|source| HookError::Io {
-        doing: "write",
-        path: path.clone(),
-        source,
-    })?;
+    let failed = |source| HookError::Io { doing: "write", path: path.clone(), source };
+    fs::create_dir_all(&folder).map_err(failed)?;
+    // Git runs a hook only when it is executable.
+    let staged = stage(&path, HOOK_SCRIPT.as_bytes(), 0o755).map_err(failed)?;
+    if inspect(&path)? != found {
+        return Err(HookError::Changed(path));
+    }
+    match found {
+        // It fails when a hook came meanwhile.
+        Found::Nothing => rename_new(&staged, &path),
+        Found::Old | Found::Current | Found::Foreign => fs::rename(&staged, &path),
+    }
+    .map_err(failed)?;
     Ok(Hook { place: HookPlace::Installed, path })
 }
 
 fn inspect(path: &Path) -> Result<Found, HookError> {
     let failed = |source| HookError::Io { doing: "read", path: path.into(), source };
-    match fs::symlink_metadata(path) {
+    let info = match fs::symlink_metadata(path) {
         Ok(info) if !info.is_file() => return Ok(Found::Foreign),
-        Ok(_) => {}
+        Ok(info) => info,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Found::Nothing),
         Err(error) => return Err(failed(error)),
-    }
+    };
+    #[cfg(unix)]
+    let runs = std::os::unix::fs::PermissionsExt::mode(&info.permissions()) & 0o100 != 0;
+    #[cfg(windows)]
+    let runs = info.is_file();
     let data = fs::read(path).map_err(failed)?;
     let mut lines = data.split(|b| *b == b'\n').skip(1);
     let second = lines.next().map(|line| line.strip_suffix(b"\r").unwrap_or(line));
     let is_own = [MARKER, EARLIER_MARKER].iter().any(|own| second == Some(own.as_bytes()));
     Ok(match is_own {
-        true if data == HOOK_SCRIPT.as_bytes() => Found::Current,
+        true if runs && data == HOOK_SCRIPT.as_bytes() => Found::Current,
         true => Found::Old,
         false => Found::Foreign,
     })
-}
-
-/// The hook appears whole, and never through a link or over a hook that came meanwhile.
-fn write(folder: &Path, path: &Path, is_new: bool) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    let mut draft = tempfile::Builder::new();
-    draft.prefix(".pre-push-");
-    // Git runs a hook only when it is executable.
-    #[cfg(unix)]
-    draft.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o755));
-    let mut draft = draft.tempfile_in(folder)?;
-    draft.write_all(HOOK_SCRIPT.as_bytes())?;
-    let written = if is_new { draft.persist_noclobber(path) } else { draft.persist(path) };
-    Ok(written.map(drop)?)
 }
 
 /// A commit that is about to be pushed.
@@ -187,6 +190,10 @@ pub enum PushError {
 pub enum Refusal {
     #[error("{file} at {commit} is {kind}, where aqt-rig reads a file")]
     NotAFile { file: &'static str, commit: String, kind: &'static str },
+    #[error(
+        "git has no content for {RIG_FILE} at {commit}, so its config was not checked; git fetch --refetch gets it again"
+    )]
+    NoContent { commit: String },
     #[error("{RIG_FILE} at {commit} does not parse: {problems}")]
     Rig { commit: String, problems: Problems },
     #[error("{ENTRY_FILE} at {commit} does not build: {error}")]
@@ -267,7 +274,9 @@ fn check(
     else {
         return Ok(Ok(()));
     };
-    let Some(data) = commits.contents([rig])?.remove(&rig.object) else { return Ok(Ok(())) };
+    let Some(data) = commits.contents([rig])?.remove(&rig.object) else {
+        return Ok(Err(Refusal::NoContent { commit: short() }));
+    };
     if let Some(refused) = not_a_file(SCHEMA_FILE) {
         return Ok(Err(refused));
     }

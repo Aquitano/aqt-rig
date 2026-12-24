@@ -56,6 +56,16 @@ impl Kind {
         })
     }
 
+    pub fn mode(self) -> &'static str {
+        match self {
+            Self::File => "100644",
+            Self::Script => "100755",
+            Self::Link => "120000",
+            Self::Submodule => "160000",
+            Self::Absent => "000000",
+        }
+    }
+
     pub fn is_file(self) -> bool {
         match self {
             Self::File | Self::Script => true,
@@ -177,26 +187,6 @@ impl Commits {
             Err(error) => return Err(error.into()),
         };
         if exists { Err(CommitError::BrokenRef(branch)) } else { Ok(None) }
-    }
-
-    /// The object a commit has at each path, also one that is not in the repo's store. A path the
-    /// commit does not have has none.
-    pub fn listed(&self, commit: &str, paths: &[&str]) -> Result<Vec<Option<String>>> {
-        let specs: Vec<_> = paths.iter().map(|path| format!(":(literal){path}")).collect();
-        let mut args = vec!["ls-tree", "-z", "--full-tree", "--end-of-options", commit, "--"];
-        args.extend(specs.iter().map(String::as_str));
-        let listed = self.ask(&args)?;
-        let mut objects = HashMap::new();
-        for line in fields(&listed) {
-            let line = String::from_utf8_lossy(line);
-            let entry = line.split_once('\t');
-            let object = entry.and_then(|(about, _)| about.split(' ').nth(2));
-            let (Some((_, path)), Some(object)) = (entry, object) else {
-                return Err(CommitError::Unreadable { command: "ls-tree" });
-            };
-            objects.insert(path.to_owned(), object.to_owned());
-        }
-        Ok(paths.iter().map(|path| objects.remove(*path)).collect())
     }
 
     /// The object each name stands for, such as `<commit>:<path>`. One that git cannot read has none,

@@ -260,12 +260,15 @@ impl From<&Command> for RecordedAction {
 }
 
 /// The commit whose extensions are installed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Extensions {
     pub commit: String,
     /// The folder of this install under the extensions folder. Each install gets a new one, so the
     /// live one stays until the next is in place.
     pub folder: String,
+    /// Names the content of the installed files, so a commit that changes none keeps the install.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub files: String,
     /// The extensions that failed in their last run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<Remembered<ExtensionFailure>>,
@@ -275,7 +278,7 @@ pub struct Extensions {
 
 impl Extensions {
     pub fn new(commit: impl Into<String>, folder: impl Into<String>) -> Self {
-        Self { commit: commit.into(), folder: folder.into(), failed: Vec::new(), later: Map::new() }
+        Self { commit: commit.into(), folder: folder.into(), ..Self::default() }
     }
 }
 
