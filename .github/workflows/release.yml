@@ -10,6 +10,11 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
+      - "cmd/argus-worker/**"
+      - "internal/worker/**"
+      - "hub/**"
+      - "go.mod"
+      - "go.sum"
       - "internal/rigts/**"
       - "scripts/*rust-release*"
       - "scripts/argus-release.sh"
@@ -42,15 +47,18 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/check-rust-release-tag.ts "$RELEASE_TAG"
+          node scripts/check-rust-release-targets.ts
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] && ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
             echo 'the release commit must be on main' >&2
             exit 1
           fi
-      - name: Generate the checked-in Argus worker pins
+      - name: Generate and verify the Argus worker pins
         shell: bash
         env:
           RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0' || github.ref_name }}
-        run: bash scripts/argus-release.sh "$RELEASE_TAG" "$RUNNER_TEMP/argus-release"
+        run: |
+          bash scripts/argus-release.sh "$RELEASE_TAG" "$RUNNER_TEMP/argus-release"
+          (cd "$RUNNER_TEMP/argus-release" && sha256sum -c argus-checksums.txt)
       - name: Validate the generated pins through the Go module tests
         shell: bash
         env:
@@ -91,12 +99,6 @@ jobs:
         with:
           name: argus-release-assets
           path: ${{ runner.temp }}/argus-release
-      - name: Stage the generated pins into the embedded Argus module
-        shell: bash
-        run: |
-          temp="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then temp=$(cygpath -u "$temp"); fi
-          cp "$temp/argus-release/argus-release.ts" internal/rigts/lib/argus/release.ts
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: node rust
@@ -109,7 +111,7 @@ jobs:
         run: |
           temp="$RUNNER_TEMP"
           if command -v cygpath >/dev/null 2>&1; then temp=$(cygpath -u "$temp"); fi
-          node scripts/build-rust-release.ts "$temp/rust-release" "${{ matrix.target }}"
+          node scripts/build-rust-release.ts "$temp/rust-release" "${{ matrix.target }}" "$temp/argus-release/argus-release.ts"
       - name: Package the Rust binaries
         shell: bash
         env:

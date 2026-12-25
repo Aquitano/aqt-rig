@@ -535,9 +535,12 @@ pub fn shipped(name: &str) -> Option<Files> {
     let mut files = Files::new();
     collect(folder, folder.path(), &mut files);
     if name == "argus" {
-        // A release has the pins of the worker's programs here.
-        let missing = || b"export const release = \"path\";\n".to_vec();
-        files.entry("release.ts".into()).or_insert_with(missing);
+        if let Some(pins) = option_env!("AQT_RIG_ARGUS_PINS") {
+            files.insert("release.ts".into(), pins.as_bytes().to_vec());
+        } else {
+            let missing = || b"export const release = \"path\";\n".to_vec();
+            files.entry("release.ts".into()).or_insert_with(missing);
+        }
     }
     Some(files)
 }

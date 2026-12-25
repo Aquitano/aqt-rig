@@ -28,5 +28,7 @@ for os in linux darwin windows; do
 done
 echo '} as const;' >> "$pins"
 (cd "$out" && sha256sum argus-worker-* argus-release.ts argus-source.tar.gz argus-compose.yaml > argus-checksums.txt)
-# Rig embeds only the pins. The binaries remain separate release assets.
-cp "$pins" internal/rigts/lib/argus/release.ts
+# The Go build embeds this file from the source tree. Rust can take the pins directly.
+if [[ ${3:-} != --no-embed ]]; then
+  cp "$pins" internal/rigts/lib/argus/release.ts
+fi

@@ -10,9 +10,9 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-const [destination, target] = process.argv.slice(2);
+const [destination, target, pinsFile] = process.argv.slice(2);
 if (!destination || !target) {
-  console.error("usage: node scripts/build-rust-release.ts <directory> <rust target>");
+  console.error("usage: node scripts/build-rust-release.ts <directory> <rust target> [argus-release.ts]");
   process.exit(2);
 }
 
@@ -33,12 +33,24 @@ if (host !== target) {
   throw new Error(`release target ${target} does not match the native rustc host ${host}`);
 }
 const extension = target.includes("windows") ? ".exe" : "";
+// Local smoke builds use private pins so parallel tests and later dev builds see the normal module.
+function workerPins() {
+  if (pinsFile) return readFileSync(pinsFile, "utf8");
+  const scratch = mkdtempSync(join(tmpdir(), "aqt-rig-pins-"));
+  try {
+    execFileSync("bash", ["scripts/argus-release.sh", `v${release}`, scratch, "--no-embed"], { cwd: root, stdio: "inherit" });
+    return readFileSync(join(scratch, "argus-release.ts"), "utf8");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
 const env = {
   ...process.env,
   AQT_RIG_VERSION: release,
   AQT_RIG_COMMIT: commit,
   AQT_RIG_DATE: date,
   ARGUS_WORKER_VERSION: release,
+  AQT_RIG_ARGUS_PINS: workerPins(),
 };
 
 const run = (program: string, args: string[], extraEnv = env): string =>
@@ -90,6 +102,7 @@ try {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const embedded = readFileSync(join(repo, "lib", "argus", "release.ts"), "utf8");
+  if (embedded !== env.AQT_RIG_ARGUS_PINS) throw new Error("the embedded Argus pins differ from the release assets");
   const workers = ["linux_amd64", "linux_arm64", "mac_amd64", "mac_arm64", "windows_amd64", "windows_arm64"];
   for (const worker of workers) {
     const executable = worker.startsWith("windows_") ? ".exe" : "";
