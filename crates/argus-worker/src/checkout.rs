@@ -43,7 +43,7 @@ fn disk(what: &'static str) -> impl Fn(io::Error) -> CheckoutError {
     move |source| CheckoutError::Disk { what, source }
 }
 
-/// The folder of one job. [`JobFolder::remove`] says whether it went away, and dropping it only tries.
+/// A job keeps its folder until the worker confirms it has finished with [`JobFolder::remove`].
 #[must_use]
 pub struct JobFolder(PathBuf);
 
@@ -74,7 +74,9 @@ impl JobFolder {
     }
 
     pub(crate) fn is_active(folder: &Path) -> bool {
-        fs::symlink_metadata(folder.join(ACTIVE_MARKER)).is_ok()
+        // Only a missing marker confirms that a previous job is no longer using its folder.
+        !fs::symlink_metadata(folder.join(ACTIVE_MARKER))
+            .is_err_and(|error| rig_native::is_missing(&error))
     }
 
     /// Makes the clone of `job` in this folder and gives its path.

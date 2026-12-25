@@ -122,8 +122,11 @@ fn execute(
     let allowed = Allowed::within(Duration::from_secs(seconds.into()), interrupt);
     let ended = JobFolder::new(&folders).map_err(Ended::from).and_then(|folder| {
         let assigned = job.job();
-        let work = folder.check_out(host, assigned.project(), assigned.assignment(), &allowed)?;
-        let ran = launch(job, host, &work, &allowed, tail);
+        let ran = match folder.check_out(host, assigned.project(), assigned.assignment(), &allowed)
+        {
+            Ok(work) => launch(job, host, &work, &allowed, tail),
+            Err(error) => Err(Ended::from(error)),
+        };
         folder.remove().map_err(|error| {
             let error = format!("remove the job folder: {error}");
             log(&error);

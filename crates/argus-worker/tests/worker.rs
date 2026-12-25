@@ -87,6 +87,21 @@ fn a_job_runs_a_patch_in_a_folder_of_its_own_without_the_secrets_of_the_worker()
 }
 
 #[test]
+fn a_failed_checkout_leaves_no_active_job_folder() {
+    let machine = Machine::new();
+    let mut job = machine.job(1, "prints");
+    job["patch"] = STANDARD.encode(PATCH.replace("-committed", "-wrong base")).into();
+    let hub = Hub::start(hands_out(vec![job]));
+    machine.configure(&hub, &["prints"]);
+    let worker = machine.run();
+    let end = hub.first("finish");
+    drop(worker);
+    assert_eq!(end["state"], "failed", "{end}");
+    assert!(end["error"].as_str().unwrap().contains("apply patch"), "{end}");
+    assert_eq!(machine.job_folders(), NO_FOLDERS);
+}
+
+#[test]
 fn a_lost_answer_is_asked_for_again_with_the_same_request_and_nothing_runs_twice() {
     let machine = Machine::new();
     let job = machine.job(1, "fails");
