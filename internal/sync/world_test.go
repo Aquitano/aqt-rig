@@ -378,7 +378,11 @@ func (m *machine) syncWith(opts sync.Options) state.SyncResult {
 func (m *machine) trySync(opts sync.Options) (state.SyncResult, error) {
 	m.w.t.Helper()
 	m.lines = nil
+	compare := m.twin(opts)
 	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	if err == nil {
+		compare(result)
+	}
 	return result.SyncResult, err
 }
 

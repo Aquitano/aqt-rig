@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigdata"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // marker is the line that makes a pre-push hook aqt-rig's own, and earlierMarker the one releases
@@ -110,34 +112,28 @@ func Ensure(ctx context.Context, repo string) (Result, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Result{}, fmt.Errorf("create %s: %w", dir, err)
 	}
-	if err := write(path, found == none); err != nil {
+	err = state.WriteScript(path, []byte(Script), func() error {
+		// A hook or a link that appeared meanwhile is someone else's.
+		if now, err := inspect(path); err != nil || now != found {
+			return errors.Join(err, errHookChanged)
+		}
+		return nil
+	})
+	if err != nil {
 		return Result{}, fmt.Errorf("write %s: %w", path, err)
 	}
 	return Result{Installed, path}, nil
 }
 
-// write writes the hook. A new one is created only where nothing is, so it never follows a link
-// that appeared meanwhile; an older hook of aqt-rig's is a regular file it replaces.
-func write(path string, create bool) error {
-	flags := os.O_WRONLY | os.O_TRUNC
-	if create {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	}
-	//nolint:gosec // git runs a hook only when it is executable.
-	file, err := os.OpenFile(path, flags, 0o755)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(Script)
-	return errors.Join(err, file.Close())
-}
+var errHookChanged = errors.New("it changed while aqt-rig wrote its own")
 
 // existing is what is at the hook's path.
 type existing int
 
 const (
 	none existing = iota
-	// oursOld is a hook aqt-rig wrote with other text, such as an older version's.
+	// oursOld is a hook aqt-rig wrote with other text, such as an older version's, or one git skips
+	// since it is not executable.
 	oursOld
 	oursCurrent
 	foreign
@@ -150,7 +146,10 @@ func inspect(path string) (existing, error) {
 	if err == nil && !info.Mode().IsRegular() {
 		return foreign, nil
 	}
-	data, err := os.ReadFile(path)
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return none, nil
@@ -158,7 +157,7 @@ func inspect(path string) (existing, error) {
 		return none, fmt.Errorf("read %s: %w", path, err)
 	case !isOurs(data):
 		return foreign, nil
-	case string(data) == Script:
+	case string(data) == Script && (runtime.GOOS == "windows" || info.Mode().Perm()&0o100 != 0):
 		return oursCurrent, nil
 	}
 	return oursOld, nil
@@ -244,7 +243,7 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	}
 	data, ok := read[entries[rig].Object]
 	if !ok {
-		return nil
+		return fmt.Errorf("refused the push of %s: git has no content for rig.yaml at %s, so its config was not checked; git fetch --refetch gets it again", ref, short)
 	}
 	if err := notAFile(".env.schema"); err != nil {
 		return err

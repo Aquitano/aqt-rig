@@ -1,22 +1,27 @@
 # aqt-rig
 
-A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour.
+A command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour. Go is what ships. The Rust code in `crates/` replaces it step by step, as [decision 0001](docs/adr/0001-rust-core.md) says.
 
 ## Commands
 
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
-mise run test
+mise run check   # lint, the Go tests with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, the Rust tests, and go vet for Windows and macOS: what CI runs
+mise run test    # the tests a change affects: the packages and crates that differ from origin/main and those that depend on them
+mise run test-all   # every test again
 mise run sim     # run the numbered sync and apply scenarios without the test cache
 mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
+mise run test-rust   # only the Rust ones, which run the Go code as their reference
 mise run lint
+mise run lint-rust
 mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
 
-A change is ready when `mise run check` passes.
+A change is ready when `mise run check` passes. CI picks the same tests on a pull request and runs every test on main. `scripts/test-go.ts` and `scripts/test-rust.ts` pick them. A file they do not know affects every test, so add a file there only when no test reads it.
+
+In a stack of pull requests, macOS and Windows run the Rust tests only on the top one, for everything in the stack. A push to a lower one does not start that run, and the top stays green from its last one. So after such a push, merge the branch up to the top and wait for that run before you merge any of them. When the pull request above closes, the one below becomes the top: push to it or use "Re-run all jobs". "Re-run failed jobs" does not look for the top again.
 
 ## Layout
 
@@ -49,6 +54,26 @@ internal/lock      one run at a time
 internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
+crates/rig-domain  Rust: the rule for every write and give-back, and the steps of a run, without input or output
+crates/rig-native  Rust: JSON, TOML, INI and git config files, records, checked file changes, links, locks and process trees
+crates/rig-worker  Rust: what a worker may run, how a policy takes effect, and the checks and messages before a job starts
+crates/argus-worker  Rust: the worker program, its loop, jobs, readings of the machine and service. It is built and tested, and not released
+crates/rig-yaml    Rust: YAML as events with their lines, or an error with its line
+crates/rig-script  Rust: rig.ts with its types removed, its imports checked, run in QuickJS inside the program
+crates/rig-sync    Rust: what a sync commits, takes in and pushes, over a SyncSource, and Git as the one source
+crates/rig-config  Rust: profiles and modules from what rig.ts built, rig.yaml, machine.yaml, the pin and the values of a machine
+crates/rig-files   Rust: generated files, what is written into them and given back, and their records
+crates/rig-state   Rust: state.json, rollback hold, the journal of runs, the plan each applied and what is known of each skill
+crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
+crates/rig-apply   Rust: the apply run that the commands and sync share
+crates/rig-status  Rust: collecting and rendering the status, and the problems of a config
+crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report and upgrades
+crates/aqt-rig     Rust: the program, its commands, flags and output. It is built and tested, and not released
+crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
+scripts/test-go.ts  picks the packages a change affects and tests them, here and in CI
+scripts/test-rust.ts  picks the crates a change affects and tests them, here and in CI
+scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
+scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI
@@ -63,8 +88,9 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
 - Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
-- Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
-- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.
+- Errors are values. Wrap them with `%w` and the operation that failed, in Rust with a variant that names it. No panics outside tests.
+- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it in Go, and Clippy refuses a `_` arm over an enum in Rust.
+- A Rust test that says it matches Go asks the Go code through `rig-oracle`, never a saved table. An intended difference is in decision 0001.
 - Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.
 - No command asks a question when standard input is not a terminal.
 - Tests assert what a user or another program can observe: files, links, git history, output, exit codes.

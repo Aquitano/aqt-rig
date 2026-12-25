@@ -86,6 +86,40 @@ func TestVarlockWritesNoTelemetryIdIntoTheHomeFolder(t *testing.T) {
 	}
 }
 
+// The version is asked for in the repo's folder, for a version manager's shim, but no program of the
+// repo stands in for one varlock starts, such as node.
+func TestTheVersionProbeRunsNoProgramOfTheRepo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake varlock is a shell script")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	planted := filepath.Join(repo, ".local", "bin")
+	if err := os.MkdirAll(planted, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for file, script := range map[string]string{
+		filepath.Join(bin, "varlock"):    "#!/bin/sh\npwd > '" + bin + "/at'\nexec helper\n",
+		filepath.Join(bin, "helper"):     "#!/bin/sh\necho 1.25.0\n",
+		filepath.Join(planted, "helper"): "#!/bin/sh\ntouch '" + repo + "/ran'\n",
+	} {
+		if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(name string) string {
+		return map[string]string{"PATH": bin + ":/usr/bin:/bin"}[name]
+	}}
+	found := tools.HasVarlock(t.Context())
+	at, _ := os.ReadFile(filepath.Join(bin, "at"))
+	if _, err := os.Stat(filepath.Join(repo, "ran")); !found || err == nil || strings.TrimSpace(string(at)) != repo {
+		t.Errorf("found varlock %v, asked in %q, and the repo's program ran: %v", found, at, err == nil)
+	}
+}
+
 // aqt-rig asks the varlock it found for its version once, and looks again after finding none,
 // since a step may install one during the run.
 func TestACommandAsksTheVarlockItFoundForItsVersionOnce(t *testing.T) {

@@ -1,0 +1,26 @@
+[package]
+name = "rig-sync"
+description = "How machines exchange their config repo, over any transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rig-native = { path = "../rig-native" }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror = "2.0.24"
+
+[dev-dependencies]
+rig-oracle.workspace = true
+trybuild.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "matches_go"
+harness = false

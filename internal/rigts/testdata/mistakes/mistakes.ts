@@ -109,6 +109,9 @@ export function values() {
   any.text("~/.editor", env.EDITOR_PATH.or("vi"));
   any.text("~/.editor", fmt`${env.EDITOR_PATH} --wait`);
   any.step("editor", { env: { EDITOR: env.EDITOR_PATH }, check: onPath("vi"), run: shell`true` });
+  any.tool("ripgrep", { command: "rg", install: { mise: "ripgrep@14", brew: "ripgrep", winget: "BurntSushi.ripgrep.MSVC" } });
+  // @ts-expect-error a package manager m.tool does not know
+  any.tool("ripgrep", { install: { apt: "ripgrep" } });
   // @ts-expect-error the build does not know a value of the machine, so === is never right
   if (env.GIT_SIGNING_FORMAT === "ssh") return;
   // @ts-expect-error the comparison knows the options

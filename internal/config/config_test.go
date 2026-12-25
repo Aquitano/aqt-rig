@@ -340,6 +340,8 @@ func TestLoadMachine(t *testing.T) {
 	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either,
 	// and nothing a reader could miss turns extensions back on.
 	for text, problem := range map[string]string{
+		"":                "is empty",
+		"\n":              "is empty",
 		"repository: x\n": "unknown key repository",
 		"id: m 1\n":       "id: m 1 is not a machine id",
 		"id:\n":           "id: has no value",

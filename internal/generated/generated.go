@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -131,6 +132,8 @@ func (w Why) String() string {
 // Address is one address of a file as the rule decided it: a leaf, or the whole content of a text
 // file, whose path is empty. It names the address and never holds a value, so it may be printed.
 type Address struct {
+	// Path ends where rig.ts stopped naming keys when an object of this machine set those below,
+	// so several leaves of a sensitive object are one address here.
 	Path    doc.Path
 	Outcome engine.Outcome
 	// Writes says the decision writes or gives back a value, Reset that the write puts the
@@ -435,7 +438,7 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 		return d
 	}
 	if d.rendering.Err != nil {
-		d.State, d.Err = BrokenRendering, d.rendering.Err
+		d.State, d.Err = BrokenRendering, d.rendering.reason(d.rendering.Err)
 		return d
 	}
 	src, addresses, ok := d.read(env, path, found)
@@ -532,7 +535,7 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 	d.format, d.decisions = src.format, engine.Plan(store, addresses, opts)
 	content, err := contentOf(store, src.live, src.hasLive)
 	if err != nil {
-		d.State, d.Err = BrokenRendering, err
+		d.State, d.Err = BrokenRendering, d.rendering.reason(err)
 		return false
 	}
 	if keys, ok := store.(*keyStore); ok {
@@ -629,7 +632,11 @@ func (d *decided) replaceLink(src source, t *target) {
 	case err != nil:
 		d.Err = err
 	default:
-		d.Err = t.put([]byte(src.live))
+		if err := t.put([]byte(src.live)); errors.Is(err, engine.ErrChanged) {
+			d.raced = true
+		} else {
+			d.Err = err
+		}
 		d.Written, d.Moved = t.written, t.moved
 	}
 }
@@ -727,11 +734,13 @@ func (d *decided) summarize(hasLive, keyWise bool) {
 		seen[x.Outcome] = true
 		if !x.Outcome.Quiet() {
 			m := d.meta[x.Key]
-			a := Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Reset: x.Reset, Blocked: x.Blocked, Why: m.why}
+			a := Address{Path: m.shown, Outcome: x.Outcome, Writes: x.Writes, Reset: x.Reset, Blocked: x.Blocked, Why: m.why}
 			if wrapped, ok := d.rendering.Synced[x.Key]; ok && (x.Outcome == engine.ChangedOutside || x.Outcome == engine.Conflict) {
 				a.Live, a.Allowed = x.Live, wrapped.Allows(x.Live)
 			}
-			d.Addresses = append(d.Addresses, a)
+			if !slices.ContainsFunc(d.Addresses, func(b Address) bool { return reflect.DeepEqual(a, b) }) {
+				d.Addresses = append(d.Addresses, a)
+			}
 		}
 	}
 	seen[engine.Raced] = seen[engine.Raced] || d.raced
@@ -803,10 +812,44 @@ func sameFile(env Env, a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
-// meta is what an address is beyond its key: its path, and why it is given back.
+// meta is what an address is beyond its key: its path, how many keys of it rig.ts named, the part
+// of the path output may show, and why it is given back.
 type meta struct {
-	path doc.Path
-	why  Why
+	path  doc.Path
+	named int
+	shown doc.Path
+	why   Why
+}
+
+// shownPath is path without the keys that may be a sensitive value's: those below a leaf the parts
+// set from a secret, and of a leaf no part sets any more those rig.ts did not name. A record that
+// does not say how many it named shows only the first key in a file that holds a secret.
+func (out Rendering) shownPath(format doc.Format, path doc.Path, named int, released, secret bool) doc.Path {
+	for _, leaf := range out.SecretLeaves {
+		if len(leaf) < len(path) && doc.Overlaps(format, leaf, path) {
+			return path[:len(leaf)]
+		}
+	}
+	switch {
+	case !released:
+	case named > 0:
+		return path[:min(named, len(path))]
+	case secret:
+		return nil
+	}
+	return path
+}
+
+var errHiddenReason = errors.New("a sensitive value it holds has no form in this format; the reason is not shown, since it may name a key of the value")
+
+// reason is why the parts cannot be written, unless that may name a key inside a sensitive value.
+func (out Rendering) reason(err error) error {
+	for _, leaf := range out.Leaves {
+		if len(out.SecretLeaves) > 0 && out.Named[doc.Key(leaf.Path)] < len(leaf.Path) {
+			return errHiddenReason
+		}
+	}
+	return err
 }
 
 // addressesOf lists the addresses of a file: what the parts declare, in order, then what the
@@ -828,12 +871,12 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 	}
 	var addresses []engine.Address[*doc.Value]
 	metas := map[string]meta{}
-	add := func(path doc.Path, want engine.Want[*doc.Value], why Why) {
+	add := func(path doc.Path, named int, want engine.Want[*doc.Value], why Why) {
 		key := keyOf(path)
 		if _, seen := metas[key]; seen {
 			return
 		}
-		metas[key] = meta{path: path, why: why}
+		metas[key] = meta{path: path, named: named, why: why, shown: rendering.shownPath(format, path, named, want.Released(), stored.Secret)}
 		a := engine.Address[*doc.Value]{Key: key, Want: want, Record: held[key], KeepOnRelease: keyWise}
 		if keyWise && !want.Released() {
 			a.Enforce = rendering.Modes[key] == config.Enforce
@@ -850,13 +893,13 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 	case rendering.None:
 	case keyWise:
 		for _, l := range rendering.Leaves {
-			add(l.Path, engine.Declare(doc.InFormat(format, l.Value)), 0)
+			add(l.Path, rendering.Named[doc.Key(l.Path)], engine.Declare(doc.InFormat(format, l.Value)), 0)
 		}
 	default:
-		add(nil, engine.Declare(text(rendering.Text)), 0)
+		add(nil, 0, engine.Declare(text(rendering.Text)), 0)
 	}
 	for _, r := range stored.Records {
-		add(r.Address, engine.Release[*doc.Value](), whyGone(env, file, format, keyWise, r))
+		add(r.Address, r.Named, engine.Release[*doc.Value](), whyGone(env, file, format, keyWise, r))
 	}
 	return addresses, metas, nil
 }
@@ -911,6 +954,20 @@ func rawOf(v *doc.Value) (json.RawMessage, error) {
 	return doc.MarshalTyped(v)
 }
 
+// saved is a record as the state folder holds it, without its address and profile.
+func saved(record engine.Record[*doc.Value]) (state.Record, error) {
+	out := state.Record{Enforced: record.Enforced}
+	var err error
+	if out.Before, err = rawOf(record.Before); err != nil {
+		return out, err
+	}
+	if out.Base, err = rawOf(record.Base); err != nil || record.Pending == nil {
+		return out, err
+	}
+	out.Pending, err = rawOf(*record.Pending)
+	return out, err
+}
+
 // saver saves the records of a file in the state folder, in the order of its addresses. A record
 // the plan declares is the current profile's, and one it no longer declares keeps its profile.
 func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map[string]meta, created bool, t *target) engine.Saver[*doc.Value] {
@@ -924,31 +981,21 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 		if movedTo != "" && !links.InHome(movedTo, env.Home) {
 			movedTo = ""
 		}
-		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Secret: t.marks(stored.Secret), Created: created, MovedTo: cmp.Or(movedTo, t.movedTo())}
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Secret: t.marks(stored.Secret), Created: created && (stored.Created || !t.tried || t.written), MovedTo: cmp.Or(movedTo, t.movedTo())}
 		for _, a := range addresses {
 			record, ok := records[a.Key]
 			if !ok {
 				continue
 			}
-			before, err := rawOf(record.Before)
+			r, err := saved(record)
 			if err != nil {
 				return err
 			}
-			base, err := rawOf(record.Base)
-			if err != nil {
-				return err
-			}
-			var pending json.RawMessage
-			if record.Pending != nil {
-				if pending, err = rawOf(*record.Pending); err != nil {
-					return err
-				}
-			}
-			profile := env.Profile
+			r.Address, r.Named, r.Profile = metas[a.Key].path, metas[a.Key].named, env.Profile
 			if a.Want.Released() {
-				profile = profiles[doc.Key(metas[a.Key].path)]
+				r.Profile = profiles[doc.Key(metas[a.Key].path)]
 			}
-			out.Records = append(out.Records, state.Record{Enforced: record.Enforced, Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
+			out.Records = append(out.Records, r)
 		}
 		if err := env.Store.SaveRecords(out); err != nil || stored.Target == "" || stored.Target == file.Target {
 			return err
@@ -1031,7 +1078,7 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 		if a.Decide(&keyStore{}, seen, engine.Consent{}).Outcome != engine.InTheWay {
 			continue
 		}
-		questions = append(questions, Question{Target: file.Target, Path: leaf.Path, key: key, seen: seen})
+		questions = append(questions, Question{Target: file.Target, Path: rendering.shownPath(format, leaf.Path, 0, false, false), key: key, seen: seen})
 	}
 	return questions
 }
@@ -1138,6 +1185,9 @@ type Rendering struct {
 	// the leaves that sync() wraps.
 	Modes  map[string]config.SettingMode
 	Synced map[string]config.Value
+	// Named is, by the key of a leaf, how many keys of its path rig.ts wrote. An object of this
+	// machine sets the leaves below them.
+	Named map[string]int
 	// Text is the content of a file written whole, and Leaves the leaves of a file written key by
 	// key, or of the object an INI or git config file is written from.
 	Text   string
@@ -1211,10 +1261,12 @@ func (out *Rendering) writeWhole(format config.FileFormat) {
 // addLeaves folds the leaves of a part into what a file written key by key wants.
 func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, resolved config.Value) {
 	if out.Modes == nil {
-		out.Modes, out.Synced = make(map[string]config.SettingMode), make(map[string]config.Value)
+		out.Modes, out.Synced, out.Named = make(map[string]config.SettingMode), make(map[string]config.Value), make(map[string]int)
 	}
+	written := map[string]bool{}
 	for _, leaf := range part.Leaves() {
 		key := doc.Key(leaf.Path)
+		written[key] = true
 		out.Modes[key] = leaf.Mode
 		delete(out.Synced, key)
 		if leaf.Mode == config.Sync {
@@ -1225,6 +1277,11 @@ func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, res
 		}
 	}
 	for _, leaf := range doc.Leaves(resolved.Shape()) {
+		named := len(leaf.Path)
+		for named > 0 && !written[doc.Key(leaf.Path[:named])] {
+			named--
+		}
+		out.Named[doc.Key(leaf.Path)] = named
 		out.Leaves = fold(format, out.Leaves, leaf)
 	}
 }

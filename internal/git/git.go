@@ -9,10 +9,12 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,7 +119,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
 	err := cmd.Run()
-	if err == nil {
+	if succeeded(err) {
 		return stdout.Bytes(), nil
 	}
 	if ctx.Err() != nil {
@@ -125,6 +127,10 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	}
 	return stdout.Bytes(), command.NewError("git", args, stderr.String(), err)
 }
+
+// succeeded says whether git did. A program git started, such as one a hook leaves running, may hold
+// its output after git exits, which says nothing about git.
+func succeeded(err error) bool { return err == nil || errors.Is(err, exec.ErrWaitDelay) }
 
 func (r Repo) text(ctx context.Context, args ...string) (string, error) {
 	out, err := r.run(ctx, args...)
@@ -905,9 +911,12 @@ func Init(ctx context.Context, dir, branch string) error {
 	return err
 }
 
-// Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
-// or a login, and has no timeout. Without one, git never waits for anyone.
-func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {
+// Clone clones from into dir. With a terminal, git may ask there for a passphrase, a host key
+// or a login, and has no timeout. Without one, git never waits for anyone. Its error shows the URL
+// as ShownURL does. git clones into a folder beside dir, which takes its place once it is whole, so a
+// clone that is cut off leaves nothing at dir, and the next one starts over. The post-checkout hook runs
+// after that, so it sees the folder that stays, and a clone whose hook fails stays next to the error.
+func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress io.Writer) error {
 	env := inherited()
 	if terminal == nil {
 		var cancel context.CancelFunc
@@ -915,29 +924,135 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 		defer cancel()
 		env = append(env, quietEnv...)
 	}
-	args := []string{"clone", "--end-of-options", url, dir}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = env
-	cmd.WaitDelay = command.OutputWait
-	var stderr bytes.Buffer
-	out := &lockedWriter{w: progress}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
-	if err := cmd.Run(); err != nil {
-		return command.NewError("git", args, stderr.String(), err)
+	beside := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone")
+	partial := filepath.Join(beside, "clone")
+	if err := removeCutOff(beside); err != nil {
+		return err
+	}
+	shown := func(text string) string { return command.WithoutLogins(strings.ReplaceAll(text, from, ShownURL(from))) }
+	run := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env, cmd.WaitDelay = env, command.OutputWait
+		var stderr bytes.Buffer
+		out := &shownWriter{w: progress, shown: shown}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
+		if err := errors.Join(cmd.Run(), out.finish()); !succeeded(err) {
+			return command.NewError("git", []string{"clone", ShownURL(from), dir}, shown(stderr.String()), err)
+		}
+		return nil
+	}
+	clone := func() (head string, err error) {
+		if err := run("clone", "--no-checkout", "--end-of-options", from, partial); err != nil {
+			return "", err
+		}
+		head, err = Repo{Dir: partial}.text(ctx, "rev-parse", "-q", "--verify", "HEAD")
+		if ExitCode(err) == 1 {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		// This writes the files without the hook, and no ref.
+		return head, run("-C", partial, "read-tree", "-m", "-u", "HEAD")
+	}
+	head, err := clone()
+	if err != nil {
+		return errors.Join(err, os.RemoveAll(beside))
+	}
+	if err := os.Rename(partial, dir); err != nil {
+		return err
+	}
+	// A filter of the owner's may have left something there.
+	_ = os.Remove(beside)
+	if head == "" {
+		// git runs no hook for a clone without a commit.
+		return nil
+	}
+	env = append(env, "GIT_DIR="+filepath.ToSlash(filepath.Join(dir, ".git")))
+	runHook := []string{"-C", dir, "hook", "run", "--ignore-missing", "post-checkout", "--"}
+	if _, err := (Repo{Dir: dir}).run(ctx, "hook", "-h"); ExitCode(err) == 1 {
+		// Git before 2.36 has no command for a hook. Its shell knows how to start one on Windows too.
+		runHook = []string{"-C", dir, "-c", `alias.run-hook=!f() { hook="$(git rev-parse --git-path hooks)/post-checkout"; [ ! -x "$hook" ] || "$hook" "$@"; }; f`, "run-hook"}
+	}
+	return run(append(runHook, strings.Repeat("0", len(head)), head, "1")...)
+}
+
+// removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
+// else, so anything else there is someone's own.
+func removeCutOff(beside string) error {
+	entries, err := os.ReadDir(beside)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("look for a clone that was cut off: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "clone" {
+			return fmt.Errorf("aqt-rig clones in %s first, and %s there is not from a clone of its own; move that folder away", beside, entry.Name())
+		}
+	}
+	if err := os.RemoveAll(beside); err != nil {
+		return fmt.Errorf("remove a clone that was cut off: %w", err)
 	}
 	return nil
 }
 
-// lockedWriter lets the two goroutines that copy a command's output and errors write to one writer.
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+// ShownURL is a URL as output may show it: without the login of an http or https URL, where the name
+// alone can be a token, and without the password of any other.
+func ShownURL(raw string) string {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return raw
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	if _, err := url.Parse(raw); err != nil || strings.Contains(host, ":") && !strings.Contains(host, "@") {
+		// A password with a slash in it ends the host too early, and its start may look like a port.
+		host = rest
+	}
+	at := strings.LastIndex(host, "@")
+	if at < 0 {
+		return raw
+	}
+	if strings.HasPrefix(strings.ToLower(scheme), "http") {
+		return scheme + "://" + rest[at+1:]
+	}
+	name, _, _ := strings.Cut(host[:at], ":")
+	return scheme + "://" + name + rest[at:]
 }
 
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
+// shownWriter passes on what git prints as shown gives it, and lets the two goroutines that copy a
+// command's output and errors write to one writer. It holds the last word back while that may be the
+// start of a URL, and nothing else, since a hook may ask a question and wait.
+type shownWriter struct {
+	mu    sync.Mutex
+	w     io.Writer
+	shown func(string) string
+	rest  []byte
+}
+
+func (s *shownWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rest = append(s.rest, p...)
+	end := bytes.LastIndexAny(s.rest, " \t\r\n") + 1
+	if !startsURL.Match(s.rest[end:]) {
+		end = len(s.rest)
+	}
+	line := string(s.rest[:end])
+	s.rest = s.rest[end:]
+	if _, err := io.WriteString(s.w, s.shown(line)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// startsURL finds a URL in a word, or the start of a scheme of git's at its end.
+var startsURL = regexp.MustCompile(`(?i)://|(h|ht|htt|https?|s|ss|ssh|f|ft|ftps?|g|gi|git)$|(https?|ssh|ftps?|git):/?$`)
+
+// finish passes on what is left.
+func (s *shownWriter) finish() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := io.WriteString(s.w, s.shown(string(s.rest)))
+	return err
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a
@@ -1149,6 +1264,16 @@ func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
 		return "", "", err
 	}
 	return filepath.Clean(strings.TrimSpace(paths[0])), strings.TrimSpace(paths[1]), nil
+}
+
+// IndexFile is the absolute path of the index, which a worktree has in the git folder of its main
+// checkout.
+func (r Repo) IndexFile(ctx context.Context) (string, error) {
+	paths, _, err := r.gitPaths(ctx, false, []string{"--git-path", "index"})
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(strings.TrimSpace(paths[0])), nil
 }
 
 // MergeBase is the best common ancestor of two commits, or "" when either does not exist or they

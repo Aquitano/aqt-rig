@@ -3,12 +3,15 @@ package git_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -561,4 +564,270 @@ func TestUnignoredFindsAFileWhileTheEnvironmentMakesPathspecsLiteral(t *testing.
 	if err != nil || len(found) != 1 || found[0].Path != ".ENV.local" || found[0].Tracked {
 		t.Errorf("Unignored = %+v, %v; want .ENV.local untracked", found, err)
 	}
+}
+
+func TestAFailedCloneShowsNoLogin(t *testing.T) {
+	refuses := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer refuses.Close()
+	for from, shown := range map[string]string{
+		"https://me:s3cret@127.0.0.1:1/x.git":    "https://127.0.0.1:1/x.git",
+		"https://s3cret@127.0.0.1:1/x.git":       "https://127.0.0.1:1/x.git",
+		"https://me:s3/cret@127.0.0.1:1/x.git":   "https://127.0.0.1:1/x.git",
+		"https://me:12/s3cret@127.0.0.1:1/x.git": "https://127.0.0.1:1/x.git",
+		"ssh://git:s3cret@127.0.0.1:1/x.git":     "ssh://git@127.0.0.1:1/x.git",
+		// git names the login of one the server refuses in a message of its own.
+		strings.Replace(refuses.URL, "//", "//s3cret@", 1) + "/x.git": refuses.URL + "/x.git",
+	} {
+		var progress strings.Builder
+		err := git.Clone(t.Context(), from, filepath.Join(t.TempDir(), "x"), nil, &progress)
+		if err == nil || strings.Contains(err.Error()+progress.String(), "s3") || !strings.Contains(err.Error(), shown) {
+			t.Errorf("%s: %v\nshown while it ran: %s", from, err, progress.String())
+		}
+	}
+	for _, plain := range []string{"git@github.com:me/x.git", "https://github.com/@me/x.git", "/srv/x@y"} {
+		if got := git.ShownURL(plain); got != plain {
+			t.Errorf("%s is shown as %s", plain, got)
+		}
+	}
+}
+
+// A clone that is cut off leaves nothing where the repo goes, so the next one starts over.
+func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
+	origin, parent := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	dir := filepath.Join(parent, "repo")
+	ctx, cancel := context.WithCancel(t.Context())
+	var seen error
+	err := git.Clone(ctx, origin, dir, nil, onWrite(func() {
+		_, seen = os.Lstat(dir)
+		cancel()
+	}))
+	if _, after := os.Lstat(dir); err == nil || !errors.Is(seen, fs.ErrNotExist) || !errors.Is(after, fs.ErrNotExist) {
+		t.Fatalf("clone: %v; the repo was there during it: %v, after it: %v", err, seen, after)
+	}
+	if err := os.MkdirAll(filepath.Join(parent, ".repo.aqt-rig-clone", "clone", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := os.ReadDir(parent)
+	if _, err := os.Stat(filepath.Join(dir, "rig.yaml")); err != nil || len(left) != 1 {
+		t.Errorf("the second clone: %v, and %v beside it", err, left)
+	}
+}
+
+// A folder at the place of a cut-off clone that aqt-rig did not make is not removed.
+func TestACloneLeavesAFolderItDidNotMake(t *testing.T) {
+	origin, parent := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	mine := filepath.Join(parent, ".repo.aqt-rig-clone", "rig.yaml")
+	if err := errors.Join(os.Mkdir(filepath.Dir(mine), 0o700), os.WriteFile(mine, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Clone(t.Context(), origin, filepath.Join(parent, "repo"), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "move that folder away") {
+		t.Errorf("clone: %v", err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Error(err)
+	}
+}
+
+// onWrite runs once git prints something.
+type onWrite func()
+
+func (f onWrite) Write(p []byte) (int, error) {
+	f()
+	return len(p), nil
+}
+
+// The remote of a repo may hold a login, which sync would put into its reason and the report.
+func TestAFailedFetchShowsNoLogin(t *testing.T) {
+	refuses := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer refuses.Close()
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q")
+	gitIn(t, dir, "remote", "add", "origin", strings.Replace(refuses.URL, "//", "//s3cret@", 1)+"/x.git")
+	if err := (git.Repo{Dir: dir}).Fetch(t.Context(), "origin"); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("Fetch = %v", err)
+	}
+}
+
+// A hook of the owner's may leave a program running that holds git's output. The clone is whole.
+func TestACloneWhoseHookLeavesAProgramRunningIsKept(t *testing.T) {
+	origin, hooks := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\ncd /\nsleep 12 &\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", filepath.ToSlash(hooks))
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rig.yaml")); err != nil {
+		t.Error(err)
+	}
+}
+
+// A hook may write down where the clone is, and tells a clone by the first commit it gets. Git 2.54 and
+// later also run hooks that a setting names.
+func TestTheHookOfACloneSeesTheFolderThatStays(t *testing.T) {
+	t.Run("the installed git", func(t *testing.T) { compareCloneHooks(t, false) })
+	t.Run("a git without a hook command", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("a shell script cannot stand in for git there")
+		}
+		compareCloneHooks(t, true)
+	})
+}
+
+func compareCloneHooks(t *testing.T, isOld bool) {
+	t.Helper()
+	origin, hooks := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	line := `echo "$1 $2 $3 $(git rev-parse HEAD) $(pwd) $GIT_DIR" >> "$GIT_DIR/seen"`
+	hook := "#!/bin/sh\n" + line + "\n"
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A clone itself never writes ORIG_HEAD.
+	refuse := "#!/bin/sh\n! grep -q ORIG_HEAD\n"
+	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(refuse), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := [][2]string{{"core.hooksPath", filepath.ToSlash(hooks)}, {"hook.named.event", "post-checkout"}, {"hook.named.command", filepath.ToSlash(filepath.Join(hooks, "post-checkout"))}}
+	if isOld {
+		settings = settings[:1]
+		installed, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := "#!/bin/sh\ncase \" $* \" in *' hook '*) exit 1;; esac\nexec '" + installed + "' \"$@\"\n"
+		programs := t.TempDir()
+		if err := os.WriteFile(filepath.Join(programs, "git"), []byte(old), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", programs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	t.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(len(settings)))
+	for i, setting := range settings {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
+	}
+	parent := t.TempDir()
+	plain, dir := filepath.Join(parent, "one", "repo"), filepath.Join(parent, "two", "repo")
+	gitIn(t, parent, "clone", "-q", origin, plain)
+	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(plain, ".git", "seen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, ".git", "seen"))
+	if !strings.Contains(string(got), "/two/repo/.git") || strings.Contains(string(got), "/one/repo") {
+		t.Errorf("the hook saw %q, not the folder that stays", got)
+	}
+	// Windows has several ways to write the folder above.
+	folder := regexp.MustCompile(`\S*/(?:one|two)/repo`)
+	saw := func(seen []byte) string { return folder.ReplaceAllString(string(seen), "REPO") }
+	if saw(got) != saw(want) {
+		t.Errorf("the hook saw %q, and in a clone by git %q", got, want)
+	}
+}
+
+// git exits with the code of a post-checkout hook that fails, such as the one of git-lfs where it is
+// not installed. The clone is whole, so the next init finds it. One that could not check out is not.
+func TestACloneStaysWhenOnlyItsHookFails(t *testing.T) {
+	origin, hooks := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, ".gitattributes"), []byte("rig.yaml filter=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		settings [][2]string
+		kept     bool
+	}{
+		"the hook fails":     {[][2]string{{"core.hooksPath", filepath.ToSlash(hooks)}}, true},
+		"the checkout fails": {[][2]string{{"filter.x.required", "true"}, {"filter.x.smudge", "exit 1"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(len(c.settings)))
+			for i, setting := range c.settings {
+				t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
+				t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
+			}
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "repo")
+			err := git.Clone(t.Context(), origin, dir, nil, io.Discard)
+			_, there := os.Stat(filepath.Join(dir, "rig.yaml"))
+			left, _ := os.ReadDir(parent)
+			if err == nil || (there == nil) != c.kept || (len(left) == 1) != c.kept {
+				t.Errorf("Clone = %v; rig.yaml: %v; left: %v", err, there, left)
+			}
+		})
+	}
+}
+
+// A hook may ask a question and wait for the answer while git still runs.
+func TestAQuestionAHookAsksIsShownWhileItWaits(t *testing.T) {
+	origin, hooks := t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q")
+	if err := os.WriteFile(filepath.Join(origin, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, origin, "a")
+	answer := filepath.Join(hooks, "answer")
+	hook := "#!/bin/sh\nprintf 'Trust this repo?[y/N]'\ni=0\nwhile [ ! -e '" + filepath.ToSlash(answer) + "' ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n[ -e '" + filepath.ToSlash(answer) + "' ]\n"
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", filepath.ToSlash(hooks))
+	var shown strings.Builder
+	err := git.Clone(t.Context(), origin, filepath.Join(t.TempDir(), "repo"), nil, writes(func(p []byte) {
+		shown.Write(p)
+		if strings.Contains(shown.String(), "[y/N]") {
+			_ = os.WriteFile(answer, nil, 0o600)
+		}
+	}))
+	if err != nil {
+		t.Errorf("%v; shown: %q", err, shown.String())
+	}
+}
+
+type writes func([]byte)
+
+func (f writes) Write(p []byte) (int, error) {
+	f(p)
+	return len(p), nil
 }

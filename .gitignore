@@ -7,3 +7,5 @@
 /argus-worker.exe
 /internal/rigts/lib/argus/release.ts
 /.blood/
+
+/target/

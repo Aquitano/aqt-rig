@@ -1,0 +1,149 @@
+pub mod leftovers;
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+
+use rig_apply::{Action, Item, Kind};
+use rig_config::Rig;
+use rig_state::{Event, Hold};
+use rig_sync::{Git, Revision};
+use rig_system::Source;
+
+use crate::applying::{Applied, Applying};
+use crate::checkout::{Checkout, git_of};
+use crate::command::Command;
+use crate::commands::rollback::back_to;
+use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
+use crate::screen::Screen;
+use crate::session::Session;
+
+#[derive(clap::Args)]
+pub struct Resume {}
+
+impl Command for Resume {
+    const USAGE: &'static str = "resume";
+    const ABOUT: &'static str = "Leave a local rollback hold and follow the checkout again";
+    const EXAMPLES: &'static str = "aqt-rig resume";
+
+    fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
+        let _held = session.lock_run()?;
+        let mut hold = session
+            .rollback_hold()?
+            .ok_or_else(|| Failure::new("this machine has no rollback hold"))?;
+        let Checkout { repo, remembered } = session.repo_to_use("resume")?;
+        if !rig_native::links::same_place(&hold.repo, &repo.path) {
+            return Err(Failure::new(format!(
+                "the rollback hold in {} is for the checkout at {}, not {}; move the checkout back there, or write its new path as repo into that file, then run aqt-rig resume again",
+                session.shown(&Hold::path(&session.state())),
+                session.shown(&hold.repo),
+                session.shown(&repo.path)
+            )));
+        }
+        let source = git_of(&repo.path);
+        go_back(&source, &hold)?;
+        // What differs from the branch from here on is the owner's work.
+        if hold.is_switching {
+            hold.is_switching = false;
+            session.save_rollback_hold(&hold)?;
+        }
+        // The branch may pin another release by now, and the hold stays until that one resumes.
+        session.hold_for_pin(&Rig::load(&repo.path).0)?;
+        // Do not report an apply when the release pin rejects the resume before any files change.
+        session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
+        let config = session.read_config(&repo.path)?;
+        let place = session.place(repo);
+        // The profile is the one of this machine, since the run it went back to may have had another.
+        let report = session.apply(Applying {
+            config: Some(config),
+            ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
+        });
+        let applied = Applied::new(session, &place, report, false);
+        // The rollback ran no step, so one that fails now is for the next apply to try again. A hold
+        // would keep that from running.
+        let is_failed_step = |item: &&Item| (item.kind, item.action) == (Kind::Step, Action::Fail);
+        let steps: BTreeSet<_> =
+            applied.report.items.iter().filter(is_failed_step).map(|item| &item.target).collect();
+        let clear = applied.report.stopped.is_none()
+            && applied.report.incomplete.is_empty()
+            && applied.report.result.failed.iter().all(|name| steps.contains(name))
+            && applied.report.result.held_back.is_empty()
+            && applied.report.result.waiting.is_empty()
+            && applied.report.result.in_the_way.is_empty()
+            && applied.report.result.undo_waiting.is_empty()
+            && applied.report.result.error.is_none();
+        if clear {
+            session.clear_rollback_hold()?;
+        }
+        Ok(Box::new(Resumed { applied, clear }))
+    }
+}
+
+/// Brings the checkout back to its branch when the rollback was cut off before it did. One that someone
+/// moved since stays where it is.
+fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
+    let target = Revision::new(hold.target.clone());
+    let (branch, head) = (git.branch().map_err(Failure::new)?, git.head().map_err(Failure::new)?);
+    let away = match branch {
+        Some(branch) if branch == hold.branch => false,
+        None if hold.is_switching && head.as_ref() == Some(&target) => true,
+        Some(other) => {
+            let text = format!("the checkout is on {other}, and the rollback left {}", hold.branch);
+            return Err(Failure::new(format!("{text}; switch back to it first")));
+        }
+        None => {
+            let text = "the checkout has a detached HEAD, which this rollback did not leave";
+            return Err(Failure::new(format!("{text}; switch back to {} first", hold.branch)));
+        }
+    };
+    if !hold.is_switching {
+        return Ok(());
+    }
+    if away {
+        let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
+        stop_for_leftovers(git, &branch, hold)?;
+        back_to(git, &hold.branch).map_err(Failure::new)
+    } else {
+        stop_for_leftovers(git, &target, hold)
+    }
+}
+
+/// Stops when a checkout from the last commit to `other` was cut off and left files behind. Sync would
+/// publish them.
+fn stop_for_leftovers(git: &Git, other: &Revision, hold: &Hold) -> Result<(), Failure> {
+    match leftovers::steps(git, other, &hold.repo).map_err(Failure::new)? {
+        Some(steps) => Err(Failure::new(steps).ending(Exit::NeedsYou)),
+        None => Ok(()),
+    }
+}
+
+struct Resumed {
+    applied: Applied,
+    clear: bool,
+}
+
+impl Outcome for Resumed {
+    fn tell(&self, screen: &mut Screen) {
+        self.applied.tell_end(screen);
+        if self.clear {
+            screen.ok("rollback", "the hold is gone and this machine follows the checkout again");
+            if !self.applied.report.result.failed.is_empty() {
+                screen.info("rollback", "the next apply tries again what failed");
+            }
+        } else {
+            screen
+                .warn("rollback", "the hold remains because the checkout did not apply completely");
+        }
+    }
+
+    fn json(&self) -> serde_json::Result<Json> {
+        Json::result(&serde_json::json!({
+            "resume": true,
+            "hold_cleared": self.clear,
+            "apply": self.applied.json(),
+        }))
+    }
+
+    fn end(&self) -> Result<Exit, Failure> {
+        if self.clear { self.applied.end() } else { Ok(Exit::NeedsYou) }
+    }
+}

@@ -2,6 +2,7 @@
 go = "1.27"
 golangci-lint = "2.15.0"
 goreleaser = "2.20.3"
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "github:dmno-dev/varlock" = "1.25.0"
 # The Node the extension tests run with, 22.18 or later, and the TypeScript the tsc tests use,
 # the version aqt-rig pins.
@@ -9,8 +10,13 @@ node = "26.14.0"
 "npm:typescript" = "7.1.2"
 
 [tasks.test]
-description = "Run every Go test"
-run = "go test ./..."
+description = "Run the Go and Rust tests of the packages and crates that differ from origin/main and of those that depend on them"
+run = ["node scripts/test-go.ts", "node scripts/test-rust.ts"]
+
+[tasks.test-all]
+description = "Run every Go and Rust test, also those that passed before, with the Node and tsc tests on"
+env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
+run = ["node scripts/test-go.ts --all -- -count=1", "node scripts/test-rust.ts --all"]
 
 [tasks.sim]
 description = "Run the numbered sync and apply scenarios in fresh temporary folders"
@@ -20,9 +26,17 @@ run = 'go test -count=1 -v -run "^Test_s[0-9]+_" ./internal/sync ./internal/appl
 description = "Run golangci-lint with the repository's rules"
 run = "golangci-lint run"
 
+[tasks.lint-rust]
+description = "Check the format of the Rust code and run Clippy with warnings as errors"
+run = ["cargo fmt --check", "cargo clippy --workspace --all-targets --locked -- -D warnings"]
+
+[tasks.test-rust]
+description = "Run the Rust tests of the crates that differ from origin/main and of those that depend on them, with the Go code as the reference where one compares"
+run = "node scripts/test-rust.ts"
+
 [tasks.fmt]
-description = "Format the code the way the linter expects"
-run = "golangci-lint fmt"
+description = "Format the code the way the linters expect"
+run = ["golangci-lint fmt", "cargo fmt"]
 
 [tasks.update-agent-schemas]
 description = "Refresh the bundled Claude Code and Codex schemas and the example module manifest"
@@ -43,7 +57,7 @@ env = { GOOS = "darwin" }
 run = "go vet ./..."
 
 [tasks.check]
-description = "What CI runs: lint, every test with the Node and tsc tests on, and go vet for Windows and macOS"
-depends = ["lint", "vet-windows", "vet-macos"]
+description = "What CI runs: lint, the affected Go tests with the Node and tsc tests on, the affected Rust tests, and go vet for Windows and macOS"
+depends = ["lint", "vet-windows", "vet-macos", "lint-rust", "test-rust"]
 env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
-run = "go test ./..."
+run = "node scripts/test-go.ts"

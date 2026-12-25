@@ -12,7 +12,7 @@ import (
 func FailWrites(t *testing.T, err error) {
 	t.Helper()
 	t.Cleanup(func() { writeFile = state.ReplaceFile })
-	writeFile = func(string, []byte) error { return err }
+	writeFile = func(string, []byte, func() error) error { return err }
 }
 
 // BeforeWrite runs change right before each write compares the file again, until the test ends.
@@ -20,6 +20,14 @@ func BeforeWrite(t *testing.T, change func()) {
 	t.Helper()
 	t.Cleanup(func() { beforeWrite = func() {} })
 	beforeWrite = change
+}
+
+// BeforeReplace runs change once new content is on the disk, right before it takes the place of the
+// target, until the test ends.
+func BeforeReplace(t *testing.T, change func()) {
+	t.Helper()
+	t.Cleanup(func() { beforeReplace = func() {} })
+	beforeReplace = change
 }
 
 // BeforeMove runs change between the look at where a folder in the way goes and its move, until

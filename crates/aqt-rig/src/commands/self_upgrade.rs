@@ -1,0 +1,196 @@
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use rig_config::{Pin, RELEASES, Release, Rig, quote};
+use rig_state::load;
+use rig_status::pin_check;
+use rig_system::{SelfUpgradeError, latest_release};
+use serde::Serialize;
+
+use crate::command::{Command, Operands};
+use crate::outcome::{Answer, ErrorCode, Exit, Failure, Json, Outcome};
+use crate::screen::Screen;
+use crate::session::Session;
+
+#[derive(clap::Args)]
+pub struct SelfUpgrade {
+    #[arg(long, help = "say what would be installed and moved, and change nothing")]
+    dry_run: bool,
+}
+
+impl Command for SelfUpgrade {
+    const USAGE: &'static str = "self-upgrade [<version>]";
+    const ABOUT: &'static str = "Install the latest aqt-rig release, or the one named, through mise, and move the timer to it";
+    const EXAMPLES: &'static str = "aqt-rig self-upgrade\naqt-rig self-upgrade 0.10.0";
+    const OPERANDS: Operands = Operands::AtMost(1);
+
+    fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
+        let named = operands.first().map(|named| {
+            let named = named.to_string_lossy();
+            Release::new(&named).ok_or_else(|| {
+                let named = quote(&named);
+                Failure::usage(format!(
+                    "{named} is not one release, such as 0.10.0: no v, no range and no latest"
+                ))
+            })
+        });
+        let named = named.transpose()?;
+        let repo = session.repo_to_use("self-upgrade")?.repo.path;
+        let folder = session.state();
+        let pin = Rig::pin_of(&repo)?;
+        let state = load(&folder).map_err(Failure::new)?;
+        let version = &session.machine.version;
+        let pin = pin_check(state.sync.as_ref(), &repo, pin.as_ref(), version).want;
+        let running = session.release();
+        if let Some(named) = &named {
+            refuse(&mut session.screen, pin.as_ref(), running.as_ref(), named)?;
+        }
+
+        let interrupt = session.machine.interrupt.clone();
+        let programs = session.programs(&interrupt)?;
+        let binary = session.machine.executable.clone().unwrap_or_default();
+        let upgrade = session.self_upgrade(&*programs, &binary, &folder);
+        match upgrade.check() {
+            Ok(()) => {}
+            Err(SelfUpgradeError::NotMise) => {
+                install_by_hand(&mut session.screen, named.as_ref());
+                return Err(Failure::quiet(Exit::NeedsYou));
+            }
+            Err(error) => return Err(Failure::new(error)),
+        }
+        let wanted = match named {
+            Some(named) => {
+                if running.as_ref() != Some(&named) {
+                    let released = session.check_released(&named);
+                    released.map_err(|why| Failure::new(format!("nothing is installed: {why}")))?;
+                }
+                named
+            }
+            None => {
+                let latest = latest_release(session.machine.http()).map_err(Failure::new)?;
+                running.clone().filter(|running| latest.is_older_than(running)).unwrap_or(latest)
+            }
+        };
+        refuse(&mut session.screen, pin.as_ref(), running.as_ref(), &wanted)?;
+
+        let end = if running.as_ref() == Some(&wanted) {
+            End::Runs
+        } else if self.dry_run {
+            End::Would(upgrade.binary(&wanted).map_err(Failure::new)?)
+        } else {
+            session.screen.info("release", format!("installing {wanted} through mise"));
+            let installed = upgrade.install(&wanted);
+            session.go_on()?;
+            End::Installed(installed.map_err(|error| {
+                let current = session.release_name();
+                Failure::new(format!(
+                    "could not install {wanted}, and {current} stays in use: {error}"
+                ))
+            })?)
+        };
+        let current = session.release_name().to_owned();
+        let screen = &mut session.screen;
+        match &end {
+            End::Runs => screen.ok("release", format!("this already is release {wanted}")),
+            End::Would(_) => {
+                let text = format!("would install {wanted} through mise in place of {current}");
+                screen.info("release", text);
+            }
+            End::Installed(_) => {
+                screen.ok("release", format!("installed {wanted} in place of {current}"));
+            }
+        }
+        let binary = match &end {
+            End::Runs => &binary,
+            End::Would(binary) | End::Installed(binary) => binary,
+        };
+        // A job on another release than the one the pin names could never sync, so it moves back too.
+        let back = pin == Some(Pin::Exact(wanted.clone()));
+        session.move_job_to(&repo, binary, &wanted, self.dry_run, back);
+        Ok(Box::new(Upgraded { dry_run: self.dry_run, from: running, to: wanted, end }))
+    }
+}
+
+/// Refuses a release the pin does not allow, and one older than the running one unless the pin names
+/// exactly it.
+fn refuse(
+    screen: &mut Screen,
+    pin: Option<&Pin>,
+    running: Option<&Release>,
+    wanted: &Release,
+) -> Result<(), Failure> {
+    if let Some(pin) = pin.filter(|pin| !pin.allows(wanted)) {
+        let mut text = format!("the repo pins {pin}, which does not allow {wanted}");
+        if let Some(allowed) = pin.release().filter(|allowed| Some(*allowed) != running) {
+            text += &format!("; aqt-rig self-upgrade {allowed} installs a release it allows");
+        }
+        screen.fail("pin", text);
+        return Err(Failure::quiet(Exit::NeedsYou).coded(ErrorCode::Pinned));
+    }
+    let is_named = pin == Some(&Pin::Exact(wanted.clone()));
+    match running.filter(|running| wanted.is_older_than(running) && !is_named) {
+        Some(running) => Err(Failure::new(format!("{wanted} is older than this release, {running}; self-upgrade goes back only to the one release rig: in rig.yaml names")).ending(Exit::NeedsYou)),
+        None => Ok(()),
+    }
+}
+
+fn install_by_hand(screen: &mut Screen, named: Option<&Release>) {
+    let (page, module, tool) = match named {
+        Some(named) => (format!("{RELEASES}/tag/v{named}"), format!("v{named}"), named.to_string()),
+        None => (format!("{RELEASES}/latest"), "latest".into(), "latest".into()),
+    };
+    screen.fail("release", "mise did not install this aqt-rig, so nothing changed. Install the release the way you installed this one:");
+    screen.info(
+        "",
+        format!("from {page}, or with go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@{module}"),
+    );
+    screen.info(
+        "",
+        format!("To let mise install it: mise use -g --pin github:Aquitano/aqt-rig@{tool}"),
+    );
+    screen.info("", "Then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated.");
+}
+
+/// What became of the release, with its binary.
+enum End {
+    Runs,
+    Would(PathBuf),
+    Installed(PathBuf),
+}
+
+struct Upgraded {
+    dry_run: bool,
+    /// `None` for a development build.
+    from: Option<Release>,
+    to: Release,
+    end: End,
+}
+
+impl Outcome for Upgraded {
+    fn tell(&self, screen: &mut Screen) {
+        match self.end {
+            End::Runs => {}
+            End::Would(_) => screen.ok("done", "dry run, nothing changed"),
+            End::Installed(_) => {
+                let to = &self.to;
+                screen.ok("done", format!("the next aqt-rig command runs {to}; aqt-rig sync takes in and applies the config with it"));
+            }
+        }
+    }
+
+    fn json(&self) -> serde_json::Result<Json> {
+        #[derive(Serialize)]
+        struct Whole {
+            dry_run: bool,
+            from: String,
+            to: String,
+            changed: bool,
+        }
+        Json::result(&Whole {
+            dry_run: self.dry_run,
+            from: self.from.as_ref().map(Release::to_string).unwrap_or_default(),
+            to: self.to.to_string(),
+            changed: matches!(self.end, End::Installed(_)),
+        })
+    }
+}

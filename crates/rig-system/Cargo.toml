@@ -1,0 +1,30 @@
+[package]
+name = "rig-system"
+description = "What aqt-rig does with the rest of the machine: its timer, upgrades, extensions, push hook and report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.4.4"
+rig-config = { path = "../rig-config" }
+rig-native = { path = "../rig-native" }
+rig-script = { path = "../rig-script" }
+rig-state = { path = "../rig-state" }
+rig-sync = { path = "../rig-sync" }
+rig-tools = { path = "../rig-tools" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+
+[dev-dependencies]
+jiff = { version = "1.1.1", default-features = false }
+base64 = "0.23.1"
+rig-oracle.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

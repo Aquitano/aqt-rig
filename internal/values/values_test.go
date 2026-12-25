@@ -257,6 +257,23 @@ func TestAnOptionalValueIsAskedForOnlyWhereACallReadsIt(t *testing.T) {
 	}
 }
 
+// The fallback of a value that is set is not read, so nobody is asked for it.
+func TestAFallbackIsAskedForOnlyWhileTheValueBeforeItIsUnset(t *testing.T) {
+	tools, plan := repo(t, "WORK_EMAIL")
+	write(t, tools.Repo, secrets.Schema, "# @defaultSensitive=false\n# ---\n# @optional\nWORK_EMAIL=\n# @optional\nGIT_EMAIL=\n")
+	plan.Calls[0].Doc.Ref.Parts[1].Ref.Or = &config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: config.RefEnv, Name: "GIT_EMAIL"}}
+	for local, want := range map[string][]string{"WORK_EMAIL=me@work.test\n": nil, "OTHER=1\n": {"GIT_EMAIL"}} {
+		write(t, tools.Repo, values.Local, local)
+		m, err := values.Load(context.Background(), tools, plan, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Missing(plan); !slices.Equal(got, want) {
+			t.Errorf("with %q: asked for %v, want %v", local, got, want)
+		}
+	}
+}
+
 // Only a decorator of the header of .env.schema, before its # --- line or first item, makes the
 // profile's files count, so a comment that mentions it or a line after the header does not.
 func TestProfileHeaderReadsOnlyTheDecoratorsOfTheHeader(t *testing.T) {

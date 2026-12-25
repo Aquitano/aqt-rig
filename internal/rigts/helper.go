@@ -48,11 +48,8 @@ func WriteHelper(ctx context.Context, repo string, types ValueTypes) error {
 	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(HelperFile))); err != nil {
 		return err
 	}
-	if err := writeInFolder(repo, HelperFile, []byte(text)); err != nil {
-		return err
-	}
 	if !types.live {
-		return nil
+		return writeInFolder(repo, HelperFile, []byte(text))
 	}
 	manifest, err := rigdata.Manifest()
 	if err != nil {
@@ -64,14 +61,16 @@ func WriteHelper(ctx context.Context, repo string, types ValueTypes) error {
 	}
 	defer func() { _ = root.Close() }()
 	name := path.Join(rigdata.Package, "package.json")
-	if link := linkOnPath(root, name); link != "" {
-		return fmt.Errorf("cannot write the TypeScript mapper through the link %s", link)
+	for _, file := range []string{name, rigdata.Index} {
+		if link := linkOnPath(root, file); link != "" {
+			return fmt.Errorf("cannot write the TypeScript mapper through the link %s", link)
+		}
+	}
+	if err := writeInFolder(repo, HelperFile, []byte(text)); err != nil {
+		return err
 	}
 	if err := writeInRoot(root, name, manifest, 0o600); err != nil {
 		return err
-	}
-	if link := linkOnPath(root, rigdata.Index); link != "" {
-		return fmt.Errorf("cannot write the TypeScript mapper through the link %s", link)
 	}
 	return writeInRoot(root, rigdata.Index, []byte("// TypeScript asks aqt-rig for the current repo types here.\n"), 0o600)
 }
@@ -170,6 +169,10 @@ func GenerateTypes(ctx context.Context, tools secrets.Tools) ValueTypes {
 }
 
 func codegen(ctx context.Context, tools secrets.Tools, dir, output string) (string, error) {
+	// A link here leads into a folder of the owner's, whose .env.schema this one would replace.
+	if info, err := os.Lstat(filepath.Join(tools.Repo, filepath.FromSlash(dir))); err == nil && !info.IsDir() {
+		return "", fmt.Errorf("%s is no folder but a link or a file; remove it, since aqt-rig writes a schema of its own there", dir)
+	}
 	schema := fmt.Sprintf(typesSchemaText, output)
 	if err := writeInFolder(tools.Repo, path.Join(dir, ".env.schema"), []byte(schema)); err != nil {
 		return "", err

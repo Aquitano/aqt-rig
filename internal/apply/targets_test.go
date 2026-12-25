@@ -58,7 +58,7 @@ func TestAYesLeavesASkillFolderAStepPutInPlaceOfTheOneItNamed(t *testing.T) {
 	env := m.env("main")
 	p := &transcript{}
 	env.Prompter = p
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if m.read(".agents/skills/alpha/SKILL.md") != "mine\n" || len(p.asked) != 1 {

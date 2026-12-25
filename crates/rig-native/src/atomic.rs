@@ -1,0 +1,655 @@
+//! Files that are replaced whole, so nobody ever reads half of one, and changes to a file of the
+//! owner that never lose what an app wrote at the same moment.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crate::is_missing;
+
+use tempfile::TempPath;
+
+/// Starts the name of every temporary file, also in a folder of the owner's, so it says whose it is.
+pub const TEMPORARY: &str = ".aqt-rig-tmp-";
+/// What Go releases before 0.12 began them with. Other programs may do so too.
+const EARLIER_TEMPORARY: &str = ".tmp-";
+/// Stands between the name of a temporary file and the name of the owner's file that was moved there.
+const DISPLACED: &str = ".old.";
+/// No run writes a file for this long, so an older temporary one is what a run that was cut off left.
+const LEFT_AFTER: Duration = Duration::from_mins(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChangeError {
+    #[error("{0} changed in the meantime, so it was left as it is")]
+    Raced(PathBuf),
+    /// Two changes met and only one can be at the path. The other is kept beside it.
+    #[error("{path} changed again while it was put back; the other version is in {kept}")]
+    Stranded { path: PathBuf, kept: PathBuf },
+    #[error("{doing} {path}: {source}")]
+    Failed { doing: &'static str, path: PathBuf, source: io::Error },
+}
+
+/// Ends the name of what is kept beside a file that aqt-rig changed.
+pub const KEPT: &str = ".pre-aqt-rig";
+
+/// Creates a folder and what leads to it, for this user alone.
+pub fn make_private_folder(path: &Path) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
+/// Creates a folder with a name of its own in `beside`, for this user alone. It goes with the value.
+pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDir> {
+    let mut draft = tempfile::Builder::new();
+    draft.prefix(prefix);
+    #[cfg(unix)]
+    draft.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    draft.tempdir_in(beside)
+}
+
+/// Replaces a file of aqt-rig's own. It is on disk when this returns, for this user alone.
+pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    make_private_folder(folder_of(path))?;
+    Ok(stage(path, data, 0o600)?.persist(path)?)
+}
+
+/// Whose folder is swept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// Every temporary file and folder in it is aqt-rig's.
+    Ours,
+    /// Only a file whose name says that it is aqt-rig's may go.
+    Owners,
+}
+
+/// Whether a file in a folder of aqt-rig's own is a temporary one.
+pub(crate) fn is_temporary(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    [TEMPORARY, EARLIER_TEMPORARY].iter().any(|prefix| name.starts_with(prefix.as_bytes()))
+}
+
+/// Removes what runs that were cut off left in a folder. It can hold a secret. A file of the owner's
+/// that was moved aside, and whose place is empty, goes back there whatever its age: it is the only
+/// copy. The caller holds the run lock, so no change is half done.
+pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeError> {
+    let unlisted = |source| ChangeError::Failed { doing: "list", path: folder.into(), source };
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if is_missing(&error) => return Ok(()),
+        Err(error) => return Err(unlisted(error)),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(unlisted)?.file_name();
+        let is_named = match whose {
+            Whose::Ours => is_temporary(&name),
+            Whose::Owners => name.as_encoded_bytes().starts_with(TEMPORARY.as_bytes()),
+        };
+        if is_named {
+            names.push(name);
+        }
+    }
+    put_back_displaced(folder, &names)?;
+    let mut swept = Ok(());
+    for name in names {
+        // One that is no text cannot say where the owner's file belongs, so that stays.
+        if is_displaced(&name) && name.to_str().is_none() {
+            continue;
+        }
+        let path = folder.join(name);
+        // One that is gone by now went back or is another run's.
+        let Ok(info) = fs::symlink_metadata(&path) else { continue };
+        let is_left = info
+            .modified()
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > LEFT_AFTER));
+        let removed = match whose {
+            _ if !is_left => Ok(()),
+            Whose::Ours if info.is_dir() => fs::remove_dir_all(&path),
+            Whose::Ours | Whose::Owners if info.is_file() => fs::remove_file(&path),
+            Whose::Ours | Whose::Owners => Ok(()),
+        };
+        swept = swept.and(removed.map_err(|source| ChangeError::Failed {
+            doing: "remove",
+            path,
+            source,
+        }));
+    }
+    swept
+}
+
+/// Whether a temporary file is the owner's, moved there from its place.
+fn is_displaced(name: &OsStr) -> bool {
+    name.as_encoded_bytes().windows(DISPLACED.len()).any(|part| part == DISPLACED.as_bytes())
+}
+
+/// Puts files back that were moved aside, where nothing took their place. Of two for one path, the one
+/// that was saved last goes back.
+fn put_back_displaced(folder: &Path, names: &[OsString]) -> Result<(), ChangeError> {
+    let mut last: BTreeMap<PathBuf, (SystemTime, PathBuf)> = BTreeMap::new();
+    for name in names {
+        let Some((_, path)) = name.to_str().and_then(|name| name.split_once(DISPLACED)) else {
+            continue;
+        };
+        let aside = folder.join(name);
+        let Ok(saved) = fs::symlink_metadata(&aside).and_then(|info| info.modified()) else {
+            continue;
+        };
+        let known = last.entry(folder.join(path)).or_insert_with(|| (saved, aside.clone()));
+        if saved > known.0 {
+            *known = (saved, aside);
+        }
+    }
+    for (path, (_, aside)) in last {
+        let failed =
+            |source| ChangeError::Failed { doing: "put back", path: aside.clone(), source };
+        if !occupied(&path).map_err(failed)? {
+            system::rename_new(&aside, &path).map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ends the temporary name of what was at `path`, so a sweep knows where it belongs.
+fn displaced_suffix(path: &Path) -> OsString {
+    let mut suffix = OsString::from(DISPLACED);
+    suffix.push(path.file_name().unwrap_or_default());
+    suffix
+}
+
+/// Replaces the file at `path` with `new` while it holds `expected`, where `None` is a path that
+/// holds nothing or a dead link. A link is compared by what it leads to, and the link itself is
+/// replaced. A file keeps its mode, and a new one gets 0600, or 0700 in place of a link to a script.
+///
+/// The new file and the old one change places in one step, so a change that lands just before is
+/// found and put back. Windows takes two steps, and a change that lands between them stays. Some file
+/// systems have no exchange. There the file is compared right before the rename, and a change in
+/// between is lost. So is one that an app writes through a file it opened before the exchange.
+pub fn replace_checked(
+    path: &Path,
+    expected: Option<&[u8]>,
+    new: &[u8],
+) -> Result<(), ChangeError> {
+    let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
+    let raced = || ChangeError::Raced(path.into());
+    make_private_folder(folder_of(path)).map_err(failed("create the folder of"))?;
+    if !holds(path, expected).map_err(failed("read"))? {
+        return Err(raced());
+    }
+    let staged =
+        stage(path, new, replaced_mode(path)).map_err(failed("write the new version of"))?;
+    if !occupied(path).map_err(failed("look at"))? {
+        return system::rename_new(&staged, path).map_err(|source| {
+            if source.kind() == ErrorKind::AlreadyExists {
+                raced()
+            } else {
+                failed("create")(source)
+            }
+        });
+    }
+    match system::exchange(staged, path, At::Owners) {
+        Exchange::Displaced(old) => match holds(&old, expected) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(put_back(old, path, new).unwrap_or_else(raced)),
+            Err(source) => Err(put_back(old, path, new).unwrap_or_else(|| failed("read")(source))),
+        },
+        #[cfg(unix)]
+        Exchange::Unsupported(staged) => {
+            if !holds(path, expected).map_err(failed("read"))? {
+                return Err(raced());
+            }
+            fs::rename(&staged, path).map_err(failed("replace"))
+        }
+        Exchange::Failed { source, .. } => match holds(path, expected) {
+            Ok(false) => Err(raced()),
+            Ok(true) | Err(_) => Err(failed("replace")(source)),
+        },
+        #[cfg(windows)]
+        Exchange::Overtaken { displaced, .. } => {
+            let is_replaced =
+                occupied(path).unwrap_or(false) && holds(&displaced, expected).unwrap_or(false);
+            let kept = if is_replaced { None } else { restore(displaced, path) };
+            Err(kept.unwrap_or_else(raced))
+        }
+    }
+}
+
+/// Copies the file at `path`, which holds `expected`, with its mode to the first free path of
+/// `<path>.pre-aqt-rig`, `<path>.pre-aqt-rig-2` and so on.
+pub fn keep_copy(path: &Path, expected: &[u8]) -> Result<PathBuf, ChangeError> {
+    let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
+    let is_file = match fs::symlink_metadata(path) {
+        Ok(info) => info.is_file(),
+        Err(error) if is_missing(&error) => false,
+        Err(error) => return Err(failed("look at")(error)),
+    };
+    if !is_file || !holds(path, Some(expected)).map_err(failed("read"))? {
+        return Err(ChangeError::Raced(path.into()));
+    }
+    let staged = stage(path, expected, replaced_mode(path)).map_err(failed("copy"))?;
+    free_path(&with_suffix(path, KEPT), |to| system::rename_new(&staged, to))
+        .map_err(failed("copy"))
+}
+
+/// Removes the file or link at `path` while it holds `expected`. A path that is already empty is
+/// fine. The file is moved aside first, so a change that lands just before is found and put back.
+pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
+    let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
+    if !occupied(path).map_err(failed("look at"))? {
+        return Ok(());
+    }
+    if !holds(path, Some(expected)).map_err(failed("read"))? {
+        return Err(ChangeError::Raced(path.into()));
+    }
+    let moved = tempfile::Builder::new()
+        .prefix(TEMPORARY)
+        .suffix(&displaced_suffix(path))
+        .make_in(folder_of(path), |aside| system::move_aside(path, aside));
+    let aside = match moved {
+        Ok(aside) => aside.into_temp_path(),
+        Err(error) if is_missing(&error) => return Ok(()),
+        Err(error) => return Err(failed("remove")(error)),
+    };
+    let why = match holds(&aside, Some(expected)) {
+        Ok(true) => return fs::remove_file(&aside).map_err(failed("remove")),
+        Ok(false) => ChangeError::Raced(path.into()),
+        Err(source) => failed("read")(source),
+    };
+    Err(restore(aside, path).unwrap_or(why))
+}
+
+/// Swaps `old` back to `path`, where `new` was put a moment ago. An error is a third version that
+/// arrived in between: it stays at the path, and `old` is kept beside it.
+fn put_back(old: TempPath, path: &Path, new: &[u8]) -> Option<ChangeError> {
+    // Only what is the owner's may get a name that a sweep puts back.
+    let at = if holds(path, Some(new)).unwrap_or(false) { At::Ours } else { At::Owners };
+    match system::exchange(old, path, at) {
+        Exchange::Displaced(ours) => {
+            if holds(&ours, Some(new)).unwrap_or(false) {
+                return None;
+            }
+            match system::exchange(ours, path, At::Owners) {
+                Exchange::Displaced(kept) | Exchange::Failed { staged: kept, .. } => {
+                    Some(strand(kept, path))
+                }
+                #[cfg(unix)]
+                Exchange::Unsupported(kept) => Some(strand(kept, path)),
+                #[cfg(windows)]
+                Exchange::Overtaken { staged, displaced } => {
+                    strand(displaced, path);
+                    Some(strand(staged, path))
+                }
+            }
+        }
+        #[cfg(unix)]
+        Exchange::Unsupported(old) => restore(old, path),
+        Exchange::Failed { staged: old, .. } => restore(old, path),
+        #[cfg(windows)]
+        Exchange::Overtaken { staged: old, displaced } => {
+            if !holds(&displaced, Some(new)).unwrap_or(false) {
+                strand(displaced, path);
+            }
+            restore(old, path)
+        }
+    }
+}
+
+fn restore(old: TempPath, path: &Path) -> Option<ChangeError> {
+    match system::rename_new(&old, path) {
+        Ok(()) => None,
+        Err(_) => Some(strand(old, path)),
+    }
+}
+
+/// Keeps `old` under a name that no sweep takes for a temporary file.
+fn strand(old: TempPath, path: &Path) -> ChangeError {
+    let kept = free_path(&with_suffix(path, KEPT), |to| system::rename_new(&old, to));
+    let kept = kept.unwrap_or_else(|_| old.to_path_buf());
+    // TempPath::keep removes the file when it fails.
+    std::mem::forget(old);
+    ChangeError::Stranded { path: path.into(), kept }
+}
+
+/// Whose version is at a path that is exchanged.
+#[derive(Clone, Copy)]
+enum At {
+    Owners,
+    Ours,
+}
+
+enum Exchange {
+    /// What was at the path, now beside it.
+    Displaced(TempPath),
+    #[cfg(unix)]
+    Unsupported(TempPath),
+    /// Something else came to the path once `displaced` was moved away from it.
+    #[cfg(windows)]
+    Overtaken { staged: TempPath, displaced: TempPath },
+    /// Both files are where they were.
+    Failed { staged: TempPath, source: io::Error },
+}
+
+/// Writes `data` to a file beside `path`, for a caller that then renames it there. It is on disk when
+/// this returns.
+pub fn stage(path: &Path, data: &[u8], mode: u32) -> io::Result<TempPath> {
+    let mut file = tempfile::Builder::new().prefix(TEMPORARY).tempfile_in(folder_of(path))?;
+    file.write_all(data)?;
+    #[cfg(unix)]
+    file.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+    #[cfg(windows)]
+    let _ = mode;
+    file.as_file().sync_all()?;
+    // Windows marks a temporary file as one, which keep takes back.
+    let (file, staged) = file.keep()?;
+    drop(file);
+    TempPath::try_from_path(staged)
+}
+
+/// The mode a new file at `path` takes. A link gives only the execute bit of what it leads to: a
+/// value the new file holds must not take the mode of a readable file in the repo.
+#[cfg(unix)]
+fn replaced_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_file() => info.permissions().mode() & 0o777,
+        Ok(info) if info.is_symlink() => match fs::metadata(path) {
+            Ok(reached) if reached.is_file() => 0o600 | reached.permissions().mode() & 0o100,
+            Ok(_) | Err(_) => 0o600,
+        },
+        Ok(_) | Err(_) => 0o600,
+    }
+}
+
+#[cfg(windows)]
+fn replaced_mode(_: &Path) -> u32 {
+    0o600
+}
+
+fn holds(path: &Path, expected: Option<&[u8]>) -> io::Result<bool> {
+    let read = fs::metadata(path)
+        .and_then(|info| if info.is_file() { fs::read(path).map(Some) } else { Ok(None) });
+    match read {
+        Ok(Some(data)) => Ok(expected == Some(data.as_slice())),
+        Ok(None) => Ok(false),
+        Err(error) if is_missing(&error) => Ok(expected.is_none()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether something is at `path`, a dead link included.
+pub(crate) fn occupied(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if is_missing(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Has `rename` move something to `wanted`, or to `wanted` with -2, -3 and so on added when that is
+/// taken, and returns where it went.
+pub(crate) fn free_path(
+    wanted: &Path,
+    rename: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let mut to = wanted.to_path_buf();
+    let mut n = 2;
+    loop {
+        match rename(&to) {
+            Ok(()) => return Ok(to),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                to = with_suffix(wanted, &format!("-{n}"));
+                n += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The path with something added to its last name.
+pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(suffix);
+    name.into()
+}
+
+fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        Some(_) | None => Path::new("."),
+    }
+}
+
+pub(crate) use system::move_aside;
+pub use system::rename_new;
+
+#[cfg(unix)]
+mod system {
+    use std::fs;
+    use std::io::{self, ErrorKind};
+    use std::path::Path;
+
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    use tempfile::TempPath;
+
+    use super::{At, Exchange, occupied};
+
+    fn unsupported(error: Errno) -> bool {
+        [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error)
+    }
+
+    pub fn exchange(staged: TempPath, path: &Path, _: At) -> Exchange {
+        match rename_with(&staged, path, RenameFlags::EXCHANGE) {
+            Ok(()) => Exchange::Displaced(staged),
+            Err(error) if unsupported(error) => Exchange::Unsupported(staged),
+            Err(error) => Exchange::Failed { staged, source: error.into() },
+        }
+    }
+
+    fn rename_with(from: &Path, to: &Path, flags: RenameFlags) -> Result<(), Errno> {
+        #[cfg(test)]
+        if super::tests::WITHOUT_FLAGS.get() {
+            return Err(Errno::INVAL);
+        }
+        renameat_with(CWD, from, CWD, to, flags)
+    }
+
+    /// Renames a file, link or folder of aqt-rig's own to a path that holds nothing. Where the file
+    /// system has no such step, a file an app saves at `from` meanwhile is lost: see [`move_aside`].
+    pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+        match rename_with(from, to, RenameFlags::NOREPLACE) {
+            Err(error) if unsupported(error) => {}
+            done => return Ok(done?),
+        }
+        match fs::hard_link(from, to) {
+            Ok(()) => return fs::remove_file(from),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Err(error),
+            Err(_) => {}
+        }
+        rename_unchecked(from, to)
+    }
+
+    /// Renames what is at the owner's path `from`, whatever that is by now, to a path of aqt-rig's
+    /// own that holds nothing.
+    pub fn move_aside(from: &Path, to: &Path) -> io::Result<()> {
+        match rename_with(from, to, RenameFlags::NOREPLACE) {
+            Err(error) if unsupported(error) => rename_unchecked(from, to),
+            done => Ok(done?),
+        }
+    }
+
+    fn rename_unchecked(from: &Path, to: &Path) -> io::Result<()> {
+        if occupied(to)? {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        fs::rename(from, to)
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    #![allow(unsafe_code)]
+
+    use std::ffi::OsString;
+    use std::io::{self, ErrorKind};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    use tempfile::TempPath;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    use super::{At, DISPLACED, Exchange, displaced_suffix};
+
+    /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
+    pub fn exchange(staged: TempPath, path: &Path, at: At) -> Exchange {
+        let displaced = match TempPath::try_from_path(aside_of(&staged, path, at)) {
+            Ok(displaced) => displaced,
+            Err(source) => return Exchange::Failed { staged, source },
+        };
+        if let Err(source) = rename_new(path, &displaced) {
+            return Exchange::Failed { staged, source };
+        }
+        match rename_new(&staged, path) {
+            Ok(()) => Exchange::Displaced(displaced),
+            Err(source) if rename_new(&displaced, path).is_ok() => {
+                Exchange::Failed { staged, source }
+            }
+            Err(_) => Exchange::Overtaken { staged, displaced },
+        }
+    }
+
+    /// A name beside `staged`, which may be one of these itself.
+    pub fn aside_of(staged: &Path, path: &Path, at: At) -> PathBuf {
+        let name = staged.file_name().unwrap_or_default().to_string_lossy();
+        let mut aside = OsString::from(name.split(DISPLACED).next().unwrap_or_default());
+        aside.push("~");
+        if matches!(at, At::Owners) {
+            aside.push(displaced_suffix(path));
+        }
+        staged.with_file_name(aside)
+    }
+
+    /// Renames a file, link or folder to a path that holds nothing.
+    pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+        let (from, to) = (wide(from)?, wide(to)?);
+        // SAFETY: both names end in a zero and outlive the call.
+        let done = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+        if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+
+    pub fn move_aside(from: &Path, to: &Path) -> io::Result<()> {
+        rename_new(from, to)
+    }
+
+    /// `path` as Windows takes it, ending in a zero, also when it is longer than 260 characters.
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        const LONGEST_FOLDER: usize = 248;
+        let mut name: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+        if name.contains(&0) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let starts =
+            |prefix: &str| name.iter().copied().take(prefix.len()).eq(prefix.encode_utf16());
+        if name.len() >= LONGEST_FOLDER && !starts(r"\\?\") && !starts(r"\\.\") {
+            name = if starts(r"\\") {
+                r"\\?\UNC".encode_utf16().chain(name.iter().copied().skip(1)).collect()
+            } else {
+                r"\\?\".encode_utf16().chain(name.iter().copied()).collect()
+            };
+        }
+        name.push(0);
+        Ok(name)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::cell::Cell;
+    use std::fs;
+    use std::sync::Barrier;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::remove_checked;
+
+    thread_local! {
+        /// Makes this thread's renames those of a file system without an exchange.
+        pub static WITHOUT_FLAGS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[test]
+    fn a_save_during_a_removal_survives_where_renames_take_no_flags() {
+        WITHOUT_FLAGS.set(true);
+        let home = tempfile::tempdir().unwrap();
+        let (path, app_file) = (home.path().join("settings"), home.path().join("app"));
+        for round in 0..3000u64 {
+            fs::write(&path, "old").unwrap();
+            fs::write(&app_file, "saved").unwrap();
+            let barrier = Barrier::new(2);
+            let removed = thread::scope(|scope| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let began = Instant::now();
+                    while began.elapsed() < Duration::from_nanos(round % 300 * 200) {
+                        std::hint::spin_loop();
+                    }
+                    fs::rename(&app_file, &path).unwrap();
+                });
+                barrier.wait();
+                remove_checked(&path, b"old")
+            });
+            let kept = fs::read_to_string(&path);
+            assert!(kept.is_ok_and(|text| text == "saved"), "round {round}: {removed:?}");
+        }
+        assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1, "a temporary file was left");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    use super::system::{aside_of, rename_new};
+    use super::{At, DISPLACED, Whose, stage, sweep};
+
+    #[test]
+    fn a_kill_between_the_two_renames_of_a_change_loses_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        fs::write(&path, "mine").unwrap();
+        let staged = stage(&path, b"new", 0o600).unwrap();
+        rename_new(&path, &aside_of(&staged, &path, At::Owners)).unwrap();
+        std::mem::forget(staged);
+        for later in [Duration::ZERO, Duration::from_mins(11)] {
+            sweep(folder.path(), Whose::Owners, SystemTime::now() + later).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"mine");
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_generated_version_gets_no_name_that_a_sweep_puts_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let staged = stage(&path, b"new", 0o600).unwrap();
+        let first = aside_of(&staged, &path, At::Owners);
+        let owners = aside_of(&first, &path, At::Owners);
+        assert_ne!(first, owners);
+        assert!(owners.to_str().unwrap().ends_with("~.old.settings.json"));
+        assert_eq!(owners.to_str().unwrap().matches(DISPLACED).count(), 1);
+        std::fs::write(aside_of(&first, &path, At::Ours), "generated").unwrap();
+        drop(staged);
+        sweep(folder.path(), Whose::Owners, SystemTime::now() + Duration::from_mins(11)).unwrap();
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+}

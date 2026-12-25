@@ -21,6 +21,7 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 - A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Its `service install` copies itself to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and the service runs that copy. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
 - The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
 - The worker rereads the config and token between heartbeats. Jobs already running keep their original commands. A missing file leaves the worker waiting. Run `~/.local/share/argus/argus-worker service status` to check registration, or `check` to check the config and token.
+- **A project or job that you remove from `argus()` stays allowed on machines that had it.** Rig stops managing its keys in `~/.config/argus/worker.json` and leaves them there, and the worker goes on offering the job. To revoke it, delete it from that file on each machine, or choose **Withdraw** for the project in Machines.
 
 ## Updates and removal
 

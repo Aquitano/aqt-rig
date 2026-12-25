@@ -1,9 +1,11 @@
 package generated_test
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -477,4 +479,56 @@ func TestASecretWrittenByARunThatWasCutOffStaysHidden(t *testing.T) {
 	cutApply(t, env, settings(t, `{"token": {"$rig": {"env": "service_token"}}}`), engine.Written)
 	env.Known = config.Known{}
 	showsNoValue(t, generated.Compare(env, settings(t, `{"other": "b"}`), nil)[0])
+}
+
+// The keys inside an object that is a sensitive value may be secret too, so no output names them:
+// not while the plan declares the object, not once its value is no object any more, and not once
+// its line is gone.
+func TestNoOutputNamesTheKeysOfASensitiveObject(t *testing.T) {
+	env, live := tokenEnv(t)
+	object := func(sensitive ...string) config.Known {
+		const value = `{"client_9f3": "x", "client_7a1": "y"}`
+		return config.Known{Raw: map[string]jsontext.Value{"service_token": jsontext.Value(value)}, Values: map[string]string{"service_token": value}, Sensitive: sensitive}
+	}
+	files := settings(t, `{"auth": {"$rig": {"env": "service_token"}}, "ui": {"theme": "dark"}}`)
+	names := func(when string) {
+		t.Helper()
+		released, err := generated.Released(env, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := slices.Concat(released, files)
+		var paths []string
+		for _, c := range generated.Compare(env, all, nil) {
+			for _, l := range c.Leaves {
+				paths = append(paths, l.Path.String())
+			}
+		}
+		for _, o := range generated.Plan(env, all) {
+			for _, a := range o.Addresses {
+				paths = append(paths, a.Path.String())
+			}
+		}
+		for _, q := range generated.ValuesInTheWay(env, all) {
+			paths = append(paths, q.Path.String())
+		}
+		if len(paths) == 0 || slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, "client") }) || !slices.Contains(paths, "auth") {
+			t.Errorf("%s: %v", when, paths)
+		}
+	}
+	env.Known = object("service_token")
+	writeLive(t, live, `{"auth": {"client_9f3": "mine", "client_7a1": "mine"}, "ui": {"theme": "dark"}}`)
+	names("in the way")
+	if err := os.Remove(live); err != nil {
+		t.Fatal(err)
+	}
+	env.Known = object()
+	generated.Apply(env, files)
+	env.Known = object("service_token")
+	writeLive(t, live, `{"auth": {"client_9f3": "app", "client_7a1": "app"}, "ui": {"theme": "dark"}}`)
+	names("changed by an app")
+	env.Known = config.Known{Values: map[string]string{"service_token": "text"}, Sensitive: []string{"service_token"}}
+	names("a string now")
+	files = nil
+	names("its line is gone")
 }

@@ -188,6 +188,10 @@ type Input struct {
 	Skills bool
 }
 
+// OwnPaths are the paths of the recorded links that still point where aqt-rig made them point. The
+// owner put any other link there, so a file does not take its place unasked.
+func OwnPaths(records []state.Link) map[string]bool { return recordedPaths(records, true) }
+
 // recordedPaths says which paths hold a link of a record, and of skill links only one that still
 // points where aqt-rig made it point, since another tool may have put its own link there.
 func recordedPaths(records []state.Link, skills bool) map[string]bool {

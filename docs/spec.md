@@ -16,7 +16,7 @@ git always works on that repo, also when a hook or `git rebase --exec` set `GIT_
 
 The first of these that applies: `init --profile`, the entry for the machine's `id` in `machines.yaml`, the profile `machine.yaml` remembers, the `default` for the OS.
 
-An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
+An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse or is empty. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
 
 ## The config
 
@@ -78,6 +78,7 @@ A step runs when its check fails. It runs again on the next apply when it failed
 - Sync and the timer run no undo, since an uninstall cannot be given back. It waits for the next `apply` or `init`, which runs it also from a script or an agent.
 - `download()` installs only a file with the pinned SHA-256 and never replaces one that is already there. Use another path for each version.
 - Unattended, a check gets 2 minutes and a step 30. Then its whole process tree is stopped.
+- `m.tool()` is a step without an undo. The first of its package managers that the machine has installs the tool while its command is missing, and the step fails when the command is still missing then. It neither compares versions nor removes the tool.
 - Steps run on this machine even with `--home`, which changes only `HOME`.
 
 ## Skills
@@ -100,11 +101,15 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
+`rollback <run-id>` applies an exact earlier journaled revision on this machine and writes a private rollback hold before changing files. While that hold exists, `sync` stops before fetch or apply, `apply` and `init` refuse, and `status` shows the hold. `resume` brings the checkout back to its branch, also after a rollback that was killed, reapplies it and removes the hold once every file and link is applied. A step that fails then exits 1, and the next apply tries it again. A link leads into the checkout, so what it shows stays as the branch has it, and `rollback` names each link where that differs. The hold contains no config values or secrets. Until the Rust program ships, only it has these commands, `history` and `revision`, and a released aqt-rig does not know the hold.
+
+Each run keeps the plan it applied in the private state folder for as long as `history` lists it: text of the config repo and names of values, and no value of the machine.
+
 An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 
 ### The pinned release
 
-`rig: "0.9.0"` in `rig.yaml` names the one release that may apply the repo, and `rig: ">=0.9.0"` the lowest. On any other release `init`, `apply` and `diff` change nothing and exit 3. `sync` still commits own skills, but pushes, takes in and applies nothing, and exits 3 too. It reads the pin of the incoming commit before it takes the commit in. A dev build applies anyway and warns.
+`rig: "0.9.0"` in `rig.yaml` names the one release that may apply the repo, and `rig: ">=0.9.0"` the lowest. On any other release `init`, `apply`, `resume` and `diff` apply nothing and exit 3. `sync` still commits own skills, but pushes, takes in and applies nothing, and exits 3 too. It reads the pin of the incoming commit before it takes the commit in. A dev build applies anyway and warns.
 
 `aqt-rig self-upgrade` installs the latest release, or the one you name, through mise. It exits 3 and changes nothing for a release the pin does not allow, for an older one unless the pin names exactly it, and when mise did not install the running aqt-rig. mise makes the new release the global one only after its binary says it is that release.
 

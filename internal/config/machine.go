@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
@@ -52,6 +54,11 @@ func LoadMachine(home string) (Machine, error) {
 	}
 	var list Errors
 	top, p := readOneDocument(path, &list)
+	// aqt-rig never writes an empty one, so a write that was cut off left it, and the settings it
+	// held, such as signers, are gone. A run that took it for no settings would check no signature.
+	if data, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(data)) == 0 {
+		p.add(nil, "is empty, so the settings of this machine are lost; write them again, signers and id included, or remove the file and run aqt-rig init")
+	}
 	p.writtenOnce(top)
 	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"})
 	repo, _ := p.in("repo").text(m["repo"])
@@ -223,8 +230,5 @@ func writePrivate(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
+	return state.WritePrivate(path, data)
 }

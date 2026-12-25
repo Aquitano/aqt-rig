@@ -1,0 +1,5 @@
+error[E0599]: no method named `launch` found for struct `Assigned` in the current scope
+ --> tests/ui/launch_unadmitted.rs:7:17
+  |
+7 |     let _ = job.launch(command, limits, Streams::default());
+  |                 ^^^^^^ method not found in `Assigned`

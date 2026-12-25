@@ -81,7 +81,7 @@ func (m *machine) applyInterrupted(arm func(env *apply.Env, interrupt func())) (
 	defer cancel()
 	env := m.env("main")
 	arm(&env, cancel)
-	return apply.Run(ctx, env, apply.Options{})
+	return m.run(ctx, env, apply.Options{})
 }
 
 func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {

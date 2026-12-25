@@ -62,7 +62,7 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
 	env := m.env("main")
 	env.Prompter = &transcript{answers: []string{"asked@example.test", "fake-token"}}
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v %v %v", err, report.Failed, m.lines)
 	}
@@ -88,7 +88,7 @@ func TestNoValueIsAskedWhileGitWouldCommitTheAnswer(t *testing.T) {
 	m.commitAll()
 	env := m.env("main")
 	env.Prompter = &transcript{answers: []string{"asked@example.test", "fake-token"}}
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+	if _, err := m.run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(m.repo, values.Local)); !errors.Is(err, fs.ErrNotExist) || !m.printed("git does not ignore "+values.Local) {
@@ -107,7 +107,7 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 	env := m.env("main")
 	asked := &transcript{}
 	env.Prompter = asked
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 || len(report.Waiting) > 0 || len(asked.asked) > 0 || m.printed("this machine needs") {
 		t.Errorf("%v, failed %v, waiting %v, asked %q\n%s", err, report.Failed, report.Waiting, asked.asked, strings.Join(m.lines, "\n"))
 	}
@@ -129,7 +129,7 @@ func TestASchemaThatStillLayersProfileFilesHoldsValuesBack(t *testing.T) {
 	env := m.env("main")
 	asked := &transcript{answers: []string{"main"}}
 	env.Prompter = asked
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil || !slices.Equal(report.Waiting, []string{"~/.gitconfig"}) || len(asked.asked) > 0 || !m.printed(".env.schema:1 still says @currentEnv=$RIG_PROFILE") {
 		t.Errorf("%v, waiting %v, asked %q\n%s", err, report.Waiting, asked.asked, strings.Join(m.lines, "\n"))
 	}
@@ -144,13 +144,14 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	m.withSchema()
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL").Or("nobody"), "\n"))
 	empty := t.TempDir()
+	m.linkPrograms(empty)
 	env := m.env("main")
 	env.Getenv = func(name string) string {
 		return map[string]string{"USER": "tester", "PATH": empty, "PATHEXT": os.Getenv("PATHEXT")}[name]
 	}
 	// mise would otherwise find a Varlock this machine installed.
 	env.Environ = command.WithEnv(os.Environ(), map[string]string{"MISE_DATA_DIR": t.TempDir()})
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +174,7 @@ func TestVarlockThatAStepInstallsServesTheNextRun(t *testing.T) {
 		AfterLink: []rigtest.Step{{Name: "varlock", Check: `test -e "$HOME/installed"`, Run: `: > "$HOME/installed"`}},
 	})
 	empty := t.TempDir()
+	m.linkPrograms(empty)
 	env := m.env("main")
 	env.Getenv = func(name string) string {
 		path := empty
@@ -181,10 +183,10 @@ func TestVarlockThatAStepInstallsServesTheNextRun(t *testing.T) {
 		}
 		return map[string]string{"USER": "tester", "PATH": path, "PATHEXT": os.Getenv("PATHEXT")}[name]
 	}
-	if report, err := apply.Run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "" || len(report.Waiting) == 0 {
+	if report, err := m.run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "" || len(report.Waiting) == 0 {
 		t.Errorf("first run: %v, failed %v, waiting %v, gitconfig %q, printed %v", err, report.Failed, report.Waiting, m.read(".gitconfig"), m.lines)
 	}
-	if report, err := apply.Run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
+	if report, err := m.run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
 		t.Errorf("next run: %v, failed %v, gitconfig %q, printed %v", err, report.Failed, m.read(".gitconfig"), m.lines)
 	}
 }
@@ -226,7 +228,7 @@ func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
 	p := &transcript{answers: []string{"asked@example.test", "fake-token"}}
 	env := m.env("main")
 	env.Prompter = p
-	report, err := apply.Run(context.Background(), env, apply.Options{})
+	report, err := m.run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v %v %v", err, report.Failed, m.lines)
 	}

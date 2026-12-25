@@ -2,7 +2,7 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The worker is a separate Go executable called `argus-worker`. It speaks the [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, is for submitters: it queues, follows and cancels jobs.
+The released worker is a separate Go executable called `argus-worker`. The Rust worker in `crates/argus-worker` speaks the same [HTTP protocol](protocol.md) and is exercised in CI, but is not a release asset yet. The Node CLI, `rig-hub.cjs`, is for submitters: it queues, follows and cancels jobs.
 
 ## Try it locally
 

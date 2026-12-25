@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -30,7 +29,7 @@ func TestMain(m *testing.M) {
 	switch {
 	case child:
 	case os.Getenv(asBinary) == "1":
-		code = cli.Run(context.Background(), os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
+		code = runHook(os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
 	default:
 		code = rigtest.Run(m, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
 	}
