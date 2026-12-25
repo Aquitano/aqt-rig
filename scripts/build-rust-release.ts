@@ -25,6 +25,12 @@ const commit = process.env.AQT_RIG_COMMIT?.trim() || "unknown";
 const date = process.env.AQT_RIG_DATE?.trim() || new Date().toISOString();
 const root = resolve(import.meta.dirname, "..");
 const targetDir = process.env.CARGO_TARGET_DIR ?? join(root, "target");
+const rustcInfo = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
+const host = rustcInfo.match(/^host:\s*(\S+)$/m)?.[1];
+if (!host) throw new Error("rustc -vV did not report a host target");
+if (host !== target) {
+  throw new Error(`release target ${target} does not match the native rustc host ${host}`);
+}
 const extension = target.includes("windows") ? ".exe" : "";
 const env = {
   ...process.env,
@@ -41,25 +47,28 @@ run("cargo", ["build", "--release", "--locked", "--target", target, "-p", "aqt-r
 
 const built = join(targetDir, target, "release");
 const output = resolve(destination);
-rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 
 const names = [`aqt-rig${extension}`, `argus-worker${extension}`];
 for (const name of names) {
   const source = join(built, name);
   const destinationPath = join(output, name);
+  // Only remove files this script owns. A caller may use an existing output
+  // directory that contains release notes or other assets.
+  rmSync(destinationPath, { force: true });
   copyFileSync(source, destinationPath);
   if (!extension) chmodSync(destinationPath, 0o755);
 }
 
 const rig = join(output, names[0]);
 const worker = join(output, names[1]);
-const rigVersion = run(rig, ["--version"], { ...process.env, HOME: output }).trim();
-const workerVersion = run(worker, ["--version"], { ...process.env, HOME: output }).trim();
-if (!rigVersion.includes(`aqt-rig version ${release}`)) {
+const rigVersion = run(rig, ["--version"], { ...process.env, HOME: output }).trim().replace(/\r\n/g, "\n");
+const workerVersion = run(worker, ["--version"], { ...process.env, HOME: output }).trim().replace(/\r\n/g, "\n");
+const expectedRigVersion = `aqt-rig version ${release} (commit ${commit}, built ${date})`;
+if (rigVersion !== expectedRigVersion) {
   throw new Error(`aqt-rig has the wrong version: ${rigVersion}`);
 }
-if (!workerVersion.includes(`argus-worker ${release}`)) {
+if (workerVersion !== `argus-worker ${release}`) {
   throw new Error(`argus-worker has the wrong version: ${workerVersion}`);
 }
 

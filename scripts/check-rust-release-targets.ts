@@ -1,28 +1,19 @@
-// Keeps the Rust release matrix explicit. Windows ARM64 is a valid Rust target,
-// but this repository has no supported ARM64 MSVC linker environment on its
-// hosted Windows runner yet. The Go release still publishes that architecture.
+// Checks the release matrix as structured runner/target pairs. Keeping this
+// assertion in the repository makes an accidental target removal fail in CI.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const workflow = readFileSync(resolve(import.meta.dirname, "../.github/workflows/release.yml"), "utf8");
-const supported = [
-  "x86_64-unknown-linux-gnu",
-  "aarch64-unknown-linux-gnu",
-  "x86_64-apple-darwin",
-  "aarch64-apple-darwin",
-  "x86_64-pc-windows-msvc",
+const expected = [
+  ["ubuntu-24.04", "x86_64-unknown-linux-gnu"],
+  ["ubuntu-24.04-arm", "aarch64-unknown-linux-gnu"],
+  ["macos-15-intel", "x86_64-apple-darwin"],
+  ["macos-15", "aarch64-apple-darwin"],
+  ["windows-2025", "x86_64-pc-windows-msvc"],
+  ["windows-11-arm", "aarch64-pc-windows-msvc"],
 ];
-const intentionallyUnsupported = "aarch64-pc-windows-msvc";
-
-for (const target of supported) {
-  if (!workflow.includes(`target: ${target}`)) throw new Error(`Rust release target is missing from the matrix: ${target}`);
+const actual = [...workflow.matchAll(/\n\s+- runner: ([^\n]+)\n\s+target: ([^\n]+)/g)].map((match) => [match[1], match[2]]);
+if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  throw new Error(`Rust release matrix differs from the supported native targets\nexpected ${JSON.stringify(expected)}\nactual ${JSON.stringify(actual)}`);
 }
-if (workflow.includes(`target: ${intentionallyUnsupported}`)) {
-  throw new Error(`Rust release matrix unexpectedly includes ${intentionallyUnsupported}`);
-}
-if (!workflow.includes("Windows ARM64 is intentionally excluded")) {
-  throw new Error("The Windows ARM64 release limitation is not documented in the workflow");
-}
-
-console.log(`Rust release matrix covers ${supported.length} targets`);
-console.log(`Rust Windows ARM64 remains intentionally excluded until an ARM64 MSVC linker is provisioned`);
+console.log(`Rust release matrix covers ${actual.length} native targets`);

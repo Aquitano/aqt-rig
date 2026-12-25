@@ -25,6 +25,7 @@ checksum:
   name_template: checksums.txt
   extra_files:
     - glob: ./docs/report.schema.json
+    - glob: ./bin/rust-release/*
 
 changelog:
   use: github
