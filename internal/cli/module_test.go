@@ -179,7 +179,11 @@ export default rig({ profiles: {
 `)
 	f.expect(0, "--repo", f.repo, "module", "add", "argus")
 	bundled := f.expect(0, "--repo", f.repo, "plan", "bundled")
-	if os.Getenv("AQT_RIG_TEST_WORKER_PINS") != "" && !strings.Contains(bundled, "releases/download/v0.0.0/argus-worker-linux_amd64") {
+	tag := os.Getenv("AQT_RIG_TEST_WORKER_PINS")
+	if tag == "1" {
+		tag = "v0.0.0"
+	}
+	if tag != "" && !strings.Contains(bundled, "releases/download/"+tag+"/argus-worker-linux_amd64") {
 		t.Fatalf("release build did not embed its worker URLs:\n%s", bundled)
 	}
 	for profile, verify := range map[string]string{"lin": "sha256sum", "mac": "shasum -a 256", "win": "Get-FileHash"} {
