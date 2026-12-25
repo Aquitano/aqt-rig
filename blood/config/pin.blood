@@ -1,0 +1,81 @@
+/// The release a repo pins in `rig.yaml`: one release, or the lowest one that may apply it.
+namespace aqt_rig
+
+const RELEASES: str = "https://github.com/Aquitano/aqt-rig/releases"
+
+@derive(Copy, Eq)
+pub enum PinVerdict {
+    Unpinned, Matches, Mismatch,
+    /// At or above the lowest release the repo allows, or below it.
+    Satisfied, TooOld,
+    /// This build is no release. It applies with a warning.
+    Dev,
+}
+
+pub fn PinVerdict.code(v: PinVerdict) -> str {
+    match v { .Unpinned => "unpinned", .Matches => "matches", .Mismatch => "mismatch", .Satisfied => "satisfied", .TooOld => "too-old", .Dev => "dev" }
+}
+
+/// The lowest release a pin such as `>=0.6.1` allows.
+fn lowest_release(pin: str) -> Option<str> {
+    let release = std.text.strip_prefix(pin, ">=") ?? return .None
+    if is_release(release) { .Some(release) } else { .None }
+}
+
+/// Below 0 when `a` is older than `b`, above 0 when it is newer.
+fn compare_releases(a: str, b: str) -> i64 {
+    let x = a.split(".")
+    let y = b.split(".")
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let m = std.text.parse_u64(x[i]) ?? 0
+        let n = std.text.parse_u64(y[i]) ?? 0
+        if m != n { return if m < n { -1 } else { 1 } }
+    }
+    0
+}
+
+/// Judges a pin against the version of this build. A pin this release cannot read, such as one a
+/// newer release wrote, is a mismatch.
+pub fn judge_pin(pin: str, printed: str) -> PinVerdict {
+    if pin.is_empty() { return .Unpinned }
+    let version = release_in(printed)
+    if !is_release(version) { return .Dev }
+    if lowest_release(pin) is .Some(lowest) { return if compare_releases(version, lowest) >= 0 { .Satisfied } else { .TooOld } }
+    if pin == version { .Matches } else { .Mismatch }
+}
+
+/// The release in what `--version` prints, such as `0.6.1 (commit abc)`.
+fn release_in(printed: str) -> str { printed.split(" ")[0].clone() }
+
+fn pin_holds(verdict: PinVerdict) -> bool { verdict is .Mismatch | .TooOld }
+
+/// Why the pin holds a run back.
+fn held_by_pin(pin: str, printed: str) -> str {
+    let version = release_in(printed)
+    let then = "a sync you then start by hand can move the timer to it, and if status still says the timer is outdated, turn it on again"
+    if lowest_release(pin) is .Some(lowest) { return "the repo needs release ${lowest} or later and this is release ${version}; install ${lowest} or a later release; ${then}" }
+    if !is_release(pin) { return "the repo pins ${pin}, which release ${version} cannot read; fix rig: in rig.yaml, or install the release that wrote it" }
+    "the repo pins release ${pin} and this is release ${version}; install ${pin}; ${then}"
+}
+
+/// The one release a pin names, or the lowest it allows. Empty for a pin this release cannot read.
+fn pinned_release(pin: str) -> str { if lowest_release(pin) is .Some(lowest) { lowest.clone() } else if is_release(pin) { pin.clone() } else { "" } }
+
+/// The release to install when the pin holds this one back for being older, or an empty text.
+fn newer_release(pin: str, printed: str) -> str {
+    let release = pinned_release(pin)
+    if !pin_holds(judge_pin(pin, printed)) || release.is_empty() || compare_releases(release, release_in(printed)) <= 0 { "" } else { release }
+}
+
+/// How to install a release the pin allows, or nothing for a pin this release cannot read.
+fn how_to_install(pin: str) -> str {
+    let release = pinned_release(pin)
+    if release.is_empty() { return "" }
+    let latest = if lowest_release(pin).is_some() { ", or without a version for the latest one" } else { "" }
+    "run aqt-rig self-upgrade ${release}${latest}, which installs it through mise and moves the timer to it; without mise, install it from ${RELEASES}/tag/v${release}; then run aqt-rig sync, and aqt-rig timer on if status still says the timer is outdated"
+}
+
+fn dev_warning(pin: str) -> str {
+    if lowest_release(pin) is .Some(lowest) { "the repo needs release ${lowest} or later and this is a dev build, which applies anyway" }
+    else { "the repo pins release ${pin} and this is a dev build, which applies anyway" }
+}

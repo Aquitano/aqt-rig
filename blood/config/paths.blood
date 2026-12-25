@@ -1,0 +1,191 @@
+/// Targets under the home folder, and paths of the repo. An absolute path is written as the system
+/// writes it, so on Windows with a drive and `\`. A relative one is a path of the repo, a target or
+/// what a link holds, and has `/` everywhere.
+namespace aqt_rig
+
+const SEPARATOR: str = if std.os.target() is .Windows { "\\" } else { "/" }
+
+/// What stands between the folders of `PATH`.
+const LIST_SEPARATOR: str = if std.os.target() is .Windows { ";" } else { ":" }
+
+/// Where a program writes what nobody reads.
+const NOWHERE: str = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
+
+const HOME_VARIABLE: str = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
+
+fn on_windows() -> bool { std.os.target() is .Windows }
+
+/// Whether `path` names one place whatever the current folder is. On Windows `/x` does not, since it
+/// lies on the current drive.
+fn is_absolute(path: str) -> bool { if on_windows() { std.path.is_fully_qualified_win(path) } else { std.path.is_abs(path) } }
+
+/// An absolute path as Windows tools write it. The prefix that lets a path be long is not part of its name.
+fn native(path: str) -> str {
+    let plain = path.replace("/", "\\")
+    if (try std.text.strip_prefix(plain, "\\\\?\\UNC\\")).ok() is .Some(share) { return "\\\\${share}" }
+    std.text.strip_prefix(plain, "\\\\?\\") ?? plain
+}
+
+fn join_path(folder: str, path: str) -> str {
+    if !on_windows() { return std.path.join(folder, path) }
+    if is_absolute(path) { return native(path) }
+    if is_absolute(folder) { native(std.path.join_in(.Windows, native(folder), path)) } else { std.path.join(folder, path) }
+}
+
+/// `path` without `.`, `..` and empty names.
+fn clean_path(path: str) -> str {
+    if on_windows() && is_absolute(path) { std.path.normalize_in(.Windows, native(path)) } else { std.path.normalize(path) }
+}
+
+/// The folder that holds `path`, or `None` for the root and an empty path.
+fn parent_path(path: str) -> Option<str> {
+    if on_windows() && is_absolute(path) { (try std.path.parent_in(.Windows, path)).ok() } else { (try std.path.parent(path)).ok() }
+}
+
+/// The way from `folder` to `path`, with `/`. It is absolute when the two are on different drives.
+fn relative_path(folder: str, path: str) -> str {
+    if !on_windows() { return std.path.relative(folder, path) }
+    let way = std.path.relative_in(.Windows, folder, path)
+    if is_absolute(way) { way } else { way.replace("\\", "/") }
+}
+
+const DEVICES: [str; 6] = ["con", "prn", "aux", "nul", "conin$$", "conout$$"]
+
+/// Whether Windows reads a slash path as the names in it: `\` and `:` start other ones, a device is no
+/// file, and a dot or a space at the end of a name counts for nothing.
+fn is_plain_on_windows(path: str) -> bool {
+    if holds_any(path, "\\:") { return false }
+    for name in path.split("/") {
+        if name.is_empty() || name.ends_with(".") || name.ends_with(" ") { return false }
+        let device = std.text.ascii_lower_str((name.split(".")[0]).trim())
+        let numbered = device.len() == 4 && (device.starts_with("com") || device.starts_with("lpt")) && holds_any(device[3..], "0123456789")
+        if numbered { return false }
+        for known in DEVICES { if device == known { return false } }
+    }
+    true
+}
+
+/// Whether a way that `relative_path` gave stays in the folder it starts from.
+fn leads_out(way: str) -> bool { way == ".." || way.starts_with("../") || is_absolute(way) }
+
+fn name_of(path: str) -> str { if on_windows() { std.path.file_name_in(.Windows, path) ?? "" } else { std.path.file_name(path) ?? "" } }
+
+fn folder_of(path: str) -> str { parent_path(path) ?? root_of(path) }
+
+/// `/`, or on Windows the root of the drive or the share.
+fn root_of(path: str) -> str {
+    if !on_windows() { return "/" }
+    let whole = native(path)
+    let end = std.path.parse_win_prefix(whole).prefix_end
+    "${whole[..end]}\\"
+}
+
+/// The names of `path` below its root.
+fn names_below(path: str) -> Vec<str> {
+    if !on_windows() { return path.split("/") }
+    let whole = native(path)
+    whole[std.path.parse_win_prefix(whole).root_end..].clone().split("\\")
+}
+
+/// Whether two absolute paths are spelled alike. Windows ignores case.
+fn same_path(a: str, b: str) -> bool { if on_windows() { std.text.eq_fold(clean_path(a), clean_path(b)) } else { clean_path(a) == clean_path(b) } }
+
+fn is_within(path: str, folder: str) -> bool {
+    let start = clean_path(folder)
+    if same_path(path, start) { return true }
+    if !start.ends_with(SEPARATOR) { start.push(SEPARATOR) }
+    let inner = clean_path(path)
+    if on_windows() { inner.len() > start.len() && std.text.eq_fold(first_bytes(inner, start.len()), start) } else { inner.starts_with(start) }
+}
+
+/// The folders that hold aqt-rig's own files: `machine.yaml` with the report token, and the state.
+const OWN_CONFIG: str = "~/.config/aqt-rig"
+const OWN_STATE: str = "~/.local/state/aqt-rig"
+
+/// A target as a profile for `os` compares it. macOS and Windows ignore case.
+fn target_key(target: str, os: str) -> str {
+    let key = clean_path(target.replace("\\", "/"))
+    if os == "linux" { return key }
+    let folded = ""
+    for c in key.chars() { folded.push_char(std.text.fold_char(c)) }
+    folded
+}
+
+fn is_inside_folder(key: str, folder: str) -> bool { key.starts_with("${folder}/") }
+
+/// Why a link or a file may not be made at `target`, or an empty text.
+fn unsafe_target(target: str, os: str) -> str {
+    if holds_home(target) { return "is the home folder or a folder above it, which would move the home folder aside" }
+    if target.contains("\\") { return "holds a backslash, which Windows reads as a folder separator; write the path with /" }
+    if names_parent(target) { return "names .. after a name, which a link to a folder there can lead into the repo; write the path without it" }
+    own_folder_problem(target, os)
+}
+
+fn own_folder_problem(target: str, os: str) -> str {
+    let written = target_key(target, os)
+    for folder in [OWN_CONFIG, OWN_STATE] {
+        let own = target_key(folder, os)
+        let how = if written == own { "is" } else if is_inside_folder(written, own) { "lies in" } else if is_inside_folder(own, written) { "holds" } else { "" }
+        if !how.is_empty() { return "${how} ${folder}, where aqt-rig keeps its own files" }
+    }
+    ""
+}
+
+/// Whether a target is `~`, `~/..`, `/` or the root of a drive.
+fn holds_home(target: str) -> bool {
+    let clean = clean_path(target)
+    if clean == "/" || clean.len() == 2 && clean.ends_with(":") || clean.len() == 3 && clean.ends_with(":/") { return true }
+    if !"${target}/".starts_with("~/") { return false }
+    for name in target.split("/") {
+        if name != "~" && name != ".." && name != "." && !name.is_empty() { return false }
+    }
+    true
+}
+
+fn names_parent(target: str) -> bool {
+    let after_name = false
+    for name in target.replace("\\", "/").split("/") {
+        if name == ".." && after_name { return true }
+        if name != ".." && name != "~" && name != "." && !name.is_empty() { after_name = true }
+    }
+    false
+}
+
+/// What stands at `path`, a link followed, or `None`, also where nothing can be looked up.
+fn kind_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) { .Ok(info) => .Some(info.kind), .Err(_) => .None }
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { kind_at(path) is .Some(.File) }
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { kind_at(path) is .Some(.Dir) }
+
+/// The same, but it fails where nothing can be looked up. What decides a removal asks this, so a folder
+/// that cannot be read never counts as an empty one.
+fn look_for(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { Trouble } {
+    try { .Some(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind) } catch { e => if is_missing(e) { .None } else { fail trouble(e) } }
+}
+
+/// The names in a folder, none when it is missing.
+fn list_names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    try { [entry.name.clone() for entry in std.sys.Fs.list(folder)?] } catch { e => if is_missing(e) { [] } else { fail trouble(e) } }
+}
+
+/// The names that can be read in a folder, for a hint or a clean-up that may miss some.
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    [entry.name.clone() for entry in std.sys.Fs.list(folder) ?? []]
+}
+
+/// `does not exist`, with a close name beside the path of the repo when there is one.
+fn missing(repo: str, path: str) -> str needs { std.sys.Fs } { "${path} does not exist${close_name(repo, path)}" }
+
+fn close_name(repo: str, path: str) -> str needs { std.sys.Fs } {
+    let folder = parent_path(path) ?? ""
+    suggest(path, [join_path(folder, name) for name in names_in(join_path(repo, folder))])
+}
+
+/// Whether a slash path of the repo stays in it, following links.
+fn in_repo(repo: str, path: str) -> bool needs { std.sys.Fs } {
+    let rel = relative_path(canonical(repo), canonical(join_path(repo, path)))
+    !leads_out(rel)
+}

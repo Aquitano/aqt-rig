@@ -1,0 +1,486 @@
+/// Keeps the owner's skills in step between machines: commits them, takes in what the remote has,
+/// pushes what is only own skills and marked files, and applies the result. What it cannot do
+/// safely it leaves for the owner, and says why.
+namespace aqt_rig
+
+/// Prints a line of a run as it goes on. `level` is `info`, `ok`, `warn` or `fail`.
+pub service Teller { fn say(level: str, label: str, text: str); }
+
+/// How sync wants the config applied. Nobody watches such a run: it asks nothing, replaces nothing in
+/// the way, and holds back while a file it reads differs from HEAD.
+pub struct ApplyHow {
+    /// Only files written key by key, so that a key an app changed is put back. It saves no result.
+    settings_only: bool = false,
+    dry_run: bool = false,
+}
+
+pub service Applier { fn apply(how: ApplyHow) -> ApplyReport; }
+
+pub struct SyncInput {
+    home: str,
+    /// An absolute path without links.
+    repo: str,
+    /// Names this machine in commit messages.
+    machine: str,
+    /// What `--version` prints for this program.
+    version: str,
+    /// The allowed signers file `machine.yaml` names, or empty.
+    signers: str = "",
+    /// Fetches and says what a run would do. It changes nothing else and saves nothing.
+    dry_run: bool = false,
+    no_push: bool = false,
+    /// The timer started the run, so it signs only where nothing can ask for a passphrase.
+    scheduled: bool = false,
+    /// Standard input is a terminal, where a signing program may ask unless the run is scheduled.
+    at_terminal: bool = false,
+}
+
+/// How a run ended, and the reports of the applies it ran.
+pub struct SyncDone {
+    result: SyncResult,
+    applied: Option<ApplyReport> = .None,
+    /// The settings-only apply that ran in place of a whole one.
+    settings: Option<ApplyReport> = .None,
+    /// The settings-only apply after a share commit, which records the shared values.
+    after_share: Option<ApplyReport> = .None,
+    /// The release of aqt-rig to install before a sync can go on, when it is newer than this one. A commit
+    /// pins it that passed the signature check or that the checkout is on, never only the working tree.
+    newer_release: str = "",
+}
+
+/// Why a run did not begin, or could not save how it ended.
+pub enum NoSync { Busy, BadState { why: str } }
+
+/// What sync works with.
+pub bundle SyncHost = { Programs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio, Engine, Teller, Applier }
+
+/// Ends a run in a planned state, such as offline or conflict.
+struct SyncStop { state: SyncState, reason: Reason }
+
+/// A commit of `path`, a skill's folder or a marked file, that a dry run leaves out.
+struct PlannedCommit { path: str, message: str }
+
+struct SyncRun {
+    in: SyncInput,
+    git: Git,
+    done: SyncDone,
+    config: Config = Config {},
+    branch: str = "",
+    /// What HEAD was before the run.
+    head: str = "",
+    upstream: Upstream = Upstream { remote: "", merge: "", tracking: "" },
+    planned: Vec<PlannedCommit> = [],
+    /// The commit the checkout is on after the update, or would be on in a dry run.
+    target: str = "",
+    /// Receives the objects a dry run writes.
+    scratch: str = "",
+}
+
+/// Runs sync once, alone, and saves how it ended.
+pub fn run_sync(in: SyncInput) -> SyncDone needs { SyncHost } fails { NoSync } {
+    let now = std.sys.Clock.wall()
+    let at = local_time(now, true)
+    let r = SyncRun { in: in.clone(), git: Git { folder: in.repo.clone() }, done: SyncDone { result: SyncResult { at: at.clone() } } }
+    let store = open_store(in.home)
+    try {
+        if in.dry_run {
+            r.keep_hold(store.load() ?? nothing())
+            r.scratch = make_temp_folder("aqt-rig-dry-run-")?
+            r.finish()
+            remove_folder(r.scratch)
+            return r.done
+        }
+        make_folders(store.folder, 0o700)?
+        hold_lock(store.file("sync.lock"), .GiveUp) { =>
+            r.keep_hold(store.load()?)
+            store.update({ mut state => start_sync(mut state, at, local_time(now, false)) })?
+            r.finish()
+            store.update({ mut state => record_sync(mut state, r.done.result) })?
+        }?
+    } catch {
+        std.sys.IoError { kind, path } => if kind is .WouldBlock { fail NoSync.Busy } else { fail NoSync.BadState { why: "take the lock: ${path}: ${kind.message()}" } },
+        Trouble { why } => fail NoSync.BadState { why: "save the state: ${why}" },
+    }
+    r.done
+}
+
+/// Carries on the release the last run of this checkout held for, until this run checks a pin.
+fn SyncRun.keep_hold(mut r: SyncRun, state: Data) needs { std.sys.Fs } {
+    r.done.result.wanted_release = wanted_release(state, r.in.repo)
+    if !r.done.result.wanted_release.is_empty() { r.done.result.wanted_repo = r.in.repo.clone() }
+}
+
+/// Runs the steps and turns what stopped them into the result.
+fn SyncRun.finish(mut r: SyncRun) needs { SyncHost } {
+    let stopped: SyncStop = try { r.steps()?; return } catch {
+        SyncStop { state, reason } => SyncStop { state, reason },
+        Problem { path, line, message, code, more } => unexpected(code.clone(), (Problem { path, line, message, code: code.clone(), more }).text()),
+        GitFailed { why, interrupted: true, .. } => SyncStop { state: .Error, reason: Reason { code: "interrupted", message: one_line(why) } },
+        GitFailed { why, .. } => unexpected("unexpected", why),
+        Trouble { why } => unexpected("unexpected", why),
+    }
+    r.done.result.state = stopped.state
+    r.done.result.reason = .Some(stopped.reason.clone())
+}
+
+fn unexpected(code: str, why: str) -> SyncStop { SyncStop { state: .Error, reason: Reason { code: code.clone(), message: one_line(why) } } }
+
+fn blocked(code: str, message: str, files: Vec<str>) -> SyncStop { SyncStop { state: .Blocked, reason: Reason { code: code.clone(), message: message.clone(), files: files.clone() } } }
+
+fn SyncRun.steps(mut r: SyncRun) needs { SyncHost } fails { SyncStop, Problem, GitFailed, Trouble } {
+    let problems: Vec<Problem> = []
+    let rig = read_rig(r.in.repo, mut problems)
+    if !problems.is_empty() {
+        // The release the repo pins may know keys this one does not.
+        if pin_holds(judge_pin(rig.pin, r.in.version)) {
+            let ready: Option<()> = try r.ready(rig.branch)
+            if ready.is_none() { r.head = "" }
+            r.hold_for_checkout(rig.pin)?
+        }
+        stop_on(problems)?
+    }
+    r.ready(rig.branch)?
+    r.config = load_config(r.in.repo, r.in.home)
+    r.commit(rig.pin)?
+    if r.done.result.local_only {
+        r.stay_local(rig.pin)?
+        r.install_hook()
+    } else {
+        r.fetch()?
+        r.take_in()?
+        r.install_hook()
+        r.push()?
+    }
+    r.apply()?
+    r.share()?
+}
+
+/// Stops unless the repo is a checkout of its own, on its branch, with an upstream or without any
+/// remote, and no git command is half done.
+fn SyncRun.ready(mut r: SyncRun, want: str) needs { SyncHost } fails { SyncStop, GitFailed, Trouble } {
+    let c = r.git.checkout()?
+    if !c.own { fail Trouble { why: "${r.in.repo} has no .git of its own; sync works only on a checkout of the config repo" } }
+    if !c.operation.is_empty() { fail blocked("operation-in-progress", "a ${c.operation} is in progress; finish or abort it", []) }
+    if c.branch.is_empty() { fail blocked("detached-head", "HEAD is detached; sync works only on ${want}", []) }
+    if c.branch != want { fail blocked("not-on-branch", "the checkout is on ${c.branch}; sync works only on ${want}", []) }
+    r.branch = c.branch.clone()
+    r.head = c.head.clone()
+    match r.git.upstream(c.branch)? {
+        .Some(upstream) => r.upstream = upstream.clone(),
+        .None => {
+            if r.git.has_remote()? { fail blocked("no-upstream", "${c.branch} has no upstream on a remote", []) }
+            r.done.result.local_only = true
+        },
+    }
+}
+
+/// Commits each own skill and each marked file that has been quiet, in a commit of its own.
+fn SyncRun.commit(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop, Problem, GitFailed, Trouble } {
+    let changes = r.git.status()?
+    let scope = try { scope_of_changes(r.git, r.config, changes)? } catch {
+        Problem { path, line, message, code, more } => {
+            // rig.ts may need the release the working tree pins to build.
+            if pin_holds(judge_pin(pin, r.in.version)) { r.hold_for_checkout(pin)? }
+            fail Problem { path, line, message, code, more }
+        },
+        _ => ?,
+    }
+    let pending = sort_changes(r.in.repo, changes, scope, std.sys.Clock.wall().ns)?
+    r.done.result.waiting = pending.waiting.clone()
+    if !pending.waiting.is_empty() { Teller.say("info", "waiting", count_waiting(pending.waiting, scope)) }
+    let ready: Vec<(str, str, SyncCommit)> = [("skills", skill.folder.clone(), SyncCommit { skill: skill.name.clone() }) for skill in pending.skills]
+    for mark in pending.marks { ready.push(("files", mark.clone(), SyncCommit { file: mark.clone() })) }
+    if r.head.is_empty() && !ready.is_empty() {
+        Teller.say("info", "commit", "${a_few(["${c.skill}${c.file}" for (_, _, c) in ready])}: not committed before the first commit, which is yours")
+        return
+    }
+    for (kind, path, commit) in ready {
+        let name = "${commit.skill}${commit.file}"
+        let message = "chore(${kind}): sync ${name} from ${r.in.machine}"
+        let done = commit.clone()
+        if r.in.dry_run { r.planned.push(PlannedCommit { path: path.clone(), message }) } else { done.hash = r.git.commit(message, path)? }
+        r.done.result.committed.push(done)
+        Teller.say("ok", "commit", "${name}: ${if r.in.dry_run { "would be committed" } else { "committed" }}")
+    }
+}
+
+/// Counts the waiting files by why they wait, marked files apart from those of skills.
+fn count_waiting(waiting: Vec<Waiting>, scope: Scope) -> str {
+    let parts: Vec<str> = []
+    for why in [WaitReason.Quiet, WaitReason.Staged, WaitReason.NestedRepo, WaitReason.Copied, WaitReason.Outside] {
+        for marked in [false, true] {
+            let n = waiting.count({ w => w.why == why && marked == (scope.skill_of(w.path).is_none() && scope.mark_of(w.path).is_some()) })
+            if n > 0 { parts.push("${n} ${if n == 1 { "file" } else { "files" }} ${why.says(marked)}") }
+        }
+    }
+    std.text.join(parts, ", ")
+}
+
+fn WaitReason.says(w: WaitReason, marked: bool) -> str {
+    match w {
+        .Quiet => if marked { "marked sync: true and changed within the quiet period" } else { "of own skills changed within the quiet period" },
+        .Staged => if marked { "marked sync: true with staged changes" } else { "of own skills with staged changes" },
+        .NestedRepo => if marked { "marked sync: true in a folder that holds a git repository of its own; remove its .git" } else { "of own skills that hold a git repository of their own; remove its .git" },
+        .Copied => "in skills copied from other repos",
+        .Outside => "outside skills",
+    }
+}
+
+/// Stands in for fetching and pushing in a repo without a remote.
+fn SyncRun.stay_local(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop, GitFailed } {
+    r.target = r.git.head()
+    Teller.say("info", "remote", "none, the repo is local only; sync commits and applies, and fetches and pushes nothing")
+    if r.target.is_empty() { r.hold_for_pin(pin)? } else { r.hold_for_pin_at(r.target)? }
+}
+
+/// Without a network the run ends as offline, which is no failure.
+fn SyncRun.fetch(r: SyncRun) needs { SyncHost } fails { SyncStop } {
+    try { r.git.fetch(r.upstream.remote)? } catch {
+        GitFailed { said, .. } => {
+            Teller.say("warn", "fetch", "failed, offline: ${one_line(said)}")
+            fail SyncStop { state: .Offline, reason: Reason { code: "fetch-failed", message: one_line(said) } }
+        },
+    }
+    Teller.say("ok", "fetch", "fetched ${r.upstream.remote}")
+}
+
+/// Takes in what the remote has. A merge is tested outside the working tree, and what it gives is
+/// checked before the checkout moves to it by a fast-forward.
+fn SyncRun.take_in(mut r: SyncRun) needs { SyncHost } fails { SyncStop, Problem, GitFailed, Trouble } {
+    let head = r.head_to_update()?
+    let upstream = r.git.resolve(r.upstream.tracking)?
+    r.target = head.clone()
+    let (ahead, behind) = r.git.ahead_behind(head, upstream)?
+    if behind == 0 { r.hold_for_pin_at(head)?; return }
+    let tree = if ahead == 0 { upstream.clone() } else { r.merged_tree(head, upstream)? }
+    r.verify(head, upstream, tree)?
+    r.hold_for_pin_at(tree)?
+    let message = "chore(sync): merge ${r.upstream.tracking.replace("refs/remotes/", "")} on ${r.in.machine}"
+    let target = if ahead == 0 { upstream.clone() } else { r.git.commit_tree(tree, message, [head.clone(), upstream.clone()])? }
+    r.move_to(head, target)?
+    let update: Update = if ahead == 0 { .FastForward } else { .Merge }
+    r.target = target
+    r.done.result.update = update
+    r.done.result.incoming = behind
+    Teller.say("ok", "update", "${if r.in.dry_run { "would" } else { "did a" }} ${update.code()}, ${commits(behind)} incoming")
+}
+
+/// The commit the update starts from: HEAD, in a dry run with the planned commits on top. The objects
+/// of a dry run go to the scratch folder from here on, after the fetch, whose refs need theirs.
+fn SyncRun.head_to_update(mut r: SyncRun) -> str needs { SyncHost } fails { GitFailed } {
+    let head = r.git.resolve("HEAD")?
+    if !r.in.dry_run { return head }
+    r.git = r.git.scratch(r.scratch)?
+    for p in r.planned { head = r.git.commit_path(head, p.message, p.path)? }
+    head
+}
+
+fn SyncRun.merged_tree(r: SyncRun, head: str, upstream: str) -> str needs { SyncHost } fails { SyncStop, GitFailed } {
+    let merged = try { r.git.test_merge(head, upstream)? } catch { e => {
+        r.stop_if_refused("git refused to test the merge: ", e)?
+        fail e
+    } }
+    match merged {
+        .Tree { tree } => tree.clone(),
+        .Conflicts { files } => {
+            Teller.say("fail", "conflict", std.text.join(files, ", "))
+            fail SyncStop { state: .Conflict, reason: Reason { code: "conflict", message: "this machine and the remote changed the same files", files: files.clone() } }
+        },
+    }
+}
+
+/// Stops the run when git ran and refused, unless only because another git command holds the index:
+/// that is an error, which the next run gets past.
+fn SyncRun.stop_if_refused(r: SyncRun, before: str, e: GitFailed) needs { SyncHost } fails { SyncStop } {
+    if e.code <= 0 || r.git.is_busy() { return }
+    let message = "${before}${one_line(e.said)}"
+    Teller.say("fail", "blocked", message)
+    fail blocked("update-refused", message, [])
+}
+
+/// Stops the run when `rig.yaml`, as a commit or tree has it that passed the signature check, pins
+/// another release.
+fn SyncRun.hold_for_pin_at(mut r: SyncRun, commit: str) needs { SyncHost } fails { SyncStop, GitFailed } {
+    let pin = r.pin_at(commit)?
+    r.done.newer_release = newer_release(pin, r.in.version)
+    r.hold_for_pin(pin)?
+}
+
+/// Apply reports what else is wrong in the file.
+fn SyncRun.pin_at(r: SyncRun, commit: str) -> str needs { SyncHost } fails { GitFailed } {
+    let ignored: Vec<Problem> = []
+    if r.git.show(commit, RIG_FILE)? is .Some(data) { parse_rig(std.text.from_utf8_lossy(data), mut ignored).pin.clone() } else { "" }
+}
+
+/// Stops the run for the pin of a working tree this release cannot read further. It asks for a newer
+/// release only when HEAD has it too.
+fn SyncRun.hold_for_checkout(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop } {
+    if !r.head.is_empty() && (try r.pin_at(r.head)) is .Ok(committed) && committed == pin { r.done.newer_release = newer_release(pin, r.in.version) }
+    r.hold_for_pin(pin)?
+}
+
+fn SyncRun.hold_for_pin(mut r: SyncRun, pin: str) needs { SyncHost } fails { SyncStop } {
+    match judge_pin(pin, r.in.version) {
+        .Unpinned | .Matches | .Satisfied => {},
+        .Dev => Teller.say("warn", "pin", dev_warning(pin)),
+        .Mismatch | .TooOld => {
+            let why = held_by_pin(pin, r.in.version)
+            Teller.say("fail", "pin", why)
+            if !how_to_install(pin).is_empty() { Teller.say("info", "", how_to_install(pin)) }
+            r.done.result.wanted_release = pin.clone()
+            r.done.result.wanted_repo = r.in.repo.clone()
+            fail blocked("rig-version", why, [])
+        },
+    }
+    r.done.result.wanted_release = ""
+    r.done.result.wanted_repo = ""
+}
+
+/// Moves the checkout from `head` to `target`, which descends from it. A dry run says what git would
+/// refuse.
+fn SyncRun.move_to(r: SyncRun, head: str, target: str) needs { SyncHost } fails { SyncStop, GitFailed } {
+    let changed = r.git.changed_paths(head, target)?
+    let local = r.git.status()?
+    let in_the_way: Vec<str> = []
+    if r.in.dry_run {
+        for c in local {
+            // git writes an incoming file over one that is only deleted.
+            let only_deleted = !c.staged && !exists_at(join_path(r.in.repo, c.path))
+            if only_deleted || r.planned.any({ p => c.path == p.path || is_inside_folder(c.path, p.path) }) { continue }
+            if changed.any({ path => is_nested(c.path, path) }) { in_the_way.push(c.path.clone()) }
+        }
+        for file in r.git.ignored()? { if changed.any({ path => is_nested(file, path) }) { in_the_way.push(file.clone()) } }
+    } else {
+        // git refuses every other change in the way, but it drops a new file that is staged in a folder
+        // that becomes a file, and reports success. A staged deletion has nothing to lose.
+        for c in local {
+            if c.staged && changed.any({ path => is_inside_folder(c.path, path) }) && r.git.in_index(c.path)? { in_the_way.push(c.path.clone()) }
+        }
+    }
+    if !in_the_way.is_empty() {
+        Teller.say("fail", "blocked", "an incoming update would meet local changes in ${std.text.join(in_the_way, ", ")}")
+        fail blocked("update-refused", "local changes are in the way of the update", in_the_way)
+    }
+    if r.in.dry_run { return }
+    try { r.git.fast_forward(target)? } catch { e => {
+        r.stop_if_refused("git refused the update: ", e)?
+        fail e
+    } }
+}
+
+/// Installs the pre-push hook before the push, so that the owner's own pushes from a clone only sync
+/// ever set up are checked too.
+fn SyncRun.install_hook(r: SyncRun) needs { SyncHost } {
+    if r.in.dry_run { return }
+    let hook: Result<HookResult, Trouble> = try ensure_hook(r.in.repo)
+    match hook {
+        .Err(e) => Teller.say("warn", "hook", e.why),
+        .Ok(result) => if !result.message().is_empty() { Teller.say(if result.needs_owner() { "warn" } else { "info" }, "hook", result.message()) },
+    }
+}
+
+/// Pushes only when everything the remote lacks is own skills and marked files.
+fn SyncRun.push(mut r: SyncRun) needs { SyncHost } fails { Problem, GitFailed } {
+    let upstream = r.git.resolve(r.upstream.tracking)?
+    let (ahead, _) = r.git.ahead_behind(r.target, upstream)?
+    if ahead == 0 { return }
+    let touched = r.git.outgoing_paths(upstream, r.target)?
+    let scope = push_scope(r.git, r.config, upstream, r.target)?
+    let outside = scope.outside(touched)
+    if !outside.is_empty() {
+        r.done.result.held = ahead
+        r.done.result.held_by = outside.clone()
+        Teller.say("warn", "held", "${commits(ahead)} not pushed: they change files outside own skills (${a_few(outside)}); push them yourself")
+        return
+    }
+    let has_skills = touched.any({ path => scope.skill_of(path).is_some() })
+    let has_marks = touched.any({ path => scope.skill_of(path).is_none() })
+    let what = if has_skills && has_marks { "own skills and files marked sync: true" } else if has_marks { "files marked sync: true" } else { "own skills" }
+    if r.in.no_push { Teller.say("info", "push", "${commits(ahead)} of ${what} not pushed (--no-push)"); return }
+    if !r.in.dry_run {
+        try { r.git.push(r.upstream.remote, r.target, r.upstream.merge)? } catch { e => {
+            r.push_failed(e)
+            Teller.say("fail", "push", "failed, retried next run: ${one_line(e.said)}")
+            return
+        } }
+    }
+    r.done.result.pushed = ahead
+    Teller.say("ok", "push", "${if r.in.dry_run { "would push" } else { "pushed" }} ${commits(ahead)} of ${what}")
+}
+
+fn SyncRun.push_failed(mut r: SyncRun, e: GitFailed) {
+    r.done.result.state = .PushFailed
+    r.done.result.reason = .Some(Reason { code: "push-failed", message: one_line(e.said) })
+}
+
+/// The scope the push judges the commits from `from` to `to` by: a folder is a skill when it is one in
+/// the working tree or at either end, and copied when the manifest says so here or at `to`.
+pub fn push_scope(git: Git, config: Config, from: str, to: str) -> Scope needs { Programs } fails { Problem, GitFailed } {
+    let scope = scope_of(git.folder, config)?
+    for rev in [from.clone(), to.clone()] { scope.add_skills(git.folders_with(rev, SKILL_FILE, scope.folders)?) }
+    if git.show(to, MANIFEST)? is .Some(manifest) { add_new(mut scope.copied, copied_skills(std.text.from_utf8_lossy(manifest))?) }
+    scope
+}
+
+/// Applies when the checkout moved or the last apply left something to do. Otherwise it only puts back
+/// the keys apps changed.
+fn SyncRun.apply(mut r: SyncRun) needs { SyncHost } fails { SyncStop, Problem, Trouble } {
+    let state = open_store(r.in.home).load()?
+    let why = why_apply(state, r.target, !r.planned.is_empty())
+    if why.is_empty() {
+        stop_on(r.config.problems)?
+        Teller.say("info", "settings", "${if r.in.dry_run { "would check" } else { "checks" }} the JSON and TOML settings")
+        let report = Applier.apply(ApplyHow { settings_only: true, dry_run: r.in.dry_run })
+        if !report.kind_changed() {
+            r.done.settings = .Some(report.clone())
+            return report.stop()?
+        }
+        why = "a JSON or TOML file's target held another kind"
+    }
+    if r.in.dry_run { Teller.say("info", "apply", "would run, ${why}"); return }
+    Teller.say("info", "apply", "runs, ${why}")
+    let report = Applier.apply(ApplyHow {})
+    r.done.applied = .Some(report.clone())
+    if report.saved is .Some(saved) {
+        let applied = saved.clone()
+        applied.take(["changes"])
+        r.done.result.applied = .Some(applied)
+    }
+    report.stop()?
+}
+
+/// Why a whole apply has to run, or an empty text.
+fn why_apply(state: Data, target: str, planned: bool) -> str {
+    let .Some(last) = state.at(["apply"]) else { return "it never ran here" }
+    if last.word("head") != target || planned { "the checkout moved" }
+    else if !last.word("error").is_empty() || last.has_items("failed") { "it failed last time" }
+    else if last.has_items("held_back") { "it held back last time" }
+    else if last.has_items("waiting") { "files waited for values last time" }
+    else { "" }
+}
+
+fn Data.has_items(d: Data, key: str) -> bool { d.at([key.clone()]) is .Some(.List { items }) && !items.is_empty() }
+
+fn ApplyReport.stop(a: ApplyReport) fails { SyncStop } {
+    if a.stopped is .Some(stop) { fail unexpected(if stop.error_code.is_empty() { "unexpected" } else { stop.error_code }, stop.why) }
+}
+
+/// Only settings were asked for, and a target holds another kind of thing now, so nothing was done.
+fn ApplyReport.kind_changed(a: ApplyReport) -> bool { if a.stopped is .Some(stop) { stop.error_code == KIND_CHANGED } else { false } }
+
+fn commits(n: u64) -> str { if n == 1 { "1 commit" } else { "${n} commits" } }
+
+/// The first three names, and how many more there are.
+fn a_few(names: Vec<str>) -> str {
+    if names.len() <= 3 { return std.text.join(names, ", ") }
+    "${std.text.join(names.slice(0, 3), ", ")} and ${names.len() - 3} more"
+}
+
+/// A message on one line, short enough for a status line.
+fn one_line(text: str) -> str {
+    let line = std.text.join(text.split_whitespace(), " ")
+    if line.len() <= 300 { line } else { "${first_bytes(line, 300)}..." }
+}
+
+/// At most the first `n` bytes, ending with a whole character.
+fn first_bytes(text: str, n: u64) -> str { if text.len() <= n { text.clone() } else { text[..text.floor_char_boundary(n)].clone() } }

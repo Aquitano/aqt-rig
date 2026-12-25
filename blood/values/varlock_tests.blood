@@ -1,0 +1,99 @@
+namespace aqt_rig
+
+/// What Varlock 1.25.0 printed for a schema of these names, cut to what aqt-rig reads.
+const PRINTED: str = r#"{"blobFormatVersion":1,"config":{"GIT_EMAIL":{"isSensitive":false},"GIT_SIGNING_FORMAT":{"value":"ssh","isSensitive":false},"NPM_AUTH_TOKEN":{"isSensitive":true},"TIMEOUT_MS":{"isSensitive":true},"PORT":{"value":99999999,"isSensitive":false},"RETRIES":{"value":3,"isSensitive":false},"FAST":{"value":true,"isSensitive":false},"SECRET":{"value":"s3cret","isSensitive":true},"DEVBOX_TOKEN":{"isSensitive":true},"API_KEY":{"isSensitive":true},"MISUSED":{"isSensitive":true}},"errors":{"configItems":{"GIT_EMAIL":"Value is required but is currently empty","NPM_AUTH_TOKEN":"Value is required but is currently empty","TIMEOUT_MS":"Unable to coerce string to number","PORT":"Value must be a valid port number (0-65535)","API_KEY":"exec(): command failed (exit code 3): exit 3","MISUSED":"exec(): expects exactly 1 argument"}}}"#
+
+/// A repo with a schema, and a home whose Varlock prints `printed` for `load`, writes to standard
+/// error and exits with `code`. It notes its calls and its environment in the home.
+fn varlock_in(folder: str, printed: str, said: str, code: u64) -> Varlock needs { std.sys.Env, std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
+    let r = stepper(folder)?
+    std.sys.Fs.write("${r.repo}/.env.schema", std.bytes.of_str("GIT_EMAIL=\n"))?
+    std.sys.Fs.write("${r.home}/printed", std.bytes.of_str(printed))?
+    let home = r.home.clone()
+    make_script("${home}/.local/bin/varlock", "echo \"$$@\" >> ${home}/calls; env > \"${home}/env$$1\"\ncase $$1 in --version) echo 1.25.0; exit 0;; explain) printf '\\n  %s\\n\\n  Description: Your email for git commits\\n    value: gh\\n' \"$$2\"; exit 1;; esac\ncat ${home}/printed; echo '${said}' >&2; exit ${code}")?
+    Varlock { home: r.home.clone(), repo: r.repo.clone() }
+}
+
+fn unread_text(loaded: VarlockAnswer) -> str { match loaded { .Unread { why } => why.text(), .NoSchema => "no schema", .Items { .. } => "items" } }
+
+test "each value is kept as Varlock's JSON holds it" {
+    provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", test_tool_path()) ?? std.sys.EnvPatch.new()) } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let v = varlock_in(folder, PRINTED, "GIT_EMAIL is broken", 1)?
+            let .Items { items } = v.load([])? else { assert false; return }
+            assert items.len() == 11
+            assert items.get("RETRIES")?.json == .Some("3") && items.get("FAST")?.json == .Some("true") && items.get("GIT_SIGNING_FORMAT")?.json == .Some("\"ssh\"")
+            assert items.get("GIT_EMAIL")?.is_missing() && !items.get("GIT_EMAIL")?.is_invalid() && items.get("SECRET")?.sensitive
+            assert items.get("API_KEY")?.is_unresolved() && !items.get("MISUSED")?.is_unresolved() && items.get("MISUSED")?.is_invalid()
+            assert v.describe("GIT_EMAIL")? == "Your email for git commits"
+            let _ = v.load([])?
+            // It asks the Varlock it found for its version once.
+            assert std.sys.Fs.read_text("${v.home}/calls")? == "--version\nload --format json-full --skip-cache\nexplain GIT_EMAIL\nload --format json-full --skip-cache\n"
+        }?
+    }
+}
+
+test "only the run that reads values gets a token, and no run what a shell says of the values" {
+    provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", test_tool_path()) ?? std.sys.EnvPatch.new()) } {
+        let given = std.sys.EnvPatch.new().set("OP_SERVICE_ACCOUNT_TOKEN", "ops_sentinel")?.set("_VARLOCK_ENV", "x")?.set("__VARLOCK_RUN", "x")?.set("RIG_PROFILE", "x")?.set("GIT_EMAIL", "from-the-shell")?.set("FORCE_COLOR", "3")?
+        provide { std.sys.Env.Overlay(move given) } {
+            std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+                let folder = test_path(made)
+                let v = varlock_in(folder, "{\"config\":{\"OP_SERVICE_ACCOUNT_TOKEN\":{\"value\":\"ops_sentinel\"},\"OP_TOKEN\":{\"value\":\"ops_sentinel\"},\"HIDDEN\":{\"value\":1,\"isInternal\":true},\"EDITOR\":{\"value\":\"vi\"}}}", "", 0)?
+                let .Items { items } = v.load(["GIT_EMAIL"])? else { assert false; return }
+                assert items.keys() == ["EDITOR"]
+                let probe = std.sys.Fs.read_text("${v.home}/env--version")?
+                let load = std.sys.Fs.read_text("${v.home}/envload")?
+                assert !probe.contains("ops_sentinel") && load.contains("OP_SERVICE_ACCOUNT_TOKEN=ops_sentinel\n")
+                for set in QUIET { assert probe.contains("${set.0}=${set.1}\n") && load.contains("${set.0}=${set.1}\n") }
+                for name in ["_VARLOCK_ENV=", "__VARLOCK_RUN=", "RIG_PROFILE=", "GIT_EMAIL=", "FORCE_COLOR=3"] { assert !load.contains(name) }
+                assert load.contains("NO_COLOR=1\n") && load.contains("FORCE_COLOR=0\n")
+            }?
+        }
+    }
+}
+
+test "what Varlock writes to standard error is never told" {
+    provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", test_tool_path()) ?? std.sys.EnvPatch.new()) } {
+        for (printed, said, code, told) in [
+            ("", "secret-value is wrong", 1u64, "varlock could not load .env.schema (exit status 1)${SEE_WHY}"),
+            ("secret-value", "", 0, "varlock could not load .env.schema (it printed no JSON)${SEE_WHY}"),
+            ("", MISE_SHIM, 1, "varlock could not load .env.schema: mise has no version of varlock for this folder; aqt-rig tools downloads one for this checkout, or pin a version in a mise file the profile links"),
+            ("{\"config\":{},\"errors\":{\"root\":[\"other\",\".env.local: secret-value\"]}}", "", 1, "varlock could not read .env.local${SEE_WHY}"),
+            ("{\"config\":{},\"errors\":{\"root\":[\"secret-value\"]}}", "", 1, "varlock could not load .env.schema${SEE_WHY}"),
+        ] {
+            std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+                let folder = test_path(made)
+                let v = varlock_in(folder, printed, said, code)?
+                assert unread_text(v.load([])?) == told
+            }?
+        }
+    }
+}
+
+test "a Varlock that does not answer gives its place to the next, and one that came later is found" {
+    if on_windows() { return } // Its own copy is a .exe there, which no script can stand in for.
+    provide { std.sys.Host, Owner, std.sys.FsSys, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PATH", test_tool_path()) ?? std.sys.EnvPatch.new()) } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let v = varlock_in(folder, PRINTED, "", 0)?
+            let own = own_tool(v.home, .Varlock)
+            std.sys.Fs.rename("${v.home}/.local/bin/varlock", "${folder}/varlock")?
+            assert unread_text(v.load([])?) == "varlock is not on the tool path; aqt-rig tools downloads one for this checkout" && !v.is_there()?
+            make_script("${v.home}/.local/bin/varlock", "exit 1")?
+            assert !v.is_there()?
+            make_folders(folder_of(own), 0o700)?
+            std.sys.Fs.rename("${folder}/varlock", own)?
+            assert unread_text(v.load([])?) == "items" && v.found == own
+            std.sys.Fs.remove("${v.repo}/.env.schema")?
+            assert unread_text(v.load([])?) == "no schema"
+        }?
+    }
+}
+
+test "a call that fails on every machine is told from a source that gave nothing" {
+    for problem in ["ref(): X", "exec(): expects at least 2 args", "op(): the first argument must be a static string", "op(): exec() needs what must be a single static value", "cache(): cannot cache this", "x(): Resolver expects only key-value args"] { assert is_misused(problem) }
+    for problem in ["exec(): command failed", "op(): expects a login", "cache(): is locked", "op(): (x) must be a static value", "Value is too long"] { assert !is_misused(problem) }
+    assert ValueItem { problem: "error resolving value: locked" }.is_unresolved() && !ValueItem { problem: "Value is too long" }.is_unresolved()
+}

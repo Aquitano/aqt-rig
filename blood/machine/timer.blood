@@ -1,0 +1,399 @@
+/// The job that keeps a machine in step while nobody watches: the sync of the timer, at the interval
+/// of `rig.yaml`. Linux gets a systemd user timer, macOS a launchd agent and Windows a task. It runs the
+/// program that turned the timer on by its whole path, with the home folder and the repo.
+namespace aqt_rig
+
+const JOB_NAME: str = "aqt-rig"
+
+/// How long the scheduler and another aqt-rig may take to answer.
+const SCHEDULER_LIMIT: u64 = 10 * SECOND
+
+@derive(Copy, Eq)
+pub enum TimerState {
+    On,
+    /// The job is on, but not as `timer on` would schedule it now.
+    Outdated,
+    Off,
+    Unknown,
+}
+
+pub fn TimerState.code(t: TimerState) -> str { match t { .On => "on", .Outdated => "outdated", .Off => "off", .Unknown => "unknown" } }
+
+/// The timer as status shows it. `linger`, on Linux alone, says whether systemd starts the job at
+/// boot rather than at login.
+pub struct Timer { state: TimerState, linger: Option<bool> = .None, err: str = "" }
+
+/// What the job runs and how often.
+pub struct JobSpec { program: str, home: str, repo: str, every_s: u64 }
+
+@derive(Copy, Eq)
+pub enum Scheduler { Systemd, Launchd, Tasks }
+
+fn Scheduler.program(s: Scheduler) -> str { match s { .Systemd => "systemctl", .Launchd => "launchctl", .Tasks => "schtasks" } }
+
+/// The job of one home at the scheduler of this machine.
+pub struct Job {
+    /// Empty for the job of another home that was never on.
+    name: str,
+    /// The name without the id of another home.
+    base: str,
+    home: str,
+    by: Scheduler,
+    /// Where the scheduler reads the job's files.
+    folder: str,
+    /// The launchd domain of the user.
+    domain: str = "",
+    /// Where the job of a home that is not the user's own keeps its id.
+    id_file: str = "",
+    /// The console a task runs in, which has no window.
+    conhost: str = "",
+}
+
+/// The job of `home`. A home that is not the user's own never takes the place of the user's job: its
+/// job has an id of its own, and on Linux it has none, since systemd reads user units only from the
+/// user's own home.
+pub fn find_job(home: str, own: bool, state_folder: str) -> Job needs { std.sys.Env, std.sys.Fs, Owner } fails { Trouble } {
+    let base = std.sys.Env.var_non_empty("AQT_RIG_TIMER_NAME") ?? JOB_NAME
+    if !is_job_name(base) { fail Trouble { why: "${quoted(base)} cannot name a scheduled job: use letters, digits, dots, dashes and underscores" } }
+    let by: Scheduler = match std.os.target() { .Windows => .Tasks, .MacOs => .Launchd, _ => .Systemd }
+    let job = Job {
+        name: "${base}-sync", base: "${base}-sync", home: home.clone(), by,
+        folder: match by { .Systemd => join_path(home, ".config/systemd/user"), .Launchd => join_path(home, "Library/LaunchAgents"), .Tasks => join_path(state_folder, "timer") },
+        domain: if by == .Launchd { "gui/${Owner.user_id()}" } else { "" },
+        conhost: if by == .Tasks { windows_program("conhost.exe") } else { "" },
+    }
+    if own { return job }
+    if by == .Systemd { job.name = ""; return job }
+    job.id_file = join_path(state_folder, "timer/job-id")
+    let id = read_job_id(job.id_file)?
+    job.name = if id.is_empty() { "" } else { "${job.base}-${id}" }
+    job
+}
+
+fn is_job_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && (i == 0 || c != '.' && c != '-' && c != '_') { return false }
+    }
+    !name.is_empty()
+}
+
+fn read_job_id(file: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let id = read_or_empty(file)?.trim().clone()
+    let good = id.is_empty() || id.len() == 16
+    for i in 0..id.len() { if !(id.byte(i) >= '0' && id.byte(i) <= '9' || id.byte(i) >= 'a' && id.byte(i) <= 'f') { good = false } }
+    if good { id } else { fail Trouble { why: "${file} holds no job id; remove it and run aqt-rig timer on again" } }
+}
+
+fn JobSpec.args(s: JobSpec) -> Vec<str> { [s.program.clone(), "--home", s.home.clone(), "--repo", s.repo.clone(), "sync", "--scheduled"] }
+
+/// The files that define the job, by their paths.
+fn Job.files(j: Job, spec: JobSpec) -> Vec<(str, str)> {
+    let args = spec.args()
+    if j.by == .Tasks { return [(j.file("xml"), task_text(j.conhost, args, spec.every_s / 60))] }
+    if j.by == .Systemd {
+        let service = "[Unit]\nDescription=aqt-rig sync\n\n[Service]\nType=oneshot\nExecStart=${std.text.join([systemd_arg(arg) for arg in args], " ")}\n"
+        // A minute after it starts is also a minute after each login or boot, so a machine that was
+        // off catches up.
+        let timer = "[Unit]\nDescription=Run aqt-rig sync\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec=${spec.every_s}s\n\n[Install]\nWantedBy=timers.target\n"
+        return [(j.file("service"), service), (j.file("timer"), timer)]
+    }
+    let listed = std.text.join(["\t\t<string>${xml_text(arg)}</string>\n" for arg in args], "")
+    [(j.file("plist"), "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+	<key>Label</key>
+	<string>${xml_text(j.name)}</string>
+	<key>ProgramArguments</key>
+	<array>
+${listed}	</array>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StartInterval</key>
+	<integer>${spec.every_s}</integer>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+")]
+}
+
+/// The task runs as the user who is logged in, so git reaches the remote with the same agent and
+/// credential manager as in a terminal. `conhost --headless` gives it a console without a window; a
+/// console program started directly opens one on every run. A start that the machine missed while it
+/// was off is made up for.
+fn task_text(conhost: str, args: Vec<str>, minutes: u64) -> str {
+    let line = std.text.join([windows_arg(arg) for arg in args], " ")
+    """
+    <?xml version="1.0" encoding="UTF-16"?>
+    <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+      <RegistrationInfo>
+        <Description>aqt-rig sync</Description>
+      </RegistrationInfo>
+      <Triggers>
+        <TimeTrigger>
+          <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+          <Repetition>
+            <Interval>PT${minutes}M</Interval>
+          </Repetition>
+        </TimeTrigger>
+      </Triggers>
+      <Principals>
+        <Principal id="Author">
+          <LogonType>InteractiveToken</LogonType>
+          <RunLevel>LeastPrivilege</RunLevel>
+        </Principal>
+      </Principals>
+      <Settings>
+        <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+        <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+        <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+        <StartWhenAvailable>true</StartWhenAvailable>
+        <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+      </Settings>
+      <Actions Context="Author">
+        <Exec>
+          <Command>${xml_text(conhost)}</Command>
+          <Arguments>--headless ${xml_text(line)}</Arguments>
+        </Exec>
+      </Actions>
+    </Task>
+
+    """.replace("\n", "\r\n")
+}
+
+/// An argument in the quotes that Windows programs read their command line by.
+fn windows_arg(arg: str) -> str {
+    if !arg.is_empty() && !holds_any(arg, " \t\"") { return arg.clone() }
+    let out = "\""
+    let slashes: u64 = 0
+    for i in 0..arg.len() {
+        let c = arg.byte(i)
+        if c == '\\' { slashes += 1; continue }
+        out.push("\\".repeat(if c == '"' { 2 * slashes + 1 } else { slashes }))
+        slashes = 0
+        out.push_byte(c)
+    }
+    out.push("\\".repeat(2 * slashes))
+    out.push("\"")
+    out
+}
+
+/// The first argument of a line that `windows_arg` made.
+fn first_windows_arg(line: str) -> str {
+    let out = ""
+    let slashes: u64 = 0
+    let quoted = false
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '\\' { slashes += 1; continue }
+        let literal = c != '"' || slashes % 2 == 1
+        out.push("\\".repeat(if c == '"' { slashes / 2 } else { slashes }))
+        slashes = 0
+        if !literal { quoted = !quoted; continue }
+        if (c == ' ' || c == '\t') && !quoted { return out }
+        out.push_byte(c)
+    }
+    out.push("\\".repeat(slashes))
+    out
+}
+
+/// A definition as its scheduler reads it. schtasks reads only UTF-16.
+fn Job.encoded(j: Job, text: str) -> Vec<u8> {
+    if j.by != .Tasks { return std.bytes.of_str(text) }
+    let out: Vec<u8> = [0xff, 0xfe]
+    for unit in std.utf16.utf8_to_utf16(text) { out.push((unit & 0xff).to_u8()); out.push((unit >> 8).to_u8()) }
+    out
+}
+
+/// What `encoded` made, or an empty text.
+fn Job.read(j: Job, path: str) -> str needs { std.sys.Fs } {
+    if j.by != .Tasks { return read_or_empty(path) ?? "" }
+    let bytes = std.sys.Fs.read(path) ?? []
+    let units: Vec<u16> = []
+    let i: u64 = 2
+    while i + 1 < bytes.len() { units.push(bytes[i].to_u16() | bytes[i + 1].to_u16() << 8); i += 2 }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+fn Job.file(j: Job, kind: str) -> str { join_path(j.folder, "${j.name}.${kind}") }
+
+/// systemd expands `%` and `$` in a command, also in quotes.
+fn systemd_arg(arg: str) -> str {
+    let text = arg.replace("%", "%%").replace("$$", "$$$$")
+    let plain = !text.is_empty()
+    for mark in [" ", "\t", "\"", "'", "\\", ";"] { if text.contains(mark) { plain = false } }
+    if plain { text } else { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+}
+
+fn xml_text(text: str) -> str {
+    text.replace("&", "&amp;").replace("'", "&#39;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&#34;")
+}
+
+fn plain_xml(text: str) -> str { text.replace("&#34;", "\"").replace("&gt;", ">").replace("&lt;", "<").replace("&#39;", "'").replace("&amp;", "&") }
+
+/// The program the files on the disk run, or an empty text.
+fn Job.program(j: Job) -> str needs { std.sys.Fs } {
+    let text = j.read(j.file(match j.by { .Systemd => "service", .Launchd => "plist", .Tasks => "xml" }))
+    if j.by == .Tasks {
+        let line = text.splitn("<Arguments>--headless ", 2)
+        return if line.len() < 2 { "" } else { first_windows_arg(plain_xml(line[1].split("</Arguments>")[0])) }
+    }
+    if j.by == .Launchd {
+        let list = text.splitn("<key>ProgramArguments</key>", 2)
+        if list.len() < 2 { return "" }
+        let first = list[1].splitn("<string>", 2)
+        if first.len() < 2 { return "" }
+        return plain_xml(first[1].split("</string>")[0])
+    }
+    let found = text.splitn("\nExecStart=", 2)
+    if found.len() < 2 { return "" }
+    first_systemd_arg(found[1].split("\n")[0]).replace("%%", "%").replace("$$$$", "$$")
+}
+
+fn first_systemd_arg(line: str) -> str {
+    if !line.starts_with("\"") { return line.split(" ")[0].clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 1
+    while i < line.len() && line.byte(i) != '"' {
+        if line.byte(i) == '\\' && i + 1 < line.len() { i += 1 }
+        out.push(line.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+fn Job.ask(j: Job, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } { let _ = j.answer(args)? }
+
+fn Job.answer(j: Job, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
+    let program = tool_program(j.by.program(), args, j.home)?
+    program.limit = SCHEDULER_LIMIT
+    std.text.from_utf8_lossy(start_program(program)?.stdout.view_of())
+}
+
+fn Job.is_loaded(j: Job) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
+    let asked: Result<(), RunError> = try j.ask(match j.by {
+        .Systemd => ["--user", "is-active", "--quiet", "${j.name}.timer"],
+        .Launchd => ["print", "${j.domain}/${j.name}"],
+        .Tasks => ["/Query", "/TN", j.name.clone()],
+    })
+    let .Err(e) = asked else { return true }
+    // systemctl says 3 for a unit that is not active and 4 for one it does not know. launchctl documents
+    // no code for a service it cannot find, so any refusal counts. schtasks says 1 for a task it cannot
+    // find and for most other failures, and its message is translated.
+    if e.ended is .Exited { code } && match j.by { .Systemd => code == 3 || code == 4, .Launchd => true, .Tasks => code == 1 } { return false }
+    fail e.clone()
+}
+
+/// Writes the job and loads it in place of a loaded one, so the scheduler runs what the files say
+/// however an earlier try ended. When a loaded job could not be replaced, the files get their old text
+/// back, so status does not call the old job this one.
+pub fn Job.turn_on(mut j: Job, spec: JobSpec) needs { OnMachine } fails { RunError, Trouble } {
+    if j.name.is_empty() {
+        if j.id_file.is_empty() { fail Trouble { why: "systemd runs no timer for a home that is not your own" } }
+        j.take_id()?
+    }
+    let loaded = j.is_loaded()?
+    let files = j.files(spec)
+    let before = [(path.clone(), std.sys.Fs.read(path) ?? []) for (path, _) in files if exists_at(path)]
+    errdefer { if loaded { for (path, old) in before.clone() { let _ = try replace_file(path, old, false) } } }
+    for (path, text) in files { replace_file(path, j.encoded(text), false)? }
+    try {
+        match j.by {
+            .Launchd => {
+                // bootstrap refuses an agent that is loaded.
+                if loaded { j.ask(["bootout", "${j.domain}/${j.name}"])? }
+                j.ask(["bootstrap", j.domain.clone(), files[0].0.clone()])?
+            },
+            .Systemd => {
+                j.ask(["--user", "daemon-reload"])?
+                j.ask(["--user", "enable", "${j.name}.timer"])?
+                j.ask(["--user", "restart", "${j.name}.timer"])?
+            },
+            .Tasks => j.ask(["/Create", "/TN", j.name.clone(), "/XML", files[0].0.clone(), "/F"])?,
+        }
+    } catch { e => fail Trouble { why: "schedule ${j.name}: ${e.text()}" } }
+}
+
+/// Gives the job of another home a random id, saved before anything is scheduled under it.
+fn Job.take_id(mut j: Job) needs { OnMachine } fails { Trouble } {
+    let id = try {
+        make_folders(folder_of(j.id_file), 0o700)?
+        hold_lock("${j.id_file}.lock", .Wait) { =>
+            let id = read_job_id(j.id_file)?
+            if id.is_empty() {
+                let random = try { std.sys.Random.bytes(8)? } catch { _ => fail Trouble { why: "the system gives no random number for the id of the job" } }
+                id = std.text.to_hex(random)
+                replace_file(j.id_file, std.bytes.of_str("${id}\n"), false)?
+            }
+            id
+        }?
+    } catch {
+        std.sys.IoError { kind, path } => fail trouble(std.sys.IoError { kind, path }),
+        Trouble { why } => fail Trouble { why },
+    }
+    j.name = "${j.base}-${id}"
+}
+
+/// Unloads the job and removes its files. Says whether there was anything to remove.
+pub fn Job.turn_off(j: Job) -> bool needs { OnMachine } fails { RunError, Trouble } {
+    if j.name.is_empty() { return false }
+    let loaded = j.is_loaded()?
+    let present = [path.clone() for (path, _) in j.files(JobSpec { program: "", home: "", repo: "", every_s: 0 }) if exists_at(path)]
+    if !loaded && present.is_empty() { return false }
+    try {
+        match j.by {
+            // disable also takes the link of a timer that is enabled but stopped.
+            .Systemd => j.ask(["--user", "disable", "--now", "${j.name}.timer"])?,
+            .Launchd => if loaded { j.ask(["bootout", "${j.domain}/${j.name}"])? },
+            .Tasks => if loaded { j.ask(["/Delete", "/TN", j.name.clone(), "/F"])? },
+        }
+    } catch { e => fail Trouble { why: "remove ${j.name}: ${e.text()}" } }
+    for path in present { remove_entry(path)? }
+    if j.by == .Systemd && !present.is_empty() { j.ask(["--user", "daemon-reload"])? }
+    true
+}
+
+/// Whether the job is on, and as `want` says. Without a program to ask there is no scheduler.
+pub fn Job.look(j: Job, want: Option<JobSpec>) -> Timer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } {
+    let linger = j.lingers()
+    if j.name.is_empty() { return Timer { state: .Off, linger } }
+    let loaded: Result<bool, RunError> = try j.is_loaded()
+    match loaded {
+        .Err(e) => if e.ended is .NotFound { Timer { state: .Unknown } } else { Timer { state: .Unknown, linger, err: e.text() } },
+        .Ok(false) => Timer { state: .Off, linger },
+        .Ok(true) => Timer { state: if want is .Some(spec) && !j.is_written(spec) { .Outdated } else { .On }, linger },
+    }
+}
+
+fn Job.is_written(j: Job, spec: JobSpec) -> bool needs { std.sys.Fs } {
+    for (path, text) in j.files(spec) { if j.read(path) != text { return false } }
+    true
+}
+
+/// Whether systemd starts the timers of the user at boot, or `None` where nothing says.
+fn Job.lingers(j: Job) -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
+    let user = login_name()
+    if j.by != .Systemd || j.name.is_empty() || user.is_empty() { return .None }
+    match (try std.sys.Fs.lstat(join_path("/var/lib/systemd/linger", user))) { .Ok(_) => .Some(true), .Err(e) => if is_missing(e) { .Some(false) } else { .None } }
+}
+
+/// The program the job runs, when that is all in which the job differs from `want`. An empty text
+/// otherwise, also for a job the owner edited.
+fn Job.other_program(j: Job, want: JobSpec) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } {
+    if j.name.is_empty() || !(j.is_loaded() ?? false) { return "" }
+    let found = JobSpec { program: j.program(), ..want.clone() }
+    if found.program.is_empty() || found.program == want.program || !j.is_written(found) { "" } else { found.program }
+}
+
+/// Whether systemd runs the job with another command than its file names, as a drop-in that replaces
+/// `ExecStart` makes it. Such a job keeps its command when the file changes.
+fn Job.is_overridden(j: Job, want: JobSpec) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner } fails { RunError } {
+    if j.by != .Systemd || j.name.is_empty() { return false }
+    let written = JobSpec { program: j.program(), ..want.clone() }
+    if !j.is_written(written) { return false }
+    // systemctl joins the arguments with spaces and leaves `$$$$` as the file has it.
+    let runs = j.answer(["--user", "show", "${j.name}.service", "--property=ExecStart"])?
+    runs.contains("argv[]=") && !runs.contains("argv[]=${std.text.join(written.args(), " ").replace("$$", "$$$$")} ;")
+}

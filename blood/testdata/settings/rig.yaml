@@ -1,0 +1,8 @@
+# The branch is trunk, and upgrade comes last.
+rig: ">=0.6.1"
+sync:
+  branch: trunk
+  every: 1h30m
+upgrade:
+  every: weekli
+upgrad: 1

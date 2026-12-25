@@ -1,0 +1,227 @@
+/// The status for people, one line with a label for each part.
+namespace aqt_rig
+
+/// Writes the lines, with every path under the home folder shown with `~`.
+struct StatusText { out: str = "", home: str, repo: str, now: std.time.Timestamp }
+
+fn StatusText.line(mut t: StatusText, label: str, text: str) {
+    let start = label.clone()
+    while start.len() < 10 { start.push(" ") }
+    t.out.push("${start}${text.replace("\n", "\n          ")}\n")
+}
+
+fn StatusText.ago(t: StatusText, part: Data, key: str) -> str {
+    if part.time(key) == "null" { return "never" }
+    let at = std.time.parse_rfc3339(part.word(key)) ?? return "never"
+    let seconds = std.num.max(t.now.ns - at.ns, 0).to_u64() / 1_000_000_000
+    if seconds < 60 { "just now" } else if seconds < 3600 { "${counted(seconds / 60, "minute", "minutes")} ago" }
+    else if seconds < 48 * 3600 { "${counted(seconds / 3600, "hour", "hours")} ago" } else { "${counted(seconds / 86400, "day", "days")} ago" }
+}
+
+fn Status.text(s: Status, at: Here, now: std.time.Timestamp) -> str needs { OnMachine } {
+    let t = StatusText { home: at.home.clone(), repo: s.repo.path.clone(), now }
+    t.line("machine", "${s.host} (profile ${s.profile}, ${s.os})")
+    s.tell_pin(mut t)
+    t.line("repo", s.repo.says(at.home))
+    s.tell_sync(mut t)
+    s.tell_waiting(mut t)
+    s.tell_apply(mut t)
+    s.tell_files(mut t)
+    s.tell_skills(mut t)
+    s.tell_upgrade(mut t)
+    t.line("timer", s.timer_says(at))
+    let sent = s.saved("report") ?? nothing()
+    if !sent.word("error").is_empty() { t.line("report", "failed, ${t.ago(sent, "at")}: ${sent.word("error")}") }
+    if s.extensions_off { t.line("extension", "off in machine.yaml") }
+    s.tell_extensions(mut t)
+    t.line("logs", display(s.log, at.home))
+    t.out
+}
+
+fn Status.tell_pin(s: Status, mut t: StatusText) {
+    match s.verdict {
+        .Unpinned => {},
+        .Matches => t.line("aqt-rig", "${VERSION}, the release the repo pins"),
+        .Satisfied => t.line("aqt-rig", "${VERSION}, which meets the minimum the repo pins, ${s.pin}"),
+        .Dev => t.line("aqt-rig", "${VERSION}, a dev build, and the repo pins ${s.pin}"),
+        .Mismatch | .TooOld => {
+            t.line("aqt-rig", "${VERSION}, and the repo pins ${s.pin}, so sync and apply hold back")
+            if !how_to_install(s.pin).is_empty() { t.line("", how_to_install(s.pin)) }
+        },
+    }
+    if s.failed_release() is .Some(failed) { t.line("", "the timer's sync could not install ${failed.word("release")}, ${t.ago(failed, "at")}, and tries again a day after that: ${failed.word("error")}") }
+}
+
+fn RepoStatus.says(r: RepoStatus, home: str) -> str {
+    let where = display(r.path, home)
+    if !r.err.is_empty() { return "${where}: ${r.err}" }
+    if r.head.is_empty() { return "${where}: no commit${if r.local_only { ", local only, no remote" } else { "" }}" }
+    if r.branch.is_empty() { return "${where}, HEAD detached" }
+    let text = "${where} on ${r.branch}"
+    if r.local_only { return "${text}, local only, no remote" }
+    if r.upstream.is_empty() { return "${text}, no upstream" }
+    text.push(if r.unpushed == 0 { ", nothing to push" }
+        else if r.pushes_itself { ", ${commits(r.unpushed)} not pushed (all skills, the next sync pushes them)" }
+        else { ", ${commits(r.unpushed)} not pushed (they change files outside own skills, push them yourself)" })
+    if r.behind > 0 { text.push(", ${commits(r.behind)} to take in as of the last fetch") }
+    text
+}
+
+fn Status.tell_sync(s: Status, mut t: StatusText) {
+    let .Some(sync) = s.saved("sync") else { t.line("sync", "never ran here"); return }
+    let last = s.last_sync()
+    let text = "${last.word("state")}, ${t.ago(last, "at")}"
+    if last.at(["reason"]) is .Some(reason) {
+        text.push(": ${reason.word("message")}")
+        let files = texts_at(reason, ["files"])
+        if !files.is_empty() { text.push(" (${some_names(files)})") }
+    }
+    t.line("sync", text)
+    if last.word("state") != "ok" { t.line("", "last ok: ${t.ago(sync, "last_ok_at")}") }
+    if !s.hint().is_empty() { t.line("", s.hint()) }
+    tell_shared(last, mut t)
+}
+
+/// Names the keys `sync()` wraps that the last sync did not share, and why, without their values.
+fn tell_shared(last: Data, mut t: StatusText) {
+    let .Some(.List { items }) = last.at(["shared_settings"]) else { return }
+    let conflicts: Vec<str> = []
+    let reasons: Vec<str> = []
+    for item in items {
+        if item.word("state") == "conflict" { conflicts.push(shared_name(item)) }
+        if item.word("state") == "held" { add_new(mut reasons, [item.word("reason")]) }
+    }
+    if !conflicts.is_empty() { t.line("shared", "${some_names(conflicts)}: kept here, the repo's value changed too; aqt-rig apply --overwrite <file> takes the repo's") }
+    for reason in reasons {
+        let held = [shared_name(item) for item in items if item.word("state") == "held" && item.word("reason") == reason]
+        t.line("shared", "${some_names(held)}: not shared yet, ${held_says(reason)}")
+    }
+}
+
+fn shared_name(item: Data) -> str { "${item.word("key")} in ${item.word("file")}" }
+
+fn held_says(code: str) -> str {
+    let all: Vec<HeldReason> = [.Unpushed, .NoPush, .PushFailed, .NotAllowed, .NoCommit, .SignFailed, .SignByHand]
+    for reason in all { if reason.code() == code { return reason.says() } }
+    code.clone()
+}
+
+fn Status.tell_waiting(s: Status, mut t: StatusText) {
+    let w = s.waiting.clone()
+    if !w.err.is_empty() { t.line("waiting", "unknown: ${w.err}"); return }
+    let no_commit = s.repo.head.is_empty()
+    let parts: Vec<str> = []
+    let all: Vec<(WaitReason, bool, str, str)> = [
+        (.Copied, false, "in skills copied from other repos", ""),
+        (.Outside, false, "outside skills", ""),
+        (.Staged, false, "in own skills with staged changes", ""),
+        (.Staged, true, "marked sync: true with staged changes", ""),
+        (.NestedRepo, false, "in own skills that hold a git repository of their own", ", which sync commits once its .git is removed"),
+        (.Quiet, false, "in own skills changed within the quiet period", ", the next sync after it commits them"),
+        (.NestedRepo, true, "marked sync: true in a folder that holds a git repository of its own", ", which sync commits once its .git is removed"),
+        (.Quiet, true, "marked sync: true and changed within the quiet period", ", the next sync after it commits them"),
+    ]
+    for (why, marked, what, then) in all {
+        let n = w.count(why, marked)
+        if n > 0 { parts.push("${counted(n, "file", "files")} ${what}${if no_commit { "" } else { then.clone() }}") }
+    }
+    if !w.ready.is_empty() { parts.push("${some_names(w.ready)} ready${if no_commit { "" } else if w.ready.len() == 1 { ", the next sync commits it" } else { ", the next sync commits them" }}") }
+    if parts.is_empty() { t.line("waiting", "nothing"); return }
+    t.line("waiting", std.text.join(parts, ", "))
+    if w.count(.Copied, false) + w.count(.Outside, false) + w.count(.Staged, false) > 0 { t.line("", "sync never commits these, commit them yourself") }
+    if no_commit { t.line("", "sync commits nothing before the first commit, which is yours") }
+}
+
+fn Status.tell_apply(s: Status, mut t: StatusText) {
+    let .Some(a) = s.saved("apply") else { t.line("apply", "never ran here"); return }
+    let when = t.ago(a, "at")
+    let text = match s.apply_state() {
+        "error" => "stopped, ${when}: ${a.word("error")}",
+        "failed" => "failed, ${when}: ${some_names(texts_at(a, ["failed"]))}",
+        "held-back" => "held back, ${when}: ${some_names(texts_at(a, ["held_back"]))} not as HEAD holds; sync applies again once each matches HEAD",
+        _ => "ok, ${when}",
+    }
+    let undo = texts_at(a, ["undo_waiting"]).len()
+    if undo > 0 { text.push("; ${if undo == 1 { "1 undo waits" } else { "${undo} undos wait" }} for aqt-rig apply run by hand") }
+    t.line("apply", text)
+}
+
+fn Status.tell_files(s: Status, mut t: StatusText) {
+    if !s.files_err.is_empty() { t.line("files", "unknown: ${s.files_err}") }
+    else if s.files.is_empty() { t.line("files", "all generated files hold what the profile wants"); return }
+    let waits: Vec<str> = []
+    let differ: Vec<str> = []
+    for (name, _, how) in s.files { if how == "waits-for-values" { waits.push(name.clone()) } else { differ.push("${name} (${how})") } }
+    if !differ.is_empty() {
+        t.line("files", "${differ.len()} differ from what the profile wants: ${some_names(differ)}")
+        t.line("", "aqt-rig diff shows how")
+    }
+    if !waits.is_empty() { t.line(if differ.is_empty() { "files" } else { "" }, "${waits.len()} wait for values: ${some_names(waits)}") }
+}
+
+fn Status.tell_skills(s: Status, mut t: StatusText) {
+    if !s.skills_err.is_empty() { t.line("skills", "unknown: ${s.skills_err}"); return }
+    if s.agents.is_empty() { t.line("skills", "no agents"); return }
+    let counts: Vec<str> = []
+    let missing: Vec<str> = []
+    for a in s.agents {
+        let into = "${if counts.is_empty() { "linked into" } else { "into" }} ${a.name}"
+        counts.push(if a.blocked { "none ${into} (its folder links somewhere else)" } else { "${a.linked} ${into}" })
+        for n in a.not_linked {
+            add_new(mut missing, [match n.why {
+                "command-missing" => "${n.skill} (command ${n.command} not on PATH)",
+                "in-the-way" => "${n.skill} for ${a.name} (something else is in the way)",
+                _ => "${n.skill} for ${a.name} (the next apply links it)",
+            }])
+        }
+    }
+    t.line("skills", std.text.join(counts, ", "))
+    if !missing.is_empty() { t.line("", "not linked: ${some_names(missing)}") }
+}
+
+fn Status.tell_upgrade(s: Status, mut t: StatusText) {
+    let .Some(run) = s.saved("upgrade") else { t.line("upgrade", "never ran here"); return }
+    let failed = s.failed_upgrades()
+    let parts: Vec<str> = [if failed.is_empty() { "ok, ${t.ago(run, "at")}" } else { "failed, ${t.ago(run, "at")}: ${std.text.join(failed, ", ")}" }]
+    let changed: u64 = 0
+    let skipped: Vec<str> = []
+    if run.at(["managers"]) is .Some(.List { items }) {
+        for m in items {
+            if m.at(["changed"]) is .Some(.List { items: tools }) { changed += tools.len() }
+            if m.word("outcome") == "skipped" { skipped.push("${m.word("manager")} skipped (${m.word("message")})") }
+        }
+    }
+    parts.push("${counted(changed, "tool", "tools")} changed")
+    parts.append_cloned(skipped)
+    t.line("upgrade", std.text.join(parts, "; "))
+}
+
+fn Status.timer_says(s: Status, at: Here) -> str needs { std.sys.Env, std.sys.Fs } {
+    let text = match s.timer.state {
+        .On => "on",
+        .Outdated => "outdated: ${timer_advice(at, s.repo.path)}",
+        .Off => "off: ${timer_advice(at, s.repo.path)}",
+        .Unknown => if s.timer.err.is_empty() { "unknown" } else { "unknown: ${s.timer.err}" },
+    }
+    if s.timer.linger == .Some(false) { "${text}; ${linger_hint()}" } else { text }
+}
+
+fn timer_advice(at: Here, repo: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if this_os() == "linux" && !at.is_own_home() { return "systemd runs no timer for a home that is not your own" }
+    let home = if at.chose_home { " --home ${shell_arg(at.home)}" } else { "" }
+    if repo.contains("\n") || repo.contains("\r") || at.home.contains("\n") || at.home.contains("\r") {
+        return "aqt-rig timer on, typed by hand with --repo${if home.is_empty() { "" } else { " and --home" }}, since a path holds a line break"
+    }
+    "aqt-rig timer on --repo ${shell_arg(repo)}${home}"
+}
+
+/// Which extensions failed in their last run, and why when only one did.
+fn Status.tell_extensions(s: Status, mut t: StatusText) {
+    let failed = s.failed_extensions()
+    if failed.is_empty() { return }
+    let first = failed[0].clone()
+    if failed.len() == 1 { t.line("extension", "${first.word("name")} failed after ${first.word("event")}, ${t.ago(first, "at")}: ${first.word("error")}"); return }
+    let after = " after ${first.word("event")}"
+    for f in failed { if f.word("event") != first.word("event") { after = "" } }
+    t.line("extension", "${some_names([f.word("name") for f in failed])} failed${after}, ${t.ago(first, "at")}; status --json says why")
+}

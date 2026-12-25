@@ -1,0 +1,247 @@
+/// The data files `rig.ts` imports, as modules that export frozen JSON.
+namespace aqt_rig
+
+/// The YAML tags of what JSON can hold. `!` alone marks a string.
+const TAGS: str = "! !!str !!null !!bool !!int !!float !!timestamp"
+const SAFE: i64 = 9_007_199_254_740_992
+
+fn data_problem(name: str, line: u64, message: str) -> Problem {
+    Problem { path: name.clone(), line: std.num.max(line, 1u64), message: "RIG1: ${message}" }
+}
+
+/// The parsers keep no place for a value, so it is the first line that holds what is written.
+fn unsafe_number(name: str, text: str, written: str) -> Problem {
+    data_problem(name, line_of(text, written), "number outside JavaScript's safe range, quote it to keep it as text")
+}
+
+/// What a data file holds, as JSON.
+fn data_json(name: str, source: str) -> str fails { Problem } {
+    let text: str = if source.starts_with("\u{FEFF}") { source[3..].clone() } else { source.clone() }
+    if name.ends_with(".toml") { from_toml(name, text)? } else if name.ends_with(".json") { from_json(name, text)? } else { from_yaml(name, text)? }
+}
+
+/// `JSON.parse` keeps `__proto__` an ordinary key, and its reviver sees children first.
+fn data_module(name: str, source: str) -> str fails { Problem } {
+    let json = data_json(name, source)?
+    let out = "export default JSON.parse("
+    push_json(mut out, json)
+    out.push(", (_, value) => Object.freeze(value));")
+    out
+}
+
+fn from_toml(name: str, text: str) -> str fails { Problem } {
+    let doc = try { toml.parse(text)? } catch { toml.Error { line, msg, .. } => fail data_problem(name, line, msg) }
+    let out = ""
+    push_toml(mut out, name, text, doc)?
+    out
+}
+
+fn push_toml(mut out: str, name: str, text: str, value: toml.Value) fails { Problem } {
+    match value {
+        .Str(v) => push_json(mut out, v),
+        .Int(v) => {
+            if v <= -SAFE || v >= SAFE { fail unsafe_number(name, text, "${v}") }
+            out.push("${v}")
+        },
+        .Float(v) => {
+            if !(v > -SAFE.to_f64() && v < SAFE.to_f64()) { fail unsafe_number(name, text, "${v}") }
+            out.push("${v}")
+        },
+        .Bool(v) => out.push(if v { "true" } else { "false" }),
+        .DateTime { raw, .. } => push_json(mut out, raw),
+        .Array(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                push_toml(mut out, name, text, items[i])?
+            }
+            out.push("]")
+        },
+        .Table(entries) => {
+            out.push("{")
+            for i in 0..entries.len() {
+                if i > 0 { out.push(",") }
+                push_json(mut out, entries[i].key)
+                out.push(":")
+                push_toml(mut out, name, text, entries[i].value)?
+            }
+            out.push("}")
+        },
+    }
+}
+
+fn from_json(name: str, text: str) -> str fails { Problem } {
+    let cursor = std.json.Cursor.new(text)
+    try { check_json(name, text, cursor)? } catch {
+        std.json.Bad { at, field, expected, found } => {
+            let bad = std.json.Bad { at, field, expected: expected.clone(), found }
+            fail data_problem(name, bad.location(text).line, "expected ${expected}")
+        },
+        _ => ?,
+    }
+    text.clone()
+}
+
+/// Reads all of it, since `JSON.parse` keeps the last of two members with one name without a word.
+fn check_json(name: str, text: str, value: std.json.Cursor) fails { Problem, std.json.Bad } {
+    match value.kind()? {
+        .Number => {
+            let n = try { value.as_f64()? } catch { std.json.Bad { .. } => SAFE.to_f64() }
+            if !(n > -SAFE.to_f64() && n < SAFE.to_f64()) { fail unsafe_number(name, text, std.text.from_utf8_lossy(value.raw()?)) }
+        },
+        .Array => {
+            let items = value
+            while items.next_elem()? is .Some(item) { check_json(name, text, item)? }
+        },
+        .Object => {
+            let fields = value
+            let seen: Set<str> = Set.new()
+            while fields.next_field()? is .Some(field) {
+                let key = field.key_str()?
+                if seen.contains(key) { fail data_problem(name, line_of(text, json_text(key)), "duplicate key ${quoted(key)}") }
+                seen.insert(key)
+                check_json(name, text, field.value)?
+            }
+        },
+        .Str => if value.as_str()?.contains("\u{FFFD}") && has_half_character(std.text.from_utf8_lossy(value.raw()?)) {
+            fail data_problem(name, line_of(text, "\\u"), "a \\u escape gives half a character")
+        },
+        _ => {},
+    }
+}
+
+/// Whether the replacement character in a string stands for an escape that is no character alone,
+/// such as `\ud800`, and is not written in the string itself.
+fn has_half_character(raw: str) -> bool {
+    !raw.contains("\u{FFFD}") && !std.text.ascii_lower_str(raw).contains("\\ufffd")
+}
+
+fn from_yaml(name: str, text: str) -> str fails { Problem } {
+    let options = yaml.Options { allow_duplicate_keys: false, ..yaml.Options.default() }
+    let doc = try { yaml.parse_with(even_flow(text), options)? } catch { yaml.Error { line, msg, .. } => fail data_problem(name, line, msg) }
+    let out = ""
+    match doc.root_id() {
+        .Some(root) => push_yaml(mut out, name, text, doc, root)?,
+        .None => fail data_problem(name, 1, "expected YAML data"),
+    }
+    out
+}
+
+const NOT_INDENTED: str = "flow continuation line not indented enough"
+const QUOTE_NOT_INDENTED: str = "quoted scalar continuation not indented enough"
+
+/// The same YAML with every line of a `[ ]`, a `{ }` or a quoted text indented deeper than its key,
+/// which the parser demands though most files close the bracket below the key. Space at the start of such a line
+/// means nothing, so lines keep their numbers and values.
+pub fn even_flow(text: str) -> str {
+    let even = text.clone()
+    loop {
+        let short: u64 = try { let _ = yaml.parse_all(even)?; 0 } catch {
+            yaml.Error { line, msg, .. } => if msg == NOT_INDENTED || msg == QUOTE_NOT_INDENTED { line } else { 0 },
+        }
+        let lines = even.split("\n")
+        if short == 0 || lines[short - 1].starts_with(FLOW_INDENT) { return even }
+        lines[short - 1] = "${FLOW_INDENT}${lines[short - 1]}"
+        even = std.text.join(lines, "\n")
+    }
+}
+
+const FLOW_INDENT: str = "                                                                "
+
+fn push_yaml(mut out: str, name: str, text: str, doc: yaml.Doc, id: yaml.NodeId) fails { Problem } {
+    let shared = match doc.anchor(id) {
+        .Some(anchor) => "&${std.text.from_utf8_lossy(anchor)}",
+        .None => match doc.alias_name(id) { .Some(alias) => "*${std.text.from_utf8_lossy(alias)}", .None => "" },
+    }
+    if !shared.is_empty() { fail data_problem(name, line_of(text, shared), "YAML anchors and aliases are not supported") }
+    match doc.kind(id) {
+        .Map => {
+            out.push("{")
+            let at = doc.first_child(id)
+            let is_key = true
+            let seen: Set<str> = Set.new()
+            while at is .Some(child) {
+                if is_key {
+                    if !seen.is_empty() { out.push(",") }
+                    let key = yaml_key(name, text, doc, child)?
+                    if seen.contains(key) { fail data_problem(name, line_of(text, key), "duplicate YAML key ${quoted(key)}") }
+                    push_json(mut out, key)
+                    out.push(":")
+                    seen.insert(key)
+                } else {
+                    push_yaml(mut out, name, text, doc, child)?
+                }
+                is_key = !is_key
+                at = doc.next_child(id, child)
+            }
+            out.push("}")
+        },
+        .Seq => {
+            out.push("[")
+            for i in 0..doc.child_count(id) {
+                if i > 0 { out.push(",") }
+                if doc.at(id, i) is .Some(child) { push_yaml(mut out, name, text, doc, child)? }
+            }
+            out.push("]")
+        },
+        _ => push_yaml_scalar(mut out, name, text, doc, id)?,
+    }
+}
+
+fn yaml_key(name: str, text: str, doc: yaml.Doc, id: yaml.NodeId) -> str fails { Problem } {
+    let key = doc.as_str(id) ?? ""
+    let merges = key == "<<" && doc.scalar_style(id) is .Plain
+    if !(doc.kind(id) is .Scalar) || doc.anchor(id) is .Some(_) || merges {
+        fail data_problem(name, line_of(text, key), "expected a plain key without anchors or merges")
+    }
+    key
+}
+
+fn push_yaml_scalar(mut out: str, name: str, text: str, doc: yaml.Doc, id: yaml.NodeId) fails { Problem } {
+    let written = doc.as_str(id) ?? ""
+    let tag = match doc.tag(id) { .Some(tag) => std.text.from_utf8_lossy(tag).replace("tag:yaml.org,2002:", "!!"), .None => "" }
+    if !tag.is_empty() && !TAGS.split(" ").contains(tag) {
+        fail data_problem(name, line_of(text, written), "unsupported YAML tag ${tag}")
+    }
+    let is_text = tag == "!" || tag == "!!str" || tag == "!!timestamp" || (tag.is_empty() && !(doc.scalar_style(id) is .Plain))
+    if is_text { push_json(mut out, written) }
+    else if doc.is_null(id) { out.push("null") }
+    else if doc.as_bool(id) is .Some(b) { out.push(if b { "true" } else { "false" }) }
+    else if yaml_integer(written) is .Some(n) {
+        if n <= -SAFE || n >= SAFE { fail unsafe_number(name, text, written) }
+        out.push("${n}")
+    }
+    else if yaml_float(doc, id, written) is .Some(f) {
+        if !(f > -SAFE.to_f64() && f < SAFE.to_f64()) { fail unsafe_number(name, text, written) }
+        out.push("${f}")
+    }
+    else if tag.is_empty() { push_json(mut out, written) }
+    else { fail data_problem(name, line_of(text, written), "${quoted(written)} is no ${tag}") }
+}
+
+/// An integer as Go's YAML reads it: `_` may part the digits, and a `0` before them makes them octal.
+/// One too large for 64 bits is given as the largest, which is outside the safe range as well.
+fn yaml_integer(written: str) -> Option<i64> {
+    if written.starts_with("_") { return .None }
+    let digits = written.replace("_", "")
+    let sign: i64 = if digits.starts_with("-") { -1 } else { 1 }
+    if digits.starts_with("-") || digits.starts_with("+") { digits = digits[1..].clone() }
+    if digits.is_empty() || !std.text.is_ascii_digit(digits.byte(0)) { return .None }
+    let prefix = std.text.ascii_lower_str(if digits.len() > 2 { digits[..2].clone() } else { "" })
+    let base: i64 = match prefix { "0x" => 16, "0o" => 8, "0b" => 2, _ => if digits.len() > 1 && digits.starts_with("0") { 8 } else { 10 } }
+    let from: u64 = if prefix == "0x" || prefix == "0o" || prefix == "0b" { 2 } else { 0 }
+    let n: i64 = 0
+    for i in from..digits.len() {
+        let digit = (std.enc.hex_nibble(digits.byte(i)) ?? 255u8).to_i64()
+        if digit >= base { return .None }
+        n = if n > SAFE { n } else { n * base + digit }
+    }
+    .Some(sign * n)
+}
+
+fn yaml_float(doc: yaml.Doc, id: yaml.NodeId, written: str) -> Option<f64> {
+    if doc.as_f64(id) is .Some(f) { return .Some(f) }
+    let digits = if written.starts_with("-") || written.starts_with("+") { written[1..].clone() } else { written.clone() }
+    if !written.contains("_") || digits.is_empty() || !std.text.is_ascii_digit(digits.byte(0)) { return .None }
+    try { .Some(std.num.parse_f64(written.replace("_", ""))?) } catch { std.Malformed { .. } => .None }
+}

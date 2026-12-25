@@ -1,0 +1,12 @@
+namespace aqt_rig
+
+test "a path of this machine is found up to the end of a name" {
+    let folders: Vec<str> = [if on_windows() { "C:\\my\\Rig" } else { "/my/Rig" }]
+    let top = if on_windows() { "C:/my" } else { "/my" }
+    for text in ["${top}/rig", "${top}/Rig/base", "cd ${top}/rig && make", "file://${top}/rig/rig.ts", "${top}/rig-cache and ${top}/rig", "“${top}/rig”"] {
+        assert machine_path("{\"a\":[{\"b\":${json_text(text)}}]}", folders) == text
+        assert machine_path("{${json_text(text)}:1}", folders) == text
+    }
+    for text in ["${top}/rig-cache", "${top}/rig.bak/x", "${top}/rigs", "${top}/rigé", "~/rig"] { assert machine_path("{\"a\":${json_text(text)}}", folders) == "" }
+    assert machine_path("{\"a\":\"https://example.test/\"}", ["/"]) == ""
+}

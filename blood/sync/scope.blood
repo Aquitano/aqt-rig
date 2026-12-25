@@ -1,0 +1,157 @@
+/// What sync may commit and push by itself: own skills, and the files a link marks with
+/// `sync: true`.
+namespace aqt_rig
+
+const SKILL_FILE: str = "SKILL.md"
+/// Lists the skills copied from other repos, which sync never commits.
+const MANIFEST: str = "common/agents/upstream-skills.json"
+
+/// A skill's name and its folder, as a slash path of the repo.
+@derive(Eq)
+pub struct Skill { name: str, folder: str }
+
+pub struct Scope {
+    /// The folders the `m.skills` calls of every profile take skills from.
+    folders: Vec<str>,
+    /// The names of copied skills.
+    copied: Vec<str>,
+    /// The folders with a `SKILL.md`, in the working tree or at a revision that was added.
+    skills: Vec<str> = [],
+    /// The files and folders marked with `sync: true`.
+    marks: Vec<str>,
+}
+
+/// The scope of the working tree. Only what `rig.ts` built tells an own skill from config, so a
+/// config that did not build has none.
+pub fn scope_of(repo: str, config: Config) -> Scope needs { std.sys.Fs } fails { Problem } {
+    if config.plans.is_empty() { stop_on(config.problems)? }
+    let copied = try { std.sys.Fs.read_text(join_path(repo, MANIFEST))? } catch {
+        std.sys.IoError { kind, path } => if kind is .NotFound { "{}" } else { fail Problem { path: MANIFEST, message: kind.message() } },
+        std.Malformed { .. } => fail Problem { path: MANIFEST, message: "is not UTF-8 text" },
+    }
+    let folders = skill_sources(repo, config)
+    let scope = Scope { marks: marks_of(repo, config, folders), folders, copied: copied_skills(copied)? }
+    for folder in scope.folders.clone() {
+        let full = join_path(repo, folder)
+        if kind_at(full).is_none() { continue }
+        if !is_folder(full) { fail Problem { path: folder.clone(), message: "is a file, where an m.skills call names a folder of skills; aqt-rig validate names the call" } }
+        find_skills(mut scope, repo, folder, 2)?
+    }
+    scope
+}
+
+/// The scope for uncommitted changes, in which a skill deleted since HEAD still counts.
+fn scope_of_changes(git: Git, config: Config, changes: Vec<LocalChange>) -> Scope needs { Programs } fails { Problem, GitFailed } {
+    let scope = scope_of(git.folder, config)?
+    if !changes.is_empty() { scope.add_skills(git.folders_with(git.head(), SKILL_FILE, scope.folders)?) }
+    scope
+}
+
+/// How many own skills have uncommitted changes, which `sync` commits.
+fn uncommitted_skills(repo: str, config: Config) -> u64 needs { Programs } fails { Problem, GitFailed } {
+    let git = Git { folder: repo.clone() }
+    let changes = git.status()?
+    let scope = scope_of_changes(git, config, changes)?
+    let own: Vec<str> = []
+    for change in changes {
+        if scope.skill_of(change.path) is .Some(skill) && !scope.copied.contains(skill.name) { add_new(mut own, [skill.name.clone()]) }
+    }
+    own.len()
+}
+
+fn skill_sources(repo: str, config: Config) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    for plan in config.plans {
+        for call in plan.calls {
+            let .Skills { from, .. } = call.asks else { continue }
+            let folder = clean_path(from)
+            if folder != "." && !is_absolute(folder) && in_repo(repo, folder) { add_new(mut folders, [folder]) }
+        }
+    }
+    folders
+}
+
+/// The paths marked with `sync: true`. The build refuses one that lies in another or meets a folder
+/// of skills, so such a path is under neither mark.
+fn marks_of(repo: str, config: Config, folders: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    for plan in config.plans {
+        for call in plan.calls {
+            let .Link { source, sync: true } = call.asks else { continue }
+            let path = clean_path(source)
+            if !is_absolute(path) && in_repo(repo, path) { add_new(mut all, [path]) }
+        }
+    }
+    let marks: Vec<str> = []
+    for mark in all {
+        let meets = folders.any({ folder => is_nested(mark, folder) }) || all.any({ other => mark != other && is_nested(mark, other) })
+        if !meets { marks.push(mark.clone()) }
+    }
+    marks
+}
+
+/// Adds the folders in `folder` with a file named exactly `SKILL.md`, as git compares names, and
+/// looks into the others while `depth` allows.
+fn find_skills(mut scope: Scope, repo: str, folder: str, depth: u64) needs { std.sys.Fs } fails { Problem } {
+    for entry in entries_in(repo, folder)? {
+        if !(entry.kind is .Dir) { continue }
+        let inner = "${folder}/${entry.name}"
+        let is_skill = false
+        for file in entries_in(repo, inner)? { if file.name == SKILL_FILE && file.kind is .File { is_skill = true } }
+        if is_skill { scope.add_skills([inner]) } else if depth > 1 { find_skills(mut scope, repo, inner, depth - 1)? }
+    }
+}
+
+fn entries_in(repo: str, folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.list(join_path(repo, folder))? } catch { e => if is_missing(e) { [] } else { fail Problem { path: folder.clone(), message: e.kind.message() } } }
+}
+
+/// The names of copied skills in the text of a manifest.
+pub fn copied_skills(text: str) -> Vec<str> fails { Problem } {
+    let names: Vec<str> = []
+    let wrong = Problem { path: MANIFEST, message: "is no list of sources with the skills copied from each" }
+    let manifest = try { read_json(text)? } catch { bad => fail Problem { path: MANIFEST, message: bad.why } }
+    let .Object { .. } = manifest else { fail wrong }
+    let .Some(sources) = manifest.at(["sources"]) else { return names }
+    if sources.is_nothing() { return names }
+    let .List { items } = sources else { fail wrong }
+    for source in items {
+        let .Object { .. } = source else { fail wrong }
+        let .Some(skills) = source.at(["skills"]) else { continue }
+        if skills.is_nothing() { continue }
+        let .Object { keys } = skills else { fail wrong }
+        for key in keys { add_new(mut names, [key.name.clone()]) }
+    }
+    names
+}
+
+fn Data.is_nothing(d: Data) -> bool { d is .Scalar { kind: .Null, .. } }
+
+/// Adds the skill folders of a revision, so that a skill deleted since still counts.
+pub fn Scope.add_skills(mut s: Scope, folders: Vec<str>) { add_new(mut s.skills, folders) }
+
+/// The skill a slash path lies in. The deepest folder wins, so a skill that became a group does not
+/// take in the skills in it.
+pub fn Scope.skill_of(s: Scope, path: str) -> Option<Skill> {
+    let found = ""
+    for folder in s.folders {
+        for way in folders_to(path, folder) { if way.len() > found.len() && s.skills.contains(way) { found = way.clone() } }
+    }
+    if found.is_empty() { .None } else { .Some(Skill { name: last_name(found), folder: found }) }
+}
+
+/// The marked file or folder a slash path is or lies in.
+pub fn Scope.mark_of(s: Scope, path: str) -> Option<str> {
+    for mark in s.marks { if path == mark || is_inside_folder(path, mark) { return .Some(mark.clone()) } }
+    .None
+}
+
+/// The paths sync does not push: those of no own skill and under no mark.
+pub fn Scope.outside(s: Scope, paths: Vec<str>) -> Vec<str> {
+    let outside: Vec<str> = []
+    for path in paths {
+        let own = match s.skill_of(path) { .Some(skill) => !s.copied.contains(skill.name), .None => s.mark_of(path).is_some() }
+        if !own { outside.push(path.clone()) }
+    }
+    outside
+}

@@ -1,0 +1,23 @@
+namespace aqt_rig
+
+/// The JSON of a data file, or its problem.
+fn json_of(name: str, text: str) -> str {
+    let read: Result<str, Problem> = if name.ends_with(".yaml") { try from_yaml(name, text) } else { try from_json(name, text) }
+    match read { .Ok(json) => json.clone(), .Err(problem) => problem.text() }
+}
+
+test "YAML numbers are read as the Go release reads them" {
+    assert json_of("a.yaml", "[0644, 010, 0b11, 0X1F, 1_000, -7, +7, _1, 08, 1.5, 1_0.5, -1_0.5, '7', ~, true]") == "[420,8,3,31,1000,-7,7,\"_1\",8.0,1.5,10.5,-10.5,\"7\",null,true]"
+    assert json_of("a.yaml", "a: 1\nb: 9007199254740993").starts_with("a.yaml:2: RIG1: number outside JavaScript's safe range")
+}
+
+test "a YAML bracket or quote may close below its key" {
+    assert json_of("a.yaml", "a: \"x\ny\"\nb: 1") == "{\"a\":\"x y\",\"b\":1}"
+    assert json_of("a.yaml", "a:\n  b: [\n  1,\n  2\n  ]\nc: {\n  d: 3\n}") == "{\"a\":{\"b\":[1,2]},\"c\":{\"d\":3}}"
+    assert json_of("a.yaml", "a: [\n1\n]\nb: &x 1") == "a.yaml:4: RIG1: YAML anchors and aliases are not supported"
+}
+
+test "a name stands once in an object" {
+    assert json_of("a.yaml", "1: a\n'1': b").contains("duplicate YAML key \"1\"")
+    assert json_of("a.json", "{\n\"a\": 1,\n\"a\": 2}").contains("duplicate key \"a\"")
+}

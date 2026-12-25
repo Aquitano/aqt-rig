@@ -1,0 +1,131 @@
+/// The status as `status --json` prints it and a report sends it.
+namespace aqt_rig
+
+fn Status.json(s: Status, now: std.time.Timestamp) -> str needs { std.sys.Fs } {
+    let o = Object {}
+    o.raw("schema_version", "${STATUS_SCHEMA}")
+    let machine = Object {}
+    for (key, value) in [("name", s.host.clone()), ("id", s.id.clone()), ("profile", s.profile.clone()), ("profile_source", s.profile_source.clone()), ("os", s.os.clone()), ("aqt_rig_version", VERSION), ("aqt_rig_pin", s.pin.clone()), ("aqt_rig_pin_verdict", s.verdict.code())] { machine.text(key, value) }
+    o.raw("machine", machine.done())
+    o.raw("repo", s.repo.json())
+    o.raw("sync", s.sync_json())
+    o.raw("waiting", s.waiting.json(s.repo.path))
+    o.raw("apply", apply_part(s.saved("apply"), s.repo.path))
+    let files = Object {}
+    files.raw("differ", list_or_null([file_json(file) for file in s.files]))
+    files.optional("error", s.files_err)
+    o.raw("files", files.done())
+    let skills = Object {}
+    skills.raw("agents", list_or_null([agent.json() for agent in s.agents]))
+    skills.optional("error", s.skills_err)
+    o.raw("skills", skills.done())
+    o.raw("upgrade", upgrade_part(s.saved("upgrade")))
+    if s.failed_release() is .Some(failed) {
+        let release = Object {}
+        release.text("release", failed.word("release"))
+        release.raw("at", failed.time("at"))
+        release.text("error", failed.word("error"))
+        o.raw("self_upgrade", release.done())
+    }
+    o.raw("timer", s.timer.json())
+    let report = Object {}
+    let sent = s.saved("report") ?? nothing()
+    report.raw("at", sent.time("at"))
+    report.text("error", sent.word("error"))
+    o.raw("report", report.done())
+    let extensions = Object {}
+    let installed = s.saved("extensions") ?? nothing()
+    extensions.text("commit", installed.word("commit"))
+    extensions.raw("failed", installed.list_json("failed"))
+    extensions.raw("off", yes_no(s.extensions_off))
+    o.raw("extensions", extensions.done())
+    o.raw("logs", "{\"sync\":${json_text(s.log)}}")
+    o.raw("health", health_json(s.findings(now)))
+    std.json.format_pretty(o.done()) ?? o.done()
+}
+
+fn yes_no(on: bool) -> str { if on { "true" } else { "false" } }
+
+/// An empty list is `null`, as the Go release writes it.
+fn list_or_null(items: Vec<str>) -> str { if items.is_empty() { "null" } else { json_list(items) } }
+
+fn RepoStatus.json(r: RepoStatus) -> str {
+    let o = Object {}
+    o.text("path", r.path)
+    o.text("branch", r.branch)
+    o.text("upstream", r.upstream)
+    o.raw("local_only", yes_no(r.local_only))
+    o.text("head", r.head)
+    o.raw("unpushed", "${r.unpushed}")
+    o.raw("behind", "${r.behind}")
+    o.raw("unpushed_own_skills_only", yes_no(r.pushes_itself))
+    o.optional("error", r.err)
+    o.done()
+}
+
+fn Status.sync_json(s: Status) -> str { sync_part(s.saved("sync"), s.rig, s.repo.path, s.hint()) }
+
+fn WaitingStatus.json(w: WaitingStatus, repo: str) -> str {
+    let o = Object {}
+    let all: Vec<(str, WaitReason, bool)> = [
+        ("copied_skills", .Copied, false), ("own_skills_quiet", .Quiet, false), ("own_skills_staged", .Staged, false), ("own_skills_nested_repo", .NestedRepo, false),
+        ("outside_skills", .Outside, false), ("marked_files_quiet", .Quiet, true), ("marked_files_staged", .Staged, true), ("marked_files_nested_repo", .NestedRepo, true),
+    ]
+    for (key, why, marked) in all { o.raw(key, "${w.count(why, marked)}") }
+    o.raw("own_skills_ready", json_texts(w.ready))
+    let files: Vec<str> = []
+    for file in w.files {
+        let one = Object {}
+        one.text("path", join_path(repo, file.path))
+        one.text("why", file.why.code())
+        files.push(one.done())
+    }
+    o.raw("files", list_or_null(files))
+    if w.needs_owner() { o.text("hint", "sync never commits files in copied skills, outside skills, or own skills and marked files with staged changes; commit them yourself") }
+    o.optional("error", w.err)
+    o.done()
+}
+
+/// Whether files wait that sync never commits.
+fn WaitingStatus.needs_owner(w: WaitingStatus) -> bool { w.count(.Copied, false) + w.count(.Outside, false) + w.count(.Staged, false) + w.count(.Staged, true) > 0 }
+
+fn file_json(file: (str, str, str)) -> str {
+    let o = Object {}
+    o.text("name", file.0)
+    o.text("path", file.1)
+    o.text("difference", file.2)
+    o.done()
+}
+
+fn AgentStatus.json(a: AgentStatus) -> str {
+    let o = Object {}
+    o.text("name", a.name)
+    o.text("dir", a.folder)
+    o.raw("linked", "${a.linked}")
+    let missing: Vec<str> = []
+    for one in a.not_linked {
+        let n = Object {}
+        n.text("skill", one.skill)
+        n.text("why", one.why)
+        n.optional("command", one.command)
+        missing.push(n.done())
+    }
+    o.raw("not_linked", list_or_null(missing))
+    o.raw("blocked", yes_no(a.blocked))
+    o.done()
+}
+
+fn health_json(findings: Vec<Finding>) -> str {
+    let o = Object {}
+    o.text("verdict", if findings.is_empty() { "ok" } else if findings[0].failing { "failing" } else { "attention" })
+    let all: Vec<str> = []
+    for f in findings {
+        let one = Object {}
+        one.text("severity", if f.failing { "failing" } else { "attention" })
+        one.text("code", f.code)
+        one.text("message", f.message)
+        all.push(one.done())
+    }
+    o.raw("findings", json_list(all))
+    o.done()
+}

@@ -1,0 +1,740 @@
+/// Runs git so that it never waits for anyone: without prompts, without the owner's `GIT_*`
+/// variables that name another repository, without optional locks and with a time limit.
+namespace aqt_rig
+
+const LOCAL_LIMIT_NS: u64 = 60_000_000_000
+const NETWORK_LIMIT_NS: u64 = 120_000_000_000
+/// How long the output of a git that has ended may stay open, which a child such as ssh can keep.
+const OUTPUT_WAIT_NS: u64 = 5_000_000_000
+
+/// A git command that did not succeed. `why` names the command, and `said` is what git wrote, or
+/// `why` when it wrote nothing. `code` is -1 when git did not start or was stopped.
+pub struct GitFailed { why: str, said: str, code: i32 = -1, interrupted: bool = false }
+
+/// A checkout that git commands run in. `env` is added to the environment of each of them.
+pub struct Git { folder: str, env: Vec<str> = [] }
+
+/// What every git command needs.
+pub bundle Programs = { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Clock, Owner }
+
+struct GitRan { out: Vec<u8> = [], said: str = "", code: i32 = -1, why: str = "", interrupted: bool = false }
+
+struct GitRead { exit: std.sys.Exit, interrupted: bool = false }
+
+/// What a git command gets besides its arguments. At the terminal, a program it starts may ask for
+/// a passphrase there; anywhere else it runs in a session of its own, which has no terminal.
+struct GitStart { input: Vec<u8> = [], env: Vec<str> = [], limit_ns: u64 = LOCAL_LIMIT_NS, at_terminal: bool = false }
+
+/// The variables `git rev-parse --local-env-vars` lists, which point a command at another
+/// repository, such as the one whose hook started aqt-rig. The two that carry settings are left
+/// out, since the credential helper of a machine can be among them.
+const GIT_ELSEWHERE: [str; 14] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+]
+
+/// An empty `GIT_ASKPASS` also skips `core.askPass` and `SSH_ASKPASS`. git reads an empty pathspec
+/// setting as unset, so `:(literal)` takes effect.
+const GIT_QUIET: [str; 8] = [
+    "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GCM_INTERACTIVE=never", "GIT_OPTIONAL_LOCKS=0",
+    "GIT_LITERAL_PATHSPECS=", "GIT_GLOB_PATHSPECS=", "GIT_NOGLOB_PATHSPECS=", "GIT_ICASE_PATHSPECS=",
+]
+
+/// The environment of aqt-rig without what points git at another repository.
+fn vars_for_git() -> Vec<(str, str)> needs { std.sys.Env } {
+    [pair.clone() for pair in own_env() if !names_other_checkout(pair.0)]
+}
+
+fn names_other_checkout(name: str) -> bool {
+    for other in GIT_ELSEWHERE { if other == std.text.ascii_upper_str(name) { return true } }
+    false
+}
+
+/// The environment of a git that asks nobody anything, with `more` settings.
+fn git_env(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let set: Vec<(str, str)> = []
+    let all: Vec<str> = more.clone()
+    for quiet in GIT_QUIET { all.push(quiet.clone()) }
+    for each in all {
+        let parts = each.splitn("=", 2)
+        set.push((parts[0].clone(), parts[1].clone()))
+    }
+    child_env(vars_for_git(), set)
+}
+
+/// The one place that starts git.
+priv fn start_git(folder: str, args: Vec<str>, start: GitStart) -> GitRan needs { Programs } {
+    let shown = "git ${std.text.join(args, " ")}"
+    let .Some(program) = find_program("git", std.sys.Env.var("PATH") ?? "") else {
+        return GitRan { why: "${shown}: exec: \"git\": executable file not found in $$PATH" }
+    }
+    let signals: std.sys.SignalWatcher = try { std.sys.Signals.open([.Int, .Term])? } catch { e => return GitRan { why: "${shown}: ${e.kind.message()}" } }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let command = std.sys.command(program)
+    command.args = ["-C", folder.clone(), "--no-optional-locks"]
+    for arg in args { command.args.push(arg.clone()) }
+    let env = git_env(start.env)
+    command.env = .Some(env.clone())
+    command.timeout_ns = start.limit_ns
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = if start.input.is_empty() { .Null } else { .Pipe }
+    options.own_group = !start.at_terminal
+    // A detached program of Windows has no console, so each program it starts would open a window.
+    options.detached = !start.at_terminal && !on_windows()
+    try {
+        if is_batch(program) { run_in_cmd(mut command, env)? }
+        let child = std.sys.spawn_io(command, options)?
+        let out = std.bytes.Bytes.new()
+        let said = std.bytes.Bytes.new()
+        let ended: Result<GitRead, std.sys.IoError> = try {
+            // git may end before it read everything, and its exit code says why.
+            try { child.write_all(start.input)? } catch { e => if !(e.kind is .BrokenPipe) { fail e } }
+            child.close_stdin()
+            read_to_end(mut child, start.limit_ns, signals, mut out, mut said)?
+        }
+        let ran = GitRan { out: out.into_vec(), said: std.text.from_utf8_lossy(said.view_of()).trim() }
+        match ended {
+            .Ok(read) => {
+                if read.interrupted {
+                    child.abort()
+                    ran.interrupted = true
+                    ran.why = "${shown}: stopped by an interrupt"
+                    return ran
+                }
+                // A process git left running on purpose, such as `gc --auto`, is not ended.
+                match move child.detach() { .Ok(_) => {}, .Err(std.sys.IoDetachError { child: left, .. }) => left.abort() }
+                match read.exit {
+                    .Code { code } => { ran.code = code.to_i32(); ran.why = "${shown}: exit status ${code}" },
+                    .Signal { number } => ran.why = "${shown}: ended by signal ${number}",
+                    .Unknown => ran.why = "${shown}: ended in an unknown way",
+                }
+            },
+            .Err(e) => {
+                child.abort()
+                ran.why = "${shown}: ${if e.kind is .TimedOut { "stopped after ${start.limit_ns / 60_000_000_000}m0s" } else { e.kind.message() }}"
+            },
+        }
+        if !ran.said.is_empty() { ran.why.push(": ${ran.said}") }
+        ran
+    } catch { e => GitRan { why: "${shown}: ${e.kind.message()}" } }
+}
+
+/// Reads both outputs to their end and waits for the program. Once it ended, what another process
+/// still holds open is waited for a moment only.
+priv fn read_to_end(mut child: std.sys.IoChild, limit_ns: u64, signals: std.sys.SignalWatcher, mut out: std.bytes.Bytes, mut said: std.bytes.Bytes) -> GitRead needs { std.sys.Clock, std.sys.Signals, Owner } fails { std.sys.IoError } {
+    let end = std.sys.Clock.now() + limit_ns
+    for errors in [false, true] {
+        loop {
+            if std.sys.Signals.try_recv(signals)?.is_some() { return GitRead { exit: .Unknown, interrupted: true } }
+            let read: Result<u64, std.sys.IoError> = if errors { try child.read_stderr_within(mut said, OUTPUT_WAIT_NS) } else { try child.read_stdout_within(mut out, OUTPUT_WAIT_NS) }
+            match read {
+                .Ok(n) => if n == 0 { break },
+                .Err(e) => {
+                    if !(e.kind is .TimedOut) { fail e.clone() }
+                    if ended_within(mut child, 0)? is .Some(exit) { return GitRead { exit } }
+                    if std.sys.Clock.now() >= end { fail e.clone() }
+                },
+            }
+        }
+    }
+    let now = std.sys.Clock.now()
+    GitRead { exit: ended_within(mut child, if now < end { end - now } else { 0 })? ?? fail std.sys.io(.TimedOut, "git") }
+}
+
+fn failed_git(why: str) -> GitFailed { GitFailed { why: why.clone(), said: why.clone() } }
+
+fn GitRan.failed(r: GitRan) -> GitFailed { GitFailed { why: r.why.clone(), said: if r.said.is_empty() { r.why.clone() } else { r.said.clone() }, code: r.code, interrupted: r.interrupted } }
+
+fn Git.start(g: Git, args: Vec<str>, start: GitStart) -> GitRan needs { Programs } {
+    let all = start.clone()
+    all.env = g.env.clone()
+    all.env.append_cloned(start.env)
+    start_git(g.folder, args, all)
+}
+
+fn Git.run(g: Git, args: Vec<str>, start: GitStart) -> Vec<u8> needs { Programs } fails { GitFailed } {
+    let ran = g.start(args, start)
+    if ran.code != 0 { fail ran.failed() }
+    ran.out
+}
+
+/// What git writes, without the white space around it.
+fn Git.text(g: Git, args: Vec<str>) -> str needs { Programs } fails { GitFailed } {
+    std.text.from_utf8_lossy(g.run(args, GitStart {})?).trim()
+}
+
+/// The same, or `None` when git exits with 1, which is how it says that there is no such thing.
+fn Git.find(g: Git, args: Vec<str>) -> Option<str> needs { Programs } fails { GitFailed } {
+    let ran = g.start(args, GitStart {})
+    if ran.code == 1 { return .None }
+    if ran.code != 0 { fail ran.failed() }
+    .Some(std.text.from_utf8_lossy(ran.out).trim())
+}
+
+/// The paths or fields git writes with a NUL after each.
+fn Git.list(g: Git, args: Vec<str>) -> Vec<str> needs { Programs } fails { GitFailed } { split_nul(g.run(args, GitStart {})?) }
+
+fn split_nul(out: Vec<u8>) -> Vec<str> { [field.clone() for field in std.text.from_utf8_lossy(out).split("\0") if !field.is_empty()] }
+
+/// `path` as a pathspec that matches this path alone and is never read as a pattern.
+fn literal(path: str) -> str { ":(literal)${path}" }
+
+fn with_paths(args: Vec<str>, paths: Vec<str>) -> Vec<str> {
+    let all = args.clone()
+    for path in paths { all.push(literal(path)) }
+    all
+}
+
+/// A copy whose commands write new objects into `folder` and only read those of the checkout.
+pub fn Git.scratch(g: Git, folder: str) -> Git needs { Programs } fails { GitFailed } {
+    let objects = g.git_path("objects")?
+    let env: Vec<str> = ["GIT_OBJECT_DIRECTORY=${folder}", "GIT_ALTERNATE_OBJECT_DIRECTORIES=${objects}"]
+    env.append_cloned(g.env)
+    Git { folder: g.folder.clone(), env }
+}
+
+fn Git.git_path(g: Git, name: str) -> str needs { Programs } fails { GitFailed } {
+    g.text(["rev-parse", "--path-format=absolute", "--git-path", name.clone()])?
+}
+
+// The checkout as it stands.
+
+/// A path with uncommitted changes. `staged` says that the index differs from HEAD there.
+pub struct LocalChange { path: str, staged: bool = false }
+
+/// The paths with uncommitted changes, untracked ones included. The index stays as it is.
+pub fn Git.status(g: Git) -> Vec<LocalChange> needs { Programs } fails { GitFailed } {
+    let entries = g.list(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?
+    [LocalChange { path: entry[3..].clone(), staged: !is_one_of(entry.byte(0), " ?") } for entry in entries if entry.len() > 3]
+}
+
+/// The untracked files that the ignore rules hide from `status`.
+pub fn Git.ignored(g: Git) -> Vec<str> needs { Programs } fails { GitFailed } {
+    g.list(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])?
+}
+
+/// What sync reads about a checkout before it touches it.
+pub struct Checkout {
+    /// The folder is the top of a working tree. In a folder without a working `.git`, git finds a
+    /// checkout around it.
+    own: bool,
+    /// The merge, rebase, cherry-pick or revert left half done, or empty.
+    operation: str,
+    /// Empty for a detached HEAD.
+    branch: str,
+    /// Empty before the first commit.
+    head: str,
+}
+
+pub fn Git.checkout(g: Git) -> Checkout needs { Programs } fails { GitFailed } {
+    let said = std.text.from_utf8_lossy(g.run(["rev-parse", "--is-inside-work-tree", "--show-prefix", "--absolute-git-dir"], GitStart {})?)
+    let lines = said.splitn("\n", 3)
+    if lines.len() < 3 { fail failed_git("git rev-parse printed ${quoted(said)}") }
+    let git_folder = lines[2].trim_end()
+    let operation = ""
+    for (file, name) in [("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
+        if operation.is_empty() && exists_at(join_path(git_folder, file)) { operation = name.clone() }
+    }
+    Checkout { own: lines[0] == "true" && lines[1].is_empty(), operation, branch: g.find(["symbolic-ref", "-q", "--short", "HEAD"])? ?? "", head: g.head() }
+}
+
+/// The commit HEAD points at, or an empty text outside a repository and before the first commit.
+pub fn Git.head(g: Git) -> str needs { Programs } { g.resolve("HEAD") ?? "" }
+
+/// A revision as a full commit hash.
+pub fn Git.resolve(g: Git, rev: str) -> str needs { Programs } fails { GitFailed } {
+    g.text(["rev-parse", "-q", "--verify", "--end-of-options", "${rev}^{commit}"])?
+}
+
+/// Where a branch pulls from: the remote, the branch's ref there, and the local ref that tracks it.
+pub struct Upstream { remote: str, merge: str, tracking: str }
+
+/// The upstream of `branch`, or `None` when it has none on a remote or its tracking ref is gone.
+pub fn Git.upstream(g: Git, branch: str) -> Option<Upstream> needs { Programs } fails { GitFailed } {
+    let said = g.text(["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(upstream:track)", "refs/heads/${branch}"])?
+    let parts = said.split("\0")
+    if parts.len() != 4 || parts[1].is_empty() || !parts[2].starts_with("refs/remotes/") || parts[3] == "[gone]" { return .None }
+    .Some(Upstream { remote: parts[0].clone(), merge: parts[1].clone(), tracking: parts[2].clone() })
+}
+
+pub fn Git.has_remote(g: Git) -> bool needs { Programs } fails { GitFailed } { !g.text(["remote"])?.is_empty() }
+
+/// Whether another git command holds the index.
+pub fn Git.is_busy(g: Git) -> bool needs { Programs } {
+    match (try g.git_path("index.lock")) { .Ok(lock) => exists_at(lock), .Err(_) => false }
+}
+
+/// Whether the index holds `path`.
+pub fn Git.in_index(g: Git, path: str) -> bool needs { Programs } fails { GitFailed } {
+    // The stage is written out, since a path such as 0:foo would be read as a stage and a path.
+    g.find(["rev-parse", "-q", "--verify", ":0:${path}"])?.is_some()
+}
+
+/// The folder git takes hooks from, which `core.hooksPath` moves, and the git folder worktrees share.
+pub fn Git.hooks_folder(g: Git) -> (str, str) needs { Programs } fails { GitFailed } {
+    (clean_path(g.git_path("hooks")?), g.text(["rev-parse", "--path-format=absolute", "--git-common-dir"])?)
+}
+
+/// A file on disk that git tracks, as the index spells it, or would add.
+pub struct Unignored { path: str, tracked: bool }
+
+/// The files on disk that are one of `paths`, whatever their case, and that git tracks or would add.
+pub fn Git.unignored(g: Git, paths: Vec<str>) -> Vec<Unignored> needs { Programs } fails { GitFailed } {
+    let found: Vec<Unignored> = []
+    if paths.is_empty() { return found }
+    let args: Vec<str> = ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--"]
+    for path in paths { args.push(":(literal,icase)${path}") }
+    for entry in g.list(args)? {
+        let parts = entry.splitn(" ", 2)
+        if parts.len() < 2 || !exists_at(join_path(g.folder, parts[1])) { continue }
+        // An unmerged file is listed once per stage, and a folder of that name by its files.
+        let named = false
+        for path in paths { if std.text.eq_fold(path, parts[1]) { named = true } }
+        for other in found { if other.path == parts[1] { named = false } }
+        if named { found.push(Unignored { path: parts[1].clone(), tracked: parts[0] != "?" }) }
+    }
+    found
+}
+
+/// Whether the folder is in a working tree. Without git there is none.
+fn Git.is_checkout(g: Git) -> bool needs { Programs } fails { Trouble } {
+    if find_program("git", std.sys.Env.var("PATH") ?? "").is_none() { return false }
+    let ran = g.start(["rev-parse", "--is-inside-work-tree"], GitStart {})
+    if ran.code < 0 { fail Trouble { why: ran.why } }
+    ran.code == 0 && std.text.from_utf8_lossy(ran.out).trim() == "true"
+}
+
+/// Whether the ignore rules hide `path`, which need not exist. A tracked path is never hidden.
+pub fn Git.ignores(g: Git, path: str) -> bool needs { Programs } fails { GitFailed } { g.find(["check-ignore", "-q", "--", path.clone()])?.is_some() }
+
+// Commits and trees.
+
+/// How many commits `local` has that `other` lacks, and the other way round.
+pub fn Git.ahead_behind(g: Git, local: str, other: str) -> (u64, u64) needs { Programs } fails { GitFailed } {
+    let said = g.text(["rev-list", "--left-right", "--count", "--end-of-options", "${local}...${other}"])?
+    let counts = said.split("\t")
+    let unread = failed_git("git rev-list --count printed ${quoted(said)}")
+    if counts.len() != 2 { fail unread }
+    (std.text.parse_u64(counts[0]) ?? fail unread, std.text.parse_u64(counts[1]) ?? fail unread)
+}
+
+/// Every file whose content differs between two commits or trees. A rename lists both paths.
+pub fn Git.changed_paths(g: Git, from: str, to: str) -> Vec<str> needs { Programs } fails { GitFailed } {
+    g.list(["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--no-commit-id", "--end-of-options", from.clone(), to.clone()])?
+}
+
+/// Every path that a commit from `from` to `to` changes, also when a later one changes it back, and
+/// every path that differs in the end: a merge that keeps one side can undo the other.
+pub fn Git.outgoing_paths(g: Git, from: str, to: str) -> Vec<str> needs { Programs } fails { GitFailed } {
+    let paths = g.list(["log", "--no-show-signature", "--format=", "--name-only", "--no-renames", "-z", "--diff-merges=combined", "--end-of-options", to.clone(), "^${from}"])?
+    paths.append_cloned(g.changed_paths(from, to)?)
+    paths.sort()
+    paths.dedup()
+    paths
+}
+
+/// A path that differs between two commits: git's letter, such as `D`, or `T` for a change of
+/// kind, and the mode the second commit gives it.
+pub struct TreeChange { status: str, mode: str, path: str }
+
+pub fn Git.changes(g: Git, from: str, to: str) -> Vec<TreeChange> needs { Programs } fails { GitFailed } {
+    let fields = g.list(["diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-commit-id", "--end-of-options", from.clone(), to.clone()])?
+    let changes: Vec<TreeChange> = []
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        // :<old mode> <new mode> <old object> <new object> <status>
+        let raw = fields[i].split(" ")
+        if raw.len() != 5 { fail failed_git("git diff-tree: ${quoted(fields[i])} is not a raw diff line") }
+        changes.push(TreeChange { status: raw[4].clone(), mode: raw[1].clone(), path: fields[i + 1].clone() })
+        i += 2
+    }
+    changes
+}
+
+/// The best common ancestor, or `None` when a commit does not exist or they share none.
+pub fn Git.merge_base(g: Git, a: str, b: str) -> Option<str> needs { Programs } fails { GitFailed } {
+    if (try g.resolve(a)) is .Err(_) || (try g.resolve(b)) is .Err(_) { return .None }
+    g.find(["merge-base", "--end-of-options", a.clone(), b.clone()])?
+}
+
+/// A file as a commit or tree has it, or `None` when it has none there.
+pub fn Git.show(g: Git, rev: str, file: str) -> Option<Vec<u8>> needs { Programs } fails { GitFailed } {
+    let object = "${rev}:${file}"
+    let read: Result<Vec<u8>, GitFailed> = try g.run(["cat-file", "blob", object.clone()], GitStart {})
+    match read {
+        .Ok(data) => .Some(data.clone()),
+        .Err(e) => if g.find(["rev-parse", "-q", "--verify", "--end-of-options", object])?.is_none() { .None } else { fail e.clone() },
+    }
+}
+
+/// Objects by their ids, read in one run, with `None` for one git does not have.
+pub fn Git.read_objects(g: Git, ids: Vec<str>) -> Vec<Option<Vec<u8>>> needs { Programs } fails { GitFailed } {
+    let objects: Vec<Option<Vec<u8>>> = []
+    if ids.is_empty() { return objects }
+    let out = g.run(["cat-file", "--batch"], GitStart { input: std.bytes.of_str("${std.text.join(ids, "\n")}\n") })?
+    let at: u64 = 0
+    for id in ids {
+        let end = std.bytes.find_byte(out, at, out.len(), '\n')
+        let header = std.text.from_utf8_lossy(out.view_of()[at..end]).split(" ")
+        at = if end < out.len() { end + 1 } else { end }
+        if header.len() != 3 { objects.push(.None); continue }
+        let size = std.text.parse_u64(header[2]) ?? out.len()
+        if size >= out.len() - at { fail failed_git("git cat-file --batch: unexpected output for ${id}") }
+        objects.push(.Some(out.slice(at, at + size)))
+        at += size + 1
+    }
+    objects
+}
+
+/// A path in a commit, its git mode and the id of its object.
+pub struct TreeEntry { mode: str, object: str, path: str }
+
+/// Whether the entry is a file, executable or not.
+pub fn TreeEntry.is_file(e: TreeEntry) -> bool { e.mode == "100644" || e.mode == "100755" }
+
+const LINK_MODE: str = "120000"
+
+/// Everything but folders that `rev` has at or under `paths`, or anywhere when there are none.
+pub fn Git.tree(g: Git, rev: str, paths: Vec<str>) -> Vec<TreeEntry> needs { Programs } fails { GitFailed } { g.list_tree(["--full-tree", "--end-of-options", rev.clone()], paths)? }
+
+/// The same for `more` arguments. Without `--full-tree`, the paths are those from the folder of `g`.
+fn Git.list_tree(g: Git, more: Vec<str>, paths: Vec<str>) -> Vec<TreeEntry> needs { Programs } fails { GitFailed } {
+    // ls-tree would read a -- after the commit as a path, and then list nothing else.
+    let args: Vec<str> = ["ls-tree", "-z", "-r"]
+    args.append_cloned(more)
+    let entries: Vec<TreeEntry> = []
+    for entry in g.list(with_paths(args, paths))? {
+        // <mode> <type> <object>\t<path>
+        let halves = entry.splitn("\t", 2)
+        let info = halves[0].split(" ")
+        if halves.len() != 2 || info.len() != 3 { fail failed_git("git ls-tree printed ${quoted(entry)}") }
+        entries.push(TreeEntry { mode: info[0].clone(), object: info[2].clone(), path: halves[1].clone() })
+    }
+    entries
+}
+
+/// The folders directly in `folder`, and one further down, on the way to `path`.
+fn folders_to(path: str, folder: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if !is_inside_folder(path, folder) { return found }
+    let names = path[folder.len() + 1..].clone().split("/")
+    let at = folder.clone()
+    for i in 0..names.len() - 1 {
+        if i == 2 { break }
+        at = "${at}/${names[i]}"
+        found.push(at.clone())
+    }
+    found
+}
+
+/// The folders directly in one of `folders`, or in a group there, that hold a file called `name` at
+/// `rev`. A folder in one that holds it is none.
+pub fn Git.folders_with(g: Git, rev: str, name: str, folders: Vec<str>) -> Vec<str> needs { Programs } fails { GitFailed } {
+    let found: Vec<str> = []
+    if rev.is_empty() || folders.is_empty() { return found }
+    let entries = g.tree(rev, folders)?
+    let holding = Set.new<str>()
+    for e in entries { if e.is_file() && last_name(e.path) == name { let _ = holding.insert(e.path.clone()) } }
+    for e in entries {
+        if !holding.contains(e.path) { continue }
+        for folder in folders {
+            let way = folders_to(e.path, folder)
+            if way.is_empty() || e.path != "${way[way.len() - 1]}/${name}" { continue }
+            if way.len() == 1 || !holding.contains("${way[0]}/${name}") { add_new(mut found, [way[way.len() - 1].clone()]) }
+        }
+    }
+    found.sort()
+    found
+}
+
+/// The folders directly in one of `folders`, and those one further down, that hold anything at `rev`.
+pub fn Git.folders_at(g: Git, rev: str, folders: Vec<str>) -> Vec<str> needs { Programs } fails { GitFailed } {
+    let found: Vec<str> = []
+    if rev.is_empty() || folders.is_empty() { return found }
+    for e in g.tree(rev, folders)? { for folder in folders { add_new(mut found, folders_to(e.path, folder)) } }
+    found
+}
+
+// Signatures.
+
+/// A commit the checkout does not hold yet, and whether a trusted key signed it.
+pub struct Incoming { hash: str, parents: Vec<str>, subject: str, signed: bool }
+
+/// The commits `to` has and `from` lacks, each before its parents. One is signed only when `keygen`
+/// verifies its SSH signature against the file `signers` alone. Both are given on the command line,
+/// which wins over every config file, so git config neither adds a key nor revokes one.
+pub fn Git.incoming(g: Git, from: str, to: str, signers: str, keygen: str) -> Vec<Incoming> needs { Programs } fails { GitFailed } {
+    let said = std.text.from_utf8_lossy(g.run([
+        "-c", "gpg.ssh.allowedSignersFile=${signers}", "-c", "gpg.ssh.program=${keygen}", "-c", "gpg.ssh.revocationFile=",
+        "rev-list", "--topo-order", "--no-commit-header", "--format=%H%x00%P%x00%G?%x00%s", "--end-of-options", to.clone(), "^${from}",
+    ], GitStart {})?)
+    let commits: Vec<Incoming> = []
+    let good: Vec<str> = []
+    for line in said.split("\n") {
+        if line.is_empty() { continue }
+        let fields = line.split("\0")
+        if fields.len() != 4 { fail failed_git("git rev-list printed ${quoted(line)}") }
+        // G is a good signature by a key the file names, and U a good one by another key.
+        if fields[2] == "G" { good.push(fields[0].clone()) }
+        commits.push(Incoming { hash: fields[0].clone(), parents: fields[1].split_whitespace(), subject: fields[3].clone(), signed: false })
+    }
+    let objects = g.read_objects(good)?
+    for i in 0..good.len() {
+        let .Some(object) = objects[i] else { continue }
+        for commit in mut commits { if commit.hash == good[i] { commit.signed = has_ssh_signature(object) } }
+    }
+    commits
+}
+
+/// Whether the signature of a commit object is an SSH one. git checks the others with gpg.
+fn has_ssh_signature(commit: Vec<u8>) -> bool {
+    for line in std.text.from_utf8_lossy(commit).split("\n") {
+        if line.is_empty() { return false }
+        let parts = line.splitn(" ", 2)
+        if parts[0] == "gpgsig" || parts[0] == "gpgsig-sha256" { return parts.len() == 2 && parts[1].starts_with("-----BEGIN SSH SIGNATURE-----") }
+    }
+    false
+}
+
+/// What `git version` prints when this git cannot check SSH signatures, which came with 2.34.
+pub fn Git.without_ssh_signatures(g: Git) -> Option<str> needs { Programs } fails { GitFailed } {
+    let said = g.text(["version"])?
+    let numbers = said.replace("git version ", "").split(".")
+    let major = std.text.parse_u64(numbers[0]) ?? 0
+    let minor = if numbers.len() > 1 { std.text.parse_u64(numbers[1]) ?? 0 } else { 0u64 }
+    if said.starts_with("git version ") && (major > 2 || major == 2 && minor >= 34) { .None } else { .Some(said) }
+}
+
+/// The format git config has commits signed in, or an empty text when `commit.gpgSign` is off.
+pub fn Git.signing_format(g: Git) -> str needs { Programs } fails { GitFailed } {
+    if g.find(["config", "--type=bool", "--get", "commit.gpgSign"])? != .Some("true") { return "" }
+    let format = g.find(["config", "--get", "gpg.format"])? ?? "openpgp"
+    if format.is_empty() { fail failed_git("gpg.format is empty, so git cannot sign") }
+    format
+}
+
+/// Whether git signs in `format` with no program able to ask for a passphrase: SSH through its own
+/// ssh-keygen. gpg asks through its agent, and another program may have a window of its own.
+pub fn Git.signs_without_asking(g: Git, format: str) -> bool needs { Programs } fails { GitFailed } {
+    if format != "ssh" || std.os.windows() { return false }
+    for key in ["gpg.ssh.program", "gpg.ssh.defaultKeyCommand"] { if g.find(["config", "--get", key.clone()])?.is_some() { return false } }
+    true
+}
+
+// What changes the repository.
+
+/// Commits `path` as it is in the working tree and nothing else, unsigned, since a run nobody
+/// watches cannot answer for a key. When that fails, the path is unstaged again, so a later run
+/// does not take it for the owner's staging.
+pub fn Git.commit(g: Git, message: str, path: str) -> str needs { Programs } fails { GitFailed } {
+    let _ = g.run(with_paths(["add", "-A", "--"], [path.clone()]), GitStart {})?
+    let committed: Result<Vec<u8>, GitFailed> = try g.run(with_paths(["commit", "-q", "--no-gpg-sign", "-m", message.clone(), "--only", "--"], [path.clone()]), GitStart {})
+    if committed is .Err(e) {
+        let why = e.clone()
+        if (try g.run(with_paths(["reset", "-q", "--"], [path.clone()]), GitStart {})) is .Err(also) { why.why.push("\n${also.why}") }
+        fail why
+    }
+    g.resolve("HEAD")?
+}
+
+/// How a merge of two commits comes out.
+pub enum Merged { Tree { tree: str }, Conflicts { files: Vec<str> } }
+
+/// Merges two commits without touching the working tree or the index.
+pub fn Git.test_merge(g: Git, ours: str, theirs: str) -> Merged needs { Programs } fails { GitFailed } {
+    let ran = g.start(["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--end-of-options", ours.clone(), theirs.clone()], GitStart {})
+    let fields = split_nul(ran.out)
+    if ran.code == 0 && !fields.is_empty() { return .Tree { tree: fields[0].clone() } }
+    if ran.code == 0 { fail failed_git("git merge-tree printed no tree") }
+    if ran.code != 1 || fields.len() < 2 { fail ran.failed() }
+    .Conflicts { files: fields.slice(1, fields.len()) }
+}
+
+/// Makes an unsigned commit of `tree`. No branch moves.
+pub fn Git.commit_tree(g: Git, tree: str, message: str, parents: Vec<str>) -> str needs { Programs } fails { GitFailed } {
+    let args: Vec<str> = ["commit-tree", "--no-gpg-sign", "-m", message.clone()]
+    for parent in parents { args.push("-p"); args.push(parent.clone()) }
+    args.push(tree.clone())
+    g.text(args)?
+}
+
+/// Whether and how a commit is signed. Quietly, the signing program finds no terminal, no askpass
+/// program and no SSH agent, so a key that needs one of them fails to sign.
+@derive(Copy, Eq)
+pub enum Signing { Unsigned, Quietly, AtTerminal }
+
+/// git could not sign a commit that it should sign.
+pub struct NotSigned { why: str }
+
+const NOT_SIGNED: str = "git could not sign the commit, which commit.gpgSign asks for"
+
+/// Makes a commit on `parent` of its tree with `files` set to their content. It touches no branch,
+/// no working tree and not the index. A signature that fails fails the commit.
+pub fn Git.commit_files(g: Git, parent: str, message: str, files: Vec<(str, str)>, signing: Signing) -> str needs { Programs } fails { GitFailed, NotSigned } {
+    let set: Vec<str> = ["update-index", "--add"]
+    for (path, content) in files {
+        let blob = std.text.from_utf8_lossy(g.run(["hash-object", "-w", "--stdin"], GitStart { input: std.bytes.of_str(content) })?).trim()
+        set.push("--cacheinfo")
+        set.push("100644,${blob},${path}")
+    }
+    let tree = g.tree_after(parent, set)?
+    if signing == .Unsigned { return g.commit_tree(tree, message, [parent.clone()])? }
+    let start = GitStart { env: if signing == .Quietly { ["SSH_ASKPASS_REQUIRE=never", "SSH_AUTH_SOCK="] } else { [] }, at_terminal: signing == .AtTerminal }
+    let signed: Result<Vec<u8>, GitFailed> = try g.run(["commit-tree", "-S", "-m", message.clone(), "-p", parent.clone(), tree], start)
+    match signed { .Ok(out) => std.text.from_utf8_lossy(out).trim(), .Err(e) => fail NotSigned { why: e.said.clone() } }
+}
+
+/// Makes the commit on `parent` that `commit` would make of `path`, moves no branch and leaves the
+/// index alone.
+pub fn Git.commit_path(g: Git, parent: str, message: str, path: str) -> str needs { Programs } fails { GitFailed } {
+    g.commit_tree(g.tree_after(parent, with_paths(["add", "-A", "--"], [path.clone()]))?, message, [parent.clone()])?
+}
+
+/// The tree of `parent` as the command `change` leaves it, in an index of its own, without the
+/// owner's hooks and without the file `core.splitIndex` would leave in the git folder.
+fn Git.tree_after(g: Git, parent: str, change: Vec<str>) -> str needs { Programs } fails { GitFailed } {
+    let folder = try { make_temp_folder("aqt-rig-index-")? } catch { e => fail failed_git(e.why) }
+    defer remove_folder(folder)
+    let start = GitStart { env: ["GIT_INDEX_FILE=${join_path(folder, "index")}"] }
+    let tree = ""
+    let commands: Vec<Vec<str>> = [["read-tree", parent.clone()], change.clone(), ["write-tree"]]
+    for command in commands {
+        let args: Vec<str> = ["-c", "core.splitIndex=false", "-c", "core.hooksPath=${join_path(folder, "no-hooks")}"]
+        args.append_cloned(command)
+        tree = std.text.from_utf8_lossy(g.run(args, start)?).trim()
+    }
+    tree
+}
+
+/// Moves the branch and the working tree to `commit`, which must descend from HEAD. git refuses
+/// when a local change or an ignored file is in the way.
+pub fn Git.fast_forward(g: Git, commit: str) needs { Programs } fails { GitFailed } {
+    let _ = g.run(["merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", commit.clone()], GitStart {})?
+}
+
+/// Updates the refs that track `remote`.
+pub fn Git.fetch(g: Git, remote: str) needs { Programs } fails { GitFailed } {
+    let _ = g.run(["fetch", "-q", "--no-recurse-submodules", "--end-of-options", remote.clone()], GitStart { env: g.ssh_env()?, limit_ns: NETWORK_LIMIT_NS })?
+}
+
+/// Sends `commit` to `ref` on `remote`, without tags and never by force.
+pub fn Git.push(g: Git, remote: str, commit: str, to: str) needs { Programs } fails { GitFailed } {
+    let args: Vec<str> = ["push", "-q", "--recurse-submodules=no", "--no-follow-tags", "--end-of-options", remote.clone(), "${commit}:${to}"]
+    let _ = g.run(args, GitStart { env: g.ssh_env()?, limit_ns: NETWORK_LIMIT_NS })?
+}
+
+/// Makes the ssh git starts fail instead of asking. The owner's ssh command stays, with
+/// `BatchMode` added when it is OpenSSH. Another program is left alone, and the time limit ends it.
+fn Git.ssh_env(g: Git) -> Vec<str> needs { Programs } fails { GitFailed } {
+    let command = std.sys.Env.var("GIT_SSH_COMMAND") ?? ""
+    if command.is_empty() { command = g.find(["config", "--get", "core.sshCommand"])? ?? "" }
+    let program = std.sys.Env.var("GIT_SSH") ?? ""
+    if command.is_empty() { command = if program.is_empty() { "ssh" } else { "'${program.replace("'", "'\\''")}'" } }
+    if is_open_ssh(command) { ["GIT_SSH_COMMAND=${command} -o BatchMode=yes"] } else { [] }
+}
+
+/// Whether a shell command starts with a program called `ssh`.
+fn is_open_ssh(command: str) -> bool {
+    let text = command.trim()
+    let program = text.split(" ")[0].clone()
+    for quote in ["\"", "'"] { if text.starts_with(quote) { program = text[1..].clone().split(quote)[0].clone() } }
+    let name = std.text.ascii_lower_str(last_name(program.replace("\\", "/")))
+    name == "ssh" || name == "ssh.exe"
+}
+
+// Inputs that differ from HEAD.
+
+/// How a file in the working tree departs from what HEAD holds at its path.
+@derive(Copy, Eq)
+pub enum Departure { NotInHead, NotAsHead, NotAFile }
+
+pub fn Departure.says(d: Departure) -> str {
+    match d { .NotInHead => "is not in HEAD", .NotAsHead => "differs from HEAD", .NotAFile => "is not a regular file" }
+}
+
+/// An input, or a file in an input that is a folder, that is not what HEAD holds. `ignored_by` is the
+/// rule that hides a file HEAD does not hold from git, as `.gitignore:3 (*.local)`, or empty.
+pub struct Departed { file: str, how: Departure, ignored_by: str = "" }
+
+/// Compares each path with HEAD by content, a folder file by file. Ignore rules, index flags and a
+/// repository inside the folder change nothing. A file that equals HEAD, or that is in neither, is
+/// not listed.
+pub fn Git.departures(g: Git, paths: Vec<str>) -> Vec<Departed> needs { Programs } fails { GitFailed } {
+    let departed: Vec<Departed> = []
+    if paths.is_empty() { return departed }
+    let files: Vec<str> = []
+    let on_disk = Set.new<str>()
+    for path in paths {
+        let there = FilesAt {}
+        g.files_at(mut there, path)?
+        for file in there.files { if on_disk.insert(file.clone()) { files.push(file.clone()) } }
+        for other in there.others { if on_disk.insert(other.clone()) { departed.push(Departed { file: other.clone(), how: .NotAFile }) } }
+    }
+    let in_head = Map.new<str, str>()
+    let head = if g.head().is_empty() { [] } else { g.list_tree(["--end-of-options", "HEAD"], paths)? }
+    for e in head { in_head.insert(e.path.clone(), if e.is_file() { e.object.clone() } else { "" }) }
+    let ids = g.blob_ids(files)?
+    for i in 0..files.len() {
+        match in_head.get_view(files[i]) {
+            .None => departed.push(Departed { file: files[i].clone(), how: .NotInHead }),
+            .Some(id) => if id != ids[i] { departed.push(Departed { file: files[i].clone(), how: .NotAsHead }) },
+        }
+    }
+    for e in head { if !on_disk.contains(e.path) { departed.push(Departed { file: e.path.clone(), how: .NotAsHead }) } }
+    // The rules only word a message, so a git that fails names none.
+    let _ = try g.name_ignore_rules(paths, mut departed)
+    departed
+}
+
+/// The regular files at or under a path, and what is neither a regular file nor a folder there.
+struct FilesAt { files: Vec<str> = [], others: Vec<str> = [] }
+
+fn Git.files_at(g: Git, mut found: FilesAt, path: str) needs { std.sys.Fs } fails { GitFailed } {
+    let full = join_path(g.folder, path)
+    let info = try { std.sys.Fs.lstat(full)? } catch { e => if is_missing(e) { return } else { fail failed_git(trouble(e).why) } }
+    if info.kind is .File { found.files.push(path.clone()); return }
+    if !(info.kind is .Dir) { found.others.push(path.clone()); return }
+    let listing = try { std.sys.Fs.list_lossless(full)? } catch { e => fail failed_git(trouble(e).why) }
+    for entry in listing.entries { g.files_at(mut found, "${path}/${entry.name}")? }
+    for name in listing.invalid { found.others.push("${path}/${std.text.from_utf8_lossy(name)}") }
+}
+
+/// The ids git would give files on disk if it stored them now, filters included.
+fn Git.blob_ids(g: Git, files: Vec<str>) -> Vec<str> needs { Programs } fails { GitFailed } {
+    if files.is_empty() { return [] }
+    // hash-object reads these paths from the top of the working tree, also with -C.
+    let lines = [git_quoted(join_path(g.folder, file)) for file in files]
+    let ids = std.text.from_utf8_lossy(g.run(["hash-object", "--stdin-paths"], GitStart { input: std.bytes.of_str("${std.text.join(lines, "\n")}\n") })?).split_whitespace()
+    if ids.len() != files.len() { fail failed_git("git hash-object: ${ids.len()} ids for ${files.len()} files") }
+    ids
+}
+
+/// A path in the quoting git reads from standard input. A bare one that starts with a quote or ends
+/// in a carriage return would be read as another path.
+fn git_quoted(path: str) -> str {
+    let out = "\""
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == '"' || c == '\\' { out.push("\\"); out.push_byte(c) }
+        else if c >= 0x20 && c < 0x7f { out.push_byte(c) }
+        else { out.push("\\${c >> 6}${(c >> 3) & 7}${c & 7}") }
+    }
+    out.push("\"")
+    out
+}
+
+fn Git.name_ignore_rules(g: Git, paths: Vec<str>, mut departed: Vec<Departed>) needs { Programs } fails { GitFailed } {
+    if !departed.any({ d => d.how == .NotInHead }) { return }
+    let ignored = g.list(with_paths(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"], paths))?
+    if ignored.is_empty() { return }
+    let fields = std.text.from_utf8_lossy(g.run(["check-ignore", "--verbose", "-z", "--stdin"], GitStart { input: std.bytes.of_str("${std.text.join(ignored, "\0")}\0") })?).split("\0")
+    let i: u64 = 0
+    while i + 3 < fields.len() {
+        // <file with the rule> <line> <pattern> <path>, where a pattern with ! hides nothing.
+        for d in mut departed {
+            if d.how == .NotInHead && d.file == fields[i + 3] && !fields[i + 2].starts_with("!") { d.ignored_by = "${fields[i]}:${fields[i + 1]} (${fields[i + 2]})" }
+        }
+        i += 4
+    }
+}

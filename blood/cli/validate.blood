@@ -1,0 +1,245 @@
+/// The `validate` command: reads the whole config and lists every problem in it. It starts Varlock, git
+/// and tsc, and those only in a repo the user chose, whose config can make each start other programs.
+namespace aqt_rig
+
+struct Validation {
+    repo: Repo,
+    home: str,
+    config: Config,
+    problems: Vec<Problem> = [],
+    /// Why no value was read, or empty.
+    values_unchecked: str = "",
+    /// Why the editor's types take every value as text, or empty.
+    types_fell_back: str = "",
+    /// Why no type was checked, or empty.
+    types_unchecked: str = "",
+}
+
+fn validate_command(at: Here, require_types: bool, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
+    let repo = repo_to_read(at.place())?
+    let v = Validation { repo: repo.clone(), home: at.home.clone(), config: load_config(repo.path, at.home) }
+    try { v.check()? } catch {
+        Trouble { why } => fail failed(why),
+        Interrupted {} => fail was_interrupted(),
+        GitFailed { why, said, code } => fail failed("compare the inputs with HEAD: ${why}"),
+    }
+    v.say_notes()
+    let partial = if !repo.chosen { "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo ${shell_arg(repo.path)} runs them" }
+        else if require_types && !v.types_unchecked.is_empty() { "the required TypeScript check did not run" }
+        else { "" }
+    let listed = in_file_order(v.problems)
+    let answer = list_problems(listed)
+    if at.json {
+        let items = json_list([problem.json() for problem in listed])
+        answer = Answer { text: "${std.json.format_pretty(items) ?? items}\n", document: true }
+    }
+    if !at.json && std.sys.Stdio.is_tty(1) { answer.text = std.text.join(["${problem.text()}\n${code_frame(repo.path, problem.text())}" for problem in listed], "") }
+    if !listed.is_empty() { answer.code = FAILED; return answer }
+    answer.code = if partial.is_empty() { DONE } else { ATTENTION }
+    if !at.json {
+        if partial.is_empty() { out.say("ok", "valid", "no problems found") } else { out.say("warn", "partial", "no problems found in what ran, but ${partial}") }
+        answer.result = ""
+    }
+    answer
+}
+
+fn Validation.check(mut v: Validation) needs { OnMachine, Engine, Shipped } fails { Trouble, Interrupted, GitFailed } {
+    v.problems = v.config.check(v.repo.path)
+    let unread: Vec<Problem> = []
+    let _ = read_rig(v.repo.path, mut unread)
+    if v.repo.chosen && unread.is_empty() {
+        try { v.types_fell_back = write_types(v.home, v.repo)? } catch {
+            Trouble { why } => v.problems.push(Problem { path: HELPER_FILE, message: why }),
+            Interrupted {} => fail Interrupted {},
+        }
+    }
+    v.check_profile_files()?
+    if v.load_values()? is .Some(items) {
+        v.check_undeclared(items)
+        v.check_exposed(items)
+    }
+    v.problems.append_cloned(check_extensions(v.repo.path))
+    v.problems.append_cloned(check_copies(v.repo.path, v.config.rig.pin))
+    if !v.repo.chosen { return }
+    v.check_ignored()?
+    v.note_fallback()
+    if unread.is_empty() { v.check_types()? }
+}
+
+/// Says on standard error what went unchecked, how this machine stands to the pin, and which module
+/// copies are edited or behind. None of them is a problem of the config.
+fn Validation.say_notes(v: Validation) needs { std.sys.Fs, std.sys.Stdio, Shipped } {
+    if !v.values_unchecked.is_empty() { warn("values", v.values_unchecked) }
+    if !v.types_unchecked.is_empty() { warn("types", v.types_unchecked) }
+    let pin = v.config.rig.pin
+    let verdict = judge_pin(pin, VERSION)
+    if pin_holds(verdict) { warn("pin", "this machine differs from the pin: ${held_by_pin(pin, VERSION)}") }
+    if verdict is .Dev { warn("pin", dev_warning(pin)) }
+    for copy in copy_statuses(v.repo.path) ?? [] { if copy.state is .Behind | .Edited | .EditedAndBehind { warn("modules", copy.says()) } }
+}
+
+// Values.
+
+/// Finds what is left of the values per profile that aqt-rig no longer reads, and says where they go.
+fn Validation.check_profile_files(mut v: Validation) needs { std.sys.Fs } fails { Trouble } {
+    let line = profile_header(v.repo.path)?
+    if line > 0 {
+        v.problems.push(Problem { path: SCHEMA, line, message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; move their values into module arguments in rig.ts, delete this line and the RIG_PROFILE item, and write @optional for a value that @required=forEnv() asked only of one profile" })
+    }
+    for file in names_in(v.repo.path) {
+        let lower = std.text.lower(file)
+        if lower == SCHEMA || lower == LOCAL || is_folder(join_path(v.repo.path, file)) { continue }
+        for plan in v.config.plans {
+            let name = std.text.lower(".env.${plan.profile}")
+            if lower == name {
+                v.problems.push(Problem { path: file.clone(), message: "aqt-rig no longer supports .env.<profile> files; pass each value in it as an argument to a module that profile ${plan.profile} calls in rig.ts, then delete the file" })
+            } else if lower == "${name}.local" {
+                v.problems.push(Problem { path: file.clone(), message: "aqt-rig no longer supports .env.<profile>.local files; move each value in it into ${LOCAL}, which rig.ts reads as env.NAME, or into an argument of a module that profile ${plan.profile} calls in rig.ts, then delete the file" })
+            }
+        }
+    }
+}
+
+/// Runs Varlock as `apply` does and gives what it made of each declared name, or `None` when it gave
+/// nothing. A value that breaks its type is a problem. One this machine has not set yet is none, and
+/// neither is one that a password manager or another function gave no value here.
+fn Validation.load_values(mut v: Validation) -> Option<Map<str, ValueItem>> needs { OnMachine } fails { Trouble, Interrupted } {
+    let used: Vec<str> = []
+    for plan in v.config.plans { add_new(mut used, names_of(plan, true)) }
+    let varlock = Varlock { home: v.home.clone(), repo: v.repo.path.clone(), chosen: v.repo.chosen }
+    let items: Map<str, ValueItem> = match varlock.load(used)? {
+        .NoSchema => return .Some(Map.new()),
+        .Items { items } => items.clone(),
+        .Unread { why } => { v.not_read(why); return .None },
+    }
+    for name in items.keys() {
+        let .Some(item) = items.lookup(name) else { continue }
+        if !item.is_invalid() { continue }
+        let (path, line, text) = line_with_value(v.repo.path, name)
+        let elsewhere = calls_function(text) || item.problem.starts_with("Dependency ") && item.problem.ends_with(" is invalid")
+        if item.json.is_none() && elsewhere && !is_misused(item.problem) { continue }
+        v.problems.push(Problem { path, line, message: "${name}: ${if item.sensitive { "the value is invalid" } else { item.problem.clone() }}" })
+    }
+    .Some(items)
+}
+
+fn Validation.not_read(mut v: Validation, why: ValuesUnread) {
+    let unchecked = "so the values and the names rig.ts reads went unchecked"
+    match why {
+        .NotChosen => {},
+        .NotFound { hint } => v.values_unchecked = "varlock is not on the tool path, ${unchecked}; ${hint}",
+        .NoMiseVersion { hint } => v.values_unchecked = "mise has no version of varlock for this repo, ${unchecked}; ${if hint.is_empty() { "pin" } else { "${hint}, or pin" }} a version with mise use, globally with -g or in a mise file in the repo",
+        .BadFile { file } => v.problems.push(Problem { path: file.clone(), message: why.text() }),
+        .OldHeader { .. } | .Failed { .. } => v.problems.push(Problem { path: SCHEMA, message: why.text() }),
+    }
+}
+
+/// Adds that the editor's types take every value as text to what else went unchecked.
+fn Validation.note_fallback(mut v: Validation) {
+    if v.types_fell_back.is_empty() { return }
+    let note = "the value types in .rig/aqt-rig.ts fell back to text"
+    v.values_unchecked = if v.values_unchecked.is_empty() { "${note}, since ${v.types_fell_back}" } else { "${v.values_unchecked}, and ${note}" }
+}
+
+/// The file, line number and text of the line Varlock takes a value from: the last one that sets it in
+/// `.env.local`, else the one that declares it. An empty value there sets nothing.
+fn line_with_value(repo: str, name: str) -> (str, u64, str) needs { std.sys.Fs } {
+    let (line, text) = last_assignment(repo, LOCAL, name)
+    let value = text.splitn("=", 2)
+    if line > 0 && value.len() == 2 && !value[1].trim().is_empty() && !value[1].trim().starts_with("#") { return (LOCAL, line, text) }
+    let (declared, declaration) = last_assignment(repo, SCHEMA, name)
+    (SCHEMA, declared, declaration)
+}
+
+fn last_assignment(repo: str, file: str, name: str) -> (u64, str) needs { std.sys.Fs } {
+    let found: (u64, str) = (0, "")
+    let number: u64 = 0
+    for line in (read_or_empty(join_path(repo, file)) ?? "").split("\n") {
+        number += 1
+        if name_set_on(line) == name { found = (number, line.clone()) }
+    }
+    found
+}
+
+/// Whether the value of a line is a call, such as `exec("pass show token")`.
+fn calls_function(line: str) -> bool {
+    let parts = line.splitn("=", 2)
+    if parts.len() < 2 { return false }
+    let value = parts[1].trim_start()
+    let end = word_end(value, 0)
+    end > 0 && !std.text.is_ascii_digit(value.byte(0)) && value[end..].starts_with("(")
+}
+
+/// A name a call reads, and the profiles that make the call.
+struct Use { at: str, name: str, profiles: Vec<str> }
+
+/// The names of `env` that calls read and `counts` is true for: all, or only those outside the content of a
+/// file.
+fn uses_of(plans: Vec<Plan>, content: bool, counts: |str| -> bool) -> Vec<Use> {
+    let uses: Vec<Use> = []
+    for plan in plans {
+        for call in plan.calls {
+            let names: Vec<str> = []
+            for value in call.reads(content) { value.push_env(mut names) }
+            for name in names {
+                if !counts(name) { continue }
+                let known = false
+                for use in mut uses { if use.at == call.at && use.name == name { known = true; add_new(mut use.profiles, [plan.profile.clone()]) } }
+                if !known { uses.push(Use { at: call.at.clone(), name: name.clone(), profiles: [plan.profile.clone()] }) }
+            }
+        }
+    }
+    uses
+}
+
+/// `profile lin reads`, `profiles lin, mac read`
+fn Use.profiles_that(u: Use, one: str, many: str) -> str {
+    if u.profiles.len() == 1 { "profile ${u.profiles[0]} ${one}" } else { "profiles ${std.text.join(u.profiles, ", ")} ${many}" }
+}
+
+fn Use.problem(u: Use, move message: str) -> Problem { Problem { path: file_of(u.at), line: line_number(u.at), message } }
+
+/// Finds each value a call reads that `.env.schema` does not declare.
+fn Validation.check_undeclared(mut v: Validation, items: Map<str, ValueItem>) {
+    let declared = items.keys()
+    declared.sort()
+    // One declaration serves every use, so a name that is ever used outside a file has to be public.
+    let public = [use.name.clone() for use in uses_of(v.config.plans, false, { name => !declared.contains(name) })]
+    for use in uses_of(v.config.plans, true, { name => !declared.contains(name) }) {
+        let close = suggest(use.name, declared)
+        v.problems.push(use.problem("${use.name} is not in ${SCHEMA}, so Varlock gives it no value; ${use.profiles_that("reads", "read")} it${if close.is_empty() { ";" } else { close }} help: ${declare_hint(use.name, public.contains(use.name))}"))
+    }
+}
+
+/// Finds each sensitive value a call puts outside the content of a file, which `apply` refuses.
+fn Validation.check_exposed(mut v: Validation, items: Map<str, ValueItem>) {
+    let sensitive = [name.clone() for name in items.keys() if items.lookup(name) is .Some(item) && item.sensitive]
+    for use in uses_of(v.config.plans, false, { name => sensitive.contains(name) }) {
+        v.problems.push(use.problem("env.${use.name} is sensitive, so it may go only into a file's content; ${use.profiles_that("puts", "put")} it there"))
+    }
+}
+
+// Files that git hides.
+
+/// Finds each input that is on the disk, not in HEAD, and ignored by git: no commit takes it to another
+/// machine, and an unattended run holds back while it is there. Also `.env.local` when git does not
+/// ignore it.
+fn Validation.check_ignored(mut v: Validation) needs { OnMachine } fails { Trouble, GitFailed } {
+    let git = Git { folder: v.repo.path.clone() }
+    if !git.is_checkout()? { return }
+    let inputs: Vec<str> = [SCHEMA, "machines.yaml"]
+    if !v.config.plans.is_empty() { add_new(mut inputs, [RIG_FILE]) }
+    add_new(mut inputs, v.config.inputs)
+    let ignored = Problems {}
+    for plan in v.config.plans {
+        add_new(mut inputs, plan.step_files())
+        let own = plan.clone()
+        add_new(mut inputs, take_preferences(v.repo.path, mut own, mut ignored))
+    }
+    inputs.sort()
+    for file in git.departures(inputs)? {
+        if file.ignored_by.is_empty() { continue }
+        v.problems.push(Problem { path: file.file.clone(), message: "ignored by ${file.ignored_by} and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed" })
+    }
+    for file in find_unguarded(Varlock { home: v.home.clone(), repo: v.repo.path.clone() })? { v.problems.push(Problem { path: file.file.clone(), message: file.text() }) }
+}

@@ -1,0 +1,137 @@
+/// `timer on` and `timer off`.
+namespace aqt_rig
+
+fn Here.is_own_home(h: Here) -> bool needs { std.sys.Env, std.sys.Fs } { h.home == own_home() || same_folder(h.home, own_home()) }
+
+fn Here.job(h: Here) -> Job needs { std.sys.Env, std.sys.Fs, Owner } fails { Trouble } { find_job(h.home, h.is_own_home(), open_store(h.home).folder)? }
+
+/// Refuses a timer that systemd would never load.
+fn check_timer_works(at: Here) needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    if this_os() != "linux" || at.is_own_home() { return }
+    fail Stop { code: USAGE, message: "systemd loads user timers only from your own home folder, so ${at.home} cannot have one; pass --no-timer to init", error_code: "usage" }
+}
+
+/// The path of the running program, with links followed.
+fn this_program() -> str needs { std.sys.Fs, Owner } fails { Trouble } {
+    let buffer: Vec<u8> = Vec.zeroed_u8(4096)
+    let len = Owner.program(mut buffer)
+    if len == 0 { fail Trouble { why: "cannot tell where this binary is" } }
+    canonical(std.text.from_utf8_lossy(buffer[..len]))
+}
+
+/// The job `timer on` schedules now, which status compares the scheduled one with.
+fn wanted_job(at: Here, repo: str, rig: Rig) -> JobSpec needs { std.sys.Fs, Owner } fails { Trouble } {
+    JobSpec { program: this_program()?, home: at.home.clone(), repo: repo.clone(), every_s: rig.sync_every_s.to_u64() }
+}
+
+fn rig_settings(repo: str) -> Rig needs { std.sys.Fs } fails { Stop } {
+    let problems: Vec<Problem> = []
+    let rig = read_rig(repo, mut problems)
+    try { stop_on(problems)? } catch { problem => fail stop_for(problem) }
+    rig
+}
+
+fn timer_on(at: Here, mut out: Printer) -> Answer needs { OnMachine, Engine } fails { Stop } {
+    check_timer_works(at)?
+    let repo = chosen_repo(at, "timer on")?
+    try {
+        let (job, spec) = schedule(at, repo.path, mut out)?
+        Answer { result: if at.json { job.look(.Some(spec)).json() } else { "" } }
+    } catch {
+        Trouble { why } => fail Stop { code: FAILED, message: why },
+        RunError { name, args, ended, stdout, stderr } => fail Stop { code: FAILED, message: RunError { name, args, ended, stdout, stderr }.text() },
+        _ => ?,
+    }
+}
+
+/// Turns the timer on and says what it does from now on.
+fn schedule(at: Here, repo: str, mut out: Printer) -> (Job, JobSpec) needs { OnMachine } fails { Stop, Trouble, RunError } {
+    let rig = rig_settings(repo)?
+    let spec = wanted_job(at, repo, rig)?
+    let job = at.job()?
+    job.turn_on(spec)?
+    out.say("ok", "timer", "${job.name} scheduled, every ${interval(spec.every_s)}")
+    out.say("info", "timer", timer_does(rig))
+    if job.by == .Launchd && !at.is_own_home() { out.say("warn", "timer", "launchd loads it only until you log out, since its agent is not in your own home") }
+    if job.lingers() == .Some(false) { out.say("warn", "timer", linger_hint()) }
+    (job, spec)
+}
+
+/// Moves the job to this release by the rules of `move_job`, when it may apply the repo. A build that is
+/// no release moves nothing.
+fn follow_upgrade(at: Here, repo: str, dry: bool, mut out: Printer) needs { OnMachine } {
+    let ignored: Vec<Problem> = []
+    let rig = read_rig(repo, mut ignored)
+    if !is_release(release_in(VERSION)) || !ignored.is_empty() || pin_holds(judge_pin(rig.pin, VERSION)) { return }
+    let spec = wanted_job(at, repo, rig) ?? return
+    let job = at.job() ?? return
+    let _ = move_job(at, job, spec, release_in(VERSION), dry, false, mut out)
+}
+
+/// Moves the job to the program of `spec`, which is `release`, when it runs an older release or a program
+/// that is gone, and nothing else in it differs from what `timer on` would schedule. With `back` it also
+/// moves a job that runs a newer one. Says false when the job stays as it is.
+fn move_job(at: Here, job: Job, spec: JobSpec, release: str, dry: bool, back: bool, mut out: Printer) -> bool needs { OnMachine } {
+    let old = job.other_program(spec)
+    if old.is_empty() { return false }
+    let from = "${old}, which is gone, to release"
+    if exists_at(old) {
+        let theirs = release_of(old, at.home, SCHEDULER_LIMIT) ?? ""
+        if theirs.is_empty() || theirs == release || !back && compare_releases(release, theirs) < 0 { return false }
+        from = "release ${theirs} to"
+    }
+    let moved = "${job.name} from ${from} ${release}"
+    let next = job.clone()
+    if dry { out.say("info", "timer", "would move ${moved}"); return true }
+    // Asked again, since the owner may have turned the job off or changed it meanwhile.
+    if job.other_program(spec) != old { return false }
+    let done: Result<(), Trouble> = try {
+        try { next.turn_on(spec)? } catch {
+            Trouble { why } => fail Trouble { why },
+            RunError { name, args, ended, stdout, stderr } => fail Trouble { why: RunError { name, args, ended, stdout, stderr }.text() },
+        }
+    }
+    match done { .Ok(_) => out.say("ok", "timer", "moved ${moved}"), .Err(e) => out.say("warn", "timer", "could not move ${moved}: ${e.why}") }
+    true
+}
+
+/// The release another aqt-rig is, or an empty text for a build that is none.
+fn release_of(program: str, home: str, limit: u64) -> str needs { OnMachine } fails { RunError } {
+    let asked = tool_program(program, ["--version"], home)?
+    asked.limit = limit
+    let said = std.text.from_utf8_lossy(start_program(asked)?.stdout.view_of()).trim().clone()
+    let release = release_in(std.text.strip_prefix(said, "aqt-rig version ") ?? "")
+    if is_release(release) { release } else { "" }
+}
+
+fn timer_off(at: Here, mut out: Printer) -> Answer needs { OnMachine } fails { Stop } {
+    try {
+        let job = at.job()?
+        let changed = job.turn_off()?
+        out.say("ok", "timer", "${if job.name.is_empty() { "the job of this home" } else { job.name }} ${if changed { "removed" } else { "was not scheduled" }}")
+        Answer { result: if at.json { job.look(.None).json() } else { "" } }
+    } catch {
+        Trouble { why } => fail Stop { code: FAILED, message: why },
+        RunError { name, args, ended, stdout, stderr } => fail Stop { code: FAILED, message: RunError { name, args, ended, stdout, stderr }.text() },
+    }
+}
+
+fn Timer.json(t: Timer) -> str {
+    let o = Object {}
+    o.text("state", t.state.code())
+    if t.linger is .Some(on) { o.raw("linger", if on { "true" } else { "false" }) }
+    o.optional("error", t.err)
+    o.done()
+}
+
+fn interval(seconds: u64) -> str { if seconds % 3600 == 0 { "${seconds / 3600}h" } else { "${seconds / 60}m" } }
+
+fn timer_does(rig: Rig) -> str {
+    let syncs = "syncs every ${interval(rig.sync_every_s.to_u64())}"
+    let managers = rig.managers ?? []
+    if managers.is_empty() { return "${syncs}, no scheduled upgrades; set upgrade: in rig.yaml to add them" }
+    let tools = [if manager == "mise" { "mise" } else { "Homebrew formulae" } for manager in managers]
+    "${syncs} and upgrades ${std.text.join(tools, " and ")} ${rig.upgrade_every}"
+}
+
+fn linger_hint() -> str needs { std.sys.Env, std.sys.Fs } { "runs only while you are logged in; to run it at boot: sudo loginctl enable-linger ${login_name()}" }

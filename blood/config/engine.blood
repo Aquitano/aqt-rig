@@ -1,0 +1,263 @@
+/// Runs a repo's `rig.ts`: QuickJS runs the code, and everything it imports is resolved and read
+/// here. A module may be a code or data file of the repo, by its path and not through a link, or
+/// the helper aqt-rig serves.
+namespace aqt_rig
+
+pub const ENTRY: str = "rig.ts"
+const HELPER_FILE: str = ".rig/aqt-rig.ts"
+const HELPER_NAME: str = "aqt-rig"
+/// The modules `aqt-rig module add` copies.
+const LIBRARY: str = "agents, argus, cliproxy, git, t3code"
+const LIMIT_NS: i64 = 180_000_000_000
+
+pub struct Evaluated {
+    /// What the default export describes, as JSON.
+    pub plan: str,
+    /// The files of the repo that ran, as slash paths.
+    pub files: Vec<str>,
+    /// What `rig.ts` printed.
+    pub printed: str,
+}
+
+@derive(Copy) enum Text { Result, Printed, Needed, Helper, Used, Imports, Stack }
+
+fn Text.id(t: Text) -> i32 {
+    match t { .Result => 0, .Printed => 1, .Needed => 2, .Helper => 3, .Used => 4, .Imports => 5, .Stack => 6 }
+}
+
+pub extern service Engine {
+    fn open() -> std.ffi.MutPtr<u8> = "rig_open";
+    fn close(r: std.ffi.MutPtr<u8>) = "rig_close";
+    fn answer(r: std.ffi.MutPtr<u8>, from: [u8], specifier: [u8], answer: [u8], refused: i32) = "rig_answer";
+    fn module(r: std.ffi.MutPtr<u8>, name: [u8], url: [u8], file: [u8], source: [u8], typescript: i32) = "rig_module";
+    fn run(r: std.ffi.MutPtr<u8>, entry: [u8], limit_ns: i64) -> i32 = "rig_run";
+    fn text(r: std.ffi.MutPtr<u8>, which: i32, mut out: [u8]) -> u64 = "rig_text";
+    fn dropped(r: std.ffi.MutPtr<u8>) -> u64 = "rig_dropped";
+}
+
+/// An import `from` makes on a line, 0 when a computed `import()` made it. `name` is the module it leads to.
+struct Import { from: str, line: u64, specifier: str, name: str = "" }
+
+/// Why an import was refused: what the engine throws, and the problem it is when that ends the run.
+struct Refusal { thrown: str, problem: Problem }
+
+struct Graph {
+    repo: str,
+    engine: std.ffi.MutPtr<u8>,
+    given: Set<str>,
+    /// The imports of the modules given last, which are still to follow.
+    ahead: Vec<Import> = [],
+    /// Every import that led to a module.
+    imports: Vec<Import> = [],
+    refused: Vec<Refusal> = [],
+}
+
+/// Runs the `rig.ts` of `repo`, an absolute path without links.
+pub fn evaluate(repo: str) -> Evaluated needs { Engine, std.sys.Fs } fails { Problem } {
+    let engine = Engine.open()
+    if engine.is_null() { fail does_not_build(ENTRY, 0, "the JavaScript engine could not start") }
+    defer Engine.close(engine)
+    let g = Graph { repo: repo.clone(), engine, given: Set.new() }
+    if !(std.sys.Fs.exists(join_path(repo, ENTRY)) ?? false) {
+        fail does_not_build(ENTRY, 0, "cannot find ${ENTRY} at the root of the repo")
+    }
+    try { resolve(repo, "", "./${ENTRY}")? } catch { Refused { why, .. } => fail does_not_build(ENTRY, 0, why) }
+    give(mut g, ENTRY)?
+    follow(mut g)
+    loop {
+        match Engine.run(engine, ENTRY, LIMIT_NS) {
+            0 => break,
+            2 => {
+                let needed = parts(text_of(engine, .Needed))
+                g.ahead.push(Import { from: needed[0].clone(), line: 0, specifier: needed[1].clone() })
+                follow(mut g)
+            },
+            3 => fail Problem { message: "does not build: could not run ${ENTRY}: stopped after 3m0s" },
+            _ => fail failure(g),
+        }
+    }
+    let files = [name.clone() for name in parts(text_of(engine, .Used)) if name != HELPER_FILE]
+    Evaluated { plan: text_of(engine, .Result), files, printed: printed(engine) }
+}
+
+/// What the engine ended with a NUL each.
+fn parts(text: str) -> Vec<str> {
+    let parts = text.split("\0")
+    let _ = try parts.pop()
+    parts
+}
+
+fn printed(engine: std.ffi.MutPtr<u8>) -> str needs { Engine } {
+    let text = text_of(engine, .Printed)
+    let dropped = Engine.dropped(engine)
+    if dropped > 0 { text.push("aqt-rig: rig.ts printed ${dropped} bytes more than the 1024 KiB shown\n") }
+    text
+}
+
+/// Why the run failed, at the innermost place of the repo's own code.
+fn failure(g: Graph) -> Problem needs { Engine } {
+    let said = text_of(g.engine, .Result)
+    for refusal in g.refused {
+        if said == "Error: ${refusal.thrown}" { return refusal.problem.clone() }
+    }
+    let before = printed(g.engine)
+    if said == "InternalError: out of memory" {
+        return does_not_build(ENTRY, 0, "${before}aqt-rig: rig.ts used more than 512 MiB of memory, which no config needs")
+    }
+    for frame in text_of(g.engine, .Stack).lines() {
+        let .Some((file, line)) = place(g, frame) else { continue }
+        let site = frame.trim()[3..].clone()
+        if site.starts_with("<anonymous> (") { site = site[13..site.len() - 1].clone() }
+        return does_not_build(file, line, "${before}${said} at ${site}")
+    }
+    // An export that a module lacks has no frame. With one importer its line is known.
+    let importers = [i.clone() for i in g.imports if said.starts_with("SyntaxError: ") && said.ends_with(" in module '${i.name}'")]
+    if importers.len() == 1 { return does_not_build(importers[0].from, importers[0].line, "${before}${said}") }
+    does_not_build(ENTRY, 0, "${before}${said}")
+}
+
+/// The module of the repo a line of the stack stands in, and the line there. It reads
+/// `at name (file:line:column)` or, for a file that does not parse, `at file:line:column`.
+fn place(g: Graph, frame: str) -> Option<(str, u64)> {
+    for name in g.given.items() {
+        if name == HELPER_FILE { continue }
+        for before in ["(", "at "] {
+            let site = "${before}${name}:"
+            if frame.contains(site) { return .Some((name.clone(), std.text.parse_u64(frame.splitn(site, 2)[1].split(":")[0]) ?? 0)) }
+        }
+    }
+    .None
+}
+
+fn text_of(engine: std.ffi.MutPtr<u8>, which: Text) -> str needs { Engine } {
+    let none: Vec<u8> = []
+    let len = Engine.text(engine, which.id(), mut none)
+    let out = std.bytes.Bytes.zeroed(len)
+    let _ = Engine.text(engine, which.id(), mut out.slice_mut(0, len))
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Resolves the imports ahead, and those of the modules they lead to, so only a computed `import()`
+/// makes the engine stop and ask. A refusal only counts once the code gets to the import, so the
+/// engine throws it there.
+fn follow(mut g: Graph) needs { Engine, std.sys.Fs } {
+    loop {
+        let import = g.ahead.pop() ?? break
+        let led: Result<str, Refusal> = try load(mut g, import)
+        match move led {
+            .Ok(name) => {
+                Engine.answer(g.engine, import.from, import.specifier, name, 0)
+                g.imports.push(Import { name, ..import })
+            },
+            .Err(refusal) => {
+                Engine.answer(g.engine, import.from, import.specifier, refusal.thrown, 1)
+                g.refused.push(refusal)
+            },
+        }
+    }
+}
+
+fn load(mut g: Graph, import: Import) -> str needs { Engine, std.sys.Fs } fails { Refusal } {
+    let name = try { resolve(g.repo, import.from, import.specifier)? } catch {
+        Refused { why, ran } => {
+            let problem = if ran { does_not_build(import.from, import.line, why) }
+                else { Problem { path: import.from.clone(), line: import.line, message: why.clone() } }
+            fail Refusal { thrown: why.clone(), problem }
+        },
+    }
+    if !g.given.contains(name) {
+        try { give(mut g, name)? } catch { Problem { path, line, message } => {
+            let problem = Problem { path, line, message }
+            fail Refusal { thrown: problem.text(), problem }
+        } }
+    }
+    name
+}
+
+fn give(mut g: Graph, name: str) needs { Engine, std.sys.Fs } fails { Problem } {
+    let file = join_path(g.repo, name)
+    let source = if name == HELPER_FILE { text_of(g.engine, .Helper) } else {
+        try { std.sys.Fs.read_text(file)? } catch {
+            std.sys.IoError { .. } => fail does_not_build(name, 0, "cannot read ${name}"),
+            std.Malformed { .. } => fail does_not_build(name, 0, "${name} is not UTF-8 text"),
+        }
+    }
+    if is_data(name) { source = data_module(name, source)? }
+    let url = if on_windows() { "file:///" } else { "file://" }
+    std.enc.push_percent(mut url, file.replace(SEPARATOR, "/"), .Path)
+    Engine.module(g.engine, name, url, file, source, if name.ends_with("ts") { 1 } else { 0 })
+    g.given.insert(name.clone())
+    // `ahead` gives the last one first, and the first import of a missing module is the one to name.
+    let imports = parts(text_of(g.engine, .Imports))
+    imports.reverse()
+    for named in imports {
+        let at = named.splitn(" ", 2)
+        g.ahead.push(Import { from: name.clone(), line: std.text.parse_u64(at[0]) ?? 0, specifier: at[1].clone() })
+    }
+}
+
+fn is_data(name: str) -> bool {
+    name.ends_with(".toml") || name.ends_with(".yaml") || name.ends_with(".yml") || name.ends_with(".json")
+}
+
+fn is_code(name: str) -> bool {
+    name.ends_with(".ts") || name.ends_with(".mts") || name.ends_with(".js") || name.ends_with(".mjs")
+}
+
+fn is_inside(name: str) -> bool {
+    let path = "/${name}"
+    !leads_out(name) && !name.starts_with("/") && !path.contains("/node_modules/") && !path.contains("/.git/")
+        && (is_code(name) || is_data(name))
+}
+
+/// Why an import leads nowhere. `ran` is false when the message says all there is to say.
+struct Refused { why: str, ran: bool = true }
+
+fn outside(path: str) -> Refused {
+    Refused { why: "aqt-rig: rig.ts may import only .ts, .mts, .js, .mjs, .toml, .yaml, .yml and .json files inside the repo, not ${path}" }
+}
+
+/// The module an import leads to, as a slash path of the repo.
+fn resolve(repo: str, from: str, specifier: str) -> str needs { std.sys.Fs } fails { Refused } {
+    if specifier == HELPER_NAME { return HELPER_FILE.clone() }
+    if specifier.starts_with("aqt-rig/") { fail Refused { why: library_import(specifier), ran: false } }
+    let is_url = specifier.starts_with("file:")
+    if !is_url && !specifier.starts_with("./") && !specifier.starts_with("../") && !specifier.starts_with("/") {
+        fail Refused { why: "aqt-rig: rig.ts may import only files inside the repo, not ${specifier}" }
+    }
+    if specifier.contains("?") || specifier.contains("#") {
+        fail Refused { why: "aqt-rig: rig.ts may import a file only by its path, without a query or fragment, not ${specifier}" }
+    }
+    let written = ""
+    try { std.enc.push_percent_decode(mut written, if specifier.starts_with("file://") { specifier[7..] } else if is_url { specifier[5..] } else { specifier })? } catch {
+        std.Malformed { .. } => fail Refused { why: "aqt-rig: ${specifier} is not a path" },
+    }
+    // The path of a file URL of Windows is /C:/folder/file.
+    if on_windows() && written.starts_with("/") && is_absolute(written[1..]) { written = written[1..].clone() }
+    let path = clean_path(if written.starts_with("/") || is_absolute(written) { written } else {
+        join_path(join_path(repo, parent_path(from) ?? ""), written)
+    })
+    let name = relative_path(repo, path)
+    if name == HELPER_FILE { return name }
+    if name.starts_with(".rig/lib/") {
+        let module = name.split("/")[2].clone()
+        fail Refused { why: "aqt-rig: ${from} imports ${name}, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from lib/${module}, which aqt-rig module add ${module} makes" }
+    }
+    if name.starts_with(".rig/") { fail Refused { why: "aqt-rig: ${name} is generated for the editor and cannot be imported by rig.ts" } }
+    if !is_inside(name) { fail outside(if leads_out(name) { path } else { name }) }
+    let on_disk = std.sys.Fs.resolve(path) ?? ""
+    if !(std.sys.Fs.exists(on_disk) ?? false) { fail Refused { why: "cannot find ${name}, which ${from} imports" } }
+    if !same_path(on_disk, path) {
+        if !is_inside(relative_path(repo, on_disk)) { fail outside(on_disk) }
+        fail Refused { why: "aqt-rig: rig.ts may not import through a link, as ${name} does" }
+    }
+    name
+}
+
+/// Why `aqt-rig/<module>` cannot be imported: a module of the library is the repo's own copy.
+fn library_import(specifier: str) -> str {
+    let module = specifier.split("/")[1].clone()
+    let serves = "imports ${quoted(specifier)}, but aqt-rig serves only \"aqt-rig\""
+    if !LIBRARY.split(", ").contains(module) { return "${serves}, and its library has no module ${module}; it has ${LIBRARY}" }
+    "${serves}; aqt-rig module add ${module} copies the module into lib/${module} and points the import at the copy"
+}

@@ -1,0 +1,30 @@
+namespace aqt_rig
+
+test "one run at a time has a lock, and the next one has it afterwards" {
+    provide { std.sys.Host, Owner } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let path = join_path(made, "lock")
+            let second: Result<bool, std.sys.IoError> = .Ok(false)
+            assert hold_lock(path, .GiveUp) { =>
+                second = try hold_lock(path, .GiveUp) { => true }
+                true
+            }?
+            assert second is .Err(e) && e.kind is .WouldBlock
+            assert hold_lock(path, .Wait) { => true }?
+        }?
+    }
+}
+
+test "a folder is the same one by any of its names" {
+    provide { std.sys.Host, Owner } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = join_path(made, "folder")
+            make_folders(join_path(made, "other"), 0o700)?
+            make_folders(folder, 0o700)?
+            make_link(join_path(made, "link"), folder)?
+            assert same_folder(folder, join_path(made, "link")) && !same_folder(folder, join_path(made, "other"))
+            assert same_folder(folder, join_path(made, "FOLDER")) == exists_at(join_path(made, "FOLDER"))
+            assert touches_repo(join_path(made, "link/x"), folder) && touches_repo(made, folder) && !touches_repo(join_path(made, "other/x"), folder)
+        }?
+    }
+}

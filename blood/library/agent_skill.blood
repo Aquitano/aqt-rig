@@ -1,0 +1,106 @@
+/// The agent skill that teaches a coding agent to operate aqt-rig: a folder with `SKILL.md`, which
+/// carries a line with the release that wrote it, and the pages it points to.
+namespace aqt_rig
+
+const OWN_SKILL: str = "aqt-rig"
+const SKILL_PAGE: str = "SKILL.md"
+const MARK_START: str = "<!-- Written by aqt-rig "
+const MARK_END: str = "; aqt-rig skill install updates this file. -->"
+
+/// The skills folder of Claude, and the one Codex and OpenCode read.
+const AGENT_FOLDERS: [str; 2] = ["~/.claude/skills", "~/.agents/skills"]
+
+pub enum SkillOutcome {
+    Installed,
+    /// `from` is the release that wrote what was there.
+    Updated { from: str },
+    Unchanged,
+    /// Something aqt-rig did not write, which stays.
+    Foreign,
+}
+
+/// `shown` is the skill's folder as people read it.
+pub struct SkillInstalled { shown: str, outcome: SkillOutcome }
+
+fn SkillOutcome.word(o: SkillOutcome) -> str { match o { .Installed => "installed", .Updated { .. } => "updated", .Unchanged => "unchanged", .Foreign => "foreign" } }
+
+/// The release a file or a repo that this build writes carries.
+fn written_by() -> str { if is_release(VERSION) { VERSION.clone() } else { "dev" } }
+
+/// The skill as an install writes it.
+fn skill_files() -> Vec<TextFile> needs { Shipped } {
+    let files = shipped_files("skills/aqt-rig")
+    for file in mut files { if file.path == SKILL_PAGE { file.text = marked(file.text) } }
+    files
+}
+
+/// `page` with the mark below the lines between `---` at its top.
+fn marked(page: str) -> str {
+    let parts = page.splitn("\n---\n", 2)
+    "${parts[0]}\n---\n\n${MARK_START}${written_by()}${MARK_END}\n\n${without_first_line_ends(parts[1])}"
+}
+
+fn without_first_line_ends(text: str) -> str {
+    let from: u64 = 0
+    while from < text.len() && text.byte(from) == '\n' { from += 1 }
+    text[from..].clone()
+}
+
+/// The release that wrote a page, or an empty text for a page aqt-rig did not write.
+fn release_of_page(page: str) -> str {
+    let text = page.replace("\r\n", "\n")
+    let parts = text.splitn("\n---\n", 2)
+    let body = if text.starts_with("---\n") && parts.len() == 2 { parts[1].clone() } else { text }
+    let line = without_first_line_ends(body).split("\n")[0].clone()
+    let rest = std.text.strip_prefix(line, MARK_START) ?? ""
+    std.text.strip_suffix(rest, MARK_END) ?? ""
+}
+
+/// Installs the skill in the folder of each agent.
+fn install_for_agents(home: str, mut done: Vec<SkillInstalled>) needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
+    for folder in AGENT_FOLDERS {
+        let skills = expand_home(folder, home)
+        if !is_within(canonical(folder_of(skills)), canonical(home)) { fail Trouble { why: "${folder} leads out of the home folder through a link" } }
+        if link_target(skills) is .Some(target) { fail Trouble { why: "${folder} is a link to ${target}, so aqt-rig writes no skill there" } }
+        done.push(install_skill(skills, "${folder}/${OWN_SKILL}")?)
+    }
+}
+
+/// Installs the skill in `from`, the folder of the repo that holds its shared skills.
+fn install_in_repo(repo: str, from: str) -> SkillInstalled needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
+    let folder = clean_path(from)
+    if folder.starts_with("/") || folder == ".." || folder.starts_with("../") { fail Trouble { why: "the skills folder ${from} is outside the repository" } }
+    let linked = link_in_path(repo, "${folder}/${OWN_SKILL}")
+    if !linked.is_empty() && linked != "${folder}/${OWN_SKILL}" { fail Trouble { why: "the skills folder ${from}: ${linked} is a link, and aqt-rig acts on no target behind one" } }
+    install_skill(join_path(repo, folder), "${folder}/${OWN_SKILL}")?
+}
+
+/// Writes the skill into the folder `skills`. What an owner added to a folder aqt-rig wrote stays.
+fn install_skill(skills: str, shown: str) -> SkillInstalled needs { std.sys.Fs, std.sys.FsSys, Shipped } fails { Trouble } {
+    let folder = join_path(skills, OWN_SKILL)
+    let files = skill_files()
+    if !exists_at(folder) {
+        make_whole_folder(folder, files)?
+        return SkillInstalled { shown: shown.clone(), outcome: .Installed }
+    }
+    let from = if entry_at(folder) is .Some(.Dir) { release_of_page(plain_text(join_path(folder, SKILL_PAGE))) } else { "" }
+    if from.is_empty() { return SkillInstalled { shown: shown.clone(), outcome: .Foreign } }
+    let same = true
+    for file in files { if plain_text(join_path(folder, file.path)) != file.text { same = false } }
+    if same { return SkillInstalled { shown: shown.clone(), outcome: .Unchanged } }
+    for file in files {
+        let path = join_path(folder, file.path)
+        if exists_at(path) && !(entry_at(path) is .Some(.File)) { fail Trouble { why: "update ${folder}: ${path} is in the way, not a file, so the skill stays as it was" } }
+    }
+    // The page with the mark goes last, so after a run that was cut off the next one goes on.
+    files.reverse()
+    for file in files { replace_file(join_path(folder, file.path), file.text, false)? }
+    SkillInstalled { shown: shown.clone(), outcome: .Updated { from } }
+}
+
+/// The text of a file that is no link, or nothing.
+fn plain_text(path: str) -> str needs { std.sys.Fs } {
+    if !(entry_at(path) is .Some(.File)) { return "" }
+    let bytes = std.sys.Fs.read(path) ?? []
+    std.text.from_utf8_lossy(bytes.view_of())
+}

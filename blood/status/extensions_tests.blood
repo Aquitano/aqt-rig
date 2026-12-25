@@ -1,0 +1,82 @@
+namespace aqt_rig
+
+test "the reason an extension failed is the message of its error, or what it printed last" {
+    assert last_message("Error: setup\n    at x\n\nfile:1\nthrow new Error()\n^\n\nError: boom\n    at y {\n  code: 'E'\n}\n\nNode.js v26.14.0\n") == "Error: boom"
+    assert last_message("one\nAPI token missing  \n\n") == "API token missing"
+    assert last_message(" \n}\n") == ""
+}
+
+test "only a Node that runs .ts files without a flag runs extensions" {
+    for good in ["v22.18.0", "v22.19.1", "v23.6.0", "v24.0.0", "v27.0.0-nightly2026"] { assert runs_typescript(good) }
+    for bad in ["v20.11.0", "v22.17.1", "v23.5.0", "v22", "22.18.0", "", "nope"] { assert !runs_typescript(bad) }
+}
+
+test "an extension is a folder with a plain name" {
+    for good in ["a", "9-b", "change-log"] { assert is_extension_name(good) }
+    for bad in ["", "-a", "Lib", "a_b", "a.b"] { assert !is_extension_name(bad) }
+}
+
+test "an extension that imports the bare name of the helper is a problem, unless Node drops the import" {
+    assert bare_import_line("import type { Status } from \"aqt-rig\";\nimport { readEvent } from \"aqt-rig\";\n") == 2
+    assert bare_import_line("export * from 'aqt-rig';") == 1 && bare_import_line("\n\nimport \"aqt-rig\"") == 3
+    assert bare_import_line("import type from \"aqt-rig\"") == 1 && bare_import_line("import type, { a } from \"aqt-rig\"") == 1 && bare_import_line("import { typed } from \"aqt-rig\"") == 1
+    assert bare_import_line("const { readEvent } = await import(\"aqt-rig\")") == 1
+    assert bare_import_line("export type {\n  Status,\n} from \"aqt-rig\"; type S = import(\"aqt-rig\").Status; import { a } from \"aqt-rig/git\"; // import \"aqt-rig\"") == 0
+}
+
+test "check_extensions names each file of code that Node would load, and how far up the helper is" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let repo = test_path(made)
+            assert check_extensions(repo).is_empty()
+            for (path, text) in [("a/index.ts", "import { readEvent } from \"aqt-rig\";"), ("a/lib/b.mjs", "\nexport * from \"aqt-rig\";"), ("a/augment.d.ts", "import \"aqt-rig\";"),
+                ("a/README.md", "import \"aqt-rig\";"), ("a/node_modules/x/index.js", "import \"aqt-rig\";"), ("b/index.ts", "import { readEvent } from \"../../.rig/aqt-rig.ts\";")] {
+                replace_file("${repo}/extensions/${path}", text, false)?
+            }
+            let found = check_extensions(repo)
+            assert [problem.path.clone() for problem in found] == ["extensions/a/index.ts", "extensions/a/lib/b.mjs"]
+            assert found[0].line == 1 && found[0].message.ends_with("import \"../../.rig/aqt-rig.ts\" instead")
+            assert found[1].line == 2 && found[1].message.ends_with("import \"../../../.rig/aqt-rig.ts\" instead")
+        }?
+    }
+}
+
+test "an extension counts once it is committed, in the checkout itself" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let git = Git { folder: folder.clone() }
+            let _ = git.text(["init", "-q", "-b", "main"])?
+            replace_file("${folder}/extensions/a/index.ts", "", false)?
+            replace_file("${folder}/inner/rig.yaml", "", false)?
+            assert !has_extension(folder)?
+            let _ = git.text(["add", "-A"])?
+            let _ = git.text(["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "one"])?
+            assert has_extension(folder)? && !has_extension("${folder}/inner")?
+            replace_file("${folder}/.git/refs/heads/main", "", false)?
+            assert (try has_extension(folder)) is .Err(_)
+        }?
+    }
+}
+
+test "no Node that fits is told apart from a look that failed" {
+    provide { std.sys.Host, Owner, std.sys.FsSys, Prompter.Terminal } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let home = test_path(made)
+            make_script(own_tool(home, .Node), "exit 1")?
+            make_script("${home}/.local/bin/node", "echo v20.11.0")?
+            let search = if on_windows() { native("${home}/.local/bin") } else { "${home}/.local/bin" }
+            let node = if on_windows() { native("${home}/.local/bin/node.cmd") } else { "${home}/.local/bin/node" }
+            let none: Result<str, NoNode> = try find_node(home, home, search, false)
+            assert none is .Err(.NoneRuns { why }) && why == "${NEEDS_NODE}; found v20.11.0 at ${node}; aqt-rig tools downloads one for this checkout"
+            if on_windows() { return } // No script can stand in for an `.exe`, and none can send a signal.
+            make_script(own_tool(home, .Node), "echo v26.14.0")?
+            assert find_node(home, home, search, false)? == own_tool(home, .Node)
+            make_script("${home}/.local/bin/node", "kill -TERM $$PPID; sleep 5")?
+            let stopped: Result<str, NoNode> = try find_node(home, home, search, false)
+            assert stopped is .Err(.NotLooked { why }) && why == NOT_STARTED
+            replace_file("${home}/file", "", false)?
+            assert (try find_node("${home}/file", home, search, false)) is .Err(.NotLooked { .. })
+        }?
+    }
+}

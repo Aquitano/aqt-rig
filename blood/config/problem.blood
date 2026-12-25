@@ -1,0 +1,44 @@
+/// What is wrong in the config, and where.
+namespace aqt_rig
+
+pub struct Problem {
+    /// A slash path of the repo.
+    pub path: str = "rig.ts",
+    /// 0 when the problem is with the whole file.
+    pub line: u64 = 0,
+    pub message: str,
+    /// The code in the envelope of `--json`.
+    pub code: str = "config-invalid",
+    /// How many other problems the config has.
+    pub more: u64 = 0,
+}
+
+pub fn Problem.text(p: Problem) -> str {
+    let more = if p.more == 0 { "" } else { " (and ${p.more} more; aqt-rig validate lists them)" }
+    if p.line == 0 { "${p.path}: ${p.message}${more}" } else { "${p.path}:${p.line}: ${p.message}${more}" }
+}
+
+fn Problem.is_same(p: Problem, other: Problem) -> bool { p.path == other.path && p.line == other.line && p.message == other.message }
+
+/// Fails with the first problem, which counts the others.
+fn stop_on(problems: Vec<Problem>) fails { Problem } {
+    if problems.is_empty() { return }
+    let first = problems[0].clone()
+    first.more = problems.len() - 1
+    fail first
+}
+
+/// A `rig.ts` that did not run to its end, with what it said.
+fn does_not_build(path: str, line: u64, said: str) -> Problem {
+    Problem { path: path.clone(), line, message: "does not build: could not run rig.ts:\n${said}" }
+}
+
+/// The line of `text` that first holds `part`, or 1.
+fn line_of(text: str, part: str) -> u64 {
+    let line: u64 = 0
+    for each in text.lines() {
+        line = line + 1
+        if each.contains(part) { return line }
+    }
+    1
+}

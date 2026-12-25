@@ -1,0 +1,200 @@
+/// `self-upgrade`, and the release the timer's sync installs when `machine.yaml` says `self_upgrade: on`.
+namespace aqt_rig
+
+fn self_upgrader(at: Here) -> SelfUpgrade needs { std.sys.Fs, std.sys.Stdio, Owner } fails { Trouble } {
+    SelfUpgrade { home: at.home.clone(), program: this_program()?, limit: if has_person() { 0 } else { SELF_LIMIT } }
+}
+
+/// Installs the release named, or the latest one, when the pin allows it and mise installed this one.
+fn self_upgrade_command(at: Here, version: Option<str>, dry: bool, mut out: Printer) -> Answer needs { OnMachine } fails { Stop } {
+    let named = version ?? ""
+    if version.is_some() && !is_release(named) { fail wrong_use("${quoted(named)} is not one release, such as 0.10.0: no v, no range and no latest") }
+    let repo = chosen_repo(at, "self-upgrade")?.path
+    let pin = pin_to_meet(at, repo)?
+    let running = if is_release(release_in(VERSION)) { release_in(VERSION) } else { "" }
+    if !named.is_empty() { refuse_release(pin, running, named, mut out)? }
+    try {
+        let upgrader = self_upgrader(at)?
+        let _ = upgrader.find(running)?
+        let wanted = release_to_install(at, running, named)?
+        refuse_release(pin, running, wanted, mut out)?
+        // A job on another release than the one the pin names could never sync, so it moves back too.
+        let back = pin == wanted
+        if wanted == running {
+            out.say("ok", "release", "this already is release ${running}")
+            move_job_to(at, repo, upgrader.program, wanted, dry, back, mut out)
+            return Answer { result: self_upgrade_json(dry, running, wanted, false) }
+        }
+        if dry {
+            let file = upgrader.find(wanted)?
+            out.say("info", "release", "would install ${wanted} through mise in place of ${release_in(VERSION)}")
+            move_job_to(at, repo, file.path, wanted, true, back, mut out)
+            out.say("ok", "done", "dry run, nothing changed")
+            return Answer { result: self_upgrade_json(true, running, wanted, false) }
+        }
+        out.say("info", "release", "installing ${wanted} through mise")
+        let file = try { upgrader.install(wanted, "")? } catch { why => fail Stop { result: self_upgrade_json(false, running, wanted, false), ..why.stop("could not install ${wanted}, and ${release_in(VERSION)} stays in use: ") } }
+        out.say("ok", "release", "installed ${wanted} in place of ${release_in(VERSION)}")
+        move_job_to(at, repo, file.path, wanted, false, back, mut out)
+        out.say("ok", "done", "the next aqt-rig command runs ${wanted}; aqt-rig sync takes in and applies the config with it")
+        Answer { result: self_upgrade_json(false, running, wanted, true) }
+    } catch {
+        Trouble { why } => fail failed(why),
+        Interrupted {} => fail NoInstall.Interrupted.stop(""),
+        NoInstall.NotMise => { say_how_by_hand(named, mut out); Answer { code: ATTENTION } },
+        NoInstall.Busy => fail NoInstall.Busy.stop(""),
+        NoInstall.Interrupted => fail NoInstall.Interrupted.stop(""),
+        NoInstall.Broken { why } => fail failed(why),
+        _ => ?,
+    }
+}
+
+fn NoInstall.why(n: NoInstall) -> str {
+    match n {
+        .NotMise => "mise did not install this aqt-rig",
+        .Busy => "another upgrade is running",
+        .Interrupted => INTERRUPTED.why,
+        .Broken { why } => why.clone(),
+    }
+}
+
+fn NoInstall.stop(n: NoInstall, before: str) -> Stop {
+    Stop { code: FAILED, message: "${before}${n.why()}", error_code: match n { .Interrupted => INTERRUPTED.error_code, .Busy => "lock-held", _ => "" } }
+}
+
+fn self_upgrade_json(dry: bool, from: str, to: str, changed: bool) -> str {
+    let o = Object {}
+    o.raw("dry_run", yes_no(dry))
+    o.text("from", from)
+    o.text("to", to)
+    o.raw("changed", yes_no(changed))
+    o.done()
+}
+
+/// The pin this machine has to meet: the one the last sync of the checkout held for while it holds, else
+/// the one the checkout has. A `rig.yaml` that only a newer release can read does not stop the upgrade,
+/// unless nothing tells whether it pins a release.
+fn pin_to_meet(at: Here, repo: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let problems: Vec<Problem> = []
+    let pin = read_rig(repo, mut problems).pin
+    if pin.is_empty() && !problems.is_empty() {
+        let written: Result<Data, Trouble> = try { rig_data(read_whole(join_path(repo, RIG_FILE))?)? }
+        if !(written is .Ok(rig) && rig.at(["rig"]).is_none()) { let _ = rig_settings(repo)? }
+    }
+    let held_for = try { wanted_release(open_store(at.home).load()?, repo) } catch { e => fail failed(e.why) }
+    if held_for.is_empty() { pin } else { held_for }
+}
+
+/// Refuses a release the pin does not allow, and one older than this one unless the pin names exactly it.
+fn refuse_release(pin: str, running: str, wanted: str, mut out: Printer) needs { Console } fails { Stop } {
+    if pin_holds(judge_pin(pin, wanted)) {
+        let allowed = pinned_release(pin)
+        let how = if allowed.is_empty() || allowed == running { "" } else { "; aqt-rig self-upgrade ${allowed} installs a release it allows" }
+        out.say("fail", "pin", "the repo pins ${pin}, which does not allow ${wanted}${how}")
+        fail Stop { code: ATTENTION, message: "", error_code: "rig-version" }
+    }
+    if !running.is_empty() && compare_releases(wanted, running) < 0 && pin != wanted {
+        fail Stop { code: ATTENTION, message: "${wanted} is older than this release, ${running}; self-upgrade goes back only to the one release rig: in rig.yaml names" }
+    }
+}
+
+/// The release named, once GitHub has it, or the latest one, or this one when it is newer than that.
+fn release_to_install(at: Here, running: str, named: str) -> str needs { OnMachine } fails { Trouble, Interrupted } {
+    if named.is_empty() {
+        let latest = latest_release(at.home)?
+        return if !running.is_empty() && compare_releases(latest, running) < 0 { running.clone() } else { latest }
+    }
+    if named != running { check_release(named, at.home, "nothing is installed")? }
+    named.clone()
+}
+
+fn say_how_by_hand(named: str, mut out: Printer) needs { Console } {
+    let (page, version, module) = if named.is_empty() { ("${RELEASES}/latest", "latest", "latest") } else { ("${RELEASES}/tag/v${named}", named.clone(), "v${named}") }
+    out.say("fail", "release", "mise did not install this aqt-rig, so nothing changed. Install the release the way you installed this one:")
+    out.say("info", "", "from ${page}, or with go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@${module}")
+    out.say("info", "", "To let mise install it: mise use -g --pin ${SELF_TOOL}@${version}")
+    out.say("info", "", "Then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated.")
+}
+
+/// Moves the job to `program`, which is `release`, by the rules of `move_job`, and says why a job it
+/// leaves alone stays as it is.
+fn move_job_to(at: Here, repo: str, program: str, release: str, dry: bool, back: bool, mut out: Printer) needs { OnMachine } {
+    try {
+        let spec = JobSpec { program: program.clone(), ..wanted_job(at, repo, rig_settings(repo)?)? }
+        let job = at.job()?
+        let now = job.look(.Some(spec.clone()))
+        if !now.err.is_empty() { fail Trouble { why: now.err.clone() } }
+        if now.state == .Unknown { out.say("info", "timer", "this machine has no scheduler, so there is no job to move"); return }
+        if now.state == .Off { out.say("info", "timer", "off, so there is no job to move"); return }
+        if job.is_overridden(spec)? {
+            out.say("warn", "timer", "${job.name} stays as it is, since systemd runs it with another command than aqt-rig wrote, as from a drop-in; change that command to ${program} yourself")
+            return
+        }
+        if move_job(at, job, spec, release, dry, back, mut out) { return }
+        if now.state == .On { out.say("ok", "timer", "${job.name} already runs ${release}") }
+        else { out.say("warn", "timer", "${job.name} stays as it is, since it runs no older release or differs from the job aqt-rig timer on schedules in more than its binary; aqt-rig timer on replaces it") }
+    } catch {
+        Trouble { why } => out.say("warn", "timer", "the job stays as it is: ${why}"),
+        Stop { message, .. } => out.say("warn", "timer", "the job stays as it is: ${message}"),
+        RunError { name, args, ended, stdout, stderr } => out.say("warn", "timer", "the job stays as it is: ${RunError { name, args, ended, stdout, stderr }.text()}"),
+    }
+}
+
+/// Installs the newer release a sync of the timer held for and moves the job to it. Gives the program
+/// that goes on with the sync, or an empty text when it could not be installed, which status then says,
+/// or was tried within the last day.
+fn install_pinned(at: Here, repo: str, wanted: str, pin: str, mut interrupted: bool, mut out: Printer) -> str needs { OnMachine } {
+    let store = open_store(at.home)
+    let before = try { store.load()? } catch { e => { out.say("fail", "release", e.why); return "" } }
+    if before.at([SELF_UPGRADE]) is .Some(last) && last.word("release") == wanted {
+        let tried = std.time.parse_rfc3339(last.word("at")) ?? std.time.Timestamp { ns: 0 }
+        if std.sys.Clock.wall().ns - tried.ns < SELF_RETRY_NS {
+            out.say("info", "release", "could not install ${wanted} within the last day, so this sync does not try again; aqt-rig self-upgrade ${wanted} does")
+            return ""
+        }
+    }
+    out.say("info", "release", "installing ${wanted} through mise, as machine.yaml says self_upgrade: on")
+    let installed: Result<ReleaseFile, NoInstall> = try {
+        try { self_upgrader(at)?.install(wanted, pin)? } catch { Trouble { why } => fail NoInstall.Broken { why }, _ => ? }
+    }
+    match installed {
+        .Err(.Interrupted) => { interrupted = true; "" },
+        .Err(.Busy) => { out.say("info", "release", "another upgrade is running; the next sync tries again"); "" },
+        .Err(why) => {
+            let failure = words([("release", wanted.clone()), ("at", now_text()), ("error", why.why())])
+            save_self_upgrade(store, .Some(failure), mut out)
+            out.say("fail", "release", "could not install ${wanted}, and ${release_in(VERSION)} stays in use: ${why.why()}")
+            ""
+        },
+        .Ok(file) => {
+            if before.at([SELF_UPGRADE]).is_some() { save_self_upgrade(store, .None, mut out) }
+            out.say("ok", "release", "${file.release} is installed and runs this sync again")
+            // launchd stops a job's own process before it loads the job again.
+            if std.os.macos() { out.say("info", "timer", "the job keeps its binary and hands over to ${file.release} on each run, since launchd would stop this run to change it; an aqt-rig sync started by hand moves it") }
+            else { move_job_to(at, repo, file.path, file.release, false, false, mut out) }
+            file.path.clone()
+        },
+    }
+}
+
+fn save_self_upgrade(store: Store, failure: Option<Data>, mut out: Printer) needs { OnMachine } {
+    let saved: Result<(), Trouble> = try store.update({ mut state => state.edit(Edit { path: [SELF_UPGRADE], to: failure.clone() }) })
+    if saved is .Err(e) { out.say("fail", "release", "could not save how it went: ${e.why}") }
+}
+
+/// Lets the release at `program` run this command again in place of this process, with the whole
+/// environment, the 1Password token of the job included. What stops this process stops that one too.
+fn hand_over(at: Here, program: str) -> Answer needs { OnMachine } fails { Stop } {
+    let args = std.os.args()
+    let again = Program { name: program.clone(), path: program.clone(), args, folder: at.folder.clone(), env: ["${name}=${value}" for (name, value) in own_env()], output: .Terminal, steady: true }
+    let ran: Result<RanProgram, RunError> = try start_program(again)
+    let code = match ran {
+        .Ok(_) => DONE,
+        .Err(e) => match e.ended {
+            .Exited { code } => code,
+            .NotFound | .NotStarted { .. } => fail failed(e.ended.why()),
+            _ => FAILED,
+        },
+    }
+    Answer { code, document: true }
+}

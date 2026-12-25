@@ -1,0 +1,302 @@
+/// The content mapper: TypeScript 7.1 starts aqt-rig for a project and asks it, over standard input
+/// and output, for the types of the data files that `rig.ts` imports and of the repo itself. One loop
+/// answers, and while nothing is asked it looks for new files and newer schemas.
+namespace aqt_rig
+
+/// Set to `1` by `validate`, whose tsc ends after one look at the project.
+const MAPPER_ONCE: str = "AQT_RIG_MAPPER_ONCE"
+
+const MOST_REQUEST: u64 = 32 << 20
+const MOST_HEADER: u64 = 4096
+
+/// How often the folders are looked at, for every thousand of them, so that a huge repo costs no more
+/// than a small one.
+const LOOK_EVERY: u64 = SECOND
+
+/// What TypeScript sent and nothing answered yet. `queue` is empty for a file, which never makes one wait.
+struct Requests { data: std.bytes.Bytes, queue: Vec<std.sys.Poller>, events: Vec<std.sys.PollEvent> = [] }
+
+/// A project TypeScript opened.
+struct EditorProject {
+    handle: str,
+    repo: str,
+    /// The types of the repo, or why there are none.
+    text: str = "",
+    why: str = "run aqt-rig --repo . validate to set up the TypeScript mapper",
+    /// The part of `text` that a new file changes.
+    of_files: str = "",
+    /// `machines.yaml`, when its profiles are checked.
+    machines: str = "",
+    /// The files whose change makes TypeScript open the project again.
+    watched: Vec<str> = [],
+    folders: Vec<FolderTime> = [],
+    schemas: Vec<SchemaCopy> = [],
+}
+
+bundle Mapping = { OnMachine, std.sys.Poll }
+
+/// Answers TypeScript until it closes standard input.
+fn serve_mapper(home: str) -> u8 needs { Mapping } fails { std.sys.IoError } {
+    let input = Requests { data: std.bytes.Bytes.new(), queue: poll_input() }
+    let projects: Vec<EditorProject> = []
+    try {
+        loop {
+            while input.next()? is .Some(request) {
+                let reply = answer_typescript(mut projects, request, home)?
+                if !reply.is_empty() { std.sys.Stdio.write_out("Content-Length: ${reply.len()}\r\n\r\n${reply}")? }
+            }
+            while !projects.is_empty() && !input.is_waiting(rest_for(projects)) { for project in mut projects { project.look_again(home, mut input) } }
+            if std.sys.Stdio.read_in(mut input.data)? == 0 {
+                if input.data.len() == 0 { return DONE }
+                fail Trouble { why: "read content mapper request: unexpected EOF" }
+            }
+        }
+    } catch {
+        Trouble { why } => { std.sys.Stdio.eprintln(why); FAILED },
+        std.json.Bad { at, expected, .. } => { std.sys.Stdio.eprintln("decode content mapper request: expected ${expected} at byte ${at}"); FAILED },
+        Interrupted {} => FAILED,
+        _ => ?,
+    }
+}
+
+fn rest_for(projects: Vec<EditorProject>) -> u64 {
+    let folders: u64 = 0
+    for project in projects { folders += project.folders.len() }
+    LOOK_EVERY * (1 + folders / 1000)
+}
+
+fn poll_input() -> Vec<std.sys.Poller> needs { std.sys.Poll } {
+    try {
+        let poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        [poller]
+    } catch { _ => [] }
+}
+
+/// Whether there is something to read, its end included, within `ns`.
+fn Requests.is_waiting(mut r: Requests, ns: u64) -> bool needs { std.sys.Poll, Owner } {
+    if std.os.target() is .Windows { return Owner.input_waits((ns / 1_000_000).to_u32()) != 0 }
+    r.queue.is_empty() || (std.sys.Poll.wait(mut r.queue[0], mut r.events, .Some(ns)) ?? 1) > 0
+}
+
+/// Takes the first whole request.
+fn Requests.next(mut r: Requests) -> Option<str> fails { Trouble } {
+    let .Some((from, length)) = read_header(r.data.view_of())? else { return .None }
+    if r.data.len() < from + length { return .None }
+    let request = std.text.from_utf8_lossy(r.data.view_of()[from..from + length])
+    r.data.consume(from + length)
+    .Some(request)
+}
+
+/// Where the body starts and how long it is, or `None` while the header is not whole.
+fn read_header(data: [u8]) -> Option<(u64, u64)> fails { Trouble } {
+    let line_start: u64 = 0
+    let length: u64 = 0
+    for i in 0..std.num.min(data.len(), MOST_HEADER) {
+        if data[i] != '\n' { continue }
+        let line = std.text.from_utf8_lossy(data[line_start..i]).trim()
+        line_start = i + 1
+        if line.is_empty() {
+            if length == 0 || length > MOST_REQUEST { fail Trouble { why: "read content mapper request: invalid content length ${length}" } }
+            return .Some((line_start, length))
+        }
+        let parts = line.splitn(":", 2)
+        if parts.len() == 2 && std.text.eq_fold(parts[0], "Content-Length") {
+            length = std.text.parse_u64(parts[1].trim()) ?? fail Trouble { why: "read content mapper request: invalid content length ${parts[1].trim()}" }
+        }
+    }
+    if data.len() >= MOST_HEADER { fail Trouble { why: "read content mapper request: the header is too long" } }
+    .None
+}
+
+/// The reply to one request, or an empty text for a message that asks for none.
+fn answer_typescript(mut projects: Vec<EditorProject>, request: str, home: str) -> str needs { OnMachine } fails { std.json.Bad, Interrupted } {
+    let asked = std.json.Cursor.new(request)
+    let .Some(id) = asked.get_field("id")? else { return "" }
+    let params = asked.opt_field("params")? ?? std.json.Cursor.new("{}")
+    let handle = params.str_or("projectHandle", "")?
+    let result = match asked.str_or("method", "")? {
+        "initialize" => "{\"diagnosticSource\":\"RIG\",\"positionEncoding\":\"utf-8\",\"protocolVersion\":1}",
+        "openProject" => {
+            let project = open_project(handle, folder_of(params.str_or("configFileName", "")?), home)?
+            projects.retain({ other => other.handle != handle })
+            let opened = project.opened()
+            projects.push(project)
+            opened
+        },
+        "transform" => transform(projects, handle, params.str_or("fileName", "")?, params.str_or("content", "")?),
+        "closeProject" => {
+            projects.retain({ other => other.handle != handle })
+            "null"
+        },
+        _ => "",
+    }
+    let o = Object {}
+    if result.is_empty() { o.raw("error", "{\"code\":-32601,\"message\":\"unknown content mapper method\"}") }
+    o.raw("id", std.text.from_utf8_lossy(id.raw()?))
+    o.text("jsonrpc", "2.0")
+    if !result.is_empty() { o.raw("result", result) }
+    o.done()
+}
+
+fn open_project(handle: str, repo: str, home: str) -> EditorProject needs { OnMachine } fails { Interrupted } {
+    let p = EditorProject { handle: handle.clone(), repo: repo.clone() }
+    if !is_absolute(repo) || !mapper_ready(repo) { return p }
+    let once = (std.sys.Env.var(MAPPER_ONCE) ?? "") == "1"
+    if !once { p.folders = folder_times(repo) }
+    try {
+        let files = repo_files(repo)?
+        p.watched = watched_files(repo, files)
+        p.of_files = repository_types(repo, files)
+        p.text = "${editor_values(home, repo)?}${p.of_files}"
+        p.schemas = schema_copies(home, files)
+        for copy in p.schemas {
+            p.watched.push(copy.file.replace(SEPARATOR, "/"))
+            if !copy.text.is_empty() { p.text.push("declare module \"aqt-rig\" { interface AgentSchemas { ${copy.schema.name}: ${copy.text} } }\n") }
+        }
+        if once { p.schemas = [] }
+        // TypeScript never sees a watched file whose folder is made later.
+        for copy in p.schemas { let _ = try make_folders(folder_of(copy.file), 0o700) }
+        p.why = ""
+    } catch {
+        Trouble { why } => { p.text = ""; p.why = why; if p.watched.is_empty() { p.watched = watched_files(repo, []) } },
+        Interrupted {} => fail Interrupted {},
+    }
+    // validate checks what is saved itself, also without TypeScript.
+    let machines = join_path(repo, "machines.yaml")
+    if p.why.is_empty() && !once && uses_mapper(repo, [".yaml"]) && entry_at(machines) is .Some(.File) {
+        p.text.push("import type {} from \"../../machines.yaml\";\n")
+        p.machines = machines.replace(SEPARATOR, "/")
+    }
+    p
+}
+
+/// The types of the values, which Varlock writes into a folder that is gone again after.
+fn editor_values(home: str, repo: str) -> str needs { OnMachine } fails { Trouble, Interrupted } {
+    if !has_schema(repo) { return "export type CoercedEnvSchema = {}; export type PublicCoercedEnvSchema = {};\n" }
+    let (process, seed) = std.sys.Fs.temp_seed("types")
+    let folder = ".rig/types-${process}-${seed}"
+    defer remove_folder(join_path(repo, folder))
+    let varlock = Varlock { home: home.clone(), repo: repo.clone() }
+    value_types(mut varlock, folder, "varlock-types.ts")?
+}
+
+/// Files that come and go are seen in their folders, so these are the ones whose content counts.
+fn watched_files(repo: str, files: Vec<str>) -> Vec<str> needs { Programs } {
+    let names: Vec<str> = [MAPPER_INDEX, SCHEMA, ".gitignore"]
+    for file in files {
+        let name = name_of(file)
+        if name == "SKILL.md" || name == ".gitignore" || name == ".env" || name.starts_with(".env.") { names.push(file.clone()) }
+    }
+    let paths = [join_path(repo, name) for name in names]
+    // The `.git` of a worktree is a file that names the folder with the index.
+    let index = join_path(repo, ".git/index")
+    paths.push(if is_file(join_path(repo, ".git")) { Git { folder: repo.clone() }.git_path("index") ?? index } else { index })
+    paths.sort()
+    paths.dedup()
+    [path.replace(SEPARATOR, "/") for path in paths]
+}
+
+fn EditorProject.opened(p: EditorProject) -> str {
+    let o = Object {}
+    o.text("configIdentity", std.enc.hex_str_in(std.crypto.sha256("${p.text}\0${p.why}"), .Lower))
+    o.raw("watchedFiles", json_texts(p.watched))
+    o.done()
+}
+
+/// Has TypeScript open the project again when files came or went that its types name.
+fn EditorProject.look_again(mut p: EditorProject, home: str, mut input: Requests) needs { Mapping } {
+    for copy in mut p.schemas { copy.refresh(home, mut input) }
+    if !have_changed(p.folders) { return }
+    let folders = folder_times(p.repo)
+    let files = repo_files(p.repo) ?? return
+    p.folders = folders
+    let types = repository_types(p.repo, files)
+    if types == p.of_files || !mapper_ready(p.repo) { return }
+    let told: Result<(), Trouble> = try write_editor_file(p.repo, MAPPER_INDEX, "// Repo paths changed. ${std.sys.Clock.wall().ns}\n")
+    if told is .Ok(_) { p.of_files = types }
+}
+
+/// A file as the TypeScript module that stands for it.
+fn transform(projects: Vec<EditorProject>, handle: str, file: str, content: str) -> str {
+    let at = projects.find_index({ p => p.handle == handle })
+    if file.ends_with(".aqt") {
+        let why = if at is .Some(at) { projects[at].why.clone() } else { EditorProject { handle: "", repo: "" }.why.clone() }
+        return if why.is_empty() { module_result(projects[at ?? 0].text) } else { wrong_data(content, 1, why) }
+    }
+    let machines = if at is .Some(at) { projects[at].machines == file } else { false }
+    // machines.yaml is optional, so it may hold comments alone.
+    if machines && is_only_comments(content) { return module_result("export default undefined;") }
+    if !is_data(file) { return wrong_data(content, 1, "unsupported data file ${file}") }
+    let read: Result<str, Problem> = try data_json(file, content)
+    match read {
+        .Err(problem) => wrong_data(content, problem.line, std.text.strip_prefix(problem.message, "RIG1: ") ?? problem.message.clone()),
+        .Ok(json) => {
+            let module = "const data = { value: ${json} } as const; export default data.value;"
+            if machines { check_profiles(module, content) } else { module_result(module) }
+        },
+    }
+}
+
+fn is_only_comments(content: str) -> bool {
+    for line in content.lines() { if !line.trim().is_empty() && !line.trim().starts_with("#") { return false } }
+    true
+}
+
+fn module_result(text: str) -> str { "{\"extension\":\".ts\",\"text\":${json_text(text)}}" }
+
+/// A module of any type, with what is wrong at a line of the content.
+fn wrong_data(content: str, line: u64, why: str) -> str {
+    let lines = source_lines(content)
+    let (start, length) = lines[std.num.min(line, lines.len()) - 1]
+    "{\"diagnostics\":[{\"code\":1,\"length\":${length},\"messageText\":${json_text(why)},\"start\":${start}}],\"extension\":\".ts\",\"text\":\"declare const data: any; export default data;\"}"
+}
+
+/// Where each line starts and how long it is, in bytes.
+fn source_lines(content: str) -> Vec<(u64, u64)> {
+    let lines: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    for i in 0..content.len() {
+        let c = content.byte(i)
+        if c == '\n' && i > 0 && content.byte(i - 1) == '\r' { start = i + 1; continue }
+        if c == '\n' || c == '\r' { lines.push((start, i - start)); start = i + 1 }
+    }
+    lines.push((start, content.len() - start))
+    lines
+}
+
+/// Adds the profiles that `machines.yaml` assigns to its module, where TypeScript compares them with
+/// those of `rig.ts`. Each stands for its line, and only in messages: a quick fix would replace the
+/// whole line, the id of the machine included.
+fn check_profiles(module: str, content: str) -> str {
+    let text = "${module}\ntype Name = import(\"aqt-rig\").ProfileNames<typeof import(\"./rig.ts\").default>;\n["
+    let ignored = Settings { path: "machines.yaml" }
+    let mappings: Vec<str> = []
+    let lines = source_lines(content)
+    let at: u64 = 0
+    if parse_settings(mut ignored, "machines.yaml", content).shape is .Map { entries } {
+        for e in entries {
+            at = line_of_key(content, lines, at, e.key)
+            let .Text { text: profile } = e.value.shape else { continue }
+            if profile.is_empty() || !is_machine_id(e.key) { continue }
+            let name = json_text(profile)
+            mappings.push("[${text.len()},${name.len()},${lines[at].0},${lines[at].1},1,0]")
+            text.push("${name},")
+        }
+    }
+    text.push("] satisfies readonly Name[];")
+    "{\"extension\":\".ts\",\"mappings\":${json_list(mappings)},\"text\":${json_text(text)}}"
+}
+
+/// The first line from `from` on that starts with the key, or `from` itself. The parser keeps no lines,
+/// and a comment can hold the key too.
+fn line_of_key(content: str, lines: Vec<(u64, u64)>, from: u64, key: str) -> u64 {
+    for i in from..lines.len() {
+        let line = content[lines[i].0..lines[i].0 + lines[i].1].trim()
+        for quote in ["", "\"", "'"] {
+            let start = "${quote}${key}${quote}"
+            if line.starts_with(start) && line[start.len()..].trim().starts_with(":") { return i }
+        }
+    }
+    from
+}

@@ -1,0 +1,993 @@
+/// Making a machine match its checkout: the calls of the profile in the order `rig.ts` made them,
+/// then the links to skills.
+namespace aqt_rig
+
+/// Prints what a command does, line by line, or keeps the lines for `--json`.
+pub struct Printer {
+    json: bool,
+    color: bool = false,
+    lines: Vec<Line> = [],
+    /// The file that gets each line too, with the time.
+    log: str = "",
+}
+
+fn Printer.say(mut p: Printer, level: str, label: str, text: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let line = Line { level: level.clone(), label: label.clone(), text: text.clone() }
+    if !p.log.is_empty() { append_line(p.log, line) }
+    if !p.json { let _ = try std.sys.Stdio.write_out(show_line(line, p.color)) }
+    p.lines.push(line)
+}
+
+/// A log that cannot be written stops nothing.
+fn append_line(log: str, line: Line) needs { std.sys.Fs, std.sys.Clock } {
+    let label = line.label.clone()
+    while label.len() < 8 { label.push(" ") }
+    let now = std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 }
+    let _ = try {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log), .Append, 0o600)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, "${std.time.format_rfc3339(now)} ${label} ${line.text}\n")?
+    }
+}
+
+/// Text for people that is no line of its own. `--json` leaves it out.
+fn Printer.show(p: Printer, text: str) needs { std.sys.Stdio } { if !p.json { let _ = try std.sys.Stdio.write_out(text) } }
+
+/// What a run is asked to do, and on which machine.
+pub struct ApplyAsk {
+    home: str,
+    repo: str,
+    /// Whether the user chose the repo. One only found starts no program.
+    chosen: bool = true,
+    /// Plans and changes nothing.
+    dry: bool = false,
+    /// Nobody watches. It asks nothing, replaces nothing of the owner, undoes nothing, and holds
+    /// back while a file it reads differs from HEAD.
+    unattended: bool = false,
+    /// Yes to everything in the way.
+    replace_all: bool = false,
+    /// Someone at a terminal can answer.
+    terminal: bool = false,
+    /// Where the output of the steps goes.
+    output: OutputTo = .Terminal,
+    /// The files that take the profile's version.
+    overwrite: Vec<str> = [],
+    /// Writes only the JSON and TOML files, so a key an app changed goes back, and saves no result.
+    settings_only: bool = false,
+    /// Why the config did not load. A run nobody watches first looks whether a change that is not
+    /// committed is the cause, and then holds back.
+    broken: Option<Problem> = .None,
+}
+
+/// Why a run stopped before its end.
+pub struct ApplyStop { why: str, error_code: str = "" }
+
+/// The error code of a settings-only run whose targets a full apply has to settle first.
+const KIND_CHANGED: str = "kind-changed"
+
+/// The error code of a file name that no generated file has.
+const UNKNOWN_FILE: str = "unknown-file"
+
+const NO_SUCH_FILE: str = "no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it"
+
+struct Run {
+    ask: ApplyAsk,
+    plan: Plan,
+    store: Store,
+    before: Data,
+    printer: Printer,
+    report: ApplyReport,
+    known: Known = Known {},
+    values: MachineValues = MachineValues {},
+    /// How the conditions of each call came out before the first change.
+    verdicts: Vec<Verdict> = [],
+    /// The targets whose file or link of the kind they had before was given back before the calls,
+    /// and those where that failed, which get nothing new in this run.
+    settled: Set<str> = Set.new(),
+    unsettled: Set<str> = Set.new(),
+    after_release: Map<str, Restoration> = Map.new(),
+    /// What someone agreed to replace.
+    entries: Vec<InTheWay> = [],
+    agreed_values: Vec<ValueQuestion> = [],
+    agreed_links: Set<str> = Set.new(),
+    recorded: Vec<Link> = [],
+    links_done: Vec<LinkDone> = [],
+    in_place: u64 = 0,
+    installed: Vec<InstalledStep> = [],
+    /// The hashes of `unchanged()` checks whose steps succeeded, and an empty one for a step undone.
+    hashes: Map<str, str> = Map.new(),
+    /// The released steps whose undo waits for a run by hand.
+    undo_waiting: Vec<str> = [],
+    skill_records: Vec<Link> = [],
+    /// A program was told to stop, so nothing else may start.
+    interrupted: bool = false,
+    /// Which records this run decided, so that they replace the saved ones.
+    calls_ran: bool = false,
+    skills_ran: bool = false,
+    changed_steps: Vec<Data> = [],
+    changed_links: Vec<Data> = [],
+    changed_skills: Vec<Data> = [],
+    changed_files: Vec<Data> = [],
+}
+
+fn Run.say(mut r: Run, level: str, label: str, text: str) needs { Console } { r.printer.say(level, label, text) }
+
+fn Run.fails(mut r: Run, name: str) { r.report.failed.push(name.clone()) }
+
+fn Run.gap(mut r: Run, gap: str) { if !r.report.gaps.contains(gap) { r.report.gaps.push(gap.clone()) } }
+
+fn Run.env(r: Run) -> FileEnv {
+    FileEnv {
+        repo: r.ask.repo.clone(), home: r.ask.home.clone(), store: r.store.clone(), profile: r.plan.profile.clone(), known: r.known.clone(), overwrite: r.ask.overwrite.clone(),
+        links: r.recorded.clone(), after_release: if r.ask.dry { r.after_release.clone() } else { Map.new() },
+        entries: r.entries.clone(), values: r.agreed_values.clone(),
+    }
+}
+
+/// Applies a plan whose repo is built and whose profile is chosen, and saves how it ended. `inputs`
+/// are the files `rig.ts` read.
+pub fn apply(ask: ApplyAsk, plan: Plan, inputs: Vec<str>, mut printer: Printer) -> ApplyReport needs { OnMachine } fails { ApplyStop } {
+    let started = now_text()
+    let store = open_store(ask.home)
+    let before = try { store.load()? } catch { Trouble { why } => fail ApplyStop { why: "read the state: ${why}" } }
+    let r = Run { ask: ask.clone(), plan: plan.clone(), store: store.clone(), before: before.clone(), printer: printer.clone(), report: ApplyReport { profile: plan.profile.clone() } }
+    r.undo_waiting = texts_at(before, ["apply", "undo_waiting"])
+    let head = if ask.chosen { Git { folder: ask.repo.clone() }.head() } else { "" }
+    let ended: Result<(), ApplyStop> = try r.run(inputs)
+    printer.lines = r.printer.lines.clone()
+    if ended is .Err(_) { r.gap("stopped") }
+    if ended is .Err(stop) { r.report.stopped = .Some(stop.clone()) }
+    let why = if ended is .Err(stop) { stop.why.clone() } else { "" }
+    let unknown_file = if ended is .Err(stop) { stop.error_code == UNKNOWN_FILE } else { false }
+    if ask.settings_only {
+        r.undo_waiting = []
+        r.report.saved = .Some(r.result(started, head, why))
+    } else if !ask.dry && !unknown_file {
+        let result = r.result(started, head, why)
+        let saved: Result<(), Trouble> = try r.save(result)
+        if saved is .Err(e) { fail ApplyStop { why: "${why}${if why.is_empty() { "" } else { "\n" }}save the state: ${e.why}" } }
+        r.report.saved = .Some(result)
+    }
+    r.report.clone()
+}
+
+fn now_text() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+
+fn texts_at(d: Data, path: Vec<str>) -> Vec<str> { if d.at(path) is .Some(.List { items }) { [item.plain() for item in items] } else { [] } }
+
+fn list_of(texts: Vec<str>) -> Data { .List { items: [text_data(text) for text in texts] } }
+
+/// What the state keeps of the run.
+fn Run.result(r: Run, started: str, head: str, why: str) -> Data needs { std.sys.Fs, std.sys.Clock } {
+    let at = now_text()
+    let result = words([("started_at", started.clone()), ("at", at.clone())])
+    result.put(["unattended"], flag(r.ask.unattended))
+    if !head.is_empty() { result.put(["head"], text_data(head)) }
+    if (try std.sys.Fs.resolve(r.ask.repo)).ok() is .Some(real) { result.put(["repo"], text_data(real)) }
+    for (kind, list) in [("steps", r.changed_steps.clone()), ("links", r.changed_links.clone()), ("skills", r.changed_skills.clone()), ("files", r.changed_files.clone())] {
+        if !list.is_empty() { result.put(["changes", kind.clone()], .List { items: list.clone() }) }
+    }
+    if !r.report.failed.is_empty() { result.put(["failed"], list_of(r.report.failed)) }
+    if !r.report.held_back.is_empty() {
+        result.put(["held_back"], list_of(r.report.held_back))
+        // Runs that hold back one after the other are one series, which counts from its first.
+        let since = at.clone()
+        if r.before.at(["apply", "held_back"]).is_some() {
+            let first = if r.before.at(["apply"]) is .Some(last) { last.word("held_back_since") } else { "" }
+            since = if first.is_empty() { if r.before.at(["apply"]) is .Some(last) { last.word("at") } else { at.clone() } } else { first }
+        }
+        result.put(["held_back_since"], text_data(since))
+    }
+    if !r.report.waiting.is_empty() { result.put(["waiting"], list_of(r.report.waiting)) }
+    if !r.report.in_the_way.is_empty() { result.put(["in_the_way"], list_of(r.report.in_the_way)) }
+    if !r.undo_waiting.is_empty() { result.put(["undo_waiting"], list_of(r.undo_waiting)) }
+    if !why.is_empty() { result.put(["error"], text_data(why)) }
+    result
+}
+
+fn Run.save(r: Run, result: Data) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Trouble } {
+    let links = links_to_save(r.links_done, r.recorded)
+    r.store.update({ mut state =>
+        state.edit(Edit { path: ["apply"], to: .Some(result.clone()) })
+        if r.calls_ran {
+            set_links(mut state, "links", links)
+            put_steps(mut state, r.installed, r.hashes)
+        }
+        if r.skills_ran { save_skill_records(mut state, r.skill_records) }
+    })?
+}
+
+fn save_skill_records(mut state: Data, records: Vec<Link>) {
+    set_links(mut state, "skill_links", records)
+    state.edit(Edit { path: ["skills"], to: .None })
+}
+
+/// The links that are aqt-rig's after a run, and the recorded ones it did not reach.
+fn links_to_save(done: Vec<LinkDone>, recorded: Vec<Link>) -> Vec<Link> needs { std.sys.Fs } {
+    let made = made_links(done, recorded)
+    let reached: Set<str> = Set.new()
+    for each in done { reached.insert(each.entry.path.clone()) }
+    for link in recorded { if !reached.contains(clean_path(link.path)) { made.push(link.clone()) } }
+    made
+}
+
+const INTERRUPTED: ApplyStop = ApplyStop { why: "interrupted", error_code: "interrupted" }
+
+/// Stops the run once a program was told to stop. An interrupt between two programs ends aqt-rig at
+/// once, as a kill does, and the next run picks up from the records.
+fn Run.go_on(r: Run) fails { ApplyStop } { if r.interrupted { fail INTERRUPTED } }
+
+fn Run.run(mut r: Run, inputs: Vec<str>) needs { OnMachine } fails { ApplyStop } {
+    if r.ask.unattended {
+        let held = try { Git { folder: r.ask.repo.clone() }.departures(inputs)? } catch { failed => fail ApplyStop { why: failed.why.clone() } }
+        if !held.is_empty() { r.hold_back(held)?; return }
+    }
+    if r.ask.broken is .Some(problem) { fail ApplyStop { why: problem.text(), error_code: problem.code.clone() } }
+    let files = files_of(r.plan)
+    if r.ask.settings_only { r.settings(files)?; return }
+    let named: Vec<str> = []
+    for name in r.ask.overwrite {
+        let .Some(file) = find_file(files, name, r.ask.home) else {
+            fail ApplyStop { why: "--overwrite ${name}: ${NO_SUCH_FILE}", error_code: UNKNOWN_FILE }
+        }
+        named.push(file.target.clone())
+    }
+    r.ask.overwrite = named
+    r.say("info", "profile", "${r.plan.profile} on ${r.plan.os}")
+    r.calls_ran = !r.ask.dry
+    r.calls(files)?
+    r.go_on()?
+    r.link_skills()
+    r.go_on()?
+}
+
+/// A run nobody watches that finds a changed input makes only the skill links of the last apply.
+fn Run.hold_back(mut r: Run, held: Vec<Departed>) needs { OnMachine } fails { ApplyStop } {
+    let why: Vec<str> = []
+    for d in held {
+        r.report.held_back.push(d.file.clone())
+        why.push("${d.file} ${d.how.says()}${if d.ignored_by.is_empty() { "" } else { " and ignored by ${d.ignored_by}" }}")
+    }
+    r.gap("held-back")
+    let named = std.text.join(why, ", ")
+    if r.ask.settings_only { r.say("warn", "held", "${named}; settings unchanged until each file matches HEAD"); return }
+    r.say("warn", "held", "${named}; skills only until each file matches HEAD")
+    let plan = held_skills(skill_records(r.before, r.ask.home), r.ask.home, r.ask.repo)
+    let input = LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: plan.wants(r.ask.home), recorded: [], skills: true }
+    let done = r.do_links(plan_links(input), false)
+    r.report_skills(plan, done)
+    r.go_on()?
+}
+
+/// Writes only the JSON and TOML files, each as a full run does.
+fn Run.settings(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails { ApplyStop } {
+    let keyed: Vec<RigFile> = []
+    let paths: Set<str> = Set.new()
+    for file in files { if is_keyed(file.format) { keyed.push(file.clone()); paths.insert(located(expand_home(file.target, r.ask.home))) } }
+    let other_kind = false
+    for link in links_in(r.before, "links") { if paths.contains(located(link.path)) { other_kind = true } }
+    let (released, _) = released_files(r.env(), keyed)
+    for file in released { if paths.contains(located(expand_home(file.target, r.ask.home))) { other_kind = true } }
+    if other_kind { fail ApplyStop { why: "a JSON or TOML target holds a record of another kind", error_code: KIND_CHANGED } }
+    r.plan.calls = [call.clone() for call in r.plan.calls if call.asks is .File { format: "json", .. } | .File { format: "toml", .. }]
+    r.load_values()?
+    for file in keyed { r.go_on()?; r.file_call(file.parts[0], file) }
+}
+
+/// Reads the values once, before the first call, and only when a call reads one.
+fn Run.load_values(mut r: Run) needs { OnMachine } fails { ApplyStop } {
+    r.known = Known { facts: machine_facts(r.ask.home, r.plan.os) }
+    let varlock = Varlock { home: r.ask.home.clone(), repo: r.ask.repo.clone(), chosen: r.ask.chosen }
+    r.warn_unguarded(varlock)?
+    if !reads_values(r.plan) { return }
+    let read = try { read_values_of(r.plan, mut varlock, r.known.facts)? } catch { Trouble { why } => fail ApplyStop { why }, Interrupted {} => fail INTERRUPTED }
+    let missing = read.missing(r.plan)
+    if r.ask.terminal && !r.ask.dry && !r.ask.unattended && !missing.is_empty() {
+        if local_is_ignored(varlock) {
+            r.say("info", "values", "this machine needs ${some_names(missing)}")
+            try { read.ask(mut varlock, missing)? } catch {
+                stop => fail ApplyStop { why: stop.text(), error_code: if stop is .Interrupted { "interrupted" } else { "" } }
+            }
+            read = try { read_values_of(r.plan, mut varlock, r.known.facts)? } catch { Trouble { why } => fail ApplyStop { why }, Interrupted {} => fail INTERRUPTED }
+        } else {
+            r.say("warn", "values", "this machine needs ${some_names(missing)}, but git does not ignore ${LOCAL}, where apply keeps them; add ${LOCAL} to .gitignore, then apply again")
+        }
+    }
+    if read.unread.is_some() { r.gap("values-unread") }
+    for problem in read.problems { r.say("warn", "values", problem) }
+    r.known = read.known.clone()
+    r.values = read.clone()
+}
+
+/// Warns of a `.env.local` that a commit could take to the remote.
+fn Run.warn_unguarded(mut r: Run, varlock: Varlock) needs { OnMachine } fails { ApplyStop } {
+    let found: Vec<Unguarded> = []
+    try { found = find_unguarded(varlock)? } catch { e => r.say("warn", "values", e.why) }
+    for one in found { r.say("warn", "values", one.text()) }
+}
+
+fn reads_values(plan: Plan) -> bool {
+    for call in plan.calls { if !call.env().is_empty() { return true } }
+    false
+}
+
+fn on_tool_path(home: str, name: str) -> bool needs { std.sys.Env, std.sys.Fs } { find_program(name, tool_path(home)).is_some() }
+
+fn Run.steps(r: Run) -> StepRunner {
+    StepRunner {
+        home: r.ask.home.clone(), repo: r.ask.repo.clone(), chosen: r.ask.chosen, output: r.ask.output,
+        check_limit: if r.ask.unattended { CHECK_LIMIT } else { 0 }, step_limit: if r.ask.unattended { STEP_LIMIT } else { 0 },
+    }
+}
+
+fn Run.calls(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails { ApplyStop } {
+    r.recorded = r.of_this_home("link", links_in(r.before, "links"))
+    r.skill_records = r.of_this_home("skill", skill_records(r.before, r.ask.home))
+    r.installed = read_installed(r.before)
+    r.load_values()?
+    r.verdicts = [r.known.decide(call.when) for call in r.plan.calls]
+    r.undo_released()?
+    r.settle_kinds(files)?
+    let entries = r.plan_calls_links()
+    r.ask_in_the_way(entries, files)?
+    let planned: Map<str, u64> = Map.new()
+    for i in 0..entries.len() {
+        if entries[i].step is .RemoveStale | .Forget | .MoveBack { r.link(entries[i]) } else { planned.insert(entries[i].path.clone(), i) }
+    }
+    let written: Set<str> = Set.new()
+    for i in 0..r.plan.calls.len() {
+        r.go_on()?
+        let c = r.plan.calls[i].clone()
+        match c.asks {
+            .Link { .. } => {
+                if r.refuses(c) || r.is_held(c, i) { continue }
+                if planned.lookup(expand_home(c.on, r.ask.home)) is .Some(at) { r.link(entries[at]) }
+            },
+            .File { .. } => {
+                if written.contains(c.on) { continue }
+                written.insert(c.on.clone())
+                if r.refuses(c) { continue }
+                for file in files { if file.target == c.on { r.file_call(c, file) } }
+            },
+            .Step { .. } => if !r.is_held(c, i) { r.step_call(c) },
+            .Clean { folders } => {
+                if r.is_held(c, i) { continue }
+                let input = LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: [], recorded: [], clean: [expand_home(folder, r.ask.home) for folder in folders] }
+                for e in plan_links(input) { if !planned.contains(e.path) { r.link(e) } }
+            },
+            .Skills { .. } => {},
+        }
+    }
+    r.release_files(files)?
+    r.say("ok", "links", "${r.in_place} in place")
+}
+
+/// The records whose path and copy lie in this home. Any other was made for another home, such as
+/// the one this home was copied from, and is forgotten without a look at what it names.
+fn Run.of_this_home(mut r: Run, kind: str, records: Vec<Link>) -> Vec<Link> needs { Console } {
+    let ours: Vec<Link> = []
+    for link in records {
+        if in_home(link.path, r.ask.home) && (link.moved_to.is_empty() || in_home(link.moved_to, r.ask.home)) { ours.push(link.clone()); continue }
+        r.report.items.push(Item { kind: kind.clone(), target: link.path.clone(), path: link.path.clone(), action: "forget", reason: "outside-home" })
+        r.say("info", "link", "${link.path}: ${would(r.ask.dry, "recorded outside this home folder, so aqt-rig would forget it and change nothing there", "recorded outside this home folder, so aqt-rig forgets it and changes nothing there")}")
+    }
+    ours
+}
+
+/// The links of the calls that hold, and the removal of those no call declares. A link whose call
+/// waits for a value or shows a sensitive one stays as it is.
+fn Run.plan_calls_links(mut r: Run) -> Vec<LinkEntry> needs { std.sys.Fs } {
+    let wants: Vec<WantedLink> = []
+    let apart: Set<str> = Set.new()
+    for i in 0..r.plan.calls.len() {
+        let c = r.plan.calls[i]
+        let path = expand_home(c.on, r.ask.home)
+        match c.asks {
+            .Link { source, .. } => match r.verdicts[i] {
+                .Holds => wants.push(WantedLink { target: c.on.clone(), path, source: clean_path(join_path(canonical(r.ask.repo), source)) }),
+                .Undecided { .. } | .Exposes { .. } => apart.insert(path),
+                .DoesNotHold { .. } => {},
+            },
+            // What a file's target held as a link is settled already.
+            .File { .. } => apart.insert(path),
+            _ => {},
+        }
+    }
+    let records: Vec<Link> = []
+    for link in r.recorded { if !apart.contains(clean_path(link.path)) { records.push(link.clone()) } }
+    let entries = plan_links(LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: wants, recorded: records })
+    r.see_released(mut entries)
+    entries
+}
+
+/// In a dry run, plans each link for what its path holds once a file there was given back.
+fn Run.see_released(mut r: Run, mut entries: Vec<LinkEntry>) needs { std.sys.Fs } {
+    for e in mut entries {
+        let .Some(restoration) = r.after_release.lookup(e.path) else { continue }
+        if !(e.step is .InTheWay | .Create) { continue }
+        e.found = if restoration.content.is_some() { .RealFile } else if restoration.copy.is_empty() || !exists_at(restoration.copy) { .Nothing } else if is_folder(restoration.copy) { .RealFolder } else { .RealFile }
+        e.step = if e.found is .Nothing { .Create } else { .InTheWay }
+    }
+}
+
+/// Gives back what a target holds of a kind it no longer has, before anything of the new kind is
+/// made: a link where a file is declared now, or a file of another format or where a link is.
+fn Run.settle_kinds(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails { ApplyStop } {
+    let file_paths: Set<str> = Set.new()
+    let taken: Set<str> = Set.new()
+    for c in r.plan.calls {
+        if c.asks is .File { .. } { file_paths.insert(expand_home(c.on, r.ask.home)) }
+        if c.asks is .File { .. } | .Link { .. } { taken.insert(expand_home(c.on, r.ask.home)) }
+    }
+    let old: Vec<Link> = []
+    for link in r.recorded { if file_paths.contains(clean_path(link.path)) { old.push(link.clone()) } }
+    for e in plan_links(LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: [], recorded: old }) {
+        r.link(e)
+        let settled = false
+        for done in r.links_done { if done.entry.path == e.path && !done.failed() { settled = true } }
+        if !settled { r.unsettled.insert(e.path.clone()) }
+        else if r.ask.dry && e.step is .RemoveStale | .MoveBack { r.after_release.insert(e.path.clone(), Restoration { copy: e.restore.clone() }) }
+    }
+    // The files after the calls report a record file that cannot be read.
+    let (released, _) = released_files(r.env(), files)
+    for file in released {
+        let path = expand_home(file.target, r.ask.home)
+        if !taken.contains(path) { continue }
+        r.go_on()?
+        r.settled.insert(path.clone())
+        let failed = r.write_file(file)
+        if failed || !r.ask.dry && r.still_recorded(file) { r.unsettled.insert(path) }
+    }
+}
+
+fn Run.still_recorded(r: Run, file: RigFile) -> bool needs { std.sys.Fs } {
+    match (try r.store.records(file.target)) {
+        .Ok(found) => if found is .Some(records) { records.format == file.format && !records.records.is_empty() } else { false },
+        .Err(_) => true,
+    }
+}
+
+/// Asks once whether to replace what is in the way of the links and files: an entry at a target, and
+/// a value aqt-rig has no record of. A yes covers only what the question saw.
+fn Run.ask_in_the_way(mut r: Run, links: Vec<LinkEntry>, files: Vec<RigFile>) needs { OnMachine } fails { ApplyStop } {
+    if r.ask.dry || r.ask.unattended || !r.ask.replace_all && !r.ask.terminal { return }
+    let entries: Vec<InTheWay> = []
+    let skills = try { plan_links(r.skill_input(plan_skills(r.plan, r.ask.repo, r.ask.home, { name => on_tool_path(r.ask.home, name) })?)) } catch { _ => [] }
+    for list in [links.clone(), skills] {
+        for e in list { if e.step is .InTheWay && e.refused().is_empty() { entries.push(InTheWay { target: e.target.clone(), path: e.path.clone(), found: e.found.clone(), look: e.look.clone() }) } }
+    }
+    let in_files = files_in_the_way(r.env(), files)
+    let values = values_in_the_way(r.env(), files)
+    let all = entries.clone()
+    for e in in_files { all.push(e.clone()) }
+    if all.is_empty() && values.is_empty() { return }
+    let yes = r.ask.replace_all || agrees(in_the_way_question(all, values))?
+    if !yes { return }
+    for e in entries { r.agreed_links.insert(e.path.clone()) }
+    r.entries = all
+    r.agreed_values = values
+}
+
+/// Asks at the terminal. No answer is a no.
+fn agrees(question: str) -> bool needs { Prompter } fails { ApplyStop } {
+    let answer = try { std.text.lower(Prompter.line(question)?.trim()) } catch { left => if left.interrupted { fail INTERRUPTED } else { return false } }
+    answer == "y" || answer == "yes"
+}
+
+/// Whether a target cannot get this call, since its record of another kind is not settled.
+fn Run.refuses(mut r: Run, c: Call) -> bool needs { Console } {
+    if !r.unsettled.contains(expand_home(c.on, r.ask.home)) { return false }
+    r.fails(c.on)
+    r.call_item(c, "fail", "kind-unsettled", [])
+    r.say("fail", c.kind(), "${c.on}: what aqt-rig made here before as another kind could not be given back, so nothing is made here in this run")
+    true
+}
+
+fn Run.call_item(mut r: Run, c: Call, action: str, reason: str, missing: Vec<str>) {
+    let item = Item { kind: c.kind(), target: c.on.clone(), action: action.clone(), reason: reason.clone(), missing: missing.clone() }
+    if c.asks is .Clean { folders } { item.folders = folders.clone() }
+    if !(c.asks is .Step { .. }) && !c.on.is_empty() { item.path = expand_home(c.on, r.ask.home) }
+    r.report.items.push(item)
+}
+
+/// Whether a call does not hold here, waits for a value, or shows a sensitive one.
+fn Run.is_held(mut r: Run, c: Call, i: u64) -> bool needs { Console } {
+    match r.verdicts[i].clone() {
+        .Holds => false,
+        .DoesNotHold { condition } => {
+            r.call_item(c, "skip", "condition-false", [])
+            r.say("info", c.kind(), "${c.on}: skipped, since ${condition.show()} does not hold here")
+            true
+        },
+        .Undecided { missing } => {
+            r.report.waiting.push(c.on.clone())
+            r.call_item(c, "wait", "waits-for-values", missing)
+            r.say("warn", c.kind(), "${c.on}: waits for ${some_names(missing)}, which m.when needs; ${r.values.hint(missing)}")
+            true
+        },
+        .Exposes { names } => {
+            r.fails(c.on)
+            r.call_item(c, "fail", "exposes-value", [])
+            r.say("fail", c.kind(), "${c.on}: ${exposed_text(names)}")
+            true
+        },
+    }
+}
+
+fn Run.file_call(mut r: Run, c: Call, file: RigFile) needs { OnMachine } {
+    if render(r.known, file).none {
+        let found: Result<Option<FileRecords>, Trouble> = try r.store.records(file.target)
+        let recorded = if found is .Ok(.Some(_)) { true } else { false }
+        if !recorded {
+            if found is .Err(_) { r.gap("records-unread") }
+            r.call_item(c, "skip", "condition-false", [])
+            if !r.ask.settings_only { r.say("info", "file", "${file.target}: skipped, since no part of it holds here") }
+            return
+        }
+    }
+    let _ = r.write_file(file)
+}
+
+/// Writes one file, or gives back what no line declares there, and says whether it failed.
+fn Run.write_file(mut r: Run, file: RigFile) -> bool needs { OnMachine } {
+    let dry = r.ask.dry
+    let home = r.ask.home.clone()
+    let done = do_file(r.env(), file, !dry)
+    let path = expand_home(file.target, home)
+    if dry && file.parts.is_empty() && done.err.is_empty() && (done.changes || !done.restore.is_empty()) {
+        r.after_release.insert(path.clone(), Restoration { copy: done.restore.clone(), content: if done.changes { done.after.clone() } else { .None } })
+    }
+    let (level, text) = done.says(dry, r.values.hint(done.missing))
+    if done.found.is_link() && (done.written || dry && !(done.state is .InTheWay)) { text.push("; ${would(dry, "would replace", "replaced")} the link to ${done.found.leads_to()}") }
+    if !done.moved.is_empty() { text.push("; the folder in the way moved to ${display(done.moved, home)}") }
+    if !done.copy.is_empty() { text.push(if dry { "; would copy the old file to ${display(done.copy, home)} first" } else { "; the old file is copied to ${display(done.copy, home)}" }) }
+    if !done.restore.is_empty() { text.push("; ${restored_says(done.restore, home, dry, false, done.restored, done.copy_gone)}") }
+    if !done.err.is_empty() { level = "fail"; text = with_error(text, done.err) }
+    match done.state {
+        .NeedsValues => r.report.waiting.push(file.target.clone()),
+        .InTheWay => r.report.in_the_way.push(path.clone()),
+        .Waiting | .AppEdited | .KeptLeaves => r.report.kept.push(file.target.clone()),
+        _ => {},
+    }
+    for a in done.addresses {
+        if a.app_value.is_some() { r.report.app_changes.push(AppChange { target: file.target.clone(), path: a.path.clone(), value: a.app_value.clone(), allowed: a.allowed, conflict: a.outcome is .Conflict }) }
+    }
+    r.report.items.push(done.item(home, dry))
+    if !(r.ask.settings_only && text == UP_TO_DATE) { r.say(level, "file", "${file.target}: ${text}") }
+    let action = if done.removed { "removed" } else if done.written && !done.changes { "link-replaced" } else if done.written {
+        match done.state { .Created => "created", .KeptLeaves => "merged", .Overwritten => "overwritten", .GaveBack => "gave-back", _ => "updated" }
+    } else if !done.moved.is_empty() { "set-aside" } else { "" }
+    if !action.is_empty() { r.changed_files.push(words([("action", action), ("name", file.target.clone()), ("path", path), ("moved_to", done.moved.clone())])) }
+    if level == "fail" { r.fails(file.target) }
+    level == "fail"
+}
+
+/// Gives back what aqt-rig wrote into files that no line declares any more.
+fn Run.release_files(mut r: Run, files: Vec<RigFile>) needs { OnMachine } fails { ApplyStop } {
+    let (released, troubles) = released_files(r.env(), files)
+    if !troubles.is_empty() {
+        r.say("fail", "file", "read the records: ${std.text.join([trouble.why.clone() for trouble in troubles], "\n")}")
+        r.gap("records-unread")
+        r.fails("records")
+    }
+    for file in released {
+        r.go_on()?
+        if !r.settled.contains(expand_home(file.target, r.ask.home)) { let _ = r.write_file(file) }
+    }
+}
+
+/// Carries out the plan of links, or in a dry run only says why one would be refused.
+fn Run.do_links(r: Run, entries: Vec<LinkEntry>, replace: bool) -> Vec<LinkDone> needs { std.sys.Fs, Owner } {
+    if !r.ask.dry { return carry_out_links(entries, replace) }
+    [LinkDone { entry: e.clone(), err: e.refused() } for e in entries]
+}
+
+/// Saves the records of links about to be made, with where a real file or folder in the way goes, so
+/// a run cut off after the move still knows where to move it back from. A record that names a copy
+/// already keeps it: that is what the link replaced first.
+fn Run.claim_links(r: Run, kind: str, entries: Vec<LinkEntry>) needs { std.sys.Fs, std.sys.FsSys, std.sys.Clock } fails { Trouble } {
+    r.store.update({ mut state =>
+        let records = links_in(state, kind)
+        for e in entries {
+            let moved = if e.found is .RealFile | .RealFolder { e.backup.clone() } else { "" }
+            if find_link(records, e.path) is .Some(link) && !link.moved_to.is_empty() { moved = link.moved_to.clone() }
+            let others: Vec<Link> = []
+            for link in records { if clean_path(link.path) != e.path { others.push(link.clone()) } }
+            others.push(Link { path: e.path.clone(), source: e.source.clone(), moved_to: moved })
+            records = others
+        }
+        set_links(mut state, kind, records)
+    })?
+}
+
+/// Makes or removes one link and says so.
+fn Run.link(mut r: Run, planned: LinkEntry) needs { OnMachine } {
+    let e = planned.clone()
+    let replace = r.agreed_links.contains(e.path)
+    if replace && !r.ask.dry && e.step is .InTheWay && e.found is .RealFile | .RealFolder {
+        e.backup = free_backup(e.backup)
+        let claimed: Result<(), Trouble> = try r.claim_links("links", [e.clone()])
+        if claimed is .Err(why) {
+            r.report.items.push(Item { kind: "link", target: e.target.clone(), path: e.path.clone(), action: "fail", reason: "error" })
+            r.say("fail", "link", "${e.target}: nothing replaced, the record of where it moves could not be saved: ${why.why}")
+            r.fails(e.target)
+            return
+        }
+    }
+    for done in r.do_links([e], replace) {
+        r.links_done.push(done.clone())
+        r.report_link(done)
+    }
+}
+
+/// What a link changed on the machine, as the state keeps it.
+fn LinkDone.change(done: LinkDone) -> Option<Data> {
+    let made = done.err.is_empty() && (done.entry.step is .Create | .Relink || done.entry.step is .InTheWay && done.replaced)
+    if made { return .Some(words([("action", "made"), ("path", done.entry.path.clone()), ("source", done.entry.source.clone()), ("moved_to", done.moved.clone())])) }
+    if done.removed { .Some(words([("action", "removed"), ("path", done.entry.path.clone())])) } else { .None }
+}
+
+fn Run.report_link(mut r: Run, done: LinkDone) needs { Console } {
+    let change: Option<Data> = if r.ask.dry { .None } else { done.change() }
+    if change is .Some(made) { r.changed_links.push(made.clone()) }
+    let is_made = if change is .Some(made) { made.word("action") == "made" } else { false }
+    if done.entry.step is .InPlace || is_made { r.in_place += 1 }
+    r.report.items.push(done.item("link"))
+    if done.entry.step is .InPlace && done.err.is_empty() { return }
+    let (level, text) = r.link_line(done)
+    if done.entry.step is .InTheWay && !done.replaced { r.report.in_the_way.push(done.entry.path.clone()) }
+    if done.entry.step is .SourceMissing {
+        for c in r.plan.calls { if c.asks is .Link { source, .. } && c.on == done.entry.target { text = missing(r.ask.repo, source) } }
+    }
+    if done.failed() { level = "fail"; r.fails(done.entry.target) }
+    r.say(level, "link", "${done.entry.target}: ${text}")
+}
+
+fn Run.link_line(r: Run, done: LinkDone) -> (str, str) needs { std.sys.Fs } {
+    let (level, text) = done.says(r.ask.dry)
+    if !done.entry.restore.is_empty() { text.push("; ${restored_says(done.entry.restore, r.ask.home, r.ask.dry, done.entry.step is .Forget, done.restored, done.copy_gone)}") }
+    if !done.moved.is_empty() { text.push("; it moved to ${display(done.moved, r.ask.home)}") }
+    if done.err.is_empty() { (level, text) } else { ("fail", with_error(text, done.err)) }
+}
+
+fn Run.step_call(mut r: Run, c: Call) needs { OnMachine } {
+    let .Step { check, run, undo, strict_undo, env } = c.asks else { return }
+    let saved = if r.before.at(["unchanged", c.on.clone()]) is .Some(hash) { hash.plain() } else { "" }
+    let .Some(readied) = ready_step(c, r.known, saved) else { return }
+    let step = match readied {
+        .Ready { step } => step.clone(),
+        .Exposes { names } => {
+            r.fails(c.on)
+            r.call_item(c, "fail", "exposes-value", [])
+            r.say("fail", "step", "${c.on}: ${exposed_text(names)}")
+            return
+        },
+        .Waits { missing } => {
+            r.report.waiting.push(c.on.clone())
+            r.call_item(c, "wait", "waits-for-values", missing)
+            r.say("warn", "step", "${c.on}: waits for ${some_names(missing)}; ${r.values.hint(missing)}")
+            return
+        },
+    }
+    let given = step.env.clone()
+    let done = r.steps().run(step, r.ask.dry)
+    if done.interrupted { r.interrupted = true }
+    r.report_step(c, run, given, done)
+    let changed = r.keep_installed(c, given, done.outcome)
+    if done.outcome is .Installed && check.kind == "unchanged" {
+        r.hashes.insert(c.on.clone(), done.hash.clone())
+        changed = true
+    }
+    if changed { r.save_steps() }
+}
+
+fn Run.report_step(mut r: Run, c: Call, run: Action, env: Vec<(str, str)>, done: StepDone) needs { Console } {
+    match done.outcome {
+        .Present => {
+            r.call_item(c, "none", "", [])
+            r.say("ok", "step", "${c.on}: present")
+        },
+        .Installed => {
+            r.call_item(c, "run", "check-failed", [])
+            r.say("ok", "step", "${c.on}: installed, since ${done.why}")
+            r.step_ran(c.on, "installed", done.took_ms)
+        },
+        .WouldRun => {
+            r.call_item(c, "run", "check-failed", [])
+            r.say("warn", "step", "${c.on}: would run, since ${done.why}")
+            r.say_command(run.recorded(), env)
+        },
+        .Unchecked => {
+            r.call_item(c, "skip", "check-not-run", [])
+            r.gap("checks-not-run")
+            r.say("warn", "step", "${c.on}: unchecked, since its check runs a command of a repo aqt-rig only found in the current folder; it runs this when the check fails:")
+            r.say_command(run.recorded(), env)
+        },
+        .Failed => {
+            r.call_item(c, "fail", "error", [])
+            r.say("fail", "step", "${c.on}: failed: ${done.err}")
+            r.fails(c.on)
+            if done.started { r.step_ran(c.on, "failed", done.took_ms) }
+        },
+    }
+}
+
+fn Run.step_ran(mut r: Run, name: str, outcome: str, took_ms: u64) {
+    let change = words([("name", name.clone()), ("outcome", outcome.clone())])
+    change.put(["duration_ms"], .Scalar { kind: .Integer, text: "${took_ms}" })
+    r.changed_steps.push(change)
+}
+
+/// A command as it is written, and the names it gets in its environment.
+fn Run.say_command(mut r: Run, command: Recorded, env: Vec<(str, str)>) needs { Console } {
+    if command.kind == "shell" || command.kind == "pwsh" { for line in command.arg.lines() { r.say("info", "", "  ${line.trim_end()}") } }
+    else { r.say("info", "", "  ${command.kind}(${command.arg})") }
+    if !env.is_empty() { r.say("info", "", "  with ${std.text.join([name.clone() for (name, value) in env], ", ")} in its environment") }
+}
+
+/// Records a step whose install aqt-rig ran. An edited undo counts from the next run on, but a
+/// strict one stays with the version that really ran.
+fn Run.keep_installed(mut r: Run, c: Call, env: Vec<(str, str)>, outcome: StepOutcome) -> bool needs { Console } {
+    let .Step { check, run, undo, strict_undo, .. } = c.asks else { return false }
+    let at = r.installed.len()
+    for i in 0..r.installed.len() { if r.installed[i].name == c.on && r.installed[i].profile == r.plan.profile { at = i } }
+    let recorded = at < r.installed.len()
+    let .Some(command) = undo else {
+        if recorded { let _ = try r.installed.remove(at) }
+        return recorded
+    }
+    if !recorded && !(outcome is .Installed) { return false }
+    if strict_undo && !(outcome is .Installed) {
+        let had = r.installed[at].check.is_some()
+        r.installed[at].check = .None
+        return had
+    }
+    let now = InstalledStep {
+        name: c.on.clone(), profile: r.plan.profile.clone(), run: run.recorded(), undo: command.recorded(), env: env.clone(),
+        check: if strict_undo { .None } else { recorded_check(check) },
+    }
+    if !recorded { r.installed.push(now); return true }
+    let was = r.installed[at].clone()
+    r.installed[at] = now.clone()
+    if was.undo != now.undo { r.say("info", "step", "${c.on}: ${would(r.ask.dry, "undo would change", "undo changed")}") }
+    was != now
+}
+
+/// Saves the records of steps as they are now, so a run cut off later keeps them. The end of the run
+/// saves them again.
+fn Run.save_steps(mut r: Run) needs { OnMachine } {
+    if r.ask.dry { return }
+    let installed = r.installed.clone()
+    let hashes = r.hashes.clone()
+    let saved: Result<(), Trouble> = try r.store.update({ mut state => put_steps(mut state, installed, hashes) })
+    if saved is .Err(e) { r.say("warn", "step", "the records of steps could not be saved yet, the end of the run tries again: ${e.why}") }
+}
+
+/// Undoes, latest first and before the calls, each installed step that no line declares here.
+fn Run.undo_released(mut r: Run) needs { OnMachine } fails { ApplyStop } {
+    let waited = r.undo_waiting.clone()
+    r.undo_waiting = []
+    let waits: Set<str> = Set.new()
+    let moved = false
+    for (i, at, later) in renamed_steps(r.plan, r.verdicts, r.known, r.installed) {
+        let old = r.installed[i].name.clone()
+        let name = r.plan.calls[at].on.clone()
+        if later { waits.insert(old); continue }
+        r.installed[i].name = name.clone()
+        if r.before.at(["unchanged", old.clone()]) is .Some(hash) {
+            let text = hash.plain()
+            r.hashes.insert(name.clone(), text.clone())
+            r.hashes.insert(old.clone(), "")
+            r.before.put(["unchanged", name.clone()], text_data(text))
+            r.before.take(["unchanged", old.clone()])
+        }
+        r.say("info", "step", "${old}: ${would(r.ask.dry, "would now be step", "now step")} ${name}, kept installed")
+        moved = true
+    }
+    if moved { r.save_steps() }
+    let i = r.installed.len()
+    while i > 0 {
+        i -= 1
+        let step = r.installed[i].clone()
+        if step.profile == r.plan.profile && waits.contains(step.name) { continue }
+        match fate_of(r.plan, r.verdicts, r.known, r.installed, step) {
+            .Waits => {},
+            .Stays => r.installed[i].released = false,
+            .Moves => { r.installed[i].profile = r.plan.profile.clone(); r.save_steps() },
+            .Released { why } => {
+                if r.ask.unattended {
+                    r.undo_waiting.push(step.name.clone())
+                    r.say("warn", "step", "${step.name}: undo waits for aqt-rig apply run by hand, since ${why.says()}")
+                    r.report.items.push(Item { kind: "step", target: step.name.clone(), action: "wait", reason: "undo-by-hand" })
+                    continue
+                }
+                if why is .OtherProfile { r.installed[i].released = true }
+                let stop: Result<(), ApplyStop> = try r.go_on()
+                if stop is .Err(interrupted) {
+                    for left in 0..i + 1 {
+                        let name = r.installed[left].name.clone()
+                        if waited.contains(name) { add_new(mut r.undo_waiting, [name]) }
+                    }
+                    fail interrupted.clone()
+                }
+                if r.undo(step, why) { let _ = try r.installed.remove(i) }
+                else if (try r.go_on()) is .Err(_) && waited.contains(step.name) { add_new(mut r.undo_waiting, [step.name]) }
+                r.save_steps()
+            },
+        }
+    }
+}
+
+/// Runs the undo of a released step and says whether its record goes.
+fn Run.undo(mut r: Run, step: InstalledStep, why: Why) -> bool needs { OnMachine } {
+    let item = Item { kind: "step", target: step.name.clone(), action: "undo", reason: why.reason() }
+    if r.ask.dry {
+        r.report.items.push(item)
+        r.say("warn", "step", "${step.name}: would be undone, since ${why.says()}")
+        r.say_command(step.undo, step.env)
+        return false
+    }
+    let done = r.steps().undo(step.undo.action(), step.env)
+    if done.interrupted { r.interrupted = true }
+    let gone = if done.started && !done.err.is_empty() && !r.interrupted && step.check is .Some(check) { r.steps().is_gone(check.action(), step.env) ?? false } else { false }
+    if !done.err.is_empty() && !gone {
+        r.say("fail", "step", "${step.name}: undo failed, the next run tries again: ${done.err}")
+        r.report.items.push(Item { kind: "step", target: step.name.clone(), action: "fail", reason: "error" })
+        r.fails(step.name)
+        if done.started { r.step_ran(step.name, "failed", done.took_ms) }
+        return false
+    }
+    r.say("ok", "step", if gone { "${step.name}: undo failed, but it was already gone, so its record goes" } else { "${step.name}: undone, since ${why.says()}" })
+    r.report.items.push(item)
+    r.before.take(["unchanged", step.name.clone()])
+    r.hashes.insert(step.name.clone(), "")
+    r.step_ran(step.name, "undone", done.took_ms)
+    true
+}
+
+fn Run.skill_input(r: Run, plan: SkillPlan) -> LinkInput {
+    LinkInput { home: r.ask.home.clone(), repo: r.ask.repo.clone(), want: plan.wants(r.ask.home), recorded: r.skill_records.clone(), skills: true }
+}
+
+/// Links the skills after the calls, since a step may install a command that a skill needs.
+fn Run.link_skills(mut r: Run) needs { OnMachine } {
+    let home = r.ask.home.clone()
+    let plan = try { plan_skills(r.plan, r.ask.repo, home, { name => on_tool_path(home, name) })? } catch {
+        Trouble { why } => {
+            r.gap("skills-unread")
+            r.say("fail", "skills", why)
+            r.fails("skills")
+            return
+        },
+    }
+    let (decided, held, out) = plan.hold(r.skill_records, home)
+    for folder in out {
+        r.report.items.push(Item { kind: "skills-folder", target: display(folder, home), path: folder.clone(), action: "fail", reason: "outside-home" })
+        r.say("fail", "skills", "${display(folder, home)}: leads out of the home folder through a link, so aqt-rig changes nothing in it; make the link on its way lead into the home folder, or remove by hand the skill links aqt-rig made there and move back what they replaced")
+        r.fails("skills")
+    }
+    let asked: Vec<LinkEntry> = []
+    let others: Vec<LinkEntry> = []
+    let claims: Vec<LinkEntry> = []
+    for planned in plan_links(LinkInput { recorded: decided.clone(), ..r.skill_input(plan) }) {
+        let e = planned.clone()
+        let agreed = false
+        for seen in r.entries {
+            if seen.path == e.path && seen.found == e.found && r.agreed_links.contains(e.path) { e.look = seen.look.clone(); agreed = true }
+        }
+        if agreed {
+            if e.found is .RealFile | .RealFolder { e.backup = free_backup(e.backup) }
+            asked.push(e.clone())
+            claims.push(e)
+        } else {
+            if e.step is .Create && e.refused().is_empty() { claims.push(e.clone()) }
+            others.push(e)
+        }
+    }
+    // The record comes first, so a run cut off after it made a link still knows the link is its own.
+    if !r.ask.dry && !claims.is_empty() {
+        let claimed: Result<(), Trouble> = try r.claim_links("skill_links", claims)
+        if claimed is .Err(e) {
+            for claim in claims {
+                r.report.items.push(Item { kind: "skill", target: claim.target.clone(), path: claim.path.clone(), action: "fail", reason: "error" })
+                r.say("fail", "skills", "${claim.target}: nothing linked or replaced, the record of the link could not be saved: ${e.why}")
+                r.fails(claim.target)
+            }
+            asked = []
+            others = [each.clone() for each in others if !(each.step is .Create) || !each.refused().is_empty()]
+        }
+    }
+    let done = r.do_links(asked, true)
+    for each in r.do_links(others, false) { done.push(each.clone()) }
+    if !r.ask.dry {
+        r.skill_records = links_to_save(done, decided)
+        for link in held { r.skill_records.push(link.clone()) }
+        r.skills_ran = true
+        let records = r.skill_records.clone()
+        let saved: Result<(), Trouble> = try r.store.update({ mut state => save_skill_records(mut state, records) })
+        if saved is .Err(e) { r.say("warn", "skills", "the records of the skill links wait for the end of the run: ${e.why}") }
+    }
+    r.report_skills(plan, done)
+}
+
+/// Says what became of the skill links of each agent, and how many old ones each folder lost.
+fn Run.report_skills(mut r: Run, plan: SkillPlan, all: Vec<LinkDone>) needs { Console } {
+    let lost: Map<str, u64> = Map.new()
+    let folders: Vec<str> = []
+    for done in all {
+        if !(done.entry.step is .RemoveStale | .Forget | .MoveBack) { continue }
+        let agent = ""
+        for each in plan.agents { if each.folder == folder_of(done.entry.path) { agent = each.name.clone() } }
+        r.skill_changed(agent, name_of(done.entry.path), done)
+        if !(done.entry.step is .RemoveStale) || !done.entry.restore.is_empty() || !done.err.is_empty() {
+            let (level, text) = r.link_line(done)
+            if done.failed() { level = "fail"; r.fails(done.entry.target) }
+            r.say(level, "skills", "${done.entry.target}: ${text}")
+        }
+        if !done.removed && !(r.ask.dry && done.entry.step is .RemoveStale && done.err.is_empty()) { continue }
+        let who = if agent.is_empty() { display(folder_of(done.entry.path), r.ask.home) } else { agent.clone() }
+        if agent.is_empty() { add_new(mut folders, [who.clone()]) }
+        lost.insert(who.clone(), (lost.lookup(who) ?? 0) + 1)
+    }
+    for agent in plan.agents { r.report_agent(agent, all, lost.lookup(agent.name) ?? 0) }
+    for folder in folders { r.say("ok", "skills", "${folder}: ${lost.lookup(folder) ?? 0} ${would(r.ask.dry, "to unlink", "unlinked")}") }
+}
+
+fn Run.skill_changed(mut r: Run, agent: str, skill: str, done: LinkDone) {
+    let item = done.item("skill")
+    item.agent = agent.clone()
+    r.report.items.push(item)
+    if r.ask.dry { return }
+    let .Some(change) = done.change() else { return }
+    let action = if change.word("action") == "removed" { "unlinked" } else { "linked" }
+    r.changed_skills.push(words([("action", action), ("agent", agent.clone()), ("skill", skill.clone()), ("path", done.entry.path.clone()), ("moved_to", done.moved.clone())]))
+}
+
+fn Run.report_agent(mut r: Run, agent: Agent, all: Vec<LinkDone>, lost: u64) needs { Console } {
+    let home = r.ask.home.clone()
+    let dry = r.ask.dry
+    if !agent.leads_to.is_empty() {
+        r.report.items.push(Item { kind: "skills-folder", target: display(agent.folder, home), path: agent.folder.clone(), agent: agent.name.clone(), action: "fail", reason: "folder-is-link" })
+        r.say("fail", "skills", "${agent.name}: ${agent.folder} is a link to ${agent.leads_to}, not a folder; no skill linked")
+        r.fails("skills")
+        return
+    }
+    let linked: u64 = 0
+    let newly: u64 = 0
+    let moved: u64 = 0
+    let real: Vec<str> = []
+    let foreign: Vec<str> = []
+    let lacking: Vec<str> = []
+    for skill in agent.skills {
+        if skill.fate is .LeftOut { continue }
+        if skill.fate is .Lacks { command } {
+            r.report.items.push(Item { kind: "skill", target: display(skill.path, home), path: skill.path.clone(), agent: agent.name.clone(), action: "skip", reason: "command-missing" })
+            lacking.push("${skill.name} (command ${command} not on the tool path)")
+            continue
+        }
+        for done in all {
+            if done.entry.path != skill.path || done.entry.step is .RemoveStale | .Forget | .MoveBack { continue }
+            r.skill_changed(agent.name, skill.name, done)
+            if !done.err.is_empty() {
+                r.say("fail", "skills", "${agent.name}/${skill.name}: ${done.err}")
+                r.fails("skill ${agent.name}/${skill.name}")
+            } else if done.entry.step is .InPlace { linked += 1 }
+            else if done.entry.step is .InTheWay && !done.replaced {
+                r.report.in_the_way.push(done.entry.path.clone())
+                let named = "${skill.name} (${done.entry.found.says()})"
+                if done.entry.found is .OtherLink { .. } { foreign.push(named) } else { real.push(named) }
+            } else if !(done.entry.step is .SourceMissing) { newly += 1 }
+            if !done.moved.is_empty() { moved += 1 }
+        }
+    }
+    let text = "${agent.name}: ${linked} linked"
+    if newly > 0 { text.push(", ${newly} ${would(dry, "to link", "newly linked")}") }
+    if lost > 0 { text.push(", ${lost} ${would(dry, "to unlink", "unlinked")}") }
+    r.say("ok", "skills", text)
+    // Real files and folders come first, so a short list never hides one.
+    real.reverse()
+    for name in foreign { real.push(name.clone()) }
+    if !real.is_empty() { r.say("warn", "skills", "${agent.name}: in the way, kept: ${some_names(real)}; apply in a terminal asks to replace them") }
+    if moved > 0 { r.say("info", "skills", "${agent.name}: ${moved} in the way moved to ${display("${agent.folder}.pre-aqt-rig", home)}") }
+    if !lacking.is_empty() { r.say("info", "skills", "${agent.name}: not linked: ${some_names(lacking)}") }
+}

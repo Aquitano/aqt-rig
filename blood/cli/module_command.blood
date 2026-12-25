@@ -1,0 +1,216 @@
+/// The `module` command: lists the library, copies a module of it into the repo, updates the copies,
+/// and says which are behind.
+namespace aqt_rig
+
+fn module_list(at: Here, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
+    let repo = repo_to_list(at)?
+    let statuses = if repo.is_empty() { [] } else { statuses_of(repo)? }
+    let flags = repo_flags(at, repo)
+    let modules: Vec<str> = []
+    for module in library() {
+        let copy: Option<CopyStatus> = .None
+        for status in statuses { if status.copy.name == module.name { copy = .Some(status.clone()) } }
+        let note = match copy {
+            .Some(status) => "\n${status.says()}",
+            .None => if repo.is_empty() { "" } else { "\nno recorded copy; aqt-rig${flags} module add ${module.name} copies it" },
+        }
+        out.say("info", module.name, "${module.purpose}${note}")
+        modules.push(listed_json(module.name, module.purpose, module.least, copy))
+    }
+    for status in statuses {
+        if !(status.state is .Unknown) { continue }
+        out.say("info", status.copy.name, status.says())
+        modules.push(listed_json(status.copy.name, "", "", .Some(status.clone())))
+    }
+    let result = Object {}
+    result.optional("repo", repo)
+    result.raw("modules", json_list(modules))
+    Answer { result: result.done() }
+}
+
+/// The repo whose copies the list shows, or nothing outside a repo when none is named.
+fn repo_to_list(at: Here) -> str needs { OnMachine } fails { Stop } {
+    let machine = machine_here(at)?
+    let is_named = !at.repo_flag.is_empty() || !at.repo_env.is_empty() || !machine.repo.is_empty()
+    let repo = try { find_repo(at.place(), machine)? } catch { stop => if stop.error_code == "no-repo" && !is_named { return "" } else { fail stop } }
+    if !repo.skipped.is_empty() && !same_folder(repo.skipped, repo.path) {
+        warn("repo", "skipped ${repo.skipped} because ownership could not be confirmed, using ${repo.path} instead. ${to_choose(repo.skipped)}")
+    }
+    repo.path
+}
+
+fn listed_json(name: str, purpose: str, least: str, copy: Option<CopyStatus>) -> str {
+    let o = Object {}
+    o.text("name", name)
+    o.text("purpose", purpose)
+    o.text("requires", least)
+    o.raw("copy", match copy { .Some(status) => status.object().done(), .None => "null" })
+    o.done()
+}
+
+fn statuses_of(repo: str) -> Vec<CopyStatus> needs { std.sys.Fs, Shipped } fails { Stop } { try { copy_statuses(repo)? } catch { e => fail failed(e.why) } }
+
+fn CopyStatus.says(s: CopyStatus) -> str {
+    "${s.copy.path}, copied from ${s.copy.version}, this aqt-rig ships ${if s.state is .Unknown { "none" } else { s.shipped }}: ${s.state.word()}"
+}
+
+fn CopyStatus.object(s: CopyStatus) -> Object {
+    let o = Object {}
+    o.text("name", s.copy.name)
+    o.text("path", s.copy.path)
+    o.text("copied", s.copy.version)
+    o.text("shipped", s.shipped)
+    o.text("state", s.state.word())
+    o
+}
+
+fn module_outdated(at: Here, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
+    let statuses = statuses_of(repo_to_read(at.place())?.path)?
+    for status in statuses { out.say("info", status.copy.name, status.says()) }
+    if statuses.is_empty() { out.say("info", "outdated", "${COPIES} lists no module; aqt-rig module add <module> copies one") }
+    Answer { result: "{\"modules\":${json_list([status.object().done() for status in statuses])}}" }
+}
+
+fn module_add(at: Here, name: str, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
+    let repo = try { chosen_repo(at, "module add")?.path } catch { stop => fail Stop { message: stop.message.replace("module add changes this machine only from", "module add rewrites imports only in"), ..stop } }
+    let done = try { add_module(repo, name)? } catch { e => fail failed(e.why) }
+    for file in done.files { out.say("ok", "add", file) }
+    for place in done.untouched { out.say("warn", "add", "${place} still names aqt-rig/${name} outside an import with a plain string; change it by hand if it imports the module") }
+    let result = Object {}
+    result.text("module", name)
+    result.texts("files", done.files)
+    result.texts("untouched", done.untouched)
+    if !done.untouched.is_empty() { return Answer { code: ATTENTION, result: result.done() } }
+    out.say("info", "add", "the import path from rig.ts is ./${MODULES}/${name}/index.ts. Commit the copy and ${COPIES} with any changed imports")
+    Answer { result: result.done() }
+}
+
+/// A copy `module update` looked at: the files it changed, or how an edited copy differs.
+struct CopyUpdate { status: CopyStatus, files: Vec<str> = [], diff: str = "" }
+
+/// Updates each copy that is as it was copied and differs from the module this aqt-rig ships, and
+/// says how the plan of each profile changes. It runs `rig.ts` before and after, and no step.
+fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
+    let repo = repo_to_read(at.place())?.path
+    try { restore_copies(repo)? } catch { e => fail failed(e.why) }
+    let updates = [CopyUpdate { status: status.clone() } for status in statuses_of(repo)? if names.is_empty() || names.contains(status.copy.name)]
+    for name in names {
+        let listed = false
+        for update in updates { if update.status.copy.name == name { listed = true } }
+        if !listed { fail failed("${COPIES} lists no module ${name}; aqt-rig module add ${name} copies it") }
+    }
+    let answer = Answer {}
+    let behind: Vec<str> = []
+    for update in mut updates {
+        let copy = update.status.copy.clone()
+        match update.status.state {
+            .Current => out.say("ok", "update", "${copy.path} is the module this aqt-rig ships"),
+            .Behind => behind.push(copy.path.clone()),
+            .Edited | .EditedAndBehind => {
+                answer.code = ATTENTION
+                update.diff = copy_diff(repo, copy)
+                out.say("warn", "update", "${copy.path} is edited, so it stays as it is; this is how it differs from the module this aqt-rig ships:")
+                out.show(update.diff)
+            },
+            .Unknown => {
+                answer.code = ATTENTION
+                out.say("warn", "update", "this aqt-rig ships no module ${copy.name}, so ${copy.path} stays as it is")
+            },
+        }
+    }
+    let plan = ""
+    if !behind.is_empty() {
+        plan = try { update_behind(at.home, repo, behind, mut updates, mut out)? } catch { stop => fail Stop { result: updates_json(updates, ""), ..stop } }
+    }
+    answer.result = updates_json(updates, plan)
+    answer
+}
+
+fn updates_json(updates: Vec<CopyUpdate>, plan: str) -> str {
+    let items: Vec<str> = []
+    for update in updates {
+        let o = update.status.object()
+        o.texts("files", update.files)
+        o.optional("diff", update.diff)
+        items.push(o.done())
+    }
+    let result = Object {}
+    result.raw("modules", json_list(items))
+    if !plan.is_empty() { result.raw("plan", plan) }
+    result.done()
+}
+
+/// Updates the copies that are behind and gives the changes of the plans as JSON, or nothing when
+/// there are none.
+fn update_behind(home: str, repo: str, behind: Vec<str>, mut updates: Vec<CopyUpdate>, mut out: Printer) -> str needs { OnMachine, Engine, Shipped } fails { Stop } {
+    let real = canonical(repo)
+    let before = load_config(real, home)
+    for update in mut updates {
+        if !(update.status.state is .Behind) { continue }
+        let files = try { update_copy(repo, update.status.copy)? } catch { e => fail failed("the update stopped partway; ${go_back(repo, behind)}: ${e.why}") }
+        for file in files { out.say("ok", "update", file) }
+        update.files = files
+    }
+    let after = load_config(real, home)
+    if !after.problems.is_empty() {
+        let why = first_problem(after)
+        if before.problems.is_empty() { fail failed("rig.ts does not build with the update, which stays on disk; ${go_back(repo, behind)}: ${why}") }
+        fail failed("rig.ts did not build before the update and does not build with it, which stays on disk: ${why}")
+    }
+    if !before.problems.is_empty() {
+        out.say("warn", "plan", "rig.ts did not build before the update, so there is no plan to compare: ${first_problem(before)}")
+        return ""
+    }
+    let profiles: Vec<str> = []
+    for (name, changes) in plan_changes(before, after) {
+        for change in changes { out.say("info", "plan", "profile ${name}: ${change.show()}") }
+        let o = Object {}
+        o.text("profile", name)
+        o.raw("calls", changes_list(changes))
+        profiles.push(o.done())
+    }
+    if profiles.is_empty() { out.say("info", "plan", "no profile makes another call with the update") }
+    out.say("info", "update", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
+    if profiles.is_empty() { "" } else { json_list(profiles) }
+}
+
+fn first_problem(c: Config) -> str { try { stop_on(c.problems)?; "" } catch { problem => problem.text() } }
+
+/// The profiles whose calls differ, by name.
+fn plan_changes(before: Config, after: Config) -> Vec<(str, Vec<Change>)> {
+    let names = [plan.profile.clone() for plan in before.plans]
+    add_new(mut names, [plan.profile.clone() for plan in after.plans])
+    names.sort()
+    let all: Vec<(str, Vec<Change>)> = []
+    for name in names {
+        let changes = compare(profile_calls(before, name), profile_calls(after, name))
+        if !changes.is_empty() { all.push((name.clone(), changes)) }
+    }
+    all
+}
+
+fn profile_calls(c: Config, profile: str) -> Vec<Call> {
+    for plan in c.plans { if plan.profile == profile { return plan.calls.clone() } }
+    []
+}
+
+fn changes_list(changes: Vec<Change>) -> str {
+    let items: Vec<str> = []
+    for c in changes {
+        let o = Object {}
+        o.text("change", c.change)
+        o.text("call", c.call)
+        o.optional("was", c.was)
+        o.optional("after", c.after)
+        o.optional("was_after", c.was_after)
+        items.push(o.done())
+    }
+    json_list(items)
+}
+
+/// How to bring the copies and their list back to what git has.
+fn go_back(repo: str, copies: Vec<str>) -> str {
+    let git = "git -C ${shell_arg(repo)}"
+    let paths = std.text.join([shell_arg(path) for path in copies], " ")
+    "${git} restore -- ${COPIES} ${paths} and ${git} clean -f -- ${paths} go back to the copies before it"
+}

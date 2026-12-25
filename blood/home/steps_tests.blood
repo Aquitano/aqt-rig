@@ -1,0 +1,242 @@
+namespace aqt_rig
+
+/// A home and a repo in one temporary folder, for steps whose output is dropped.
+fn stepper(folder: str) -> StepRunner needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = test_path(std.sys.Fs.resolve(folder)?)
+    std.sys.Fs.create_dir("${real}/home")?
+    std.sys.Fs.create_dir("${real}/repo")?
+    StepRunner { home: "${real}/home", repo: "${real}/repo", output: .Dropped }
+}
+
+fn act(kind: str, arg: str) -> Action { Action { kind: kind.clone(), arg: arg.clone() } }
+
+fn step_of(check: Action, run: Action) -> ReadyStep { ReadyStep { name: "x", check: check.clone(), run: run.clone() } }
+
+fn shell_step(check: str, run: str) -> ReadyStep { step_of(act("shell", check), act("shell", run)) }
+
+/// The outcome of a step with why it ran or what went wrong.
+fn told(r: StepDone) -> str {
+    let name = match r.outcome { .Present => "present", .Installed => "installed", .Failed => "failed", .WouldRun => "would run", .Unchecked => "unchecked" }
+    let words: Vec<str> = [name]
+    if !r.why.is_empty() { words.push(r.why.clone()) }
+    if !r.err.is_empty() { words.push(r.err.clone()) }
+    std.text.join(words, "; ")
+}
+
+test "a step runs only when its check fails" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            std.sys.Fs.write("${r.repo}/make-y.sh", std.bytes.of_str("touch \"$$HOME/.y\"\n"))?
+            assert told(r.run(shell_step("true", "touch present"), false)) == "present"
+            assert told(r.run(shell_step("exit 3", "exit 4"), false)) == "failed; the check exited 3; exit status 4"
+            assert told(r.run(step_of(act("onPath", "no-such-tool-aqt-rig"), act("shell", "touch absent")), false)) == "installed; no-such-tool-aqt-rig is not on the tool path"
+            assert told(r.run(step_of(act("isLink", "~/.x"), act("shell", "true")), false)) == "installed; ~/.x is not a link"
+            let script = step_of(act("exists", "~/.y"), act("script", "make-y.sh"))
+            assert told(r.run(script, true)) == "would run; ~/.y does not exist"
+            assert told(r.run(script, false)) == "installed; ~/.y does not exist"
+            assert told(r.run(script, false)) == "present"
+            assert told(r.run(step_of(act("onPath", "bash"), act("shell", "touch present")), false)) == "present"
+            assert names_in(r.repo) == ["absent", "make-y.sh"]
+        }?
+    }
+}
+
+test "a repo that was only found has no command of its checks run" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            r.chosen = false
+            for kind in ["shell", "pwsh", "script"] { assert told(r.run(step_of(act(kind, "touch ran"), act("shell", "touch ran")), true)) == "unchecked" }
+            assert told(r.run(step_of(act("exists", "~/.y"), act("shell", "true")), true)) == "would run; ~/.y does not exist"
+            assert names_in(r.repo).is_empty()
+        }?
+    }
+}
+
+test "only a check that ran to its end says that a step is gone" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            for check in [act("shell", "exit 1"), act("exists", "~/.missing"), act("onPath", "no-such-tool-aqt-rig")] { assert r.is_gone(check, []) ?? false }
+            assert !(r.is_gone(act("shell", "true"), []) ?? true)
+            assert on_windows() || (try r.is_gone(act("shell", "kill -9 $$$$"), [])).is_err()
+            assert (try r.is_gone(act("script", "gone.sh"), [])).is_err()
+            r.repo = "${r.repo}/gone"
+            assert (try r.is_gone(act("shell", "exit 1"), [])).is_err()
+        }?
+    }
+}
+
+test "a check or a command that hangs fails at its limit" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            r.check_limit = SECOND / 5
+            r.step_limit = SECOND / 5
+            let hangs = r.run(shell_step("sleep 10", "touch ran"), false)
+            assert told(hangs) == "failed; check: stopped after 200ms" && !hangs.started
+            let late = r.run(shell_step("false", "(sleep 1; echo late > late) </dev/null >/dev/null 2>&1 & wait"), false)
+            assert told(late) == "failed; the check exited 1; stopped after 200ms" && late.started && late.took_ms >= 200
+            std.sys.Clock.sleep(std.time.seconds(2))
+            assert names_in(r.repo).is_empty()
+        }?
+    }
+}
+
+test "a stop request during the check keeps the command from starting" {
+    if on_windows() { return } // No program of Windows can send another one a signal.
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            let during_check = r.run(shell_step("kill -TERM $$PPID; sleep 5", "touch ran"), false)
+            assert during_check.outcome is .Failed && during_check.interrupted && !during_check.started
+            let during_run = r.run(shell_step("false", "kill -TERM $$PPID; sleep 5"), false)
+            assert during_run.outcome is .Failed && during_run.interrupted && during_run.started
+            assert names_in(r.repo).is_empty()
+        }?
+    }
+}
+
+test "a command sees the repo, the tool path and each value as its text, and no token" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        let given = std.sys.EnvPatch.new().set("OP_SERVICE_ACCOUNT_TOKEN", "ops_sentinel")?.set("op_token", "ops_sentinel")?
+        provide { std.sys.Env.Overlay(move given) } {
+            std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+                let folder = test_path(made)
+                let r = stepper(folder)?
+                make_script("${r.home}/.local/bin/aqt-rig-test-tool", "true")?
+                let step = shell_step("test \"$$VALUE\" != 'a b it'\"'\"'s \"q\" $$(echo x)'", "printf '%s' \"$$VALUE\" > value; echo $$DOTFILES > place; [ \"$$HOME\" -ef '${r.home}' ] && [ \"$$(command -v aqt-rig-test-tool)\" -ef '${r.home}/.local/bin/aqt-rig-test-tool' ] && touch same; env > env")
+                step.env = [("VALUE", "a b it's \"q\" $$(echo x)")]
+                assert told(r.run(step, false)) == "installed; the check exited 1"
+                assert std.sys.Fs.read_text("${r.repo}/value")? == "a b it's \"q\" $$(echo x)"
+                assert std.sys.Fs.read_text("${r.repo}/place")? == "${r.repo}\n" && exists_at("${r.repo}/same")
+                assert !std.sys.Fs.read_text("${r.repo}/env")?.contains("ops_sentinel")
+            }?
+        }
+    }
+}
+
+test "a sensitive value keeps a step from running, and a missing one makes it wait" {
+    let step: Asked = .Step { check: act("shell", "false"), run: act("shell", "true"), undo: .None, strict_undo: false, env: [Member { key: "TOKEN", value: .Env { name: "TOKEN", fallback: [] } }] }
+    let c = Call { id: "", at: "", on: "x", asks: step }
+    let known = Known { sensitive: ["TOKEN"] }
+    known.values.insert("TOKEN", "\"secret\"")
+    assert ready_step(c, known, "") is .Some(.Exposes { names }) && names == ["TOKEN"]
+    known.sensitive = []
+    assert ready_step(c, known, "h") is .Some(.Ready { step }) && step.env == [("TOKEN", "secret")] && step.hash == "h"
+    known.values = Map.new()
+    assert ready_step(c, known, "") is .Some(.Waits { missing }) && missing == ["TOKEN"]
+}
+
+test "unchanged compares with the hash of the last success" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            let file = "${r.repo}/install.sh"
+            std.sys.Fs.write(file, std.bytes.of_str("true\n"))?
+            let step = step_of(act("unchanged", "install.sh"), act("script", "install.sh"))
+            let first = r.run(step, false)
+            assert told(first) == "installed; the step has not succeeded here yet" && first.hash.len() == 64
+            step.hash = first.hash.clone()
+            assert told(r.run(step, false)) == "present"
+            std.sys.Fs.write(file, std.bytes.of_str("true\r\n"))?
+            assert told(r.run(step, false)) == "present"
+            std.sys.Fs.write(file, std.bytes.of_str("false\n"))?
+            assert told(r.run(step, true)) == "would run; install.sh changed since the step last succeeded"
+            let failed = r.run(step, false)
+            assert failed.outcome is .Failed && failed.hash.is_empty()
+            assert told(r.run(step_of(act("unchanged", "gone"), act("shell", "true")), false)).starts_with("failed; check: ")
+        }?
+    }
+}
+
+/// A `curl` that notes how it was called and gives `body`, with the answer `code`.
+fn fake_curl(r: StepRunner, body: str, code: str) needs { std.sys.Env, std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
+    make_script("${r.home}/.local/bin/curl", "echo \"$$@\" >> \"${r.home}/calls\"\nwhile [ \"$$1\" != --output ]; do shift; done\nprintf '%s' '${body}' > \"$$2\"\nprintf '%s' ${code}")?
+}
+
+fn calls_of(r: StepRunner) -> u64 needs { std.sys.Fs } { (read_or_empty("${r.home}/calls") ?? "").lines().len() }
+
+/// A step that downloads `https://example.test/tool` to `~/.local/bin/tool`.
+fn download_step(sum: str) -> ReadyStep {
+    let file = Download { url: "https://example.test/tool", sha256: sum.clone(), target: "~/.local/bin/tool", executable: true }
+    let action = Action { kind: "download", arg: "", download: .Some(file) }
+    step_of(action, action)
+}
+
+test "a download gets its name only once its sum matches, and replaces nothing" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            fake_curl(r, "worker", "200")?
+            let right = download_step(hex_of(std.crypto.sha256("worker")))
+            let wrong = download_step(records_name("x").replace("a", "b").clone())
+            let target = "${r.home}/.local/bin/tool"
+            assert told(r.run(right, true)) == "would run; ~/.local/bin/tool is missing" && calls_of(r) == 0
+            assert told(r.run(wrong, false)).contains("has SHA-256") && !exists_at(target)
+            assert told(r.run(right, false)) == "installed; ~/.local/bin/tool is missing" && is_program(target)
+            assert told(r.run(right, false)) == "present" && calls_of(r) == 2
+            assert told(r.run(wrong, false)) == "failed; check: ~/.local/bin/tool has a different SHA-256, leaving it in place" && calls_of(r) == 2
+            assert std.sys.Fs.read_text(target)? == "worker"
+            // Nothing half done stays beside it.
+            assert [name.clone() for name in names_in("${r.home}/.local/bin") if name != "curl.cmd"] == ["curl", "tool"]
+            let call = std.sys.Fs.read_text("${r.home}/calls")?
+            for part in ["-q ", "--proto =https ", "--proto-redir =https ", "--max-filesize 536870912 ", "--url https://example.test/tool\n"] { assert call.contains(part) }
+        }?
+    }
+}
+
+test "a file that appears during a download stays" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            let target = "${r.home}/.local/bin/tool"
+            fake_curl(r, "worker", "$$(echo theirs > \"${target}\")200")?
+            assert told(r.run(download_step(hex_of(std.crypto.sha256("worker"))), false)).starts_with("failed; ~/.local/bin/tool is missing; ~/.local/bin/tool ${if on_windows() { "has a different SHA-256" } else { "is not executable" }}")
+            assert std.sys.Fs.read_text(target)? == "theirs\n"
+        }?
+    }
+}
+
+test "a download never goes behind a link or into the repo" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            make_link(join_path(r.home, ".local"), r.repo)?
+            assert told(r.run(download_step("0"), false)).starts_with("failed; check: ~/.local/bin/tool: ")
+            assert names_in(r.repo).is_empty()
+        }?
+    }
+}
+
+test "an installer comes over HTTPS and runs with bash, and its file goes" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let folder = test_path(made)
+            let r = stepper(folder)?
+            let temp = "${folder}/temp"
+            std.sys.Fs.create_dir(temp)?
+            provide { std.sys.Env.Overlay(std.sys.EnvPatch.new().set(if on_windows() { "TEMP" } else { "TMPDIR" }, temp)?) } {
+                fake_curl(r, "touch \"$$DOTFILES/installed\"", "200")?
+                let plain = step_of(act("shell", "false"), act("installer", "http://example.test/install.sh"))
+                assert told(r.run(plain, false)).ends_with("which is not an HTTPS URL") && calls_of(r) == 0
+                let step = step_of(act("shell", "false"), act("installer", "https://example.test/install.sh"))
+                assert told(r.run(step, false)) == "installed; the check exited 1" && exists_at("${r.repo}/installed")
+                fake_curl(r, "touch \"$$DOTFILES/again\"", "404")?
+                let refused = r.run(step, false)
+                assert told(refused) == "failed; the check exited 1; download https://example.test/install.sh: the server answered 404" && !refused.started
+                assert !exists_at("${r.repo}/again") && names_in(temp).is_empty()
+            }
+        }?
+    }
+}

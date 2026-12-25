@@ -1,0 +1,205 @@
+/// Runs one command and prints its answer.
+namespace aqt_rig
+
+const DONE: u8 = 0
+const FAILED: u8 = 1
+const USAGE: u8 = 2
+const ATTENTION: u8 = 3
+
+/// An error with the exit code it ends the command with, and its code in the envelope.
+pub struct Stop {
+    code: u8,
+    message: str,
+    error_code: str = "",
+    /// How the command is used, for a person.
+    usage: str = "",
+    /// What the command had decided by then, for `--json`.
+    result: str = "",
+}
+
+/// What a command ends with besides the lines it said: the result of `--json`, and what a person
+/// reads that is no line.
+struct Answer {
+    code: u8 = 0,
+    result: str = "",
+    text: str = "",
+    /// `text` is the whole output, also with `--json`: a document of its own.
+    document: bool = false,
+}
+
+/// Where a command runs.
+/// `chose_home` says that a flag or the environment names the home folder.
+pub struct Here { home: str, folder: str, repo_flag: str, repo_env: str, json: bool, chose_home: bool = false }
+
+fn Here.place(h: Here) -> Where { Where { home: h.home.clone(), folder: h.folder.clone(), flag: h.repo_flag.clone(), env: h.repo_env.clone() } }
+
+/// Every file aqt-rig writes is below the home folder, so without one no command runs.
+fn here(a: CommandLine) -> Here needs { std.sys.Env, std.sys.FsSys } fails { Stop } {
+    let folder = std.sys.cwd() ?? ""
+    let named = if a.home.is_empty() { std.sys.Env.var_non_empty("AQT_RIG_HOME") ?? "" } else { a.home.clone() }
+    let home = if named.is_empty() { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? fail failed("${HOME_VARIABLE} is not set, so aqt-rig knows no home folder; set it or pass --home") } else { named.clone() }
+    Here { home: clean_path(join_path(folder, home)), folder, repo_flag: a.repo.clone(), repo_env: std.sys.Env.var("AQT_RIG_REPO") ?? "", json: a.json, chose_home: !named.is_empty() }
+}
+
+fn answer(a: CommandLine, mut out: Printer) -> Answer needs { std.os.Libc, OnMachine, Engine, Shipped } fails { Stop } {
+    let at = here(a)?
+    match a.command {
+        .Apply { dry_run, overwrite, require_values } => return apply_command(at, dry_run, overwrite, require_values, mut out)?,
+        .Diff { file, exit_code, show_content } => return diff_command(at, file, exit_code, show_content, mut out)?,
+        .Why { path } => return why_command(at, path)?,
+        .Init { git_url, profile, no_timer, replace_in_the_way, install_tools, id, report_url, report_token_file } => {
+            let flags = InitFlags { url: git_url.clone(), profile: profile.clone(), no_timer, replace: replace_in_the_way, install_tools: install_tools.clone(), id: id.clone(), report_url: report_url.clone(), token_file: report_token_file.clone() }
+            return init_command(at, flags, mut out)?
+        },
+        .Tools { install_tools } => return tools_command(at, install_tools, mut out)?,
+        .Validate { require_types } => return validate_command(at, require_types, mut out)?,
+        .New { dir, agents, values, workflow, skill, upgrade, yes } => return new_command(at, dir, NewFlags { agents: agents.clone(), values, workflow, skill: skill.clone(), upgrade: upgrade.clone(), yes }, mut out)?,
+        .Pin { version, min, dry_run } => return pin_command(at, version, min, dry_run, mut out)?,
+        .Module { command: .List } => return module_list(at, mut out)?,
+        .Module { command: .Add { module } } => return module_add(at, module, mut out)?,
+        .Module { command: .Update { modules } } => return module_update(at, modules, mut out)?,
+        .Module { command: .Outdated } => return module_outdated(at, mut out)?,
+        .Env { command: .Add { name, public } } => return env_add(at, name, public, mut out)?,
+        .Skill { command: .Install { global, local } } => return skill_install(at, global, local, mut out)?,
+        .Skill { command: .Print { file } } => return skill_print(at, file)?,
+        .Sync { dry_run, no_push, scheduled } => return sync_command(at, dry_run, no_push, scheduled, mut out)?,
+        .Hook { command: .PrePush { remote, .. } } => return pre_push_command(at, remote)?,
+        .Status => return status_command(at, mut out)?,
+        .Upgrade { dry_run } => return upgrade_command(at, dry_run, mut out)?,
+        .SelfUpgrade { version, dry_run } => return self_upgrade_command(at, version, dry_run, mut out)?,
+        .Timer { command } => return if command is .On { timer_on(at, mut out)? } else { timer_off(at, mut out)? },
+        _ => {},
+    }
+    let repo = repo_to_read(at.place())?
+    try {
+        let config = load_config(repo.path, at.home)
+        match a.command {
+            .Plan { profile, from, exit_code } => plan(config, repo.path, profile, from, exit_code, mut out)?,
+            .Profiles => if config.problems.is_empty() { profiles(config, mut out) } else { list_problems(config.check(repo.path)) },
+            _ => Answer {},
+        }
+    } catch { problem => fail stop_for(problem) }
+}
+
+fn stop_for(p: Problem) -> Stop { Stop { code: FAILED, message: p.text(), error_code: p.code.clone() } }
+
+fn plan(config: Config, repo: str, profile: str, other: str, exit_code: bool, mut out: Printer) -> Answer needs { Console } fails { Problem } {
+    let answer = Answer {}
+    let plan = config.plan(repo, profile)?
+    if other.is_empty() {
+        out.say("info", "profile", "${plan.profile}, for ${plan.os}")
+        for c in plan.calls { out.say("info", "plan", "${c.at}  ${c.show()}") }
+        answer.result = plan.json()
+        return answer
+    }
+    let from = config.plan(repo, other)?
+    let changes = compare(from.calls, plan.calls)
+    out.say("info", "profile", "${plan.profile} (${plan.os}) compared with ${from.profile} (${from.os})")
+    if changes.is_empty() { out.say("ok", "plan", "both profiles make the same calls") }
+    for c in changes { out.say("info", "plan", c.show()) }
+    answer.result = changes_json(plan, from, changes)
+    if exit_code && !changes.is_empty() { answer.code = ATTENTION }
+    answer
+}
+
+fn list_problems(list: Vec<Problem>) -> Answer {
+    let answer = Answer { code: FAILED }
+    for problem in list { answer.text.push("${problem.text()}\n") }
+    let result = Object {}
+    result.raw("problems", json_list([problem.json() for problem in list]))
+    answer.result = result.done()
+    answer
+}
+
+fn profiles(config: Config, mut out: Printer) -> Answer needs { Console } {
+    let answer = Answer {}
+    let listed: Vec<str> = []
+    for plan in config.plans {
+        out.say("info", "profile", "${plan.profile}, for ${plan.os}")
+        let o = Object {}
+        o.text("name", plan.profile)
+        o.text("os", plan.os)
+        listed.push(o.done())
+    }
+    let default = Object {}
+    for chosen in config.default {
+        out.say("info", "default", "${chosen.1} for ${chosen.0}")
+        default.text(chosen.0, chosen.1)
+    }
+    let result = Object {}
+    result.raw("profiles", json_list(listed))
+    result.raw("default", default.done())
+    answer.result = result.done()
+    answer
+}
+
+/// The command the words name, as far as they can be read.
+fn named_command(spec: cli.Spec, args: Vec<str>) -> str {
+    let names: Vec<str> = []
+    let at = cli.ROOT_CMD
+    for word in args { if spec.find_child(at, word) is .Some(child) { names.push(word.clone()); at = child } }
+    std.text.join(names, " ")
+}
+
+/// `init --profile` with nothing after it, which is read again with a name to learn which repo is meant.
+fn without_profile_name(args: Vec<str>) -> Stop needs { OnMachine, Engine } {
+    let named = args.clone()
+    named.push("name")
+    let read: Result<CommandLine, cli.Usage> = try cli.parse_spec<CommandLine>(cli.describe<CommandLine>(""), named)
+    match move read { .Ok(a) => profile_needs_name(try { here(a)? } catch { stop => return stop }), .Err(_) => wrong_use("--profile needs a name") }
+}
+
+fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, Shipped, OnMachine, Engine } fails { std.sys.IoError } {
+    // Other releases read this line, so it stays as it is.
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") { std.sys.Stdio.write_out("aqt-rig version ${VERSION}\n")?; return DONE }
+    if args.len() == 1 && args[0] == MAPPER {
+        let home = try { here(CommandLine { command: .Status })?.home } catch { stop => { std.sys.Stdio.eprintln(stop.message); return FAILED } }
+        return serve_mapper(home)?
+    }
+    let json = args.contains("--json")
+    let spec = cli.describe<CommandLine>("")
+    let command = named_command(spec, args)
+    if json { spec = cli.with_error_style(move spec, .Compact { prefix: "" }) }
+    let out = Printer { json }
+    let at: Option<Here> = .None
+    try {
+        let read: Result<CommandLine, cli.Usage> = try cli.parse_spec<CommandLine>(move spec, args)
+        let a = match move read {
+            .Ok(a) => a,
+            .Err(wrong) => {
+                // What was typed can be a pasted secret.
+                if command == "env add" && wrong.code != 0 { fail wrong_env_use(NO_SUCH_ENV_FLAG) }
+                if command == "init" && args[args.len() - 1] == "--profile" { fail without_profile_name(args) }
+                if json && wrong.code != 0 { fail Stop { code: USAGE, message: wrong.message.trim().clone(), error_code: "usage" } }
+                return cli.report(move wrong)
+            },
+        }
+        out.color = !a.no_color && (std.sys.Env.var("NO_COLOR") ?? "").is_empty() && std.sys.Stdio.is_tty(1)
+        at = .Some(here(a)?)
+        let given = answer(a, mut out)?
+        if json && !given.document { std.sys.Stdio.write_out("${envelope(command, given.code, out.lines, given.result, "", "")}\n")? }
+        else if !given.text.is_empty() { std.sys.Stdio.write_out(given.text)? }
+        given.code
+    } catch {
+        Stop { code, message, error_code, usage, result } => {
+            if !message.is_empty() { std.sys.Stdio.eprintln(show_line(Line { level: "fail", label: "error", text: message.clone() }, false).trim_end()) }
+            if !json && !usage.is_empty() { std.sys.Stdio.eprintln("usage    ${usage}") }
+            if at is .Some(at) && std.sys.Stdio.is_tty(2) { std.sys.Stdio.write_err_bytes(std.bytes.of_str(frame_of(at, message)))? }
+            if json { std.sys.Stdio.write_out("${envelope(command, code, out.lines, result, message, error_code)}\n")? }
+            code
+        },
+        _ => ?,
+    }
+}
+
+fn frame_of(at: Here, message: str) -> str needs { std.sys.Fs, Owner } {
+    let machine = (try read_machine(at.home)).ok() ?? Machine {}
+    if (try find_repo(at.place(), machine)) is .Ok(repo) { code_frame(repo.path, message) } else { "" }
+}
+
+pub fn main() -> u8 {
+    provide { std.os.Libc, Shipped, std.sys.Host, std.sys.FsSys, Engine, Owner, Prompter.Terminal } {
+        let args = std.os.args()
+        try { run(args)? } catch { std.sys.IoError { .. } => FAILED }
+    }
+}

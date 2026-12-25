@@ -1,0 +1,127 @@
+/// How the calls of one profile differ from another's.
+namespace aqt_rig
+
+pub struct Change {
+    change: str,
+    call: str,
+    was: str = "",
+    after: str = "",
+    was_after: str = "",
+}
+
+pub fn Change.show(c: Change) -> str {
+    let text = "${c.change} ${c.call}"
+    if !c.was.is_empty() { text.push("\nwas ${c.was}") }
+    if c.change == "moved" { text.push("\nnow ${runs_after(c.after)}, was ${runs_after(c.was_after)}") }
+    text
+}
+
+fn runs_after(call: str) -> str { if call.is_empty() { "first" } else { "after ${call}" } }
+
+/// Which call of the other side each call pairs with. `-1` is none.
+struct Pairs { to: Vec<i64>, from: Vec<i64> }
+
+pub fn compare(before: Vec<Call>, after: Vec<Call>) -> Vec<Change> {
+    let was = [c.says() for c in before]
+    let is = [c.says() for c in after]
+    let pairs = pair_calls(before, after, was, is)
+    let changes: Vec<Change> = []
+    for j in by_target(after) {
+        let i = pairs.from[j]
+        if i < 0 {
+            changes.push(Change { change: "added", call: after[j].show() })
+        } else if was[i.to_u64()] != is[j] {
+            changes.push(Change { change: "changed", call: after[j].show(), was: before[i.to_u64()].show() })
+        }
+    }
+    for i in by_target(before) {
+        if pairs.to[i] < 0 { changes.push(Change { change: "removed", call: before[i].show() }) }
+    }
+    push_moved(mut changes, before, after, pairs)
+    changes
+}
+
+/// What the call shows, and the choices of each `sync`, which it does not show.
+fn Call.says(c: Call) -> str {
+    let text = c.show()
+    if c.asks is .File { doc, .. } {
+        for leaf in doc.leaves() {
+            if leaf.value is .Wrapped { choices, .. } { text.push("\n${json_list([json_text(choice) for choice in choices])}") }
+        }
+    }
+    text
+}
+
+/// The positions of the calls in the order of what they name, equal ones as they stand.
+fn by_target(calls: Vec<Call>) -> Vec<u64> {
+    let order: Vec<u64> = [i for i in 0..calls.len()]
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        let named = calls[a].what().cmp(calls[b].what())
+        if named is .Equal { a.cmp(b) } else { named }
+    }
+    order
+}
+
+/// Pairs calls that say the same first, then edits of the same keys, then what is left of each
+/// target in the order made. `was` and `is` are what the calls say.
+fn pair_calls(before: Vec<Call>, after: Vec<Call>, was: Vec<str>, is: Vec<str>) -> Pairs {
+    let pairs = Pairs { to: [-1i64 for _ in 0..before.len()], from: [-1i64 for _ in 0..after.len()] }
+    for pass in 0u64..3 {
+        for j in 0..after.len() {
+            if pairs.from[j] >= 0 { continue }
+            for i in 0..before.len() {
+                if pairs.to[i] >= 0 || before[i].what() != after[j].what() { continue }
+                if pass == 0 && was[i] != is[j] { continue }
+                if pass == 1 && before[i].keys() != after[j].keys() { continue }
+                pairs.to[i] = j.to_i64()
+                pairs.from[j] = i.to_i64()
+                break
+            }
+        }
+    }
+    pairs
+}
+
+/// The calls both make at another place in the order. The longest run of calls that kept their
+/// order counts as in place.
+fn push_moved(mut changes: Vec<Change>, before: Vec<Call>, after: Vec<Call>, pairs: Pairs) {
+    let order: Vec<u64> = []
+    let was_after: Vec<str> = ["" for _ in 0..after.len()]
+    let previous = ""
+    for i in 0..before.len() {
+        let j = pairs.to[i]
+        if j < 0 || before[i].asks is .Skills { .. } { continue }
+        order.push(j.to_u64())
+        was_after[j.to_u64()] = previous.clone()
+        previous = before[i].what()
+    }
+    let kept = in_order(order, after.len())
+    previous = ""
+    for j in 0..after.len() {
+        if pairs.from[j] < 0 || after[j].asks is .Skills { .. } { continue }
+        if !kept[j] {
+            changes.push(Change { change: "moved", call: after[j].show(), after: previous.clone(), was_after: was_after[j].clone() })
+        }
+        previous = after[j].what()
+    }
+}
+
+/// Marks the longest increasing subsequence, with the earliest end for each length.
+fn in_order(order: Vec<u64>, size: u64) -> Vec<bool> {
+    let ends: Vec<u64> = []
+    let previous: Vec<i64> = [-1i64 for _ in 0..size]
+    for pos in order {
+        let at: u64 = 0
+        while at < ends.len() && ends[at] < pos { at = at + 1 }
+        if at > 0 { previous[pos] = ends[at - 1].to_i64() }
+        if at == ends.len() { ends.push(pos) } else { ends[at] = pos }
+    }
+    let kept: Vec<bool> = [false for _ in 0..size]
+    if ends.is_empty() { return kept }
+    let i = ends[ends.len() - 1].to_i64()
+    while i >= 0 {
+        kept[i.to_u64()] = true
+        i = previous[i.to_u64()]
+    }
+    kept
+}

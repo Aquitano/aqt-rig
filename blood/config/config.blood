@@ -1,0 +1,154 @@
+/// A config repository as a whole: its settings, and every profile `rig.ts` declares.
+namespace aqt_rig
+
+pub struct Config {
+    /// In the order of their names.
+    pub plans: Vec<Plan> = [],
+    /// The profile each OS uses until `aqt-rig init --profile` picks another, in the order of the OS.
+    pub default: Vec<(str, str)> = [],
+    /// What keeps every command from using the config.
+    pub problems: Vec<Problem> = [],
+    pub rig: Rig = Rig {},
+    /// The files of the repo that `rig.ts` ran or read, as slash paths.
+    pub inputs: Vec<str> = [],
+}
+
+pub fn load_config(repo: str, home: str) -> Config needs { std.sys.Fs, std.sys.Stdio, Engine } {
+    let config = Config {}
+    let rig = read_rig(repo, mut config.problems)
+    config.rig = rig.clone()
+    if !config.problems.is_empty() {
+        config.problems.push(Problem { message: "not run, since rig.yaml has a problem" })
+        return config
+    }
+    try {
+        // An import through a link is one whose real path differs, so the repo goes by its own.
+        let real = canonical(repo)
+        let built = evaluate(real)?
+        if !built.printed.is_empty() { std.sys.Stdio.eprintln(built.printed.trim()) }
+        let place = machine_path(built.plan, [real, home.clone()])
+        if !place.is_empty() { fail Problem { path: ENTRY, message: "does not build: rig.ts put ${quoted(place)}, a path of this machine, into its result; write paths relative to the module, or under ~/" } }
+        let found = Problems {}
+        config = read_config(built.plan, mut found)?
+        for plan in config.plans { check_skills(repo, plan, mut found) }
+        config.problems = found.list.clone()
+        config.rig = rig
+        config.inputs = built.files.clone()
+    } catch {
+        std.json.Bad { .. } => config.problems.push(Problem { message: "did not build a plan aqt-rig can read" }),
+        Problem { path, line, message, .. } => config.problems.push(Problem { path, line, message }),
+    }
+    config
+}
+
+/// The profile `name`, once its calls are checked.
+pub fn Config.plan(c: Config, repo: str, name: str) -> Plan needs { std.sys.Fs } fails { Problem } { c.plan_with_shared(repo, name)?.0 }
+
+/// The same, with the files that may hold the shared values of its keys.
+fn Config.plan_with_shared(c: Config, repo: str, name: str) -> (Plan, Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    stop_on(c.problems)?
+    for plan in c.plans {
+        if plan.profile != name { continue }
+        let found = Problems {}
+        check_plan(repo, plan, mut found)
+        stop_on(found.list)?
+        let own = plan.clone()
+        let shared = take_preferences(repo, mut own, mut found)
+        stop_on(found.list)?
+        return (own, shared)
+    }
+    if c.plans.is_empty() { fail Problem { message: "declares no profile; add one under profiles in rig.ts" } }
+    let names = [plan.profile.clone() for plan in c.plans]
+    fail Problem { message: "unknown profile ${name} (available: ${std.text.join(names, ", ")})${suggest(name, names)}", code: "profile-unknown" }
+}
+
+/// Every problem of the config, by file and line.
+pub fn Config.check(c: Config, repo: str) -> Vec<Problem> needs { std.sys.Fs } {
+    let list = c.check_calls(repo, true)
+    list.append_cloned(machines_problems(repo, c))
+    in_file_order(list)
+}
+
+/// The same without `machines.yaml`, and without the names of skills unless `skill_names`.
+fn Config.check_calls(c: Config, repo: str, skill_names: bool) -> Vec<Problem> needs { std.sys.Fs } {
+    let found = Problems { list: c.problems.clone() }
+    if c.plans.is_empty() && c.problems.is_empty() { found.list.push(Problem { message: "declares no profile; add one under profiles in rig.ts" }) }
+    for plan in c.plans {
+        check_plan(repo, plan, mut found)
+        check_sources(repo, plan, mut found)
+        check_skill_folders(repo, plan, mut found)
+        if skill_names { check_skill_names(repo, plan, mut found) }
+        let own = plan.clone()
+        let _ = take_preferences(repo, mut own, mut found)
+    }
+    check_marks(c.plans, mut found)
+    in_file_order(found.list)
+}
+
+/// The problems by file, line and message, each once.
+fn in_file_order(problems: Vec<Problem>) -> Vec<Problem> {
+    let sorted = problems.clone()
+    sorted.sort_by { (a: Problem, b: Problem) -> std.Ordering =>
+        let by_file = a.path.cmp(b.path)
+        let by_line = a.line.cmp(b.line)
+        if !(by_file is .Equal) { by_file } else if !(by_line is .Equal) { by_line } else { a.message.cmp(b.message) }
+    }
+    let list: Vec<Problem> = []
+    for each in sorted {
+        let repeated = !list.is_empty() && list[list.len() - 1].is_same(each)
+        if !repeated { list.push(each.clone()) }
+    }
+    list
+}
+
+/// `machines.yaml` gives a machine, by its id, one of the profiles.
+fn machines_problems(repo: str, c: Config) -> Vec<Problem> needs { std.sys.Fs } {
+    let file = join_path(repo, "machines.yaml")
+    if !is_file(file) { return [] }
+    let s = Settings { path: "machines.yaml" }
+    let top = read_settings(mut s, file)
+    let names = [plan.profile.clone() for plan in c.plans]
+    match top.shape {
+        .Nothing => {},
+        .Map { entries } => for e in entries {
+            if !is_machine_id(e.key) { s.add(e.line, "", "${e.key} is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores"); continue }
+            let name = s.text(e.value, "${e.key}: ") ?? ""
+            if name.is_empty() { if !(e.value.shape is .List { .. } || e.value.shape is .Map { .. }) { s.add(e.line, "${e.key}: ", "names no profile") } }
+            else if !names.contains(name) && !names.is_empty() { s.add(e.line, "${e.key}: ", "no profile is called ${name}${suggest(name, names)}") }
+        },
+        _ => s.add(top.line, "", "expected a mapping"),
+    }
+    s.problems.clone()
+}
+
+fn read_config(built: str, mut found: Problems) -> Config fails { std.json.Bad } {
+    let top = std.json.Cursor.new(built)
+    let plans: Vec<Plan> = []
+    let profiles = top.field("profiles")?
+    while profiles.next_field()? is .Some(field) { plans.push(read_profile(field.key_str()?, field.value)?) }
+    plans.sort_by { (a: Plan, b: Plan) -> std.Ordering => a.profile.cmp(b.profile) }
+
+    let at = top.str_or("at", "")?
+    let default: Vec<(str, str)> = []
+    let chosen = top.field("default")?
+    while chosen.next_field()? is .Some(field) {
+        let os = field.key_str()?
+        let name = if field.value.kind()? is .Str { field.value.as_str()? } else { continue }
+        let why = default_problem(plans, os, name)
+        if why.is_empty() { default.push((os, name)) } else { found.add(at, "default: ${why}") }
+    }
+    default.sort_by { (a: (str, str), b: (str, str)) -> std.Ordering => a.0.cmp(b.0) }
+    if top.get_field("skills")?.is_some() {
+        found.add(at, "skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, from, { only, exclude, requires }) in each profile that links them")
+    }
+    Config { plans, default }
+}
+
+fn default_problem(plans: Vec<Plan>, os: str, name: str) -> str {
+    let systems: Vec<str> = ["linux", "mac", "windows"]
+    if !systems.contains(os) { return "${os} is not an OS (linux, mac, windows)${suggest(os, systems)}" }
+    for plan in plans {
+        if plan.profile == name { return if plan.os == os { "" } else { "${os}: profile ${name} is for ${plan.os}" } }
+    }
+    "${os}: no profile is called ${name}${suggest(name, [plan.profile.clone() for plan in plans])}"
+}

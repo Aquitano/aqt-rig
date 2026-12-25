@@ -1,0 +1,143 @@
+/// `rig.yaml`: the settings aqt-rig reads without running `rig.ts`.
+namespace aqt_rig
+
+pub struct Rig {
+    /// The release that may apply the repo, as `0.6.1` or `>=0.6.1`, or empty.
+    pub pin: str = "",
+    pub branch: str = "main",
+    pub sync_every_s: f64 = 3600.0,
+    /// `daily` or `weekly`.
+    pub upgrade_every: str = "weekly",
+    /// What the timer's sync upgrades. `None` leaves it to `aqt-rig upgrade` run by hand.
+    pub managers: Option<Vec<str>> = .None,
+}
+
+const RIG_FILE: str = "rig.yaml"
+
+pub fn read_rig(repo: str, mut problems: Vec<Problem>) -> Rig needs { std.sys.Fs } {
+    let s = Settings { path: RIG_FILE }
+    let top = read_settings(mut s, join_path(repo, RIG_FILE))
+    rig_from(mut s, top, mut problems)
+}
+
+/// The settings in the text of a `rig.yaml`, such as a commit has it.
+fn parse_rig(text: str, mut problems: Vec<Problem>) -> Rig {
+    let s = Settings { path: RIG_FILE }
+    let top = parse_settings(mut s, RIG_FILE, text)
+    rig_from(mut s, top, mut problems)
+}
+
+fn rig_from(mut s: Settings, top: Node, mut problems: Vec<Problem>) -> Rig {
+    let rig = Rig {}
+    let retired: Vec<(str, str)> = [
+        ("config", "is not read any more, since every repo writes its config in rig.ts; remove this key"),
+        ("hooks", "is not read any more, since aqt-rig always installs its pre-push hook; remove this key"),
+        ("profiles", "belongs in rig.ts now: write it in rig({ profiles })"),
+        ("default", "belongs in rig.ts now: write it in rig({ default })"),
+        ("modules", "belongs in rig.ts now: call each module from a profile in rig({ profiles })"),
+        ("skills", "belongs in rig.ts now: pass skills: { from } to agents(), or call m.skills(dir, from, options)"),
+    ]
+    for e in s.entries(top, "", ["rig", "sync", "upgrade"], retired) {
+        match e.key {
+            "rig" => rig.pin = read_pin(mut s, e.value),
+            "sync" => read_sync(mut s, mut rig, e.value),
+            _ => read_upgrade(mut s, mut rig, e.value),
+        }
+    }
+    for problem in s.problems { problems.push(problem.clone()) }
+    rig
+}
+
+fn read_pin(mut s: Settings, node: Node) -> str {
+    let .Text { text } = node.shape else {
+        s.add(node.line, "rig: ", if node.shape is .Nothing { "needs a release, such as 0.6.1" } else { "needs one release, such as 0.6.1" })
+        // A newer release may have written it, so it is a pin this one does not meet.
+        return node.written()
+    }
+    let least = text.starts_with(">=")
+    if text.is_empty() { s.add(node.line, "rig: ", "needs a release, such as 0.6.1") }
+    else if !is_release(if least { text[2..].clone() } else { text.clone() }) {
+        s.add(node.line, "rig: ", if least { "${text} is no minimum release, such as >=0.6.1: >= and one release, with no v and no space" }
+            else { "${text} is not one release, such as 0.6.1, or a minimum, such as >=0.6.1: no v, no other range and no latest" })
+    }
+    text.clone()
+}
+
+/// A value in YAML's short form.
+fn Node.written(n: Node) -> str {
+    match n.shape {
+        .Nothing => "",
+        .Text { text } => text.clone(),
+        .List { items } => "[${std.text.join([item.written() for item in items], ", ")}]",
+        .Map { entries } => "{${std.text.join(["${e.key}: ${e.value.written()}" for e in entries], ", ")}}",
+    }
+}
+
+/// Whether `text` is `MAJOR.MINOR.PATCH`.
+fn is_release(text: str) -> bool {
+    let parts = text.split(".")
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    }
+    parts.len() == 3
+}
+
+fn read_sync(mut s: Settings, mut rig: Rig, node: Node) {
+    let retired: Vec<(str, str)> = [
+        ("commit", "is not read any more, since sync commits the skills in each skills: { from } of rig.ts and the files a link marks with sync: true; remove this key"),
+        ("manifest", "is not read any more, since the manifest of copied skills is always common/agents/upstream-skills.json; move it there and remove this key"),
+        ("quiet", "is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key"),
+    ]
+    for e in s.entries(node, "sync: ", ["branch", "every"], retired) {
+        let .Some(text) = s.text(e.value, "sync: ${e.key}: ") else { continue }
+        if e.key == "branch" { rig.branch = text; continue }
+        if text.is_empty() { continue }
+        match seconds_of(text) {
+            .Some(seconds) => {
+                rig.sync_every_s = seconds
+                if seconds < 60.0 { s.add(e.value.line, "sync: every: ", "${text} is shorter than a minute") }
+            },
+            .None => s.add(e.value.line, "sync: every: ", "${text} is not a duration such as 10m or 1h"),
+        }
+    }
+}
+
+/// A duration such as `10m`, `1.5h` or `1h30m` in seconds.
+fn seconds_of(text: str) -> Option<f64> {
+    let total: f64 = 0.0
+    let number = ""
+    for i in (if text.starts_with("+") { 1u64 } else { 0u64 })..text.len() {
+        let c = text.byte(i)
+        if std.text.is_ascii_digit(c) || c == '.' { number.push_byte(c); continue }
+        let unit: f64 = match c { 'h' => 3600.0, 'm' => 60.0, 's' => 1.0, _ => return .None }
+        if number.is_empty() || number == "." { return .None }
+        total = total + (std.num.parse_f64(if number.contains(".") { "0${number}0" } else { number.clone() }) ?? return .None) * unit
+        number = ""
+    }
+    if !text.is_empty() && (number.is_empty() || text == "0") { .Some(total) } else { .None }
+}
+
+fn read_upgrade(mut s: Settings, mut rig: Rig, node: Node) {
+    for e in s.entries(node, "upgrade: ", ["every", "managers"], []) {
+        if e.key == "every" {
+            let .Some(every) = s.text(e.value, "upgrade: every: ") else { continue }
+            if every != "daily" && every != "weekly" {
+                s.add(e.value.line, "upgrade: every: ", "${every} is neither daily nor weekly${suggest(every, ["daily", "weekly"])}")
+            }
+            rig.upgrade_every = every
+            continue
+        }
+        let managers: Vec<str> = []
+        match e.value.shape {
+            .List { items } => for item in items {
+                let .Some(name) = s.text(item, "upgrade: managers: ") else { continue }
+                if name == "mise" || name == "brew-formulae" { managers.push(name); continue }
+                s.add(item.line, "upgrade: managers: ", "unknown manager ${name} (known: mise, brew-formulae)${suggest(name, ["mise", "brew-formulae"])}")
+            },
+            .Nothing => {},
+            _ => s.add(e.value.line, "upgrade: managers: ", "expected a list"),
+        }
+        rig.managers = .Some(managers)
+    }
+}

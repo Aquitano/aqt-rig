@@ -1,0 +1,204 @@
+name: Blood
+
+# Builds and tests aqt-rig in Blood on each system, and compares it with the Go program.
+on:
+  pull_request:
+    paths: &paths
+      - blood/**
+      - package.blood
+      - package.lock
+      - cmd/**
+      - internal/**
+      - internal/doc/testdata/**
+      - examples/**
+      - skills/**
+      - docs/spec.md
+      - go.mod
+      - go.sum
+      - .goreleaser.yaml
+      - .github/workflows/blood.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.22
+  BLOOD_WINDOWS_X64_SHA256: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
+  # Without it Blood compiles every C file again on each run.
+  SOURCE_DATE_EPOCH: "1"
+
+jobs:
+  unix:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        part: [test, compare]
+        include:
+          - os: ubuntu-24.04
+            build: linux-x86_64
+            sha256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+            clang: clang-18
+          - os: ubuntu-24.04-arm
+            build: linux-arm64
+            sha256: 2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468
+            clang: clang-18
+          - os: macos-15
+            build: macos-arm64
+            sha256: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+            clang: clang
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: ${{ matrix.clang }}
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-${{ matrix.build }}.tar.gz"
+          echo "${{ matrix.sha256 }}  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+      - if: matrix.part == 'test'
+        run: blood check --all-errors
+      - if: matrix.part == 'test'
+        run: blood test --engine native
+
+      - if: matrix.part == 'compare'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - id: build
+        name: Build both programs and the self-upgrade fixture
+        if: matrix.part == 'compare'
+        run: |
+          mkdir out
+          go build -buildvcs=false -o out/go ./cmd/aqt-rig
+          go build -buildvcs=false -ldflags '-X main.version=0.10.0' -o out/go-0.10.0 ./cmd/aqt-rig
+          blood build aqt_rig.main -o out/blood
+          blood/release.sh 0.10.0 out/blood-0.10.0
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.part == 'compare'
+        with:
+          name: programs-${{ matrix.build }}
+          path: out
+          retention-days: 7
+      - name: Compare the Go and the Blood program
+        if: matrix.part == 'compare'
+        run: python3 blood/compare/stories.py out/go out/blood
+      - name: Compare the packaged Blood release
+        if: matrix.part == 'compare'
+        run: python3 blood/compare/stories.py out/go-0.10.0 out/blood-0.10.0
+      - name: Answer the questions at a terminal
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 blood/compare/terminal.py out/go out/blood
+      - name: Answer the questions with the packaged release
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 blood/compare/terminal.py out/go-0.10.0 out/blood-0.10.0
+      - name: Use the real scheduler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo loginctl enable-linger "$USER"; fi
+          blood/compare/real.sh out/blood-0.10.0 out/go-0.10.0
+
+  windows:
+    name: ${{ matrix.part }} (windows-2025)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [test, compare]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP "blood-$env:BLOOD_VERSION.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:BLOOD_WINDOWS_X64_SHA256) { throw "Blood checksum mismatch: $actual" }
+          $root = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive -Path $archive -DestinationPath $root -Force
+          $blood = Join-Path $root 'bin\blood.exe'
+          & $blood --version
+          if ($LASTEXITCODE) { throw 'Blood did not start' }
+          "BLOOD_EXE=$blood" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          (Join-Path $root 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Configure the Windows toolchain
+        shell: pwsh
+        run: ./blood/windows/env.ps1
+      - name: Fetch pinned packages
+        shell: pwsh
+        run: ./blood/windows/packages.ps1
+      - if: matrix.part == 'test'
+        shell: pwsh
+        run: |
+          & $env:BLOOD_EXE check --all-errors
+          if ($LASTEXITCODE) { throw 'Blood check failed' }
+          & $env:BLOOD_EXE test --engine native
+          if ($LASTEXITCODE) { throw 'Blood tests failed' }
+      - if: matrix.part == 'compare'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - id: build
+        name: Build both programs
+        if: matrix.part == 'compare'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory out | Out-Null
+          go build -buildvcs=false -o out/go.exe ./cmd/aqt-rig
+          if ($LASTEXITCODE) { throw 'go build failed' }
+          go build -buildvcs=false -ldflags '-X main.version=0.10.0' -o out/go-0.10.0.exe ./cmd/aqt-rig
+          if ($LASTEXITCODE) { throw 'go build failed' }
+          $env:BLOOD_CPU = 'generic'
+          & $env:BLOOD_EXE build aqt_rig.main -o out/blood.exe
+          if ($LASTEXITCODE) { throw 'Blood build failed' }
+          & ./out/blood.exe --version
+          if ($LASTEXITCODE) { throw 'Blood program does not start' }
+          Get-ChildItem out | Format-Table Name, Length
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.part == 'compare'
+        with:
+          name: programs-windows-x86_64
+          path: out
+          retention-days: 7
+      - name: Compare the Go and the Blood program
+        if: ${{ matrix.part == 'compare' && !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python blood/compare/stories.py out/go.exe out/blood.exe
+      - name: Answer the questions at a console
+        if: ${{ matrix.part == 'compare' && !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --only-binary :all: pywinpty==2.0.15
+          python blood/compare/terminal.py out/go.exe out/blood.exe
+      - name: Use a real task and an account without rights
+        if: ${{ matrix.part == 'compare' && !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./blood/compare/real.ps1 out/blood.exe
