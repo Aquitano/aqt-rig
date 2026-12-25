@@ -19,7 +19,9 @@ mod values;
 mod varlock;
 
 pub use ask::{Answer, Post, Reply, SendError};
-pub use git::{GuardError, Unguarded, find_unguarded, in_work_tree, is_local_ignored};
+pub use git::{
+    GuardError, Unguarded, find_unguarded, in_work_tree, is_local_ignored, may_have_local,
+};
 pub use http::{Expected, FetchError, Http};
 pub use pins::{Asset, Packing, Tool, platform};
 pub use place::{Environment, Interrupt, Place};

@@ -64,7 +64,7 @@ impl Session<'_> {
             true => Basis { head: source.head().ok().flatten(), is_exact: false },
             false => Basis::default(),
         };
-        let head = basis.head.clone();
+        let (head, is_exact) = (basis.head.clone(), basis.is_exact);
         let entry = is_kept.then(|| self.begin_run(place, remembered, basis, &by)).flatten();
         let mut terminal = self.machine.terminal.take();
         let writers = self.writers();
@@ -98,6 +98,7 @@ impl Session<'_> {
             writers,
             source,
             head,
+            is_exact,
             config: &mut config,
             now: &*self.machine.now,
             print: &mut print,

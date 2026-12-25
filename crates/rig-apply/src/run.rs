@@ -20,7 +20,7 @@ use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, upd
 use rig_sync::{Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
 use rig_tools::{
     AskError, Audience, GuardError, Http, LoadError, Place, Runner, SCHEMA, StepLimits, Tools,
-    Unguarded, Values, Writers, find_unguarded, is_local_ignored, names,
+    Unguarded, Values, Writers, find_unguarded, is_local_ignored, may_have_local, names,
 };
 
 use crate::item::Kind;
@@ -46,6 +46,9 @@ pub struct Env<'a> {
     /// The commit the checkout is on as the run starts, or `None` when there is none, when it cannot be
     /// told, and for a repo the user did not choose.
     pub head: Option<Revision>,
+    /// Whether the checkout held just that commit as the run started. When it did not, nobody asks whether
+    /// a draft was read, so an attended run does not ask git.
+    pub is_exact: bool,
     /// Reads the config. An unattended run may find the checkout moved since the program started, so
     /// it wants `rig.ts` run again.
     pub config: &'a mut dyn FnMut() -> Config,
@@ -227,6 +230,7 @@ pub struct Run<'a> {
     pub links: Links,
     pub steps: Steps,
     pub skills: Skills,
+    pub is_exact: bool,
     /// The worker policies that this run may not touch.
     pub policies: Option<WorkerPolicies>,
 }
@@ -242,6 +246,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         writers,
         source,
         head,
+        is_exact,
         config,
         now,
         print,
@@ -297,6 +302,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         after: AfterRelease::default(),
         links: Links::default(),
         skills: Skills::default(),
+        is_exact,
         policies: (extent == Extent::WithoutSteps).then(|| WorkerPolicies::of(&place.home)),
     };
     if !dry_run {
@@ -385,7 +391,7 @@ impl Run<'_> {
             |plan| !departures(self.source, plan).is_ok_and(|drafts| drafts.is_empty());
         let is_kept = self.extent != Extent::Settings && !self.is_preview;
         // An unattended run is here only without one.
-        let has_drafts = is_kept && !self.is_unattended() && has_drafts(&plan);
+        let has_drafts = is_kept && self.is_exact && !self.is_unattended() && has_drafts(&plan);
         let plan = plan?;
         if is_kept {
             self.out.report.plan = Some(config.describe(&plan.profile)?);
@@ -527,7 +533,8 @@ impl Run<'_> {
         let facts = facts(&place.home, user(variable), plan.os);
         let tools = Tools::new(place);
         let (unguarded, loaded) = thread::scope(|threads| {
-            let unguarded = place.repo.is_chosen().then(|| threads.spawn(|| find_unguarded(place)));
+            let is_asked = place.repo.is_chosen() && may_have_local(&place.repo.path);
+            let unguarded = is_asked.then(|| threads.spawn(|| find_unguarded(place)));
             let is_used = !names(plan).is_empty();
             let loaded = is_used.then(|| Values::load(&tools, plan, facts.clone()));
             let joined = |thread: ScopedJoinHandle<'_, _>| {

@@ -90,6 +90,7 @@ Tests compare every other case with the Go code while they run, not with a saved
 - A key that the shape of a file keeps out is left alone, and so is its record. Go settled the record and forgot that the key was enforced.
 - A key aqt-rig created is removed to make room for a declared one only when the declared one can then be written. Go removed it also while an app's key next to it still kept the declared one out.
 - A value found already as declared is saved once with its mode. Go saves it twice.
+- `apply` asks git about `.env.local` only when the repo's folder has one, in any case, or cannot be listed. Go always asks, so it also warns when git cannot answer, as with a damaged index, while there is no such file.
 - When the records cannot be put back after a failed write, the failure says that the claim is still there. Go reports it as an ordinary failure.
 
 ## Order of the work

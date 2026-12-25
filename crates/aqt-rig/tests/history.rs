@@ -1788,3 +1788,92 @@ echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
     assert!(done.status.success(), "{done:?}");
     assert!(!asked.exists(), "{:?}", fs::read_to_string(&asked));
 }
+
+/// The git commands of an apply, by a git that writes them down.
+#[cfg(unix)]
+fn asked_by_apply(machine: &Machine) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
+    let git = git.into_iter().find(|git| git.is_file()).unwrap();
+    let (programs, asked) = (machine.home().join("programs"), machine.home().join("asked"));
+    fs::create_dir_all(&programs).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        asked.display(),
+        git.display()
+    );
+    fs::write(programs.join("git"), script).unwrap();
+    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let paths = [programs].into_iter().chain(std::env::split_paths(&path));
+    let paths = std::env::join_paths(paths).unwrap();
+    let applied = machine.start(&["apply"]).env("PATH", paths).output().unwrap();
+    assert!(applied.status.success(), "{applied:?}");
+    let commands = fs::read_to_string(&asked).unwrap();
+    fs::remove_file(asked).unwrap();
+    (commands, said(&applied))
+}
+
+#[cfg(unix)]
+#[test]
+fn an_apply_asks_git_for_drafts_only_when_the_answer_counts() {
+    let drafts = "ls-tree -z -r --end-of-options HEAD";
+    let machine = Machine::new();
+    machine.declare(r#"m.text("~/.greeting", "first\n");"#);
+    let (asked, _) = asked_by_apply(&machine);
+    assert!(!asked.contains(drafts), "before the first commit: {asked}");
+    assert_eq!(machine.runs()[0]["is_exact"], false);
+
+    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    let (asked, _) = asked_by_apply(&machine);
+    assert!(asked.contains(drafts), "{asked}");
+    assert_eq!(machine.runs()[0]["is_exact"], true);
+
+    // Git status hides this edit, so only the question tells.
+    machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
+    machine.declare(r#"m.text("~/.greeting", "third\n");"#);
+    let (asked, _) = asked_by_apply(&machine);
+    assert!(asked.contains(drafts), "{asked}");
+    assert_eq!(machine.runs()[0]["is_exact"], false);
+
+    fs::write(machine.repo().join("draft"), "").unwrap();
+    let (asked, _) = asked_by_apply(&machine);
+    assert!(!asked.contains(drafts), "with a draft that git shows: {asked}");
+    assert_eq!(machine.runs()[0]["is_exact"], false);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_apply_asks_git_about_the_values_file_only_when_one_is_there() {
+    use std::os::unix::fs::PermissionsExt;
+    let question = ":(literal,icase).env.local";
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "hi\n");"#);
+    let (asked, _) = asked_by_apply(&machine);
+    assert!(!asked.contains(question), "{asked}");
+
+    for name in [".env.local", ".Env.LOCAL"] {
+        let file = machine.repo().join(name);
+        fs::write(&file, "MINE=1\n").unwrap();
+        let (_, said) = asked_by_apply(&machine);
+        assert!(said.contains(&format!("{name} holds this machine's values")), "{said}");
+        machine.git(&["add", "-f", name]);
+        let (_, said) = asked_by_apply(&machine);
+        assert!(said.contains("and git tracks it"), "{said}");
+        machine.git(&["rm", "-q", "--cached", name]);
+        fs::remove_file(&file).unwrap();
+        // A link that leads nowhere is there too.
+        std::os::unix::fs::symlink("nowhere", &file).unwrap();
+        let (asked, _) = asked_by_apply(&machine);
+        assert!(asked.contains(question), "{asked}");
+        fs::remove_file(&file).unwrap();
+    }
+
+    // A folder that cannot be listed may hold one.
+    let mode = |mode| fs::set_permissions(machine.repo(), fs::Permissions::from_mode(mode));
+    mode(0o311).unwrap();
+    let can_list = fs::read_dir(machine.repo()).is_ok();
+    let (asked, _) = asked_by_apply(&machine);
+    mode(0o755).unwrap();
+    assert!(can_list || asked.contains(question), "{asked}");
+}

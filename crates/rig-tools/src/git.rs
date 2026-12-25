@@ -1,7 +1,10 @@
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rig_native::is_missing;
 use rig_native::process::{Failure, Output, RunError};
 use rig_sync::may_have_history;
 
@@ -58,6 +61,17 @@ pub enum GuardError {
     Unguarded(#[source] RunError),
     #[error("ask git whether it ignores {LOCAL}: {0}")]
     Ignored(#[source] RunError),
+}
+
+/// Whether [`find_unguarded`] could find a file in `repo`, which costs no start of git. A folder that
+/// cannot be listed may hold one.
+pub fn may_have_local(repo: &Path) -> bool {
+    let is_local = |entry: io::Result<fs::DirEntry>| {
+        entry.map_or(true, |entry| entry.file_name().eq_ignore_ascii_case(LOCAL))
+    };
+    // A file system can find it by a name that it lists in another way.
+    let is_gone = repo.join(LOCAL).symlink_metadata().is_err_and(|error| is_missing(&error));
+    !is_gone || fs::read_dir(repo).map_or(true, |mut entries| entries.any(is_local))
 }
 
 /// Finds `.env.local` files on disk that git tracks or would add. Outside a checkout there are none.

@@ -35,7 +35,8 @@ pub struct Report {
     /// dry run and for a run of settings.
     pub plan: Option<ProfilePlan>,
     /// Whether a file that plan was read from is not what HEAD holds. Git can hide that: it lists no
-    /// ignored file, and no edit in one it was told to skip.
+    /// ignored file, and no edit in one it was told to skip. Told only of a checkout that is otherwise
+    /// exact.
     pub has_drafts: bool,
     /// The files that keep values of their own where the profile wants others.
     pub kept: Vec<String>,

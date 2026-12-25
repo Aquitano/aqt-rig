@@ -190,6 +190,7 @@ fn apply_once() {
             writers: Writers::To { out: output.clone(), err: output },
             source: &git,
             head: place.repo.is_chosen().then(|| Source::head(&git)).flatten(),
+            is_exact: true,
             config: &mut config,
             now: &|| input.now,
             print: &mut print,
