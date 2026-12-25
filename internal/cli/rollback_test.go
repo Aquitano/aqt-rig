@@ -123,11 +123,15 @@ func TestTimerOnStopsAtARollbackHold(t *testing.T) {
 func TestExtensionsDoNotRunWhileARollbackHoldExists(t *testing.T) {
 	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
+	f.machine = newFakeMachine()
 	f.hold()
 	if out := f.expect(3, "--repo", dir, "sync"); !strings.Contains(out, "none run while a rollback holds this machine") {
 		t.Errorf("sync:\n%s", out)
 	}
 	f.expect(3, "--repo", dir, "upgrade")
+	if len(f.machine.ran) > 0 {
+		t.Errorf("ran %q during a rollback hold", f.machine.ran)
+	}
 	if got := f.events(); got != "" {
 		t.Errorf("extensions ran while rollback was held: %q", got)
 	}
