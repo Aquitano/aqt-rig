@@ -547,6 +547,11 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			if args[0] == "on" {
+				if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
+					return fail(ExitFailed, fmt.Errorf("check the rollback hold: %w", err))
+				} else if rollback {
+					return fail(ExitAttention, state.ErrRollbackHold)
+				}
 				if err := timerUsable(sys, system); err != nil {
 					return err
 				}
@@ -618,6 +623,10 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 				skipped = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
+			case errors.Is(err, state.ErrRollbackHold):
+				skipped = true
+				p.line(apply.Fail, "stopped", state.ErrRollbackHold.Error())
+				return fail(ExitAttention, errQuiet)
 			case err != nil:
 				return fail(ExitFailed, err)
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,27 @@ func newRun(t *testing.T, m *managers, names ...config.Manager) *run {
 		Print: func(_ apply.Level, label, text string) { r.lines = append(r.lines, label+" "+text) },
 	}
 	return r
+}
+
+func TestUpgradeAndSelfInstallStopAtARollbackHold(t *testing.T) {
+	m := &managers{answers: map[string][]answer{}}
+	r := newRun(t, m, config.Mise)
+	if err := os.MkdirAll(r.store.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.store.Dir(), "rollback.json"), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upgrade.Run(context.Background(), r.env, false); !errors.Is(err, state.ErrRollbackHold) {
+		t.Fatalf("upgrade error = %v, want rollback hold", err)
+	}
+	if len(m.ran) != 0 {
+		t.Fatalf("upgrade ran commands while held: %v", m.ran)
+	}
+	self := upgrade.Self{Run: m.run, Executable: "/missing/aqt-rig", Store: r.store}
+	if _, err := self.Install(context.Background(), "1.2.3"); !errors.Is(err, state.ErrRollbackHold) {
+		t.Fatalf("self-upgrade error = %v, want rollback hold", err)
+	}
 }
 
 func TestAnUpgradeReportsWhatChangedAndSkipsWhatIsNotInstalled(t *testing.T) {

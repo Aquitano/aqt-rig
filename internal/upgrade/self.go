@@ -130,6 +130,11 @@ func (s Self) install(ctx context.Context, release string, pin config.Pin) (path
 		return "", "", err
 	}
 	defer func() { err = errors.Join(err, held.Release()) }()
+	if rollback, err := s.Store.RollbackHoldExists(); err != nil {
+		return "", "", fmt.Errorf("check the rollback hold: %w", err)
+	} else if rollback {
+		return "", "", state.ErrRollbackHold
+	}
 	installs, err := s.installs(ctx)
 	if err != nil {
 		return "", "", err

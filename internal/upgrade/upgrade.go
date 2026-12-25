@@ -104,6 +104,11 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		return result, err
 	}
 	defer func() { _ = held.Release() }()
+	if rollback, err := env.Store.RollbackHoldExists(); err != nil {
+		return result, fmt.Errorf("check the rollback hold: %w", err)
+	} else if rollback {
+		return result, state.ErrRollbackHold
+	}
 	for _, name := range env.Managers {
 		result.Managers = append(result.Managers, upgrade(ctx, env, name))
 	}

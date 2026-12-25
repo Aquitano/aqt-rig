@@ -56,6 +56,13 @@ func selfUpgradeCommand(sys *System, g *globals) *cobra.Command {
 // installed this one.
 func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named string, dryRun bool) error {
 	p := g.printer(sys)
+	if !dryRun {
+		if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
+			return fail(ExitFailed, fmt.Errorf("check the rollback hold: %w", err))
+		} else if rollback {
+			return fail(ExitAttention, state.ErrRollbackHold)
+		}
+	}
 	if sys.Runner == nil {
 		return fail(ExitFailed, errNoRunner)
 	}

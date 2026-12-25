@@ -126,6 +126,22 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 	}
 }
 
+func TestExtensionsDoNotRunWhileARollbackHoldExists(t *testing.T) {
+	t.Parallel()
+	f, dir := tsRepo(t, "record", recorder)
+	store := state.Open(f.home)
+	if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Dir(), "rollback.json"), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(3, "--repo", dir, "sync")
+	if got := f.events(); got != "" {
+		t.Errorf("extensions ran while rollback was held: %q", got)
+	}
+}
+
 // A command on another repo neither installs nor runs its extensions, since this machine has one
 // install, of the checkout machine.yaml remembers.
 func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {

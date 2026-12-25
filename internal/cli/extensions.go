@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -51,6 +52,13 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 		return nil
 	}
 	store := state.Open(sys.Home)
+	if rollback, err := store.RollbackHoldExists(); err != nil {
+		say(apply.Fail, "extension", fmt.Errorf("check the rollback hold: %w", err).Error())
+		return nil
+	} else if rollback {
+		say(apply.Info, "extension", "none run while a rollback hold is active")
+		return nil
+	}
 	held, err := lock.Take(extensions.LockFile(store))
 	switch {
 	case errors.Is(err, lock.ErrHeld):
