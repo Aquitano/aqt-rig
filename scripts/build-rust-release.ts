@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { checkManagedWorker } from "./check-rust-release-worker.ts";
 
 const [destination, target, pinsFile] = process.argv.slice(2);
 if (!destination || !target) {
@@ -112,6 +113,7 @@ try {
   if (embedded.includes('export const release = "path"')) {
     throw new Error("embedded Argus release unexpectedly uses the development path fallback");
   }
+  if (process.platform === "linux") checkManagedWorker(rig, worker, repo, home);
 } finally {
   rmSync(smoke, { recursive: true, force: true });
 }
