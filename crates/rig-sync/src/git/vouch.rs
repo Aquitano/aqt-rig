@@ -18,7 +18,7 @@ pub enum NotVouched {
     #[error("{} itself has no valid SSH signature of a key in {signers}", revision.short())]
     Unsigned { revision: Revision, signers: String },
     #[error(transparent)]
-    Git(#[from] GitError),
+    Failed(#[from] GitError),
 }
 
 impl Git {

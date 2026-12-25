@@ -675,7 +675,7 @@ fn a_signature_counts_by_the_signers_file_alone() {
     fs::remove_dir_all(&info).unwrap();
     fs::write(&info, "").unwrap();
     let refused = vouch(&world.head()).unwrap_err();
-    assert!(matches!(refused, NotVouched::Git(_)), "{refused}");
+    assert!(matches!(refused, NotVouched::Failed(_)), "{refused}");
     fs::remove_file(&info).unwrap();
     // It leads to the signed commit now, and could lead to another one later.
     git(&world.root, &["tag", "-a", "--no-sign", "-m", "tag", "tag"]);
