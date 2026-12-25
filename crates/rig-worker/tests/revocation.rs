@@ -235,6 +235,31 @@ fn a_job_the_hub_assigns_again_is_refused_and_not_reported() {
 }
 
 #[test]
+fn a_replayed_claim_is_refused_after_the_gate_restarts() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let first = machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let _ = run(assign_as(id, &first, "test")).unwrap();
+
+    // A fresh Gate represents a new worker process. The claim journal keeps the replay refusal.
+    let second = machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    let refused = run(assign_as(id, &second, "test")).unwrap_err();
+    assert!(matches!(refused.reason, Denied::AlreadyStarted), "{refused}");
+}
+
+#[test]
+fn a_standalone_worker_refuses_a_managed_activation() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let authority = Authority::Standalone(Standalone::new(machine.config()));
+    let refused = Gate::new(authority, machine.home.clone()).grant().unwrap_err();
+    assert!(matches!(refused, Denied::Inactive(Inactive::Managed)), "{refused}");
+}
+
+#[test]
 fn an_offer_says_what_the_config_says() {
     let folder = TempDir::new().unwrap();
     let machine = Machine::new(&folder);

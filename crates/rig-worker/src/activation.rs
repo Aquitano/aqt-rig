@@ -45,6 +45,8 @@ enum State {
 pub enum Inactive {
     #[error("aqt-rig has not activated this worker")]
     Missing,
+    #[error("this worker is managed by aqt-rig; start it with --managed")]
+    Managed,
     #[error("read the activation: {0}")]
     Unreadable(io::Error),
     #[error("the activation is damaged")]

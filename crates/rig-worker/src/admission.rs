@@ -4,10 +4,12 @@
 //! takes the one before it, and all of them keep the grant the offer was made under.
 
 use std::collections::VecDeque;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rig_native::atomic::{with_suffix, write_private};
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::{self, Limits, RunError, Running, Streams};
 
@@ -67,6 +69,8 @@ pub enum Denied {
     NotConfigured,
     #[error("the job was already started")]
     AlreadyStarted,
+    #[error("read or save the worker's claim journal: {0}")]
+    Claims(io::Error),
 }
 
 /// Reads what this machine allows, at the moment it is asked. Its clones share which jobs they have
@@ -111,9 +115,22 @@ impl Gate {
         admission_lock(self.config())
     }
 
-    /// Remembers the job. A job among the last ones is refused.
+    /// Remembers the job. A job among the last ones is refused. The journal is private and survives
+    /// a worker process restart, so a replayed assignment cannot start a second time.
     fn take(&self, id: &str) -> Result<(), Denied> {
         let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        if taken.is_empty() {
+            let path = with_suffix(self.config(), ".claims");
+            match std::fs::read(path) {
+                Ok(bytes) => {
+                    *taken = serde_json::from_slice(&bytes).map_err(|error| {
+                        Denied::Claims(io::Error::new(io::ErrorKind::InvalidData, error))
+                    })?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(Denied::Claims(error)),
+            }
+        }
         if taken.iter().any(|known| known == id) {
             return Err(Denied::AlreadyStarted);
         }
@@ -121,10 +138,20 @@ impl Gate {
             taken.pop_front();
         }
         taken.push_back(id.into());
+        let data =
+            serde_json::to_vec(&*taken).map_err(|error| Denied::Claims(io::Error::other(error)))?;
+        write_private(&with_suffix(self.config(), ".claims"), &data).map_err(Denied::Claims)?;
         Ok(())
     }
 
     fn read(&self) -> Result<Granted, Denied> {
+        if let Authority::Standalone(standalone) = &self.authority {
+            match std::fs::metadata(with_suffix(&standalone.config, ".activation")) {
+                Ok(_) => return Err(Denied::Inactive(Inactive::Managed)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(Denied::Inactive(Inactive::Unreadable(error))),
+            }
+        }
         let data = std::fs::read(self.config()).map_err(Denied::Config)?;
         let policy = Policy::parse(&data, self.config(), &self.home)?;
         let generation = match &self.authority {
@@ -279,8 +306,8 @@ impl Assigned {
     pub fn admit(self) -> Result<Admitted, Box<Refused>> {
         let Self { grant, offers, assignment } = self;
         let gate = &grant.0.gate;
-        let found = gate.take(assignment.id()).and_then(|()| {
-            let _lock = gate.lock()?;
+        let found = gate.lock().map_err(Denied::from).and_then(|_lock| {
+            gate.take(assignment.id())?;
             grant.recheck()?;
             let project = grant.policy().projects.get(assignment.project());
             let project = project.ok_or(Denied::NotConfigured)?;
