@@ -41,6 +41,7 @@ def talk_unix(w, args, answers):
             except OSError: break
             if not said: break
             seen += said.decode("utf-8", "replace"); fresh += said.decode("utf-8", "replace")
+            if todo and plain(fresh).rstrip().endswith(todo[0][0]): fresh = ""; os.write(screen, todo.pop(0)[1].encode())
         elif todo and plain(fresh).rstrip().endswith(todo[0][0]): fresh = ""; os.write(screen, todo.pop(0)[1].encode())
     late = time.time() - began >= 60
     if late: os.kill(pid, signal.SIGKILL)
