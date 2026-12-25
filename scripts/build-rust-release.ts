@@ -6,8 +6,9 @@
 // The target is explicit so a release job cannot accidentally publish a binary
 // for the runner's host while naming it as another platform.
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 
 const [destination, target] = process.argv.slice(2);
 if (!destination || !target) {
@@ -70,6 +71,36 @@ if (rigVersion !== expectedRigVersion) {
 }
 if (workerVersion !== `argus-worker ${release}`) {
   throw new Error(`argus-worker has the wrong version: ${workerVersion}`);
+}
+
+// The Rust CLI must embed the generated Argus pins, rather than silently
+// falling back to the development "path" release. Copying the module through
+// the real command exercises the same include_dir assets users receive.
+const smoke = mkdtempSync(join(tmpdir(), "aqt-rig-rust-release-"));
+try {
+  const repo = join(smoke, "repo");
+  const home = join(smoke, "home");
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(repo, "rig.yaml"), "\n");
+  execFileSync(rig, ["--repo", repo, "--home", home, "module", "add", "argus"], {
+    cwd: repo,
+    env: { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1" },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const embedded = readFileSync(join(repo, "lib", "argus", "release.ts"), "utf8");
+  const workers = ["linux_amd64", "linux_arm64", "mac_amd64", "mac_arm64", "windows_amd64", "windows_arm64"];
+  for (const worker of workers) {
+    const executable = worker.startsWith("windows_") ? ".exe" : "";
+    const expected = `/releases/download/v${release}/argus-worker-${worker}${executable}`;
+    if (!embedded.includes(expected)) throw new Error(`embedded Argus pins are missing ${worker}`);
+  }
+  if (embedded.includes('export const release = "path"')) {
+    throw new Error("embedded Argus release unexpectedly uses the development path fallback");
+  }
+} finally {
+  rmSync(smoke, { recursive: true, force: true });
 }
 
 console.log(`Built Rust release ${release} for ${target}`);
