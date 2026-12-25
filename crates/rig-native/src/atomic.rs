@@ -56,7 +56,23 @@ pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDi
 /// Replaces a file of aqt-rig's own. It is on disk when this returns, for this user alone.
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     make_private_folder(folder_of(path))?;
-    Ok(stage(path, data, 0o600)?.persist(path)?)
+    stage(path, data, 0o600)?.persist(path)?;
+    sync_parent(path)
+}
+
+/// Removes a private record before a later step can rely on its absence.
+pub fn remove_private(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)?;
+    sync_parent(path)
+}
+
+// Syncing the staged file alone leaves the rename vulnerable to a power cut.
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::File::open(folder_of(path))?.sync_all()?;
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
 }
 
 /// Whose folder is swept.
@@ -98,8 +114,17 @@ pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeE
     put_back_displaced(folder, &names)?;
     let mut swept = Ok(());
     for name in names {
-        // One that is no text cannot say where the owner's file belongs, so that stays.
-        if is_displaced(&name) && name.to_str().is_none() {
+        // A second interruption can leave the only copy of an app's save beside a newer file.
+        if is_displaced(&name) {
+            if let Some(target) = displaced_target(folder, &name) {
+                let aside = folder.join(&name);
+                let failed =
+                    |source| ChangeError::Failed { doing: "keep", path: aside.clone(), source };
+                if occupied(&aside).map_err(failed)? {
+                    free_path(&with_suffix(&target, KEPT), |to| system::rename_new(&aside, to))
+                        .map_err(failed)?;
+                }
+            }
             continue;
         }
         let path = folder.join(name);
@@ -128,19 +153,23 @@ fn is_displaced(name: &OsStr) -> bool {
     name.as_encoded_bytes().windows(DISPLACED.len()).any(|part| part == DISPLACED.as_bytes())
 }
 
+fn displaced_target(folder: &Path, name: &OsStr) -> Option<PathBuf> {
+    let (_, original) = name.to_str()?.split_once(DISPLACED)?;
+    let original = Path::new(original);
+    (original.file_name()? == original.as_os_str()).then(|| folder.join(original))
+}
+
 /// Puts files back that were moved aside, where nothing took their place. Of two for one path, the one
 /// that was saved last goes back.
 fn put_back_displaced(folder: &Path, names: &[OsString]) -> Result<(), ChangeError> {
     let mut last: BTreeMap<PathBuf, (SystemTime, PathBuf)> = BTreeMap::new();
     for name in names {
-        let Some((_, path)) = name.to_str().and_then(|name| name.split_once(DISPLACED)) else {
-            continue;
-        };
+        let Some(path) = displaced_target(folder, name) else { continue };
         let aside = folder.join(name);
         let Ok(saved) = fs::symlink_metadata(&aside).and_then(|info| info.modified()) else {
             continue;
         };
-        let known = last.entry(folder.join(path)).or_insert_with(|| (saved, aside.clone()));
+        let known = last.entry(path).or_insert_with(|| (saved, aside.clone()));
         if saved > known.0 {
             *known = (saved, aside);
         }

@@ -141,6 +141,7 @@ fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
     fs::write(at(".aqt-rig-tmp-a.old.settings.json"), "mine").unwrap();
     fs::write(at(".aqt-rig-tmp-b.old.taken.json"), "earlier").unwrap();
     fs::write(at("taken.json"), "now").unwrap();
+    fs::write(at("taken.json.pre-aqt-rig"), "original").unwrap();
     for (name, text, age) in [("c", "older", 30), ("d", "newest", 20), ("e", "oldest", 40)] {
         let aside = at(&format!(".aqt-rig-tmp-{name}.old.twice.json"));
         fs::write(&aside, text).unwrap();
@@ -149,7 +150,14 @@ fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
     }
     let later = SystemTime::now() + Duration::from_mins(11);
     sweep(folder.path(), Whose::Owners, later).unwrap();
-    assert_eq!(names(folder.path()), ["settings.json", "taken.json", "twice.json"]);
+    sweep(folder.path(), Whose::Owners, later).unwrap();
+    assert_eq!(names(folder.path()).len(), 7);
+    assert_eq!(fs::read(at("taken.json.pre-aqt-rig")).unwrap(), b"original");
+    assert_eq!(fs::read(at("taken.json.pre-aqt-rig-2")).unwrap(), b"earlier");
+    let mut kept = ["twice.json.pre-aqt-rig", "twice.json.pre-aqt-rig-2"]
+        .map(|name| fs::read_to_string(at(name)).unwrap());
+    kept.sort();
+    assert_eq!(kept, ["older", "oldest"]);
     assert_eq!(fs::read(at("twice.json")).unwrap(), b"newest");
     assert_eq!(fs::read(at("settings.json")).unwrap(), b"mine");
     assert_eq!(fs::read(at("taken.json")).unwrap(), b"now");

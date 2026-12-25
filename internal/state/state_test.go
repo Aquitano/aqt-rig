@@ -227,6 +227,7 @@ func TestSweepRemovesWhatACutOffRunLeft(t *testing.T) {
 		filepath.Join(store.Dir(), ".tmp-1"):              false,
 		filepath.Join(store.Dir(), "records", ".tmp-1"):   false,
 		filepath.Join(app, ".aqt-rig-tmp-1"):              false,
+		filepath.Join(app, ".aqt-rig-tmp-2.old.x.json"):   true,
 		filepath.Join(app, ".tmp-1"):                      true,
 		filepath.Join(app, "x.json"):                      true,
 		filepath.Join(home, "other", ".aqt-rig-tmp-1"):    true,

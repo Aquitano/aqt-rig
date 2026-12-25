@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use rig_native::atomic::write_private;
+use rig_native::atomic::{remove_private, write_private};
 use rig_native::if_there;
 use rig_native::records::{StateFolder, path_text};
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,6 @@ impl Hold {
 
     pub fn clear(state: &StateFolder) -> Result<(), HoldError> {
         let path = Self::path(state);
-        if_there(fs::remove_file(&path)).map(drop).map_err(|source| HoldError::Io { path, source })
+        if_there(remove_private(&path)).map(drop).map_err(|source| HoldError::Io { path, source })
     }
 }

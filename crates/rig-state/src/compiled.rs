@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rig_config::ProfilePlan;
-use rig_native::atomic::write_private;
+use rig_native::atomic::{remove_private, write_private};
 use rig_native::if_there;
 use rig_native::records::StateFolder;
 use rig_sync::Revision;
@@ -153,7 +153,7 @@ impl CompiledStore {
             let stem = path.file_stem().and_then(|stem| stem.to_str()).filter(|_| is_entry);
             let id = stem.and_then(|stem| CompiledId::try_from(stem.to_owned()).ok());
             if id.is_some_and(|id| !is_named(&id)) {
-                if_there(fs::remove_file(&path)).map_err(|source| (path, source))?;
+                if_there(remove_private(&path)).map_err(|source| (path, source))?;
             }
         }
         Ok(())

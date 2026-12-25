@@ -795,7 +795,8 @@ func (s Store) Sweep(now time.Time, mayAct func(target string) (path string, ok 
 		}
 		failed := []error{err}
 		for _, e := range entries {
-			if !left(e.Name()) || !e.Type().IsRegular() {
+			// A Rust run can leave the owner's only copy under a displaced name.
+			if !left(e.Name()) || strings.Contains(e.Name(), ".old.") || !e.Type().IsRegular() {
 				continue
 			}
 			if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > leftAfter {

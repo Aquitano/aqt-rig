@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::write_private;
+use rig_native::atomic::{remove_private, write_private};
 use rig_native::if_there;
 use rig_native::records::{StateFolder, path_text};
 use rig_sync::Revision;
@@ -304,7 +304,7 @@ impl Journal {
 
     fn remove(&self, id: &RunId) -> Result<(), JournalError> {
         let path: &Path = &self.file(id);
-        fs::remove_file(path).map_err(|source| JournalError::Io { path: path.into(), source })
+        remove_private(path).map_err(|source| JournalError::Io { path: path.into(), source })
     }
 }
 

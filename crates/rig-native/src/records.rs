@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::{ChangeError, Whose, is_temporary, sweep, write_private};
+use crate::atomic::{ChangeError, Whose, is_temporary, remove_private, sweep, write_private};
 use crate::lock::{Lock, LockError};
 use crate::{hex, if_there};
 
@@ -144,7 +144,7 @@ impl StateFolder {
     pub fn save_records(&self, records: &StoreRecords) -> Result<(), StateError> {
         let path = self.records_path(&records.target);
         if records.records.is_empty() && !records.secret && records.moved_to.is_empty() {
-            return match if_there(fs::remove_file(&path)) {
+            return match if_there(remove_private(&path)) {
                 Ok(_) => Ok(()),
                 Err(source) => Err(StateError::Io { doing: "remove", path, source }),
             };
