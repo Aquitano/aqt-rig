@@ -153,7 +153,11 @@ func (f *fixture) runBoth(ctx context.Context, args []string, sys cli.System) in
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	defer func() { _ = os.RemoveAll(aside) }()
+	defer func() {
+		if err := os.RemoveAll(aside); err != nil {
+			f.t.Errorf("remove the comparison copy: %v", err)
+		}
+	}()
 	before, after := filepath.Join(aside, "before"), filepath.Join(aside, "after")
 	for i, folder := range folders {
 		mirror(f.t, folder, filepath.Join(before, strconv.Itoa(i)))
@@ -324,21 +328,21 @@ var fixedDates = sync.OnceFunc(func() {
 	}
 })
 
-// folders are the ones that hold the temporary folders of the test.
+// Only mirror this test's TempDir root. Inferring it from a path outside the test
+// could make the restore remove unrelated files.
 func (f *fixture) folders() []string {
-	var found []string
+	f.t.Helper()
+	root := filepath.Dir(f.t.TempDir())
 	for _, folder := range []string{f.home, f.repo, f.dir} {
-		// TempDir gives a test the folders 001, 002 and so on in one of its own.
-		below, err := filepath.Rel(os.TempDir(), folder)
-		if folder == "" || err != nil {
+		if folder == "" {
 			continue
 		}
-		first, _, _ := strings.Cut(filepath.ToSlash(below), "/")
-		if parent := filepath.Join(os.TempDir(), first); !slices.Contains(found, parent) {
-			found = append(found, parent)
+		below, err := filepath.Rel(root, folder)
+		if err != nil || below == "." || !filepath.IsLocal(below) {
+			f.t.Fatalf("cannot mirror %s outside the test folder %s", folder, root)
 		}
 	}
-	return found
+	return []string{root}
 }
 
 func (f *fixture) rustInput(args []string, sys cli.System, now time.Time) rustInput {
@@ -831,6 +835,8 @@ var worded = []struct {
 	{regexp.MustCompile(`"path": "token",\s*"segments": \[\s*"token"\s*\],`), `"path": "",
             "withheld": true,`},
 	{regexp.MustCompile(`"exec":\["[^"]*"`), `"exec":["aqt-rig"`},
+	// Go has no resume, and takes the marker of a rollback for one whatever it holds.
+	{regexp.MustCompile(`a rollback hold stops this run; end it with aqt-rig resume in the release that rolled back, since this one has no resume|a rollback holds this machine at \w+; run aqt-rig resume first|a rollback may hold this machine, since [^\n]*?; aqt-rig resume says what to do`), "held"},
 	// Only Rust has these commands.
 	{regexp.MustCompile(`(?:\n|\\n)  (?:history|resume|revision|rollback) [^\n"\\]*`), ""},
 }

@@ -271,10 +271,6 @@ fn a_file_go_accepts_has_the_values_go_gives() {
     let mut random = Random(1);
     let real = real();
     let mut files: Vec<String> = (0..20_000).map(|_| built(&mut random)).collect();
-    for file in &real {
-        files.extend(file.char_indices().map(|(at, _)| file[..at].into()));
-        files.push(file.clone());
-    }
     for _ in 0..5_000 {
         let file = &real[random.below(real.len())];
         let text = file.trim_start_matches(DIRECTIVES);
@@ -289,27 +285,36 @@ fn a_file_go_accepts_has_the_values_go_gives() {
         }
         files.push(file[..file.len() - text.len()].chars().chain(letters).collect());
     }
-    let bytes: Vec<_> = files.iter().map(|file| file.clone().into_bytes()).collect();
+    // Borrow every prefix. Holding all their parsed trees at once used gigabytes on CI.
+    let prefixes = real
+        .iter()
+        .flat_map(|file| file.char_indices().map(|(at, _)| &file[..at]).chain([file.as_str()]));
+    let cases: Vec<_> = files.iter().map(String::as_str).chain(prefixes).collect();
     let (mut accepted, mut refused) = (0, 0);
     let (mut same_line, mut lines) = (0, 0);
     let (mut only_here, mut only_go, mut differ) = (0, 0, Vec::new());
-    for (file, go) in files.iter().zip(ask(&bytes)) {
-        let nodes = go.nodes.unwrap_or_default();
-        match (go.error.is_empty(), read(file.as_bytes())) {
-            (true, Ok(here)) if settled(here.clone()) == settled(nodes.clone()) => accepted += 1,
-            (false, Err(error)) => {
-                refused += 1;
-                if !known_to_name_another_line(&error.message) {
-                    same_line += usize::from(error.line == go.line);
-                    lines += 1;
+    for batch in cases.chunks(1024) {
+        let bytes: Vec<_> = batch.iter().map(|file| file.as_bytes().to_vec()).collect();
+        for (&file, go) in batch.iter().zip(ask(&bytes)) {
+            let nodes = go.nodes.unwrap_or_default();
+            match (go.error.is_empty(), read(file.as_bytes())) {
+                (true, Ok(here)) if settled(here.clone()) == settled(nodes.clone()) => {
+                    accepted += 1
                 }
+                (false, Err(error)) => {
+                    refused += 1;
+                    if !known_to_name_another_line(&error.message) {
+                        same_line += usize::from(error.line == go.line);
+                        lines += 1;
+                    }
+                }
+                (false, Ok(_)) if known_to_be_read_only_here(file) => only_here += 1,
+                (false, Ok(_)) => differ.push(format!("{file:?}\n  go   {}", go.error)),
+                (true, Err(error)) if known_to_be_refused_only_here(file, &error.message) => {
+                    only_go += 1;
+                }
+                (true, here) => differ.push(format!("{file:?}\n  go   {nodes:?}\n  here {here:?}")),
             }
-            (false, Ok(_)) if known_to_be_read_only_here(file) => only_here += 1,
-            (false, Ok(_)) => differ.push(format!("{file:?}\n  go   {}", go.error)),
-            (true, Err(error)) if known_to_be_refused_only_here(file, &error.message) => {
-                only_go += 1;
-            }
-            (true, here) => differ.push(format!("{file:?}\n  go   {nodes:?}\n  here {here:?}")),
         }
     }
     println!(
