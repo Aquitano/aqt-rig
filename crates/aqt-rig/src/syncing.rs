@@ -305,6 +305,7 @@ fn stopped_apply(stopped: &ApplyStopped) -> Stopped {
         | ApplyStopped::Values(_)
         | ApplyStopped::Ask(_)
         | ApplyStopped::Link(_)
+        | ApplyStopped::Worker(_)
         | ApplyStopped::Save { .. } => failed(stopped),
     }
 }

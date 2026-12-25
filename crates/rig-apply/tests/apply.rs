@@ -189,6 +189,92 @@ fn link(target: &str) -> Value {
     json!({"id": id, "kind": "link", "target": target, "source": "tool.conf"})
 }
 
+const WORKER_FILE: &str = "home/.config/argus/rig-worker.json";
+const WORKER_POLICY: &str = r#"{"url":"https://hub.example","tokenFile":"token","projects":{"demo":{"repo":"~/repo","jobs":{"test":{"command":["test"]}}}}}"#;
+
+fn worker_calls(policy: &Value) -> Value {
+    let target = "~/.config/argus/rig-worker.json";
+    json!([
+        {"kind":"file", "id":format!("file:{target}"), "target":target, "format":"text", "doc":policy},
+        {"kind":"step", "id":"step:argus-service", "name":"argus-service",
+         "env":{"ARGUS_MANAGED":"1", "ARGUS_POLICY":policy}, "strictUndo":true,
+         "check":{"exists":"~/installed"}, "run":{"shell":"touch \"$HOME/installed\""},
+         "undo":{"shell":"rm \"$HOME/installed\""}}
+    ])
+}
+
+fn active_worker() -> (Home, rig_worker::Gate) {
+    use rig_worker::{Authority, Digest, Gate, ManagedWorker, Policy};
+    let home = Home::new(worker_calls(&json!(WORKER_POLICY)));
+    home.write("home/.config/argus/token", "machine");
+    let (report, lines) = home.apply_with(None, false);
+    assert!(report.stopped.is_none() && report.result.failed.is_empty(), "{report:?} {lines}");
+    let config = home.path(WORKER_FILE);
+    let worker = ManagedWorker::new(config.clone());
+    let binary = Digest::of(b"worker");
+    let policy = Policy::parse(WORKER_POLICY.as_bytes(), &config, &home.path("home")).unwrap();
+    worker.withdraw().unwrap().publish(&policy, &binary).unwrap();
+    let gate = Gate::new(Authority::Managed { worker, binary }, home.path("home"));
+    assert!(gate.grant().is_ok());
+    (home, gate)
+}
+
+#[test]
+fn removing_the_worker_closes_admission_before_an_unattended_undo() {
+    let (mut home, gate) = active_worker();
+    let activation = format!("{WORKER_FILE}.activation");
+    let before = home.read(&activation);
+    drop(home.apply_with(None, false));
+    assert_eq!(home.read(&activation), before, "unchanged apply rotated the generation");
+    home.calls = json!([]);
+    drop(home.apply_with(None, true));
+    assert_eq!(home.read(&activation), before, "a preview suspended the worker");
+    let (report, lines) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    assert!(report.stopped.is_none(), "{report:?} {lines}");
+    assert_eq!(report.result.undo_waiting, ["argus-service"]);
+    assert!(home.path("home/installed").exists());
+    assert!(!home.path(WORKER_FILE).exists());
+    home.write(WORKER_FILE, WORKER_POLICY);
+    assert!(matches!(
+        gate.grant(),
+        Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
+    ));
+}
+
+#[test]
+fn a_bad_or_unresolved_replacement_suspends_even_when_the_file_stays_unchanged() {
+    for policy in [json!("{}"), json!({"$rig":{"env":"UNSET"}})] {
+        let (mut home, gate) = active_worker();
+        home.write("repo/.env.schema", "UNSET=\n");
+        home.write("bin/varlock", "#!/bin/sh\necho '{\"config\":{}}'\n");
+        fs::set_permissions(home.path("bin/varlock"), Permissions::from_mode(0o755)).unwrap();
+        home.calls = worker_calls(&policy);
+        let (report, lines) = home.apply_with(None, false);
+        assert!(
+            report.stopped.is_some() || !report.result.waiting.is_empty(),
+            "{report:?} {lines}"
+        );
+        assert_eq!(home.read(WORKER_FILE), WORKER_POLICY);
+        assert!(matches!(
+            gate.grant(),
+            Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
+        ));
+    }
+}
+
+#[test]
+fn restoring_a_manually_edited_policy_cannot_reactivate_an_old_grant() {
+    let (home, gate) = active_worker();
+    home.write(WORKER_FILE, "my edit");
+    drop(home.apply_with(None, false));
+    assert_eq!(home.read(WORKER_FILE), "my edit");
+    home.write(WORKER_FILE, WORKER_POLICY);
+    assert!(matches!(
+        gate.grant(),
+        Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
+    ));
+}
+
 /// Names of keys beside a secret told what the secret was for.
 #[test]
 fn no_output_names_a_key_of_a_file_that_holds_a_secret() {

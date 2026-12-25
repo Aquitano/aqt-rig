@@ -174,6 +174,7 @@ export default rig({ profiles: {
   lin: profile("linux", host), mac: profile("mac", host), win: profile("windows", host),
   bundled: profile("linux", (m) => argus(m, { url: "https://hub.example" })),
   local: profile("linux", (m) => argus(m, { url: "https://hub.example", release: "path" })),
+  managed: profile("windows", (m) => argus(m, { url: "https://hub.example", release, managed: true })),
   plain: profile("linux", () => {}),
 } });
 `)
@@ -197,8 +198,107 @@ export default rig({ profiles: {
 	if out := f.expect(0, "--repo", f.repo, "plan", "local"); strings.Contains(out, "argus-download") || !strings.Contains(out, "argus-service") {
 		t.Errorf("worker on PATH:\n%s", out)
 	}
+	managed := f.expect(0, "--repo", f.repo, "plan", "managed")
+	for _, want := range []string{"rig-worker.json", "ARGUS_POLICY", "--managed service status", "--managed service install", "--managed service uninstall"} {
+		if !strings.Contains(managed, want) {
+			t.Errorf("managed Windows plan missing %s:\n%s", want, managed)
+		}
+	}
 	if out := f.expect(0, "--repo", f.repo, "plan", "plain"); strings.Contains(out, "argus") {
 		t.Errorf("unexpected worker:\n%s", out)
+	}
+}
+
+func TestArgusReplacesTheWholePolicyAndRefusesAnOutsideEdit(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the cached worker here is a POSIX shell script")
+	}
+	f := setup(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "argus")
+	const worker = `#!/bin/sh
+set -eu
+test "$1" = --config && test "$2" = "$HOME/.config/argus/rig-worker.json" || exit 1
+test "$3" = --managed && test "$4" = service || exit 1
+echo "$5" >> "$HOME/calls"
+case "$5" in
+  status) cmp -s "$2" "$HOME/active" ;;
+  install)
+    printf '%s' "$ARGUS_POLICY" | cmp -s - "$2"
+    cp "$0" "$HOME/.local/share/argus/argus-worker"
+    cp "$2" "$HOME/active"
+    ;;
+  uninstall) echo stopped > "$HOME/active" ;;
+  *) exit 1 ;;
+esac
+`
+	sum := sha256.Sum256([]byte(worker))
+	digest := hex.EncodeToString(sum[:])
+	path := filepath.Join(".local", "share", "argus", "workers", digest, "argus-worker")
+	f.write(f.home, path, worker)
+	if err := os.Chmod(filepath.Join(f.home, path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"my":"manual policy"}`
+	f.write(f.home, ".config/argus/worker.json", legacy)
+	f.env["USER"] = "47fb44ab-3516-47c0-be79-95e4dad65f4c"
+	declare := func(call string) {
+		t.Helper()
+		source := `import { profile, rig } from "aqt-rig";
+import { argus } from "./lib/argus/index.ts";
+const asset = { url: "https://example.test/worker", sha256: "SHA" } as const;
+const release = { linux_amd64: asset, linux_arm64: asset, mac_amd64: asset, mac_arm64: asset, windows_amd64: asset, windows_arm64: asset };
+export default rig({ profiles: { main: profile("OS", (m) => {
+  CALL
+}) }, default: { OS: "main" } });`
+		f.write(f.repo, "rig.ts", strings.NewReplacer("SHA", digest, "OS", string(f.config.Profiles["main"].OS), "CALL", call).Replace(source))
+	}
+	const opts = `argus(m, { url: "https://hub.example", release, managed: true, turnstashId: m.user, `
+	const both = `projects: { demo: { repo: "~/work", jobs: { test: { command: ["run", "a\"b"] }, build: { command: ["build"] } } } }`
+	const one = `projects: { demo: { repo: "~/work", jobs: { test: { command: ["run", "a\"b"] } } } }`
+	policy := filepath.Join(f.home, ".config", "argus", "rig-worker.json")
+	check := func(projects string, count int) {
+		t.Helper()
+		declare(opts + projects + " });")
+		f.expect(0, "--repo", f.repo, "apply")
+		got := mustRead(t, policy)
+		var applied struct {
+			TurnstashID string `json:"turnstashId"`
+			Projects    map[string]struct {
+				Jobs map[string]struct {
+					Command []string `json:"command"`
+				} `json:"jobs"`
+			} `json:"projects"`
+		}
+		if err := json.Unmarshal([]byte(got), &applied); err != nil {
+			t.Fatal(err)
+		}
+		jobs := applied.Projects["demo"].Jobs
+		if len(jobs) != count || count > 0 && !slices.Equal(jobs["test"].Command, []string{"run", `a"b`}) || count == 0 && len(applied.Projects) != 0 ||
+			applied.TurnstashID != f.env["USER"] || got != mustRead(t, filepath.Join(f.home, "active")) {
+			t.Fatalf("want %d jobs, got %s", count, got)
+		}
+	}
+	check(both, 2)
+	check(both, 2)
+	check(one, 1)
+	check("", 0)
+	f.write(f.home, ".config/argus/rig-worker.json", legacy)
+	f.expect(1, "--repo", f.repo, "apply")
+	if got := mustRead(t, policy); got != legacy {
+		t.Fatalf("overwrote the outside edit: %q", got)
+	}
+	f.expect(0, "--repo", f.repo, "apply", "--overwrite", "~/.config/argus/rig-worker.json")
+	declare("")
+	f.expect(0, "--repo", f.repo, "apply")
+	if _, err := os.Lstat(policy); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("removed module kept its policy: %v", err)
+	}
+	if got := mustRead(t, filepath.Join(f.home, ".config", "argus", "worker.json")); got != legacy {
+		t.Fatalf("changed the manual policy: %q", got)
+	}
+	if got := mustRead(t, filepath.Join(f.home, "calls")); got != "status\ninstall\nstatus\nstatus\ninstall\nstatus\ninstall\nstatus\nuninstall\n" {
+		t.Fatalf("worker calls: %q", got)
 	}
 }
 

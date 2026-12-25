@@ -2210,6 +2210,7 @@ dependencies = [
  "rig-state",
  "rig-sync",
  "rig-tools",
+ "rig-worker",
  "serde",
  "serde_json",
  "tempfile",

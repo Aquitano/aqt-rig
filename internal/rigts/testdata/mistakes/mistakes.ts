@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
-import { enforce, env, exists, fmt, installer, isLink, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
+import { enforce, env, exists, fmt, installer, isLink, jsonText, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions, type KnownClaudeSettings, type KnownCodexSettings } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
@@ -15,6 +15,12 @@ declare const lin: Linux;
 declare const win: Windows;
 
 argus(win, { url: "https://hub.example", slots: 2 });
+argus(win, { url: "https://hub.example", release: "path", managed: true });
+// @ts-expect-error the bundled Go worker cannot activate a managed policy
+argus(lin, { url: "https://hub.example", managed: true });
+jsonText({ users: [lin.user, { email: env.GIT_EMAIL }] });
+// @ts-expect-error a public JSON string cannot include a sensitive reference
+jsonText({ users: [{ token: env.NPM_AUTH_TOKEN }] });
 // @ts-expect-error a worker needs an origin using HTTPS outside localhost
 argus(mac, { url: "http://hub.example" });
 // @ts-expect-error a local job has a program and arguments

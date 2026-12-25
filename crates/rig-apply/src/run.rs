@@ -189,6 +189,8 @@ pub enum Stopped {
     Ask(#[from] AskError),
     #[error(transparent)]
     Link(#[from] LinkError),
+    #[error("suspend the Argus worker: {0}")]
+    Worker(#[from] rig_worker::ActivationError),
     #[error("{}save the state: {error}", .stopped.as_ref().map(|why| format!("{why}\n")).unwrap_or_default())]
     Save { stopped: Option<Box<Stopped>>, error: StateError },
 }
@@ -427,9 +429,16 @@ impl Run<'_> {
         if self.extent == Extent::WithoutSteps {
             used.to_mut().calls.retain(|call| !matches!(call.kind, CallKind::Step(_)));
         }
-        let values = self.values(&used)?;
+        let values = match self.values(&used) {
+            Ok(values) => values,
+            Err(error) => {
+                self.prepare_worker(None)?;
+                return Err(error);
+            }
+        };
         let verdicts = plan.calls.iter().map(|call| values.known.decide(&call.when)).collect();
         let calls = Calls { plan, config, values: &values, verdicts, files, overwrite };
+        self.prepare_worker(Some(&calls))?;
         if self.extent != Extent::WithoutSteps {
             self.undo_released(&calls)?;
         }

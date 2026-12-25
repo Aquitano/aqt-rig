@@ -15,6 +15,7 @@ rig-native = { path = "../rig-native" }
 rig-state = { path = "../rig-state" }
 rig-sync = { path = "../rig-sync" }
 rig-tools = { path = "../rig-tools" }
+rig-worker = { path = "../rig-worker" }
 serde.workspace = true
 thiserror = "2.0.24"
 

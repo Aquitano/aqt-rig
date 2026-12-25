@@ -412,6 +412,14 @@ export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknow
   return makeRef(where, { fmt: parts });
 }
 
+type PublicJson = Val<string | number | boolean> | null | readonly PublicJson[] | { readonly [name: string]: PublicJson | undefined };
+
+/** Render a whole JSON object after resolving public machine values, including their JSON escaping. */
+export function jsonText(value: { readonly [name: string]: PublicJson | undefined }): Var<string> {
+  if (!value || typeof value !== "object" || Array.isArray(value) || refOf(value)) fail("jsonText() takes an object");
+  return makeRef("jsonText()", { fmt: [encode(value, "jsonText()")] }) as Var<string>;
+}
+
 /** Keeps an app's change to each leaf of value on this machine and reports it, and writes a change of the profile only while the leaf still holds what aqt-rig wrote. Only m.json and m.toml take it, and not inside a list. */
 export function local<const T>(value: T): Setting<T> {
   return wrap("local", value);

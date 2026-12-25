@@ -82,6 +82,10 @@ export function fmt(strings, ...values) {
 	});
 	return makeRef(where, { fmt: parts });
 }
+export function jsonText(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value) || refOf(value)) fail("jsonText() takes an object");
+	return makeRef("jsonText()", { fmt: [encode(value, "jsonText()")] });
+}
 export function local(value) {
 	return wrap("local", value);
 }

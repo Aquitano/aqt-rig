@@ -2,6 +2,7 @@ package apply
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -35,9 +36,12 @@ func (r *run) calls() error {
 	r.skillRecords = r.linksInHome(KindSkill, skills.Records(r.before, r.env.Home))
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
-		return err
+		return errors.Join(err, r.prepareWorker())
 	}
 	r.decideConditions()
+	if err := r.prepareWorker(); err != nil {
+		return err
+	}
 	if err := r.undoReleased(); err != nil {
 		return err
 	}

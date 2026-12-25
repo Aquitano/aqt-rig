@@ -14,6 +14,7 @@ mod run;
 mod skills;
 mod steps;
 mod text;
+mod worker;
 
 pub use item::{Action, Item, Key, KeyOutcome, Kind, Reason};
 pub use question::Questions;
