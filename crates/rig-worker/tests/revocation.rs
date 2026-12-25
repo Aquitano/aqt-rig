@@ -250,6 +250,76 @@ fn a_replayed_claim_is_refused_after_the_gate_restarts() {
 }
 
 #[test]
+fn independent_gates_preserve_each_others_claims() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let first = machine.gate();
+    let second = machine.gate();
+    let offers = |gate: &Gate| gate.grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    let first_id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let second_id = "1f8fad5b-d9cb-469f-a165-70867728950e";
+    let _ = run(assign_as(first_id, &offers(&first), "test")).unwrap();
+    let _ = run(assign_as(second_id, &offers(&second), "test")).unwrap();
+
+    // The first gate had a stale in-memory journal when the second gate admitted its job.
+    let third_id = "2f8fad5b-d9cb-469f-a165-70867728950e";
+    let _ = run(assign_as(third_id, &offers(&first), "test")).unwrap();
+    let replay = run(assign_as(second_id, &offers(&first), "test")).unwrap_err();
+    assert!(matches!(replay.reason, Denied::AlreadyStarted), "{replay}");
+}
+
+#[test]
+fn a_failed_claim_journal_write_does_not_poison_a_retry() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let claims = PathBuf::from(format!("{}.claims", machine.config().display()));
+    fs::create_dir(&claims).unwrap();
+    let offers = machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    let id = "3f8fad5b-d9cb-469f-a165-70867728950e";
+    let refused = assign_as(id, &offers, "test").admit().unwrap_err();
+    assert!(matches!(refused.reason, Denied::Claims(_)), "{refused}");
+    fs::remove_dir(&claims).unwrap();
+
+    let offers = machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    assert!(run(assign_as(id, &offers, "test")).is_ok());
+}
+
+#[test]
+fn a_corrupt_or_oversized_claim_journal_denies_work() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let claims = PathBuf::from(format!("{}.claims", machine.config().display()));
+    let offers = || machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
+    let assignment = || assign_as("4f8fad5b-d9cb-469f-a165-70867728950e", &offers(), "test");
+
+    fs::write(&claims, b"[").unwrap();
+    let refused = assignment().admit().unwrap_err();
+    assert!(matches!(refused.reason, Denied::Claims(_)), "{refused}");
+
+    fs::write(&claims, vec![b' '; 64 * 1024 + 1]).unwrap();
+    let refused = assignment().admit().unwrap_err();
+    assert!(matches!(refused.reason, Denied::Claims(_)), "{refused}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_activation_marker_still_blocks_a_standalone_worker() {
+    use std::os::unix::fs::symlink;
+
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    fs::remove_file(machine.record()).unwrap();
+    symlink("missing-activation", machine.record()).unwrap();
+    let authority = Authority::Standalone(Standalone::new(machine.config()));
+    let refused = Gate::new(authority, machine.home.clone()).grant().unwrap_err();
+    assert!(matches!(refused, Denied::Inactive(Inactive::Managed)), "{refused}");
+}
+
+#[test]
 fn a_standalone_worker_refuses_a_managed_activation() {
     let folder = TempDir::new().unwrap();
     let machine = Machine::new(&folder);

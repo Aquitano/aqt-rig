@@ -4,7 +4,7 @@
 //! takes the one before it, and all of them keep the grant the offer was made under.
 
 use std::collections::VecDeque;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,10 +14,13 @@ use rig_native::lock::{Lock, LockError};
 use rig_native::process::{self, Limits, RunError, Running, Streams};
 
 use crate::activation::{Generation, Inactive, ManagedWorker, admission_lock};
-use crate::policy::{Digest, Policy, PolicyError, Project, Recipe, Token, TokenError};
+use crate::policy::{Digest, Policy, PolicyError, Project, Recipe, Token, TokenError, is_uuid};
 use crate::protocol::{Assignment, ClaimRequest, Completion, Offer, Outcome};
 
 const REMEMBERED_JOBS: usize = 1024;
+// Assignment IDs are UUIDs, so this leaves room for JSON punctuation while bounding corrupted
+// state before serde allocates an untrusted amount of memory.
+const MAX_CLAIM_JOURNAL_BYTES: usize = 64 * 1024;
 
 /// A worker its owner configured by hand. Nothing but its config decides what it runs.
 #[derive(Clone, Debug)]
@@ -119,34 +122,35 @@ impl Gate {
     /// a worker process restart, so a replayed assignment cannot start a second time.
     fn take(&self, id: &str) -> Result<(), Denied> {
         let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        if taken.is_empty() {
-            let path = with_suffix(self.config(), ".claims");
-            match std::fs::read(path) {
-                Ok(bytes) => {
-                    *taken = serde_json::from_slice(&bytes).map_err(|error| {
-                        Denied::Claims(io::Error::new(io::ErrorKind::InvalidData, error))
-                    })?;
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(Denied::Claims(error)),
-            }
-        }
+        // A different Gate may have admitted a job since this one last ran. Always reload while
+        // holding the admission lock, otherwise writing this cache can lose that admission.
+        let path = with_suffix(self.config(), ".claims");
+        let latest = match read_claims_file(&path) {
+            Ok(claims) => claims,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
+            Err(error) => return Err(Denied::Claims(error)),
+        };
+        *taken = latest;
         if taken.iter().any(|known| known == id) {
             return Err(Denied::AlreadyStarted);
         }
-        if taken.len() == REMEMBERED_JOBS {
-            taken.pop_front();
+        let mut next = taken.clone();
+        if next.len() == REMEMBERED_JOBS {
+            next.pop_front();
         }
-        taken.push_back(id.into());
+        next.push_back(id.into());
         let data =
-            serde_json::to_vec(&*taken).map_err(|error| Denied::Claims(io::Error::other(error)))?;
-        write_private(&with_suffix(self.config(), ".claims"), &data).map_err(Denied::Claims)?;
+            serde_json::to_vec(&next).map_err(|error| Denied::Claims(io::Error::other(error)))?;
+        // Publish the new cache only after the durable write succeeds. A failed write must not
+        // let a retry forget that this ID was admitted.
+        write_private(&path, &data).map_err(Denied::Claims)?;
+        *taken = next;
         Ok(())
     }
 
     fn read(&self) -> Result<Granted, Denied> {
         if let Authority::Standalone(standalone) = &self.authority {
-            match std::fs::metadata(with_suffix(&standalone.config, ".activation")) {
+            match std::fs::symlink_metadata(with_suffix(&standalone.config, ".activation")) {
                 Ok(_) => return Err(Denied::Inactive(Inactive::Managed)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(Denied::Inactive(Inactive::Unreadable(error))),
@@ -161,6 +165,31 @@ impl Gate {
         let token = policy.read_token()?;
         Ok(Granted { gate: self.clone(), policy, token, generation })
     }
+}
+
+fn read_claims_file(path: &Path) -> io::Result<VecDeque<String>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.by_ref().take((MAX_CLAIM_JOURNAL_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    read_claims(&bytes)
+}
+
+fn read_claims(bytes: &[u8]) -> io::Result<VecDeque<String>> {
+    if bytes.len() > MAX_CLAIM_JOURNAL_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the worker's claim journal is too large",
+        ));
+    }
+    let claims: VecDeque<String> = serde_json::from_slice(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if claims.len() > REMEMBERED_JOBS || claims.iter().any(|id| !is_uuid(id)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the worker's claim journal is invalid",
+        ));
+    }
+    Ok(claims)
 }
 
 impl Grant {

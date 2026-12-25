@@ -257,7 +257,7 @@ mod tests {
     fn a_relative_origin_stays_relative_to_the_project() {
         assert_eq!(
             upstream_url(Path::new("/repo"), "../upstream"),
-            Path::new("/repo/../upstream").as_os_str()
+            Path::new("/repo").join("../upstream").as_os_str()
         );
     }
 }

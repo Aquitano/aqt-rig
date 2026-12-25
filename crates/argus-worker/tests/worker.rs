@@ -391,3 +391,51 @@ fn a_replaced_worker_finishes_its_job_claims_nothing_and_ends() {
     assert_eq!(hub.of("finish").len(), 1);
     assert_eq!(hub.of("claim").len(), 1);
 }
+
+/// A draining worker refuses a duplicate assignment without replacing the still-running job.
+#[cfg(unix)]
+#[test]
+fn a_draining_worker_does_not_overwrite_an_active_job_with_a_refusal() {
+    let machine = Machine::new();
+    let job = machine.job(1, "sleeps");
+    let mut claims = 0;
+    let hub = Hub::start(move |request| {
+        if request.is("heartbeat") {
+            return Answer::Json(json!({ "cancel": [], "queued": true }));
+        }
+        if request.is("claim") {
+            claims += 1;
+            return match claims {
+                1 => Answer::Json(job.clone()),
+                // Leave a pending claim for the next heartbeat, where replacement is observed.
+                2 | 3 => Answer::Status(503, "", String::new()),
+                _ => Answer::Json(job.clone()),
+            };
+        }
+        Answer::Json(json!({ "cancel": false }))
+    });
+    machine.configure(&hub, &["sleeps"]);
+    let config: Value = serde_json::from_slice(&fs::read(machine.config()).unwrap()).unwrap();
+    let mut config = config;
+    config["slots"] = 2.into();
+    fs::write(machine.config(), config.to_string()).unwrap();
+
+    let mut setup = machine.setup(machine.standalone(), quick());
+    setup.binary = machine.home().join("argus-worker");
+    let binary = setup.binary.clone();
+    fs::write(&binary, "old").unwrap();
+    let worker = machine.start(setup);
+    hub.wait("the running job", is_running);
+    // Let the first claim's retry finish and leave its pending assignment in the worker.
+    thread::sleep(Duration::from_secs(1));
+    fs::write(machine.home().join("new"), "new").unwrap();
+    fs::rename(machine.home().join("new"), &binary).unwrap();
+    hub.wait("the active duplicate refusal", |_| {
+        machine.logged().contains("the job was already started").then_some(())
+    });
+    worker.stop.stop();
+    worker.join();
+    let finishes = hub.of("finish");
+    assert_eq!(finishes.len(), 1, "the duplicate refusal reported a second finish");
+    assert_eq!(finishes[0].body["state"], json!("cancelled"));
+}

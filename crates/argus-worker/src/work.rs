@@ -547,6 +547,14 @@ impl Worker {
             }
         };
         let Some(assignment) = assignment else { return Ok(false) };
+        // A journal intentionally forgets old completed jobs. The active map is the stronger
+        // invariant for a job that is still running, including a draining refusal, and prevents a
+        // duplicate assignment from replacing that map entry or sending a second finish report.
+        if self.active.contains_key(assignment.id()) {
+            return Err(Trouble::Refused(
+                pending.claim.assigned(assignment).refuse(Denied::AlreadyStarted),
+            ));
+        }
         let attempt = if self.is_draining {
             Attempt::of(Err(pending.claim.assigned(assignment).refuse(Denied::Draining)))
         } else {
