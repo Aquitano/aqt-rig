@@ -56,22 +56,21 @@ pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDi
 /// Replaces a file of aqt-rig's own. It is on disk when this returns, for this user alone.
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     make_private_folder(folder_of(path))?;
-    stage(path, data, 0o600)?.persist(path)?;
-    sync_parent(path)
+    change_private(path, |path| Ok(stage(path, data, 0o600)?.persist(path)?))
 }
 
 /// Removes a private record before a later step can rely on its absence.
 pub fn remove_private(path: &Path) -> io::Result<()> {
-    fs::remove_file(path)?;
-    sync_parent(path)
+    change_private(path, |path| fs::remove_file(path))
 }
 
-// Syncing the staged file alone leaves the rename vulnerable to a power cut.
-fn sync_parent(path: &Path) -> io::Result<()> {
+// Open the directory first: a search-only folder can allow a rename but deny the open.
+fn change_private(path: &Path, change: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     #[cfg(unix)]
-    fs::File::open(folder_of(path))?.sync_all()?;
-    #[cfg(windows)]
-    let _ = path;
+    let parent = fs::File::open(folder_of(path))?;
+    change(path)?;
+    #[cfg(unix)]
+    parent.sync_all()?;
     Ok(())
 }
 
