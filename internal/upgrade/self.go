@@ -12,7 +12,6 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -125,16 +124,11 @@ func (s Self) install(ctx context.Context, release string, pin config.Pin) (path
 	if release == "" || config.ReleaseVersion(release) != release {
 		return "", "", fmt.Errorf("%q is not a release such as 0.6.1", release)
 	}
-	held, err := lock.Take(lockFile(s.Store))
+	held, err := takeUpgradeLock(s.Store)
 	if err != nil {
 		return "", "", err
 	}
 	defer func() { err = errors.Join(err, held.Release()) }()
-	if rollback, err := s.Store.RollbackHoldExists(); err != nil {
-		return "", "", fmt.Errorf("check the rollback hold: %w", err)
-	} else if rollback {
-		return "", "", state.ErrRollbackHold
-	}
 	installs, err := s.installs(ctx)
 	if err != nil {
 		return "", "", err

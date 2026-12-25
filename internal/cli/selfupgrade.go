@@ -57,10 +57,8 @@ func selfUpgradeCommand(sys *System, g *globals) *cobra.Command {
 func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named string, dryRun bool) error {
 	p := g.printer(sys)
 	if !dryRun {
-		if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
-			return fail(ExitFailed, fmt.Errorf("check the rollback hold: %w", err))
-		} else if rollback {
-			return fail(ExitAttention, state.ErrRollbackHold)
+		if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+			return failRollbackHold(err)
 		}
 	}
 	if sys.Runner == nil {
@@ -119,6 +117,13 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	moveJobTo(ctx, sys, p.line, m, binary, wanted, false, exact)
 	p.line(apply.OK, "done", "the next aqt-rig command runs "+wanted+"; aqt-rig sync takes in and applies the config with it")
 	return nil
+}
+
+func failRollbackHold(err error) error {
+	if errors.Is(err, state.ErrRollbackHold) {
+		return fail(ExitAttention, errQuiet)
+	}
+	return fail(ExitFailed, err)
 }
 
 func selfInstall(sys *System) upgrade.Self {

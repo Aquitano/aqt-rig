@@ -541,6 +541,19 @@ func (s Store) RollbackHoldExists() (bool, error) {
 	}
 }
 
+// EnsureNoRollbackHold refuses a writer while Rust is resuming a local rollback. A damaged marker
+// is an error too, so an older writer never treats an unreadable hold as absent.
+func (s Store) EnsureNoRollbackHold() error {
+	hold, err := s.RollbackHoldExists()
+	if err != nil {
+		return fmt.Errorf("check the rollback hold: %w", err)
+	}
+	if hold {
+		return ErrRollbackHold
+	}
+	return nil
+}
+
 // Load reads the state. A machine where aqt-rig never ran has an empty one.
 func (s Store) Load() (State, error) {
 	var st State

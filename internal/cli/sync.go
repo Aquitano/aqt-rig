@@ -60,16 +60,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			opts.Scheduled = scheduled
 			opts.Terminal = sys.Terminal
 			result, err := sync.Run(cmd.Context(), env, opts)
-			switch {
-			case errors.Is(err, sync.ErrBusy):
-				left = true
-				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
-				return nil
-			case errors.Is(err, state.ErrRollbackHold):
-				say(apply.Fail, "stopped", state.ErrRollbackHold.Error())
-				return fail(ExitAttention, errQuiet)
-			case err != nil:
-				return fail(ExitFailed, err)
+			if err != nil {
+				left, err = syncFailure(err, say)
+				return err
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
 			if binary := pinnedBinary(cmd.Context(), sys, say, m, remembered, result, opts); binary != "" {
@@ -95,6 +88,19 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
 	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
+}
+
+func syncFailure(err error, say apply.Printer) (bool, error) {
+	switch {
+	case errors.Is(err, sync.ErrBusy):
+		say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
+		return true, nil
+	case errors.Is(err, state.ErrRollbackHold):
+		say(apply.Fail, "stopped", state.ErrRollbackHold.Error())
+		return false, fail(ExitAttention, errQuiet)
+	default:
+		return false, fail(ExitFailed, err)
+	}
 }
 
 // heldForPin says the incoming commit's pin held the sync back, so the working tree still has the
