@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
 
-use argus_worker::{Host, Manager, Registration, Service, Setup, Timing, Worker};
+use argus_worker::{Host, Manager, Registration, Service, ServiceError, Setup, Timing, Worker};
 use clap::{Parser, Subcommand};
 use rig_system::SystemPrograms;
 use rig_tools::{Environment, Http, Interrupt};
@@ -164,6 +164,12 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
     let manager = Manager::current().ok_or(
         "the Rust worker has no service manager for this operating system; start it with `run`, or use the released worker",
     )?;
+    let expected_policy = match std::env::var_os("ARGUS_POLICY") {
+        None => None,
+        Some(value) => {
+            Some(value.into_string().map_err(|_| ServiceError::PolicyEnvironment)?.into_bytes())
+        }
+    };
     let service = Service {
         home: &home,
         config: &config,
@@ -171,6 +177,7 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
         is_managed: args.managed,
         manager,
         programs: &programs,
+        expected_policy: expected_policy.as_deref(),
     };
     service.manage(registration)?;
     done(what)

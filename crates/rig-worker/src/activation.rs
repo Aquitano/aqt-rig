@@ -3,11 +3,10 @@
 //! aqt-rig withdraws before it changes the config, the program or the service, and publishes last.
 //! A crash in between leaves the worker suspended.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::{with_suffix, write_private};
+use rig_native::atomic::{overwrite_private, with_suffix, write_private};
 use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use serde::{Deserialize, Serialize};
@@ -15,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use crate::policy::{Digest, Policy};
 
 const VERSION: u64 = 1;
+const SUSPENDED_GENERATION: &str = "rig";
 
-/// Names one activation or one suspension. It never comes back, also not for the same policy.
+/// A fresh ID for each activation or publishable withdrawal. Rig's permanent suspension has
+/// a reserved name that no publisher can obtain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Generation(String);
 
@@ -106,9 +107,20 @@ impl ManagedWorker {
         let _lock = admission_lock(&self.config)?;
         let generation = Generation::fresh();
         encode(State::Suspended { generation: generation.clone() })
-            .and_then(|data| overwrite(&self.record(), &data))
+            .and_then(|data| overwrite_private(&self.record(), &data))
             .map_err(ActivationError::Write)?;
         Ok(Withdrawn { worker: self.clone(), generation })
+    }
+
+    /// Suspends the worker without creating a publish capability. This is for a bridge that must
+    /// leave the worker withdrawn after applying a change. The reserved generation cannot match a
+    /// [`Withdrawn`] created by `withdraw`, so any pending publish is superseded.
+    pub fn suspend(&self) -> Result<(), ActivationError> {
+        let _lock = admission_lock(&self.config)?;
+        let generation = Generation(SUSPENDED_GENERATION.into());
+        encode(State::Suspended { generation })
+            .and_then(|data| overwrite_private(&self.record(), &data))
+            .map_err(ActivationError::Write)
     }
 
     /// The generation in which `policy` and `binary` may start work. A repeated apply that gets one
@@ -133,7 +145,12 @@ impl ManagedWorker {
         struct Version {
             version: u64,
         }
-        let data = if_there(std::fs::read(self.record())).map_err(Inactive::Unreadable)?;
+        let path = self.record();
+        let info = if_there(path.symlink_metadata()).map_err(Inactive::Unreadable)?;
+        if !info.ok_or(Inactive::Missing)?.is_file() {
+            return Err(Inactive::Malformed);
+        }
+        let data = if_there(std::fs::read(path)).map_err(Inactive::Unreadable)?;
         let data = data.ok_or(Inactive::Missing)?;
         let Version { version } = serde_json::from_slice(&data).map_err(|_| Inactive::Malformed)?;
         if version != VERSION {
@@ -180,18 +197,4 @@ pub(crate) fn admission_lock(config: &Path) -> Result<Lock, LockError> {
 
 fn encode(state: State) -> io::Result<Vec<u8>> {
     Ok(serde_json::to_vec(&Record { version: VERSION, state })?)
-}
-
-/// Writes into the file that is there. A power cut can undo a rename, and Windows has no way to
-/// flush one, but then the file that comes back is one an earlier withdrawal suspended this way. A
-/// record cut off partway is malformed and allows no work either.
-fn overwrite(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    file.write_all(data)?;
-    file.set_len(data.len() as u64)?;
-    file.sync_all()
 }

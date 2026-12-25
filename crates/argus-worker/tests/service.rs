@@ -26,6 +26,21 @@ struct Scheduler {
     calls: RefCell<Vec<String>>,
 }
 
+struct TamperInstalled {
+    path: PathBuf,
+}
+
+impl Programs for TamperInstalled {
+    fn find(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn run(&self, _call: &Call<'_>) -> Result<Vec<u8>, CallError> {
+        fs::write(&self.path, b"tampered").unwrap();
+        Ok(Vec::new())
+    }
+}
+
 impl Programs for Scheduler {
     fn find(&self, _: &str) -> Option<PathBuf> {
         None
@@ -63,8 +78,15 @@ fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
         let manage = |binary: &Path, registration| {
             scheduler.calls.borrow_mut().clear();
             let programs = &scheduler;
-            let service =
-                Service { home, config: &config, binary, is_managed: false, manager, programs };
+            let service = Service {
+                home,
+                config: &config,
+                binary,
+                is_managed: false,
+                manager,
+                programs,
+                expected_policy: None,
+            };
             service.manage(registration)
         };
         let restarted = || {
@@ -79,6 +101,7 @@ fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
             is_managed: false,
             manager,
             programs: &scheduler,
+            expected_policy: None,
         };
         let (path, definition) = service.definition();
         let read = |path: &Path| fs::read_to_string(path).unwrap();
@@ -127,6 +150,7 @@ fn a_managed_service_is_suspended_until_install_succeeds_and_stays_suspended_aft
         is_managed: true,
         manager: Manager::current().unwrap(),
         programs: &scheduler,
+        expected_policy: None,
     };
     let managed = rig_worker::ManagedWorker::new(config.clone());
     let policy = rig_worker::Policy::parse(&fs::read(&config).unwrap(), &config, home).unwrap();
@@ -161,10 +185,18 @@ fn managed_status_requires_the_current_activation() {
         is_managed: true,
         manager: Manager::current().unwrap(),
         programs: &scheduler,
+        expected_policy: None,
     };
 
     service.manage(Registration::Install).unwrap();
     service.manage(Registration::Status).unwrap();
+    let unmanaged = Service { is_managed: false, ..service };
+    for action in [Registration::Status, Registration::Install] {
+        assert!(matches!(
+            unmanaged.manage(action),
+            Err(argus_worker::ServiceError::Inactive(rig_worker::Inactive::Managed))
+        ));
+    }
     let _ = rig_worker::ManagedWorker::new(config.clone()).withdraw().unwrap();
     assert!(matches!(
         service.manage(Registration::Status),
@@ -181,6 +213,67 @@ fn managed_status_requires_the_current_activation() {
     assert!(matches!(
         service.manage(Registration::Status),
         Err(argus_worker::ServiceError::Inactive(rig_worker::Inactive::OtherPolicy))
+    ));
+}
+
+#[test]
+fn service_status_requires_the_exact_profile_policy_when_supplied() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let config = home.join("worker.json");
+    let binary = home.join("worker");
+    let scheduler = Scheduler::default();
+    let text = json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string();
+    fs::write(&config, &text).unwrap();
+    fs::write(&binary, "worker").unwrap();
+    let service = Service {
+        home,
+        config: &config,
+        binary: &binary,
+        is_managed: false,
+        manager: Manager::current().unwrap(),
+        programs: &scheduler,
+        expected_policy: Some(text.as_bytes()),
+    };
+    service.manage(Registration::Install).unwrap();
+    service.manage(Registration::Status).unwrap();
+
+    let wrong = br#"{"url":"https://wrong.example"}"#;
+    let service = Service { expected_policy: Some(wrong), ..service };
+    assert!(matches!(
+        service.manage(Registration::Status),
+        Err(argus_worker::ServiceError::PolicyMismatch)
+    ));
+}
+
+#[test]
+fn managed_install_does_not_publish_when_the_installed_worker_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let config = home.join("worker.json");
+    let binary = home.join("worker");
+    let text = json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string();
+    fs::write(&config, &text).unwrap();
+    fs::write(&binary, "worker").unwrap();
+    let installed = home.join(".local/share/argus/argus-worker");
+    let tamper = TamperInstalled { path: installed.clone() };
+    let service = Service {
+        home,
+        config: &config,
+        binary: &binary,
+        is_managed: true,
+        manager: Manager::Systemd,
+        programs: &tamper,
+        expected_policy: Some(text.as_bytes()),
+    };
+    assert!(matches!(
+        service.manage(Registration::Install),
+        Err(argus_worker::ServiceError::OtherWorker { .. })
+    ));
+    let policy = rig_worker::Policy::parse(&fs::read(&config).unwrap(), &config, home).unwrap();
+    assert!(matches!(
+        rig_worker::ManagedWorker::new(config).active(&policy, &rig_worker::Digest::of(b"worker")),
+        Err(rig_worker::Inactive::Suspended)
     ));
 }
 
@@ -203,6 +296,7 @@ fn the_definition_is_the_one_the_go_worker_writes() {
             is_managed: false,
             manager: Manager::current().unwrap(),
             programs: &scheduler,
+            expected_policy: None,
         };
         let (path, definition) = service.definition();
         assert_eq!([path.to_str().unwrap().to_owned(), definition], theirs);

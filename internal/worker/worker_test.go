@@ -62,6 +62,28 @@ func TestReloadWaitsForEnrollmentAndKeepsTheLastJobConnection(t *testing.T) {
 	}
 }
 
+func TestGoWorkerCannotUseAManagedPolicyEvenWhenTheMarkerIsDamaged(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	file := filepath.Join(home, "rig-worker.json")
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token"}`)
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	w := worker{home: home, file: file}
+	if err := w.reload(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file+".activation", "{")
+	if err := w.reload(); err == nil || !strings.Contains(err.Error(), "--managed") {
+		t.Fatalf("reloaded a managed config: %v", err)
+	}
+	s := Service{Home: home, File: file}
+	for _, action := range []Action{Status, Install} {
+		if err := s.Manage(t.Context(), action); err == nil || !strings.Contains(err.Error(), "--managed") {
+			t.Fatalf("service %s: %v", action, err)
+		}
+	}
+}
+
 func TestADrainingWorkerSettlesItsPendingClaimAndStartsNoOther(t *testing.T) {
 	var ids []string
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

@@ -123,6 +123,9 @@ func (w *worker) checkReplaced() {
 }
 
 func (w *worker) reload() error {
+	if err := standalone(w.file); err != nil {
+		return err
+	}
 	if w.requestID != "" && time.Now().After(w.replayUntil) {
 		w.requestID = ""
 	}
@@ -364,6 +367,9 @@ func (w *worker) start(ctx context.Context, wait int, holds bool) (bool, error) 
 	w.requestID = ""
 	if job == nil {
 		return false, nil
+	}
+	if err := standalone(w.file); err != nil {
+		return false, err
 	}
 	if _, running := w.active[job.ID]; running || slices.Contains(w.started, job.ID) {
 		return false, fmt.Errorf("job %s was already started", job.ID)

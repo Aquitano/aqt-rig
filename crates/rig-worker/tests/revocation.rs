@@ -419,6 +419,48 @@ fn a_failed_publish_leaves_the_worker_suspended() {
 }
 
 #[test]
+fn suspension_supersedes_a_pending_publish() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let withdrawn = machine.worker().withdraw().unwrap();
+    machine.worker().suspend().unwrap();
+    assert!(matches!(
+        withdrawn.publish(&machine.policy(), &Machine::binary()),
+        Err(ActivationError::Superseded)
+    ));
+    assert!(matches!(machine.offers(), Err(Denied::Inactive(Inactive::Suspended))));
+}
+
+#[test]
+fn withdrawal_does_not_overwrite_a_non_regular_activation() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    fs::remove_file(machine.record()).unwrap();
+    fs::create_dir(machine.record()).unwrap();
+    assert!(matches!(machine.worker().withdraw(), Err(ActivationError::Write(_))));
+    fs::remove_dir(machine.record()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn withdrawal_does_not_follow_an_activation_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&JOBS));
+    let target = machine.home.join("activation-target");
+    let active = fs::read(machine.record()).unwrap();
+    fs::rename(machine.record(), &target).unwrap();
+    symlink(&target, machine.record()).unwrap();
+    assert!(matches!(machine.offers(), Err(Denied::Inactive(Inactive::Malformed))));
+    assert!(matches!(machine.worker().withdraw(), Err(ActivationError::Write(_))));
+    assert_eq!(fs::read(&target).unwrap(), active);
+}
+
+#[test]
 fn everything_but_a_matching_activation_denies_work_and_says_why() {
     let folder = TempDir::new().unwrap();
     let machine = Machine::new(&folder);

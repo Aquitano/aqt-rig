@@ -45,6 +45,11 @@ func (s Service) Manage(ctx context.Context, action Action) error {
 	if strings.ContainsAny(s.File+s.installed(), "\n\r") {
 		return errors.New("service paths cannot contain line breaks")
 	}
+	if action == Install || action == Status {
+		if err := standalone(s.File); err != nil {
+			return err
+		}
+	}
 	switch action {
 	case Status:
 		update, err := s.update()
@@ -59,6 +64,9 @@ func (s Service) Manage(ctx context.Context, action Action) error {
 		raw, err := os.ReadFile(s.File)
 		if err != nil {
 			return fmt.Errorf("read worker config: %w", err)
+		}
+		if expected, fromRig := os.LookupEnv("ARGUS_POLICY"); fromRig && string(raw) != expected {
+			return errors.New("the Argus policy differs from the profile")
 		}
 		if _, err := parse(raw, s.File, s.Home); err != nil {
 			return err

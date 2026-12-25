@@ -59,6 +59,10 @@ pub enum ServiceError {
     LineBreak,
     #[error("a service path is not UTF-8: {0}")]
     NotText(PathBuf),
+    #[error("ARGUS_POLICY is not valid UTF-8")]
+    PolicyEnvironment,
+    #[error("Argus policy differs from the profile")]
+    PolicyMismatch,
     #[error("{what} {path}: {source}")]
     Disk { what: &'static str, path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -94,6 +98,8 @@ pub struct Service<'a> {
     pub is_managed: bool,
     pub manager: Manager,
     pub programs: &'a dyn Programs,
+    /// Exact policy bytes Rig used to create the service step, when it supplied them.
+    pub expected_policy: Option<&'a [u8]>,
 }
 
 impl Service<'_> {
@@ -104,15 +110,16 @@ impl Service<'_> {
                 return Err(ServiceError::LineBreak);
             }
         }
+        if !self.is_managed && registration != Registration::Uninstall {
+            rig_worker::Standalone::new(self.config.into()).check()?;
+        }
         match registration {
             Registration::Install => {
-                let config = fs::read(self.config).map_err(disk("read", self.config))?;
-                Policy::parse(&config, self.config, self.home)?;
+                let policy = self.policy()?;
                 let withdrawn = self.withdraw()?;
                 self.install()?;
                 if let Some(withdrawn) = withdrawn {
-                    let policy = Policy::parse(&config, self.config, self.home)?;
-                    let binary = fs::read(self.binary).map_err(disk("read", self.binary))?;
+                    let binary = self.installed_source()?;
                     withdrawn.publish(&policy, &Digest::of(&binary))?;
                 }
                 Ok(())
@@ -170,26 +177,22 @@ impl Service<'_> {
     }
 
     /// Whether the installed file is the running program, or a copy of it.
-    fn is_installed(&self) -> Result<bool, ServiceError> {
+    fn matching_source(&self) -> Result<Option<Vec<u8>>, ServiceError> {
         let installed = self.installed();
         let running =
             fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
         let placed = if_there(fs::read(&installed))
             .map_err(disk("read the installed worker", &installed))?;
-        Ok(placed.is_some_and(|placed| placed == running))
+        Ok(placed.is_some_and(|placed| placed == running).then_some(running))
     }
 
     fn status(&self) -> Result<(), ServiceError> {
-        if !self.is_installed()? {
-            let (installed, running) = (self.installed(), self.binary.into());
-            return Err(ServiceError::OtherWorker { installed, running });
-        }
-        if self.is_managed {
-            let config = fs::read(self.config).map_err(disk("read", self.config))?;
-            let policy = Policy::parse(&config, self.config, self.home)?;
-            let binary =
-                fs::read(self.binary).map_err(disk("read the running worker", self.binary))?;
-            ManagedWorker::new(self.config.to_owned()).active(&policy, &Digest::of(&binary))?;
+        let binary = self.installed_source()?;
+        if self.is_managed || self.expected_policy.is_some() {
+            let policy = self.policy()?;
+            if self.is_managed {
+                ManagedWorker::new(self.config.to_owned()).active(&policy, &Digest::of(&binary))?;
+            }
         }
         if matches!(self.manager, Manager::TaskScheduler) {
             return self.task_status();
@@ -208,11 +211,28 @@ impl Service<'_> {
         }
     }
 
+    fn policy(&self) -> Result<Policy, ServiceError> {
+        let config = fs::read(self.config).map_err(disk("read", self.config))?;
+        if self.expected_policy.is_some_and(|expected| expected != config) {
+            return Err(ServiceError::PolicyMismatch);
+        }
+        Ok(Policy::parse(&config, self.config, self.home)?)
+    }
+
+    /// Reads the running source and verifies the installed copy is exactly the same before a
+    /// managed activation is published.
+    fn installed_source(&self) -> Result<Vec<u8>, ServiceError> {
+        self.matching_source()?.ok_or_else(|| ServiceError::OtherWorker {
+            installed: self.installed(),
+            running: self.binary.into(),
+        })
+    }
+
     fn install(&self) -> Result<(), ServiceError> {
         if matches!(self.manager, Manager::TaskScheduler) {
             return self.install_task();
         }
-        if !self.is_installed()? {
+        if self.matching_source()?.is_none() {
             self.place()?;
         }
         let (path, definition) = self.definition();
@@ -326,7 +346,7 @@ impl Service<'_> {
     }
 
     fn install_task(&self) -> Result<(), ServiceError> {
-        let is_placed = self.is_installed()?;
+        let is_placed = self.matching_source()?.is_some();
         if is_placed && self.task_status().is_ok() {
             return Ok(());
         }

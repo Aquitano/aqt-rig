@@ -59,6 +59,46 @@ pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     change_private(path, |path| Ok(stage(path, data, 0o600)?.persist(path)?))
 }
 
+/// Invalidates the old record in place, even if a later rename is lost. The caller must hold
+/// the record's lock and treat a partial write as invalid.
+pub fn overwrite_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    change_private(path, |path| {
+        let before = crate::if_there(fs::symlink_metadata(path))?;
+        let invalid = || io::Error::new(ErrorKind::InvalidInput, "expected a regular file");
+        if before.as_ref().is_some_and(|info| !info.is_file()) {
+            return Err(invalid());
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(before.is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let mut file = options.open(path)?;
+        let opened = file.metadata()?;
+        if !opened.is_file() {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        if let Some(before) = before {
+            use std::os::unix::fs::MetadataExt;
+            if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
+                return Err(io::Error::other("the record changed while opening it"));
+            }
+        }
+        file.write_all(data)?;
+        file.set_len(data.len() as u64)?;
+        file.sync_all()
+    })
+}
+
 /// Removes a private record before a later step can rely on its absence.
 pub fn remove_private(path: &Path) -> io::Result<()> {
     change_private(path, |path| fs::remove_file(path))

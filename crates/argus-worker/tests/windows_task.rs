@@ -99,8 +99,16 @@ fn manage(
     fs::write(&binary, build).unwrap();
     tasks.calls.borrow_mut().clear();
     let manager = Manager::TaskScheduler;
-    Service { home, config: &config, binary: &binary, is_managed: false, manager, programs: tasks }
-        .manage(registration)
+    Service {
+        home,
+        config: &config,
+        binary: &binary,
+        is_managed: false,
+        manager,
+        programs: tasks,
+        expected_policy: None,
+    }
+    .manage(registration)
 }
 
 #[test]

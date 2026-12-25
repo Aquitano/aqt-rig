@@ -70,6 +70,25 @@ func origin(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
+// ValidatePolicy checks a replacement before Rig writes over the last good worker policy.
+func ValidatePolicy(data []byte, file, home string) error {
+	_, err := parse(data, file, home)
+	return err
+}
+
+// A Go worker has no way to prove a managed launch. A damaged marker is still a marker.
+func standalone(file string) error {
+	_, err := os.Lstat(file + ".activation")
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the activation: %w", err)
+	default:
+		return errors.New("this worker is managed by aqt-rig; use the Rust worker with --managed")
+	}
+}
+
 func parse(data []byte, file, home string) (settings, error) {
 	cfg := settings{Slots: 1, Reserve: 10, Volume: home}
 	dec := json.NewDecoder(bytes.NewReader(data))

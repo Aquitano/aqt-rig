@@ -32,6 +32,15 @@ impl Standalone {
     pub fn new(config: PathBuf) -> Self {
         Self { config }
     }
+
+    /// A damaged activation or a dangling link still belongs to a managed worker.
+    pub fn check(&self) -> Result<(), Inactive> {
+        match std::fs::symlink_metadata(with_suffix(&self.config, ".activation")) {
+            Ok(_) => Err(Inactive::Managed),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Inactive::Unreadable(error)),
+        }
+    }
 }
 
 /// Who decides whether a worker may start work. The service's registration names it.
@@ -123,7 +132,7 @@ impl Gate {
         // Always reload while holding the admission lock, so independent gates cannot overwrite a
         // claim admitted by another worker thread or process.
         let path = with_suffix(self.config(), ".claims");
-        let taken = match read_claims_file(&path) {
+        let mut taken = match read_claims_file(&path) {
             Ok(claims) => claims,
             Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
             Err(error) => return Err(Denied::Claims(error)),
@@ -131,26 +140,19 @@ impl Gate {
         if taken.iter().any(|known| known == id) {
             return Err(Denied::AlreadyStarted);
         }
-        let mut next = taken.clone();
-        if next.len() == REMEMBERED_JOBS {
-            next.pop_front();
+        if taken.len() == REMEMBERED_JOBS {
+            taken.pop_front();
         }
-        next.push_back(id.into());
+        taken.push_back(id.into());
         let data =
-            serde_json::to_vec(&next).map_err(|error| Denied::Claims(io::Error::other(error)))?;
-        // Publish the new cache only after the durable write succeeds. A failed write must not
-        // let a retry forget that this ID was admitted.
+            serde_json::to_vec(&taken).map_err(|error| Denied::Claims(io::Error::other(error)))?;
         write_private(&path, &data).map_err(Denied::Claims)?;
         Ok(())
     }
 
     fn read(&self) -> Result<Granted, Denied> {
         if let Authority::Standalone(standalone) = &self.authority {
-            match std::fs::symlink_metadata(with_suffix(&standalone.config, ".activation")) {
-                Ok(_) => return Err(Denied::Inactive(Inactive::Managed)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(Denied::Inactive(Inactive::Unreadable(error))),
-            }
+            standalone.check()?;
         }
         let data = std::fs::read(self.config()).map_err(Denied::Config)?;
         let policy = Policy::parse(&data, self.config(), &self.home)?;
