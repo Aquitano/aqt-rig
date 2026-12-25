@@ -155,10 +155,33 @@ fn describe_calls(calls: &[Call], skills: &[RawSkills]) -> Vec<PlannedCall> {
     calls.iter().map(PlannedCall::new).chain(skills.iter().map(PlannedCall::skills)).collect()
 }
 
+/// Whether a target is `path` or a folder above it, on a file system that ignores case too.
+pub fn leads_to(target: &str, path: &str) -> bool {
+    let mut path = path.split('/');
+    let is_next = |part: &str| path.next().is_some_and(|next| next.eq_ignore_ascii_case(part));
+    target.split('/').all(is_next)
+}
+
 impl ProfilePlan {
     pub(crate) fn new(name: &str, os: Os, profile: &Profile) -> Self {
         let calls = describe_calls(&profile.calls, &profile.raw_skills);
         Self { profile: name.into(), os, calls }
+    }
+
+    /// Whether a call writes the file at `path`, or links it or a folder above it.
+    pub fn declares(&self, path: &str) -> bool {
+        self.at(path).next().is_some()
+    }
+
+    /// Whether both plans say the same about the file at `path`.
+    pub fn is_same_at(&self, other: &Self, path: &str) -> bool {
+        self.at(path).map(|call| &call.does).eq(other.at(path).map(|call| &call.does))
+    }
+
+    fn at(&self, path: &str) -> impl Iterator<Item = &PlannedCall> {
+        self.calls
+            .iter()
+            .filter(move |call| call.target.as_deref().is_some_and(|at| leads_to(at, path)))
     }
 
     pub fn compare(&self, from: &Self) -> PlanComparison {

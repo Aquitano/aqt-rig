@@ -5,6 +5,7 @@ use std::path::Path;
 use rig_apply::{Extent, departures};
 use rig_config::{
     Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree, expand_home,
+    leads_to,
 };
 use rig_native::links::{LinkError, located, resolve, same_path, target};
 use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId};
@@ -20,6 +21,11 @@ use crate::commands::resume::leftovers::own_files;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
+
+/// What an Argus worker reads its policy from. It takes a change at once, so an earlier one would let
+/// jobs run again that were revoked since.
+const WORKER_POLICIES: [&str; 2] =
+    ["~/.config/argus/worker.json", "~/.config/argus/rig-worker.json"];
 
 #[derive(clap::Args)]
 pub struct Rollback {
@@ -302,9 +308,19 @@ impl Preview {
         };
         let (comparison, steps) = match target {
             Some((target, _)) => match Self::now(found, session) {
-                Ok(now) => (Some(target.compare(&now)), different_steps(&now, &target)),
+                Ok(now) => {
+                    obstacles.extend(other_worker_policy(&now, &target, &linked));
+                    (Some(target.compare(&now)), different_steps(&now, &target))
+                }
                 Err(failure) => {
                     session.go_on()?;
+                    let has_policy = |file: &str| {
+                        let path = expand_home(Path::new(file), &session.home);
+                        target.declares(file) || path.symlink_metadata().is_ok()
+                    };
+                    if WORKER_POLICIES.into_iter().any(has_policy) {
+                        obstacles.push("this machine or that revision has an Argus worker policy, and the current config cannot be read to compare it, so jobs revoked since could run again".into());
+                    }
                     unread = failure.message;
                     (None, BTreeSet::new())
                 }
@@ -391,6 +407,26 @@ impl Preview {
             })
             .ok())
     }
+}
+
+/// Why a rollback may not go to a plan with another policy for an Argus worker. A link shows the target
+/// revision while the rollback applies it.
+fn other_worker_policy(
+    now: &ProfilePlan,
+    target: &ProfilePlan,
+    linked: &[Linked],
+) -> Option<String> {
+    let links: Vec<_> = linked.iter().flat_map(|linked| &linked.links).collect();
+    let differs = |file: &&str| {
+        !target.is_same_at(now, file) || links.iter().any(|link| leads_to(&link.target, file))
+    };
+    let files: Vec<_> = WORKER_POLICIES.into_iter().filter(differs).collect();
+    (!files.is_empty()).then(|| {
+        format!(
+            "that revision has another Argus worker policy in {}, and a rollback never brings one back",
+            files.join(" and ")
+        )
+    })
 }
 
 /// The names of the steps that only one plan has or that differ.

@@ -33,7 +33,7 @@ pub use config::{
 };
 pub use describe::{
     CallChange, CompareError, PlanComparison, PlannedCall, PlannedKind, ProfileChanges,
-    ProfilePlan, compare_plans,
+    ProfilePlan, compare_plans, leads_to,
 };
 pub use known::{
     Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, facts, user,

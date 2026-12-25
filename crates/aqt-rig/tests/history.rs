@@ -1351,3 +1351,73 @@ fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
     assert!(said.contains("moved aqt-rig-sync from release 0.11.0 to 0.12.0"), "{said}");
     assert!(job().contains("/0.12.0"), "{}", job());
 }
+
+/// What a dry run and a real rollback to a run answer when both refuse, with nothing changed.
+fn refuses(machine: &Machine, id: &str, why: &str) {
+    let before = machine.shot();
+    for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
+        let output = machine.rig(args);
+        let said = said(&output);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {said}");
+        assert!(said.contains(why), "{args:?}: {said}");
+        assert!(!marker(machine).exists(), "{args:?}");
+        assert_eq!(machine.shot(), before, "{args:?}");
+    }
+}
+
+/// An Argus worker takes its policy as soon as the file changes, so an earlier revision could let a job
+/// run again that was revoked since.
+#[test]
+fn a_rollback_brings_no_other_worker_policy_back() {
+    const GREETING: &str = r#"m.text("~/.greeting", "hello\n");"#;
+    for name in ["worker.json", "rig-worker.json"] {
+        let with = |jobs: &str| {
+            format!(r#"{GREETING} m.json("~/.config/argus/{name}", {{ jobs: {jobs} }});"#)
+        };
+        let machine = Machine::new();
+        let policies =
+            [&with("{ test: 1, deploy: 1 }"), GREETING, &with("{ test: 1 }"), &with("{ test: 1 }")];
+        for (n, calls) in policies.into_iter().enumerate() {
+            machine.commit(&format!(r#"{calls} m.text("~/.n", "{n}");"#));
+            machine.apply();
+        }
+        let ids: Vec<_> =
+            machine.runs().iter().rev().map(|run| run["id"].as_str().unwrap().to_owned()).collect();
+        let policy =
+            || fs::read_to_string(machine.home().join(".config/argus").join(name)).unwrap();
+        let current = policy();
+        let why = format!("another Argus worker policy in ~/.config/argus/{name}");
+        // One with more jobs, and one without a policy.
+        refuses(&machine, &ids[0], &why);
+        refuses(&machine, &ids[1], &why);
+        assert_eq!(policy(), current);
+
+        // The same policy goes back with the rest, unless the current config cannot say what it is.
+        assert!(machine.rig(&["rollback", &ids[2]]).status.success());
+        assert_eq!(policy(), current);
+        assert!(machine.rig(&["resume"]).status.success());
+        machine.commit("this is no TypeScript");
+        let unread = "the current config cannot be read to compare it";
+        refuses(&machine, &ids[2], unread);
+        // The policy on disk is enough, whatever that revision has.
+        refuses(&machine, &ids[1], unread);
+        fs::remove_file(machine.home().join(".config/argus").join(name)).unwrap();
+        refuses(&machine, &ids[2], unread);
+        let went = machine.rig(&["rollback", &ids[1]]);
+        assert!(went.status.success(), "{went:?}");
+    }
+}
+
+/// A link shows the earlier revision while the rollback applies it, which is long enough for a worker.
+#[test]
+fn a_rollback_shows_no_worker_an_earlier_policy_through_a_link() {
+    let machine = Machine::new();
+    fs::create_dir(machine.repo().join("argus")).unwrap();
+    for jobs in ["1", "2"] {
+        fs::write(machine.repo().join("argus/worker.json"), jobs).unwrap();
+        machine.commit(r#"m.text("~/.greeting", "hello\n"); m.link("~/.config/argus", "argus");"#);
+        machine.apply();
+    }
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    refuses(&machine, &id, "another Argus worker policy in ~/.config/argus/worker.json");
+}
