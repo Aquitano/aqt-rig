@@ -39,6 +39,7 @@ esac
     });
     if (result.error) throw result.error;
     assert.equal(result.status, expected, `${args.join(" ")}\n${result.stdout}${result.stderr}`);
+    return result.stdout;
   }
   const apply = ["--repo", repo, "apply"];
   const read = (file: string) => readFileSync(file, "utf8");
@@ -47,10 +48,17 @@ import { profile, rig } from "aqt-rig";
 import { argus } from "./lib/argus/index.ts";
 export default rig({ profiles: { trial: profile("linux", (m) => { ${call} }) }, default: { linux: "trial" } });
 `);
+  run("git", ["init", "-q", "-b", "main"]);
+  writeFileSync(join(repo, ".gitignore"), ".rig/\n");
+  let firstRun: string | undefined;
   for (const names of [["build", "test"], ["test"], []]) {
     const jobs = Object.fromEntries(names.map(name => [name, { command: ["git", "--version"] }]));
     const projects = names.length ? { demo: { repo: "~/demo", jobs } } : {};
     declare(`argus(m, { url: "https://hub.example.org", release: "path", managed: true, projects: ${JSON.stringify(projects)} });`);
+    if (names.length === 2) {
+      run("git", ["add", "-A"]);
+      run("git", ["-c", "user.name=Rig", "-c", "user.email=rig@example.org", "commit", "-qm", "Allow both jobs"]);
+    }
     run(rig, apply);
     assert.deepEqual(JSON.parse(read(config)).projects, projects);
     assert.match(read(service), /--managed run/);
@@ -60,6 +68,24 @@ export default rig({ profiles: { trial: profile("linux", (m) => { ${call} }) }, 
     const activation = read(config + ".activation");
     run(rig, apply);
     assert.equal(read(config + ".activation"), activation, "unchanged apply rotated the activation");
+    if (names.length === 2) {
+      const recent = JSON.parse(run(rig, ["--repo", repo, "history", "--json"])).result.runs[0];
+      assert.equal(recent.is_exact, true);
+      firstRun = recent.id;
+    } else if (names.length === 1) {
+      // The checkout and the older run allow both jobs, but the live policy has withdrawn build.
+      assert.ok(firstRun);
+      run("git", ["restore", "rig.ts"]);
+      const policy = read(config);
+      for (const flags of [["--dry-run"], []]) {
+        const args = ["--repo", repo, "rollback", firstRun, "--json", ...flags];
+        const preview = JSON.parse(run(rig, args, 3)).result;
+        assert.match(preview.obstacles.join("\n"), /Argus worker policy/);
+        assert.equal(read(config), policy);
+        assert.equal(read(config + ".activation"), activation);
+        run(installed, ["--config", config, "--managed", "check"]);
+      }
+    }
   }
   const policy = read(config);
   writeFileSync(config, "outside edit");
@@ -75,5 +101,5 @@ export default rig({ profiles: { trial: profile("linux", (m) => { ${call} }) }, 
   assert.equal(existsSync(service), false);
   assert.equal(read(join(home, "mock-service")).trim(), "off");
   assert.equal(read(legacy), "manual");
-  console.log("Managed worker installation, revocation, conflict recovery and removal passed");
+  console.log("Managed worker installation, revocation, rollback protection, conflict recovery and removal passed");
 }
