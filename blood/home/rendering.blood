@@ -94,6 +94,7 @@ fn Rendering.add(mut out: Rendering, known: Known, format: str, doc: Value) {
         let resolved = known.resolve(leaf.value)
         let wanted = WantedLeaf {
             path: leaf.path.clone(), data: resolved.value.data(), mode: leaf.mode.clone(), secret: !resolved.sensitive.is_empty(),
+            declared: .Some(leaf.path.len()),
             synced: if leaf.mode == "sync" { .Some(leaf.value.clone()) } else { .None },
         }
         if !(wanted.data is .Object { .. }) { out.fold(format, wanted, first); continue }
@@ -101,7 +102,7 @@ fn Rendering.add(mut out: Rendering, known: Known, format: str, doc: Value) {
         for inner in wanted.data.leaves() {
             let path = leaf.path.clone()
             for name in inner.path { path.push(name.clone()) }
-            out.fold(format, WantedLeaf { path, data: inner.data.clone(), mode: "", secret: wanted.secret, declared: if wanted.secret { .Some(leaf.path.len()) } else { .None } }, first)
+            out.fold(format, WantedLeaf { path, data: inner.data.clone(), mode: "", secret: wanted.secret, declared: if wanted.secret { .Some(leaf.path.len()) } else { .Some(leaf.path.len() + inner.path.len()) } }, first)
         }
     }
 }

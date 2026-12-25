@@ -73,7 +73,14 @@ fn module_outdated(at: Here, mut out: Printer) -> Answer needs { OnMachine, Ship
 
 fn module_add(at: Here, name: str, mut out: Printer) -> Answer needs { OnMachine, Shipped } fails { Stop } {
     let repo = try { chosen_repo(at, "module add")?.path } catch { stop => fail Stop { message: stop.message.replace("module add changes this machine only from", "module add rewrites imports only in"), ..stop } }
-    let done = try { add_module(repo, name)? } catch { e => fail failed(e.why) }
+    // Module copies rewrite the repository just like apply, so take the same
+    // home lock. This also creates the state directory expected by Go users.
+    let store = open_store(at.home)
+    try { make_folders(store.folder, 0o700)? } catch { e => fail failed(trouble(e).why) }
+    let done = try { hold_lock(store.file("sync.lock"), .GiveUp) { => add_module(repo, name)? }? } catch {
+        Trouble { why } => fail failed(why),
+        std.sys.IoError { kind, path } => fail failed(trouble(std.sys.IoError { kind, path }).why),
+    }
     for file in done.files { out.say("ok", "add", file) }
     for place in done.untouched { out.say("warn", "add", "${place} still names aqt-rig/${name} outside an import with a plain string; change it by hand if it imports the module") }
     let result = Object {}

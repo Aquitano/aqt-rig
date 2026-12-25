@@ -106,11 +106,11 @@ fn check_release(release: str, home: str, nothing: str) needs { OnMachine } fail
         std.text.from_utf8_lossy(ran.stdout.view_of())
     } catch { e => {
         if e.ended is .Interrupted { fail Interrupted {} }
-        fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so ${nothing}: ${if e.stderr.trim().is_empty() { "curl: ${e.ended.why()}" } else { e.stderr.trim() }}" }
+        fail Trouble { why: "${nothing}: cannot tell whether aqt-rig ${release} is released: download: ${if e.stderr.trim().is_empty() { "curl: ${e.ended.why()}" } else { e.stderr.trim() }}" }
     } }
     match answered {
         "200" => {},
-        "404" => fail Trouble { why: "aqt-rig ${release} has no release, so ${nothing}: download ${url}: 404 Not Found" },
-        _ => fail Trouble { why: "could not ask whether aqt-rig ${release} has a release, so ${nothing}: download ${url}: status ${answered}" },
+        "404" => fail Trouble { why: "${nothing}: aqt-rig ${release} has no release: download ${url}: 404 Not Found" },
+        _ => fail Trouble { why: "${nothing}: cannot tell whether aqt-rig ${release} is released: download ${url}: status ${answered}" },
     }
 }

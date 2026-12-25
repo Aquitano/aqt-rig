@@ -189,9 +189,16 @@ fn watched_files(repo: str, files: Vec<str>) -> Vec<str> needs { Programs } {
         if name == "SKILL.md" || name == ".gitignore" || name == ".env" || name.starts_with(".env.") { names.push(file.clone()) }
     }
     let paths = [join_path(repo, name) for name in names]
-    // The `.git` of a worktree is a file that names the folder with the index.
-    let index = join_path(repo, ".git/index")
-    paths.push(if is_file(join_path(repo, ".git")) { Git { folder: repo.clone() }.git_path("index") ?? index } else { index })
+    // Watch Git's index only inside a checkout. A plain config folder has no
+    // `.git/index`, and listing that made the mapper differ from the Go path.
+    let dotgit = join_path(repo, ".git")
+    if is_folder(dotgit) {
+        paths.push(join_path(dotgit, "index"))
+    } else if is_file(dotgit) {
+        // The `.git` of a worktree is a file that names the folder with the index.
+        paths.push(Git { folder: repo.clone() }.git_path("index") ?? "")
+    }
+    paths.retain({ path => !path.is_empty() })
     paths.sort()
     paths.dedup()
     [path.replace(SEPARATOR, "/") for path in paths]
