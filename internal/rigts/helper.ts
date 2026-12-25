@@ -664,7 +664,9 @@ const managers: { readonly [name in Manager]: { readonly on: readonly OS[]; read
 function installWith(install: unknown, command: string, os: OS, where: string): object {
   if (typeof install !== "object" || install === null || Array.isArray(install)) fail(`${where}: install is an object of package managers and packages, as in { mise: "lazygit@0.44.1", brew: "lazygit" }`);
   const windows = os === "windows";
-  const quote = (item: string) => `'${item.replaceAll("'", windows ? "''" : "'\\''")}'`;
+  const quote = (item: string) => windows
+    ? `'${item.replace(/['‘’‚‛]/g, "$&$&")}'`
+    : `'${item.replaceAll("'", "'\\''")}'`;
   const names: string[] = [];
   const cases: string[] = [];
   for (const [name, value] of Object.entries(install)) {

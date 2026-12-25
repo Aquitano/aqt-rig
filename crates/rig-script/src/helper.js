@@ -299,7 +299,7 @@ const managers = {
 function installWith(install, command, os, where) {
 	if (typeof install !== "object" || install === null || Array.isArray(install)) fail(`${where}: install is an object of package managers and packages, as in { mise: "lazygit@0.44.1", brew: "lazygit" }`);
 	const windows = os === "windows";
-	const quote = (item) => `'${item.replaceAll("'", windows ? "''" : "'\\''")}'`;
+	const quote = (item) => windows ? `'${item.replace(/['‘’‚‛]/g, "$&$&")}'` : `'${item.replaceAll("'", "'\\''")}'`;
 	const names = [];
 	const cases = [];
 	for (const [name, value] of Object.entries(install)) {
