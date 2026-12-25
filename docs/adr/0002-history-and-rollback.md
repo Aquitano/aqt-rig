@@ -56,7 +56,7 @@ In the code, every unattended run needs a value that only reading the hold can g
 
 ## An older aqt-rig during a hold
 
-The current hold is understood by this Rust build only. A released Go binary or an older Rust build does not know `rollback.json` and can still run `apply` or `sync` during a hold. The release cutover must add the old-writer handshake before this feature is used unattended. Until then, keep the timer on this build and do not invoke an older binary on a held home. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
+The current Rust build and the Go source on this branch stop before `apply`, `sync`, `init` and the other writers when `rollback.json` exists. A release made before this handshake does not know the marker and can still run during a hold. The release cutover must stop old timers and services before enabling rollback unattended. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
 
 A later format gets a new version. An aqt-rig that meets a version it does not know treats the machine as held and changes nothing.
 
@@ -65,7 +65,7 @@ A later format gets a new version. An aqt-rig that meets a version it does not k
 - A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files back.
 - The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
 - With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before. A worker counts by the process that runs, not only by the file at its path: an upgrade replaces the file while the old process still finishes a claim.
-- The binary of the last Go release runs `sync` in each phase of a hold: it stops and moves nothing. For this the last Go release has to know the hold, which is the old-writer handshake above. One that does not know `rollback.json` syncs, since the checkout is on its branch again. The Go binary then runs `apply`, Rust resumes, and nothing the owner had is lost.
+- The Go binary from this handshake runs `sync` in each phase of a hold: it stops and moves nothing. A binary from before this change does not know `rollback.json`, so the cutover must remove it from scheduled paths before a hold can be created.
 - The target's signer was removed since, its pin does not fit, or its commit is gone: refused before any change.
 - A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.
 - An edit made during the hold survives the resume.

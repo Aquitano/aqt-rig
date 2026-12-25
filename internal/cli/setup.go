@@ -296,6 +296,16 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 	if errors.Is(err, lock.ErrHeld) {
 		return nil, errRunning
 	}
+	if err != nil {
+		return nil, err
+	}
+	if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
+		_ = held.Release()
+		return nil, fmt.Errorf("check the rollback hold: %w", err)
+	} else if rollback {
+		_ = held.Release()
+		return nil, fail(ExitAttention, state.ErrRollbackHold)
+	}
 	return held, err
 }
 

@@ -95,6 +95,11 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	defer func() { _ = held.Release() }()
+	if rollback, err := r.store.RollbackHoldExists(); err != nil {
+		return Result{}, fmt.Errorf("check the rollback hold: %w", err)
+	} else if rollback {
+		return Result{}, state.ErrRollbackHold
+	}
 	if err := r.store.Update(func(st *state.State) {
 		if st.Sync == nil {
 			st.Sync = &state.SyncRecord{}

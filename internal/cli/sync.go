@@ -65,6 +65,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				left = true
 				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
+			case errors.Is(err, state.ErrRollbackHold):
+				say(apply.Fail, "stopped", state.ErrRollbackHold.Error())
+				return fail(ExitAttention, errQuiet)
 			case err != nil:
 				return fail(ExitFailed, err)
 			}

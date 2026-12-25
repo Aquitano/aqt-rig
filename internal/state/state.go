@@ -18,6 +18,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/report"
 )
 
+// ErrRollbackHold says a newer aqt-rig build has paused unattended writes while a local rollback
+// is being resumed. Older binaries must stop before touching the checkout or its state.
+var ErrRollbackHold = errors.New("a rollback hold is active; run aqt-rig resume with the Rust build before this command")
+
 // State is the remembered result of earlier runs.
 type State struct {
 	// Links are the links apply made that still point where it made them point.
@@ -521,6 +525,21 @@ func Open(home string) Store {
 func (s Store) Dir() string { return s.dir }
 
 func (s Store) file() string { return filepath.Join(s.dir, "state.json") }
+
+// RollbackHoldExists reports the durable marker written by the Rust rollback command. The marker
+// is intentionally treated as opaque here. A damaged or newer marker must stop an older writer
+// rather than being mistaken for an absent hold.
+func (s Store) RollbackHoldExists() (bool, error) {
+	_, err := os.Stat(filepath.Join(s.dir, "rollback.json"))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
+}
 
 // Load reads the state. A machine where aqt-rig never ran has an empty one.
 func (s Store) Load() (State, error) {
