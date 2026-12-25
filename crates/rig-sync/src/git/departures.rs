@@ -81,6 +81,21 @@ struct OnDisk {
     other: Vec<RepoPath>,
 }
 
+impl Git {
+    /// Temporarily checks out a revision without changing any branch ref. Callers must first make
+    /// sure the worktree is clean and restore the branch when they are done. A file that git ignores and
+    /// the revision holds is this machine's own, so git then refuses and changes nothing.
+    pub fn checkout_detached(&self, revision: &Revision) -> Result<()> {
+        self.run(["checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision.as_str()])
+            .map(|_| ())
+    }
+
+    /// Restores a branch after a temporary detached checkout.
+    pub fn checkout_branch(&self, branch: &str) -> Result<()> {
+        self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
+    }
+}
+
 impl<M: Mode> Git<M> {
     /// The commit the checkout is on, or `None` before the first one.
     pub fn head(&self) -> Result<Option<Revision>> {
@@ -95,19 +110,6 @@ impl<M: Mode> Git<M> {
     /// The commit a branch of this repository is on.
     pub fn resolve_branch(&self, branch: &str) -> Result<Revision> {
         self.resolve(&format!("refs/heads/{branch}"))
-    }
-
-    /// Temporarily checks out a revision without changing any branch ref. Callers must first make
-    /// sure the worktree is clean and restore the branch when they are done. A file that git ignores and
-    /// the revision holds is this machine's own, so git then refuses and changes nothing.
-    pub fn checkout_detached(&self, revision: &Revision) -> Result<()> {
-        self.run(["checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision.as_str()])
-            .map(|_| ())
-    }
-
-    /// Restores a branch after a temporary detached checkout.
-    pub fn checkout_branch(&self, branch: &str) -> Result<()> {
-        self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
     }
 
     /// The files that a checkout from the last commit to `other`, or back, writes or removes, and what
