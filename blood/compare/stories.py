@@ -15,7 +15,8 @@ else: import fcntl
 
 GO, BLOOD = (os.path.abspath(p) for p in sys.argv[1:3])
 # The short name of a temporary folder of Windows, such as RUNNER~1, is another spelling of each path in it.
-ROOT = os.path.join(os.path.realpath(tempfile.gettempdir()), "aqt-rig-stories")
+HOMES = tempfile.TemporaryDirectory(prefix="rig-", dir=os.path.realpath(tempfile.gettempdir()))
+ROOT = HOMES.name
 GIT = os.path.dirname(shutil.which("git"))
 
 # Stands in for the real scheduler, which only real.sh and real.ps1 may reach.
@@ -61,6 +62,8 @@ def program(w, name, windows, unix):
 
 def local_tool(w, name):
     """Put a fixture tool in the world's installer folder, ahead of host tools."""
+    if SYSTEM == "mac" and os.access("/opt/homebrew/bin/" + name, os.X_OK):
+        raise RuntimeError(f"Homebrew's {name} would run before the fixture")
     source = os.path.join(w.root, "bin", name + (".cmd" if WINDOWS else ""))
     target_folder = os.path.join(w.home, ".local", "bin")
     os.makedirs(target_folder, exist_ok=True)
@@ -224,8 +227,9 @@ def compare(name, step, worlds, ran):
 
 
 def story(name):
+    moves = STORIES[name]
     worlds = [World(who, name) for who in ("go", "blood")]
-    for step, move in enumerate(STORIES[name], 1):
+    for step, move in enumerate(moves, 1):
         if move == "apply": move = ("run", "apply")
         if not isinstance(move, tuple):
             for w in worlds: move(w)
@@ -320,6 +324,12 @@ esac
 
 def mise(w):
     program(w, "mise", MISE, MISE_SH)
+    local_tool(w, "mise")
+
+
+def unavailable_mise(w):
+    # Even a dry run can find the machine's package manager outside PATH.
+    program(w, "mise", "@exit /b 127\n", "#!/bin/sh\nexit 127\n")
     local_tool(w, "mise")
 
 
@@ -474,8 +484,8 @@ STORIES = {
     "init": [("run", "init", "--no-timer"), st, ("run", "init", "--no-timer", "--json")],
     "init-timer": [("run", "init"), st, ("run", "timer", "off"), st],
     "editor": [src("s/one/SKILL.md", "x"), src("tsconfig.json", '{"contentMappers": [{"package": "./.rig/mapper"}]}'), cfg(SK), ("run", "apply"), ("editor",)],
-    "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
-    "self-upgrade": [("run", "self-upgrade", "0.10.0"), from_mise, ("run", "timer", "on"), ("run", "self-upgrade", "0.10.0", "--dry-run"), ("run", "self-upgrade", "0.10.0"), ("run", "self-upgrade", "0.10.0", "--json")],
+    "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), unavailable_mise, ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
+    "self-upgrade": [unavailable_mise, ("run", "self-upgrade", "0.10.0"), from_mise, ("run", "timer", "on"), ("run", "self-upgrade", "0.10.0", "--dry-run"), ("run", "self-upgrade", "0.10.0"), ("run", "self-upgrade", "0.10.0", "--json")],
     "new": [("bare", "new", "ROOT\\fresh"), ("bare", "validate", "--repo", "ROOT\\fresh"), ("bare", "module", "list", "--repo", "ROOT\\fresh"), ("bare", "module", "add", "git", "--repo", "ROOT\\fresh"), ("bare", "module", "outdated", "--repo", "ROOT\\fresh"), ("bare", "module", "update", "--repo", "ROOT\\fresh"), ("bare", "new", "ROOT\\fresh"), ("bare", "new", "ROOT\\two", "--values", "--upgrade", "mise", "--skill", "local", "--json")],
     "skill": [("bare", "skill", "install", "--global"), ("bare", "skill", "install", "--global"), put(".claude/skills/aqt-rig/sync.md", "old"), ("bare", "skill", "install", "--global")],
     "pin": [("run", "pin", "0.6.1", "--dry-run"), ("run", "pin", "0.6.1"), ("run", "pin", "99.0.0"), st],
@@ -484,7 +494,8 @@ STORIES = {
     "tools": [src("tsconfig.json", '{"compilerOptions": {"module": "nodenext", "noEmit": true, "strict": true, "skipLibCheck": true}, "include": ["rig.ts", ".rig/*.ts"], "contentMappers": [{"package": "./.rig/mapper"}]}'),
               src(".env.schema", "# @required @sensitive=false\nMAIL=\n# @required @sensitive\nTOKEN=\n"), src(".gitignore", ".env.local\n.rig/\n"), src("extensions/a/index.ts", "console.log('EXTENSION', process.platform)\n"),
               cfg('m.text("~/.a", env.MAIL); m.text("~/.t", env.TOKEN); m.step("s", { env: { T: env.TOKEN }, check: exists("~/.s"), run: shell`printf %s "$T" > ~/.s` })'), clone,
-              ("run", "tools"), ("run", "tools", "--install-tools", "auto"), ("run", "tools"), "apply", src(".env.local", "MAIL=me@x\nTOKEN=s3cret word\n"), dry, "apply", ("run", "validate"), ("run", "validate", "--json"), st,
+              ("run", "tools"), ("run", "tools", "--install-tools", "auto"), ("run", "tools"), "apply", src(".env.local", "MAIL=me@x\nTOKEN=s3cret word\n"), dry, "apply",
+              has(".a", "me@x"), has(".t", "s3cret word"), ("run", "validate"), ("run", "validate", "--json"), st,
               cfg('m.text("~/.a", env.MIAL)'), ("run", "validate"), src(".env.schema", "# @type=nonsense\nMAIL=\n"), ("run", "validate"), "apply"],
     "plan": [cfg('m.text("~/.a", "x"); m.link("~/.b", "rig.yaml")'), ("run", "plan", "main"), ("run", "plan", "main", "--json"), ("run", "profiles"), ("run", "validate"), ("run", "validate", "--json")],
     "errors": [cfg("m.nope()"), dry, ("run", "validate"), cfg('m.text("C:/x", "1")'), ("run", "validate"), cfg('m.text("~/a\\\\b", "1")'), ("run", "validate")],

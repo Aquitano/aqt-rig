@@ -153,16 +153,10 @@ test "installer folders precede the inherited path" {
     provide { std.sys.Host, Owner, std.sys.FsSys } {
         std.r#test.with_temp_dir("aqt-rig-") { made: str =>
             let home = test_path(made)
-            let local = "${home}/.local/bin"
-            // `.local` does not exist in a fresh home. Create the whole installer
-            // path so this test exercises PATH ordering instead of parent setup.
-            make_folders(local, 0o700)?
-            let path = "${home}/path"
-            std.sys.Fs.create_dir(path)?
-            make_script("${local}/tool", "true")?
-            make_script("${path}/tool", "false")?
+            let local = join_path(home, ".local/bin")
+            make_script(join_path(local, "tool"), "true")?
             let search = tool_path(home)
-            let target = "${local}/tool${if on_windows() { ".cmd" } else { "" }}"
+            let target = join_path(local, if on_windows() { "tool.cmd" } else { "tool" })
             assert search.starts_with(local) && find_program("tool", search) == .Some(target)
         }?
     }
