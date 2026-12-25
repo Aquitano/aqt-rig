@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use rig_native::atomic::{with_suffix, write_private};
 use rig_native::lock::{Lock, LockError};
@@ -82,7 +82,6 @@ pub enum Denied {
 pub struct Gate {
     authority: Authority,
     home: PathBuf,
-    taken: Arc<Mutex<VecDeque<String>>>,
 }
 
 /// What the machine allowed at one moment.
@@ -99,7 +98,7 @@ struct Granted {
 
 impl Gate {
     pub fn new(authority: Authority, home: PathBuf) -> Self {
-        Self { authority, home, taken: Arc::default() }
+        Self { authority, home }
     }
 
     pub fn grant(&self) -> Result<Grant, Denied> {
@@ -121,16 +120,14 @@ impl Gate {
     /// Remembers the job. A job among the last ones is refused. The journal is private and survives
     /// a worker process restart, so a replayed assignment cannot start a second time.
     fn take(&self, id: &str) -> Result<(), Denied> {
-        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        // A different Gate may have admitted a job since this one last ran. Always reload while
-        // holding the admission lock, otherwise writing this cache can lose that admission.
+        // Always reload while holding the admission lock, so independent gates cannot overwrite a
+        // claim admitted by another worker thread or process.
         let path = with_suffix(self.config(), ".claims");
-        let latest = match read_claims_file(&path) {
+        let taken = match read_claims_file(&path) {
             Ok(claims) => claims,
             Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
             Err(error) => return Err(Denied::Claims(error)),
         };
-        *taken = latest;
         if taken.iter().any(|known| known == id) {
             return Err(Denied::AlreadyStarted);
         }
@@ -144,7 +141,6 @@ impl Gate {
         // Publish the new cache only after the durable write succeeds. A failed write must not
         // let a retry forget that this ID was admitted.
         write_private(&path, &data).map_err(Denied::Claims)?;
-        *taken = next;
         Ok(())
     }
 
