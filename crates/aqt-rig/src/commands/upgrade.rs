@@ -2,7 +2,7 @@ use std::ffi::OsString;
 
 use rig_config::Rig;
 use rig_native::lock::LockError;
-use rig_state::{Event, Remembered, UpgradeResult};
+use rig_state::{Event, Remembered, UpgradeResult, WriterError};
 use rig_system::{Source, UNATTENDED_LIMIT, Upgrade as Upgrading, UpgradeError};
 
 use crate::command::Command;
@@ -45,12 +45,11 @@ impl Command for Upgrade {
         } else {
             match upgrade.run(&folder, at, &mut say) {
                 Ok(result) => result,
-                Err(UpgradeError::Lock(LockError::Held(_))) => {
+                Err(UpgradeError::Writer(WriterError::Lock(LockError::Held(_)))) => {
                     return Ok(left(session, "another upgrade is running; this one stops"));
                 }
-                Err(error @ (UpgradeError::Lock(LockError::Io { .. }) | UpgradeError::Save(_))) => {
-                    return Err(Failure::new(error));
-                }
+                Err(UpgradeError::Writer(error)) => return Err(error.into()),
+                Err(error @ UpgradeError::Save(_)) => return Err(Failure::new(error)),
             }
         };
         let upgrade = rig_status::Upgrade::new(Some(&Remembered::Read(result)), false);

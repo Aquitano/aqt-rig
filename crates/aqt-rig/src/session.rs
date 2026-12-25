@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 
 use rig_config::{Os, Repo, shell_path};
 use rig_native::links::{self, clean, same_place};
-use rig_native::lock::Lock;
+use rig_native::lock::{Lock, LockError};
 use rig_native::records::StateFolder;
-use rig_state::{Hold, Moment};
-use rig_system::Programs;
+use rig_state::{Hold, Moment, lock_to_write};
+use rig_system::{Programs, extensions_lock, upgrade_lock};
 use rig_tools::{Interrupt, Place, Writers};
 
 use crate::command::folder;
 use crate::machine::Machine;
-use crate::outcome::{Exit, Failure};
+use crate::outcome::{ErrorCode, Failure};
 use crate::screen::{Log, Screen};
 
 /// The flags every command takes.
@@ -152,27 +152,28 @@ impl<'m> Session<'m> {
         if self.machine.interrupt.is_raised() { Err(Failure::interrupted()) } else { Ok(()) }
     }
 
-    /// Takes the lock that sync holds, so two runs never change the same files.
+    /// Takes the lock that sync holds, so two runs never change the same files. It fails while a
+    /// rollback holds this home, since the run would undo it.
     pub fn lock_run(&self) -> Result<Lock, Failure> {
-        Ok(Lock::take(&run_lock(&self.state()))?)
+        let state = self.state();
+        Ok(lock_to_write(&run_lock(&state), &state)?)
     }
 
-    /// Reads the durable rollback hold. A damaged marker is treated as a hold, so an unattended
-    /// writer never proceeds after losing the marker's meaning.
-    pub fn rollback_hold(&self) -> Result<Option<Hold>, Failure> {
-        Hold::read(&self.state())
-            .map_err(|error| Failure::new(format!("read rollback hold: {error}")))
-    }
-
-    /// Fails while a rollback holds this home, since the run would undo it.
-    pub fn refuse_while_held(&self, command: &str) -> Result<(), Failure> {
-        self.rollback_hold()?.map_or(Ok(()), |hold| {
-            let text = format!(
-                "a rollback holds this machine at {}; run aqt-rig resume before {command}",
-                hold.target
-            );
-            Err(Failure::new(text).ending(Exit::NeedsYou))
-        })
+    /// Takes the lock of every run that changes this machine, for a rollback that is about to hold it.
+    /// What starts later finds the hold.
+    pub fn lock_all(&self) -> Result<[Lock; 3], Failure> {
+        let (state, run) = (self.state(), self.lock_run()?);
+        let take = |path: &Path, what: &str| {
+            Lock::take(path).map_err(|error| match error {
+                LockError::Held(_) => {
+                    let text = format!("{what} is still at work; run this again when it ends");
+                    Failure::new(text).coded(ErrorCode::LockHeld)
+                }
+                LockError::Io { .. } => error.into(),
+            })
+        };
+        let upgrade = take(&upgrade_lock(&state), "an upgrade")?;
+        Ok([run, upgrade, take(&extensions_lock(&state), "an extension or a report")?])
     }
 
     pub fn save_rollback_hold(&self, hold: &Hold) -> Result<(), Failure> {

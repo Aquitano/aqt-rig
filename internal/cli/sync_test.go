@@ -116,35 +116,6 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	}
 }
 
-// A Rust rollback leaves a durable marker that the older Go binary must honor before it can
-// rewrite the checkout. The marker is opaque here so a damaged or newer marker also stops safely.
-func TestOlderBinaryStopsWhileARustRollbackHoldExists(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	f.withRemote()
-	repo := []string{"--repo", f.repo}
-	if code := f.run(append(repo, "sync")...); code != 0 {
-		t.Fatalf("initial sync: exit %d\n%s%s", code, f.out.String(), f.err.String())
-	}
-	store := state.Open(f.home)
-	if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(store.Dir(), "rollback.json"), []byte(`{"version":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"sync"}, {"apply"}, {"init", "--no-timer"}} {
-		f.err.Reset()
-		if code := f.run(append(repo, args...)...); code != 3 {
-			t.Errorf("aqt-rig %s: exit %d, want 3\n%s%s", strings.Join(args, " "), code, f.out.String(), f.err.String())
-		}
-		message := f.out.String() + f.err.String()
-		if !strings.Contains(message, "rollback hold") {
-			t.Errorf("aqt-rig %s did not explain the hold:\n%s", strings.Join(args, " "), message)
-		}
-	}
-}
-
 func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

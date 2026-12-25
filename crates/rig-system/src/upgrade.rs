@@ -8,9 +8,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rig_config::{Manager, Period};
-use rig_native::lock::{Lock, LockError};
 use rig_native::records::{StateError, StateFolder};
-use rig_state::{ManagerUpgrade, Moment, Remembered, ToolChange, UpgradeOutcome, UpgradeResult};
+use rig_state::{
+    ManagerUpgrade, Moment, Remembered, ToolChange, UpgradeOutcome, UpgradeResult, WriterError,
+    lock_to_write,
+};
 use serde::Deserialize;
 
 use crate::programs::{Call, CallError, Level, Programs, Why};
@@ -19,7 +21,7 @@ use crate::programs::{Call, CallError, Level, Programs, Why};
 pub const UNATTENDED_LIMIT: Duration = Duration::from_hours(1);
 
 /// The lock an install of aqt-rig takes too.
-pub(crate) fn upgrade_lock(folder: &StateFolder) -> PathBuf {
+pub fn upgrade_lock(folder: &StateFolder) -> PathBuf {
     folder.path().join("upgrade.lock")
 }
 
@@ -107,7 +109,7 @@ impl Display for UpgradeStep {
 #[derive(Debug, thiserror::Error)]
 pub enum UpgradeError {
     #[error(transparent)]
-    Lock(#[from] LockError),
+    Writer(#[from] WriterError),
     #[error("save the state: {0}")]
     Save(#[source] StateError),
 }
@@ -150,7 +152,7 @@ impl Upgrade<'_> {
         at: Moment,
         tell: Tell<'_>,
     ) -> Result<UpgradeResult, UpgradeError> {
-        let _held = Lock::take(&upgrade_lock(folder))?;
+        let _held = lock_to_write(&upgrade_lock(folder), folder)?;
         let managers = self.managers.iter().map(|manager| self.upgrade(*manager, tell)).collect();
         let result = UpgradeResult { at, managers };
         let saved = Some(Remembered::Read(result.clone()));

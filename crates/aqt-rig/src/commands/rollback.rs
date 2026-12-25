@@ -37,14 +37,18 @@ impl Command for Rollback {
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let named = operands.first().map(|name| name.to_string_lossy()).unwrap_or_default();
         let id = RunId::try_from(named.into_owned()).map_err(Failure::operands)?;
-        let _held = if self.dry_run { None } else { Some(session.lock_run()?) };
+        let _held = if self.dry_run {
+            Hold::refuse(&session.state())?;
+            None
+        } else {
+            Some(session.lock_all()?)
+        };
         // Found again under the lock, as another run may have changed machine.yaml or the journal.
         let found = session.repo_to_use("rollback")?;
         let run = Journal::of(&session.state()).run(&id).map_err(Failure::new)?;
         let run = run.ok_or_else(|| {
             Failure::new(format!("no run {id} is written down; aqt-rig history lists them"))
         })?;
-        session.refuse_while_held("another rollback")?;
         let mut preview = Preview::of(run.clone(), &found, session)?;
         preview.dry_run = self.dry_run;
         if self.dry_run || !preview.obstacles.is_empty() {
@@ -59,8 +63,8 @@ impl Command for Rollback {
 }
 
 /// Applies the revision of a run while the checkout is on it, and brings the checkout back to its branch.
-/// The run lock keeps sync out meanwhile, and the hold keeps the next one from undoing it. The hold is
-/// on disk first, so `resume` can finish from wherever this is cut off.
+/// The locks keep every other run out meanwhile, and the hold keeps the next one from undoing it. The hold
+/// is on disk first, so `resume` can finish from wherever this is cut off.
 fn apply_historical(
     run: Run,
     found: Checkout,

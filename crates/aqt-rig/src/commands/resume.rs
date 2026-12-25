@@ -5,7 +5,8 @@ use std::ffi::OsString;
 
 use rig_apply::{Action, Item, Kind};
 use rig_config::Rig;
-use rig_state::{Event, Hold};
+use rig_native::lock::Lock;
+use rig_state::{Event, Hold, HoldError};
 use rig_sync::{Git, Revision};
 use rig_system::Source;
 
@@ -15,7 +16,7 @@ use crate::command::Command;
 use crate::commands::rollback::back_to;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
-use crate::session::Session;
+use crate::session::{Session, run_lock};
 
 #[derive(clap::Args)]
 pub struct Resume {}
@@ -26,15 +27,16 @@ impl Command for Resume {
     const EXAMPLES: &'static str = "aqt-rig resume";
 
     fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
-        let _held = session.lock_run()?;
-        let mut hold = session
-            .rollback_hold()?
+        let state = session.state();
+        let _held = Lock::take(&run_lock(&state))?;
+        let mut hold = Hold::read(&state)
+            .map_err(|error| unreadable(&error))?
             .ok_or_else(|| Failure::new("this machine has no rollback hold"))?;
         let Checkout { repo, remembered } = session.repo_to_use("resume")?;
         if !rig_native::links::same_place(&hold.repo, &repo.path) {
             return Err(Failure::new(format!(
                 "the rollback hold in {} is for the checkout at {}, not {}; move the checkout back there, or write its new path as repo into that file, then run aqt-rig resume again",
-                session.shown(&Hold::path(&session.state())),
+                session.shown(&Hold::path(&state)),
                 session.shown(&hold.repo),
                 session.shown(&repo.path)
             )));
@@ -51,6 +53,7 @@ impl Command for Resume {
         // Do not report an apply when the release pin rejects the resume before any files change.
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
         let config = session.read_config(&repo.path)?;
+        let path = repo.path.clone();
         let place = session.place(repo);
         // The profile is the one of this machine, since the run it went back to may have had another.
         let report = session.apply(Applying {
@@ -72,9 +75,22 @@ impl Command for Resume {
             && applied.report.result.error.is_none();
         if clear {
             session.clear_rollback_hold()?;
+            session.follow_release(&path, false);
         }
         Ok(Box::new(Resumed { applied, clear }))
     }
+}
+
+/// What to do about a marker that says too little to go back by itself.
+fn unreadable(error: &HoldError) -> Failure {
+    let how = match error {
+        HoldError::Later { .. } => "run aqt-rig resume with that release",
+        HoldError::Io { .. } | HoldError::Damaged { .. } => {
+            "switch the checkout back to its branch and look at git status, then remove that file and run aqt-rig apply"
+        }
+    };
+    let text = format!("the rollback hold cannot be read, so it stays: {error}; {how}");
+    Failure::new(text).ending(Exit::NeedsYou)
 }
 
 /// Brings the checkout back to its branch when the rollback was cut off before it did. One that someone

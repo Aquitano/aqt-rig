@@ -9,7 +9,7 @@ use rig_config::{Machine as Remembered, NamedBy, Repo, Rig, has_rig_file, report
 use rig_native::links::{clean, same_place};
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::{Stream, Watch};
-use rig_state::{Event, ReportResult, load, update};
+use rig_state::{Event, ReportResult, WriterError, load, lock_to_write, update};
 use rig_status::{SCHEMA_VERSION, held_back};
 use rig_system::{
     COLLECT_LIMIT, EVENT_VARIABLE, ExtensionRun, NodeSearch, Report, Sender, Source,
@@ -25,26 +25,13 @@ impl Session<'_> {
     /// Runs the extensions once for each event, and then sends one report for the first, so the report
     /// says how they went. What goes wrong is said in lines and changes no exit code.
     pub fn after_run(&mut self, events: &[Event], source: Source) {
-        let Some((remembered, repo)) = self.checkout_to_report() else { return };
+        let Ok(remembered) = Remembered::load(&self.home) else { return };
+        let Some(repo) = self.reported_checkout(&remembered) else { return };
         // It is held until the report is sent, so no other run's extensions land in that.
         let _held = self.run_extensions(&repo, &remembered, events);
         if let (Some(url), Some(event)) = (&remembered.report_url, events.first()) {
             self.send_report(url, &repo, &remembered, *event, source);
         }
-    }
-
-    /// Reports a run that stopped before it did anything, and starts no extension.
-    pub fn after_stop(&mut self, event: Event, source: Source) {
-        let Some((remembered, repo)) = self.checkout_to_report() else { return };
-        if let Some(url) = &remembered.report_url {
-            self.send_report(url, &repo, &remembered, event, source);
-        }
-    }
-
-    fn checkout_to_report(&self) -> Option<(Remembered, Repo)> {
-        let remembered = Remembered::load(&self.home).ok()?;
-        let repo = self.reported_checkout(&remembered)?;
-        Some((remembered, repo))
     }
 
     /// Reports on the checkout that init makes this machine's, also when init failed. `remembered` is
@@ -86,14 +73,19 @@ impl Session<'_> {
         if remembered.extensions_off || self.machine.variable(EVENT_VARIABLE).is_some() {
             return None;
         }
-        let held = match Lock::take(&extensions_lock(&self.state())) {
+        let state = self.state();
+        let held = match lock_to_write(&extensions_lock(&state), &state) {
             Ok(held) => held,
-            Err(LockError::Held(_)) => {
+            Err(WriterError::Held { .. } | WriterError::Unreadable(_)) => {
+                self.screen.info("extension", "none run while a rollback holds this machine");
+                return None;
+            }
+            Err(WriterError::Lock(LockError::Held(_))) => {
                 let text = "another aqt-rig run is running the extensions; this run skips them";
                 self.screen.info("extension", text);
                 return None;
             }
-            Err(error) => {
+            Err(WriterError::Lock(error @ LockError::Io { .. })) => {
                 self.screen.fail("extension", error.to_string());
                 return None;
             }

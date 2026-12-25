@@ -56,7 +56,6 @@ impl Apply {
         let _held = session.lock_run()?;
         // Found again under the lock, as machine.yaml may have changed while it waited.
         let found = session.repo_to_use("apply")?;
-        session.refuse_while_held("another apply")?;
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
         self.apply(found, session)
     }

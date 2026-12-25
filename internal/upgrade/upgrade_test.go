@@ -99,9 +99,18 @@ func TestUpgradeAndSelfInstallStopAtARollbackHold(t *testing.T) {
 	if len(m.ran) != 0 {
 		t.Fatalf("upgrade ran commands while held: %v", m.ran)
 	}
-	self := upgrade.Self{Run: m.run, Executable: "/missing/aqt-rig", Store: r.store}
-	if _, err := self.Install(context.Background(), "1.2.3"); !errors.Is(err, state.ErrRollbackHold) {
-		t.Fatalf("self-upgrade error = %v, want rollback hold", err)
+	self := upgrade.Self{Run: m.run, Executable: "/missing/aqt-rig", Running: "1.2.0", Store: r.store}
+	for _, release := range []string{"1.1.0", "1.2.0"} {
+		if _, err := self.Install(context.Background(), release); !errors.Is(err, state.ErrRollbackHold) {
+			t.Fatalf("self-upgrade to %s: %v, want rollback hold", release, err)
+		}
+	}
+	// The timer's sync never goes on, also not to a newer release.
+	if _, _, err := self.Follow(context.Background(), "1.3.0", "1.3.0"); !errors.Is(err, state.ErrRollbackHold) {
+		t.Fatalf("the timer's self-upgrade: %v, want rollback hold", err)
+	}
+	if len(m.ran) != 0 {
+		t.Fatalf("self-upgrade ran commands while held: %v", m.ran)
 	}
 }
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rig_config::{Os, Pin, RELEASES, Release};
 use rig_native::lock::LockError;
 use rig_native::records::StateFolder;
-use rig_state::{SelfUpgradeFailure, WantedRelease, load, update};
+use rig_state::{SelfUpgradeFailure, WantedRelease, WriterError, load, update};
 use rig_system::{Installed, Programs, SELF_LIMIT, SELF_RETRY, SelfUpgrade, SelfUpgradeError};
 
 use crate::session::Session;
@@ -32,7 +32,7 @@ impl Session<'_> {
         folder: &'a StateFolder,
     ) -> SelfUpgrade<'a> {
         let limit = (!self.is_at_terminal()).then_some(SELF_LIMIT);
-        SelfUpgrade { programs, executable, folder, limit }
+        SelfUpgrade { programs, executable, running: self.release(), folder, limit }
     }
 
     /// Installs the oldest release that the pin of the repo allows, unless the owner chose a newer one
@@ -68,6 +68,10 @@ impl Session<'_> {
             Err(NotInstalled::Busy) => {
                 let text = "another upgrade is running; the next sync tries again";
                 self.screen.info("release", text);
+                return None;
+            }
+            Err(NotInstalled::Held(error)) => {
+                self.screen.info("release", format!("nothing is installed: {error}"));
                 return None;
             }
             Err(NotInstalled::Failed(error)) => {
@@ -114,8 +118,11 @@ impl Session<'_> {
         let executable = self.machine.executable.clone().unwrap_or_default();
         let upgrade = self.self_upgrade(&*programs, &executable, folder);
         upgrade.follow(wanted, &pin).map_err(|error| match error {
-            SelfUpgradeError::Lock(LockError::Held(_)) => NotInstalled::Busy,
-            SelfUpgradeError::Lock(LockError::Io { .. })
+            SelfUpgradeError::Writer(WriterError::Lock(LockError::Held(_))) => NotInstalled::Busy,
+            SelfUpgradeError::Writer(
+                error @ (WriterError::Held { .. } | WriterError::Unreadable(_)),
+            ) => NotInstalled::Held(error),
+            SelfUpgradeError::Writer(WriterError::Lock(LockError::Io { .. }))
             | SelfUpgradeError::NotMise
             | SelfUpgradeError::Mise(_)
             | SelfUpgradeError::Unreadable(_)
@@ -138,5 +145,7 @@ impl Session<'_> {
 enum NotInstalled {
     /// Another upgrade is at work.
     Busy,
+    /// A rollback began after the sync, which is no failure of the release.
+    Held(WriterError),
     Failed(String),
 }

@@ -6,9 +6,12 @@ use std::path::Path;
 use rig_apply::Report as ApplyReport;
 use rig_config::{Machine as Remembered, Release, Repo, Rig};
 use rig_native::atomic::make_private_folder;
-use rig_native::lock::{Lock, LockError};
+use rig_native::lock::LockError;
 use rig_native::process;
-use rig_state::{ApplyResult, Changes, Event, SyncRecord, SyncResult, WantedRelease, load, update};
+use rig_state::{
+    ApplyResult, Changes, Event, Hold, SyncRecord, SyncResult, WantedRelease, WriterError, load,
+    lock_to_write, update,
+};
 use rig_status::sync_log;
 use rig_sync::{Attendance, Code, Git, Options, Report, State, Stopped, plan, run};
 use rig_system::Source;
@@ -53,27 +56,28 @@ impl Command for Sync {
             let log = open_log(&sync_log(&session.state())).map_err(Failure::new)?;
             session.log_to(log);
         }
+        let state = session.state();
         let held = if dry_run {
-            None
+            Hold::refuse(&state).map(|()| None)
         } else {
-            match Lock::take(&run_lock(&session.state())) {
-                Ok(held) => Some(held),
-                Err(LockError::Held(_)) => {
-                    // The other run does the work and the reporting.
-                    session.afterwards(|_| {});
-                    let text = "another aqt-rig run is in progress; this sync stops";
-                    session.screen.info("sync", text);
-                    return Ok(Box::new(Busy));
-                }
-                Err(error) => return Err(error.into()),
+            lock_to_write(&run_lock(&state), &state).map(Some)
+        };
+        let held = match held {
+            Ok(held) => held,
+            Err(WriterError::Lock(LockError::Held(_))) => {
+                // The other run does the work and the reporting.
+                session.afterwards(|_| {});
+                let text = "another aqt-rig run is in progress; this sync stops";
+                session.screen.info("sync", text);
+                return Ok(Box::new(Busy));
+            }
+            Err(WriterError::Lock(error)) => return Err(error.into()),
+            Err(error @ (WriterError::Held { .. } | WriterError::Unreadable(_))) => {
+                // A line, since the log of the timer's sync keeps only those.
+                session.screen.fail("stopped", error.to_string());
+                return Err(Failure::quiet(Exit::NeedsYou));
             }
         };
-        if let Err(held) = session.refuse_while_held("another sync") {
-            if !dry_run {
-                session.afterwards(move |session| session.after_stop(Event::Sync, source));
-            }
-            return Err(held);
-        }
         let path = repo.path.clone();
         let synced = self.sync(session, repo, remembered)?;
         drop(held);

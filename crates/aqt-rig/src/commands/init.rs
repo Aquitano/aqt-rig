@@ -104,7 +104,6 @@ impl Command for Init {
         // Whoever starts init chooses the repo, and init makes it this machine's checkout.
         let repo = Repo { path, named_by: NamedBy::Machine, skipped: None };
         let held = session.lock_run()?;
-        session.refuse_while_held("another init")?;
         let remembered = self.fleet.save(session)?;
         let (reported, before) = (repo.clone(), remembered.clone());
         session.afterwards(move |session| session.after_init(&reported, &before));

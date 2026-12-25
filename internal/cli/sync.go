@@ -96,7 +96,8 @@ func syncFailure(err error, say apply.Printer) (bool, error) {
 		say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 		return true, nil
 	case errors.Is(err, state.ErrRollbackHold):
-		say(apply.Fail, "stopped", state.ErrRollbackHold.Error())
+		// A line, since the log of the timer's sync keeps only those.
+		say(apply.Fail, "stopped", err.Error())
 		return false, fail(ExitAttention, errQuiet)
 	default:
 		return false, fail(ExitFailed, err)
@@ -219,6 +220,10 @@ func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.Sync
 	_, err = upgrade.Run(ctx, env, false)
 	switch {
 	case errors.Is(err, upgrade.ErrBusy):
+		return false
+	case errors.Is(err, state.ErrRollbackHold):
+		// A rollback began after the sync.
+		say(apply.Info, "upgrade", "waits: "+err.Error())
 		return false
 	case err != nil:
 		failed(err)

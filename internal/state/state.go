@@ -18,9 +18,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/report"
 )
 
-// ErrRollbackHold says a newer aqt-rig build has paused unattended writes while a local rollback
-// is being resumed. Older binaries must stop before touching the checkout or its state.
-var ErrRollbackHold = errors.New("a rollback hold is active; run aqt-rig resume with the Rust build before this command")
+// ErrRollbackHold stops a run that would undo a rollback of a later release, which leaves a marker until
+// its resume command ends it. This release has neither command.
+var ErrRollbackHold = errors.New("a rollback hold stops this run; end it with aqt-rig resume in the release that rolled back, since this one has no resume")
 
 // State is the remembered result of earlier runs.
 type State struct {
@@ -526,32 +526,29 @@ func (s Store) Dir() string { return s.dir }
 
 func (s Store) file() string { return filepath.Join(s.dir, "state.json") }
 
-// RollbackHoldExists reports the durable marker written by the Rust rollback command. The marker
-// is intentionally treated as opaque here. A damaged or newer marker must stop an older writer
-// rather than being mistaken for an absent hold.
-func (s Store) RollbackHoldExists() (bool, error) {
-	_, err := os.Stat(filepath.Join(s.dir, "rollback.json"))
-	switch {
-	case err == nil:
-		return true, nil
+// EnsureNoRollbackHold fails with ErrRollbackHold while the marker of a rollback is there. A damaged one,
+// one of a later version, a link that leads nowhere and one nobody can look at count too.
+func (s Store) EnsureNoRollbackHold() error {
+	switch _, err := os.Lstat(filepath.Join(s.dir, "rollback.json")); {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
-	default:
-		return false, err
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrRollbackHold, err)
 	}
+	return ErrRollbackHold
 }
 
-// EnsureNoRollbackHold refuses a writer while Rust is resuming a local rollback. A damaged marker
-// is an error too, so an older writer never treats an unreadable hold as absent.
-func (s Store) EnsureNoRollbackHold() error {
-	hold, err := s.RollbackHoldExists()
+// LockToWrite takes a lock for a run that changes this machine, while no rollback holds it. A rollback
+// has every such lock when it writes its marker, so a run sees the marker or is done before it.
+func (s Store) LockToWrite(path string) (*lock.Lock, error) {
+	held, err := lock.Take(path)
 	if err != nil {
-		return fmt.Errorf("check the rollback hold: %w", err)
+		return nil, err
 	}
-	if hold {
-		return ErrRollbackHold
+	if err := s.EnsureNoRollbackHold(); err != nil {
+		return nil, errors.Join(err, held.Release())
 	}
-	return nil
+	return held, nil
 }
 
 // Load reads the state. A machine where aqt-rig never ran has an empty one.

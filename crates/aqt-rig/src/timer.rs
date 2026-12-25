@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rig_config::{Manager, Os, PinCheck, Release, Rig, shell_path, user};
+use rig_state::Hold;
 use rig_status::{Scheduler, SchedulerError, linger_hint};
 use rig_system::{
     CallError, DEFAULT_TIMER_NAME, Host, Job, Programs, Timer, TimerError, TimerState, Why,
@@ -98,8 +99,10 @@ impl Session<'_> {
         )))
     }
 
-    /// Schedules sync for a repo, in place of a job that is there.
+    /// Schedules sync for a repo, in place of a job that is there. It takes no lock, since launchd starts
+    /// a sync as soon as it has the job, and that sync looks for a hold under its own.
     pub fn turn_timer_on(&mut self, repo: &Path) -> Result<(), Failure> {
+        Hold::refuse(&self.state())?;
         let (rig, problems) = Rig::load(repo);
         problems.or(())?;
         let interrupt = self.machine.interrupt.clone();
@@ -142,6 +145,10 @@ impl Session<'_> {
         dry_run: bool,
         back: bool,
     ) {
+        if let Err(held) = Hold::refuse(&self.state()) {
+            self.screen.warn("timer", format!("the job stays as it is: {held}"));
+            return;
+        }
         let interrupt = self.machine.interrupt.clone();
         let (rig, problems) = Rig::load(repo);
         let job = problems.or(()).map_err(Failure::from);
@@ -234,7 +241,8 @@ impl Session<'_> {
     pub fn follow_release(&mut self, repo: &Path, dry_run: bool) {
         let Some(running) = self.release() else { return };
         let (rig, problems) = Rig::load(repo);
-        if !problems.is_empty() || PinCheck::new(rig.pin.clone(), Some(running.clone())).holds() {
+        let waits = PinCheck::new(rig.pin.clone(), Some(running.clone())).holds();
+        if !problems.is_empty() || waits || Hold::refuse(&self.state()).is_err() {
             return;
         }
         let interrupt = self.machine.interrupt.clone();

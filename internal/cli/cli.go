@@ -108,6 +108,9 @@ func fail(code int, err error) error {
 	if _, ok := errors.AsType[*exitError](err); ok {
 		return err
 	}
+	if errors.Is(err, state.ErrRollbackHold) {
+		code = ExitAttention
+	}
 	return &exitError{code, err}
 }
 

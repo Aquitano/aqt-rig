@@ -86,18 +86,6 @@ func lockFile(store state.Store) string {
 	return filepath.Join(store.Dir(), "upgrade.lock")
 }
 
-func takeUpgradeLock(store state.Store) (*lock.Lock, error) {
-	held, err := lock.Take(lockFile(store))
-	if err != nil {
-		return nil, err
-	}
-	if err := store.EnsureNoRollbackHold(); err != nil {
-		_ = held.Release()
-		return nil, err
-	}
-	return held, nil
-}
-
 // Run upgrades each manager in turn and saves the result. A dry run lists what is outdated,
 // changes nothing and saves nothing. A manager that is not installed is skipped.
 func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error) {
@@ -111,7 +99,7 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		}
 		return result, nil
 	}
-	held, err := takeUpgradeLock(env.Store)
+	held, err := env.Store.LockToWrite(lockFile(env.Store))
 	if err != nil {
 		return result, err
 	}

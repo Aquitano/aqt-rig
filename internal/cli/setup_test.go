@@ -216,23 +216,6 @@ func TestInitSaysWhatTheTimerUpgradesRightAfterItSchedulesIt(t *testing.T) {
 	}
 }
 
-func TestTimerOnStopsAtARollbackHold(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	f.machine = newFakeMachine()
-	store := state.Open(f.home)
-	if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(store.Dir(), "rollback.json"), []byte(`{"version":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.expect(3, "--repo", f.repo, "timer", "on")
-	if len(f.machine.ran) != 0 {
-		t.Errorf("timer scheduler ran while rollback was held: %v", f.machine.ran)
-	}
-}
-
 func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

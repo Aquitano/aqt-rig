@@ -78,6 +78,9 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
+		if err := r.store.EnsureNoRollbackHold(); err != nil {
+			return Result{}, err
+		}
 		if st, err := r.store.Load(); err == nil {
 			r.keepHold(st.Sync)
 		}
@@ -90,16 +93,11 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 		r.scratch = scratch
 		return r.sync(), nil
 	}
-	held, err := lock.Take(LockFile(r.store))
+	held, err := r.store.LockToWrite(LockFile(r.store))
 	if err != nil {
 		return Result{}, err
 	}
 	defer func() { _ = held.Release() }()
-	if rollback, err := r.store.RollbackHoldExists(); err != nil {
-		return Result{}, fmt.Errorf("check the rollback hold: %w", err)
-	} else if rollback {
-		return Result{}, state.ErrRollbackHold
-	}
 	if err := r.store.Update(func(st *state.State) {
 		if st.Sync == nil {
 			st.Sync = &state.SyncRecord{}

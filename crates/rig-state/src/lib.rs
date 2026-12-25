@@ -20,7 +20,7 @@ pub use apply::{
     ApplyResult, Changes, LinkAction, LinkChange, SkillAction, SkillChange, StepChange, StepOutcome,
 };
 pub use compiled::{Compiled, CompiledError, CompiledId, CompiledStore, NoCompiledId};
-pub use hold::{Hold, HoldError};
+pub use hold::{Hold, HoldError, WriterError, lock_to_write};
 pub use moment::Moment;
 pub use runs::{
     Ended, Journal, JournalError, KEPT_RUNS, NoRunId, Run, RunEnd, RunId, Runs, Start, Trust,

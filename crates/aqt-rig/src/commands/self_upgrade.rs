@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use rig_config::{Pin, RELEASES, Release, Rig, quote};
-use rig_state::load;
+use rig_state::{WriterError, load};
 use rig_status::pin_check;
 use rig_system::{SelfUpgradeError, latest_release};
 use serde::Serialize;
@@ -72,6 +72,7 @@ impl Command for SelfUpgrade {
             }
         };
         refuse(&mut session.screen, pin.as_ref(), running.as_ref(), &wanted)?;
+        upgrade.refuse_held(&wanted).map_err(held)?;
 
         let end = if running.as_ref() == Some(&wanted) {
             End::Runs
@@ -81,12 +82,19 @@ impl Command for SelfUpgrade {
             session.screen.info("release", format!("installing {wanted} through mise"));
             let installed = upgrade.install(&wanted);
             session.go_on()?;
-            End::Installed(installed.map_err(|error| {
-                let current = session.release_name();
-                Failure::new(format!(
-                    "could not install {wanted}, and {current} stays in use: {error}"
-                ))
-            })?)
+            match installed {
+                Ok(binary) => End::Installed(binary),
+                // A rollback began since the check above.
+                Err(SelfUpgradeError::Writer(
+                    error @ (WriterError::Held { .. } | WriterError::Unreadable(_)),
+                )) => return Err(held(error)),
+                Err(error) => {
+                    let current = session.release_name();
+                    return Err(Failure::new(format!(
+                        "could not install {wanted}, and {current} stays in use: {error}"
+                    )));
+                }
+            }
         };
         let current = session.release_name().to_owned();
         let screen = &mut session.screen;
@@ -132,6 +140,14 @@ fn refuse(
         Some(running) => Err(Failure::new(format!("{wanted} is older than this release, {running}; self-upgrade goes back only to the one release rig: in rig.yaml names")).ending(Exit::NeedsYou)),
         None => Ok(()),
     }
+}
+
+/// Why a hold keeps a release from being installed, with the way out for a branch that pins an older one.
+fn held(error: WriterError) -> Failure {
+    let text = format!(
+        "{error}. Until then self-upgrade only goes to a newer release, since an older one may not know of the rollback; if resume needs another release, let rig: in rig.yaml allow this one"
+    );
+    Failure { message: Some(text), ..error.into() }
 }
 
 fn install_by_hand(screen: &mut Screen, named: Option<&Release>) {

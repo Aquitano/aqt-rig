@@ -1154,3 +1154,200 @@ fn rollback_applies_no_edit_that_git_keeps_across_the_checkout() {
     machine.git(&["update-index", "--no-skip-worktree", "shared.ts"]);
     machine.apply();
 }
+
+/// A machine that was rolled back from `second` to `first`.
+fn rolled_back() -> Machine {
+    let (machine, id) = two_runs();
+    let done = machine.rig(&["rollback", &id]);
+    assert!(done.status.success(), "{done:?}");
+    machine
+}
+
+/// A machine with two applied revisions, and the run of the first.
+fn two_runs() -> (Machine, String) {
+    let machine = Machine::new();
+    for text in ["first", "second"] {
+        machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+        machine.apply();
+    }
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    (machine, id)
+}
+
+fn marker(machine: &Machine) -> PathBuf {
+    rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json")
+}
+
+fn said(output: &Output) -> String {
+    String::from_utf8_lossy(&[&*output.stdout, &*output.stderr].concat()).into_owned()
+}
+
+/// The Go release of this branch and this program stop at the marker of a real rollback, start no
+/// program of the machine, and work again after `resume`.
+#[test]
+fn go_and_rust_stop_at_a_real_hold_until_resume() {
+    let machine = rolled_back();
+    let go = machine.home().join(format!("bridge{}", std::env::consts::EXE_SUFFIX));
+    let built = rig_oracle::go().args(["build", "-o"]).arg(&go).arg("./cmd/aqt-rig").output();
+    assert!(built.as_ref().unwrap().status.success(), "{built:?}");
+    fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: [mise]\n").unwrap();
+    machine.git(&["commit", "-qam", "upgrade"]);
+    let ran = machine.home().join("ran");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let programs = machine.home().join(".local/bin");
+        fs::create_dir_all(&programs).unwrap();
+        for name in ["systemctl", "launchctl", "mise", "brew"] {
+            let script = format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", ran.display());
+            fs::write(programs.join(name), script).unwrap();
+            fs::set_permissions(programs.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let with_go = |args: &[&str]| {
+        let mut command = machine.clean(Command::new(&go));
+        let command = command.args(args).arg("--repo").arg(machine.repo());
+        command.current_dir(machine.home()).output().unwrap()
+    };
+    let before = (machine.shot(), fs::read(marker(&machine)).unwrap());
+    let commands: [&[&str]; 8] = [
+        &["sync"],
+        &["sync", "--scheduled"],
+        &["sync", "--dry-run"],
+        &["apply"],
+        &["init"],
+        &["timer", "on"],
+        &["upgrade"],
+        &["env", "add", "NAME"],
+    ];
+    for args in commands {
+        for (program, output) in [("Go", with_go(args)), ("Rust", machine.rig(args))] {
+            let said = said(&output);
+            assert_eq!(output.status.code(), Some(3), "{program} {args:?}: {said}");
+            assert!(said.contains("aqt-rig resume"), "{program} {args:?}: {said}");
+        }
+    }
+    assert!(with_go(&["status"]).status.success());
+    let status = said(&machine.rig(&["status"]));
+    assert!(status.contains("aqt-rig resume follows main again"), "{status}");
+    assert_eq!((machine.shot(), fs::read(marker(&machine)).unwrap()), before);
+    let ran = fs::read_to_string(&ran).unwrap_or_default();
+    let changes = ran.lines().filter(|line| !line.contains("is-active") && !line.contains("print"));
+    assert_eq!(changes.collect::<Vec<_>>(), [""; 0], "status only asks");
+
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(with_go(&["apply"]).status.success());
+    assert_eq!(machine.shot()[3], "second\n");
+}
+
+/// An upgrade and the extensions run beside the run lock, so a rollback waits for the owner to try again
+/// until none is at work.
+#[test]
+fn a_rollback_starts_beside_no_upgrade_and_no_extension() {
+    let (machine, id) = two_runs();
+    let state = rig_native::records::StateFolder::of(machine.home());
+    for lock in ["upgrade.lock", "extensions.lock"] {
+        let _held = rig_native::lock::Lock::take(&state.path().join(lock)).unwrap();
+        let refused = machine.rig(&["rollback", &id]);
+        assert_eq!(refused.status.code(), Some(1), "{lock}: {refused:?}");
+        assert!(said(&refused).contains("still at work"), "{lock}: {refused:?}");
+        assert!(!marker(&machine).exists(), "{lock}");
+        assert_eq!(machine.shot()[3], "second\n", "{lock}");
+    }
+    assert!(machine.rig(&["rollback", &id]).status.success());
+}
+
+/// Such a marker says that there was a rollback and no more, so nothing runs and `resume` says what a
+/// person has to do.
+#[test]
+fn a_marker_nobody_can_read_holds_until_a_person_looks() {
+    let machine = rolled_back();
+    let path = marker(&machine);
+    let holds = |what: &str, advice: &str| {
+        for args in [&["sync"][..], &["apply"], &["timer", "on"], &["resume"]] {
+            let output = machine.rig(args);
+            assert_eq!(output.status.code(), Some(3), "{what}: {args:?}: {output:?}");
+        }
+        let resume = said(&machine.rig(&["resume"]));
+        assert!(resume.contains(advice), "{what}: {resume}");
+        let status = machine.rig(&["status"]);
+        assert!(status.status.success(), "{what}: {status:?}");
+        assert!(said(&status).contains("so sync and apply wait"), "{what}: {status:?}");
+        assert!(path.symlink_metadata().is_ok(), "{what}: the marker is gone");
+    };
+    let by_hand = "remove that file and run aqt-rig apply";
+    for (what, content) in [("empty", ""), ("cut off", "{\"version\":1,\"re"), ("bare", "{}")] {
+        fs::write(&path, content).unwrap();
+        holds(what, by_hand);
+    }
+    fs::write(&path, r#"{"version":2,"held":true}"#).unwrap();
+    holds("later", "run aqt-rig resume with that release");
+    #[cfg(unix)]
+    {
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("gone", &path).unwrap();
+        holds("dangling", by_hand);
+    }
+    fs::remove_file(&path).unwrap();
+    machine.apply();
+    assert_eq!(machine.shot()[3], "second\n");
+}
+
+/// The scheduler of a test, which says yes to all and is asked for the version of an older job.
+#[cfg(target_os = "linux")]
+struct Scheduler(Arc<Mutex<Vec<String>>>);
+
+#[cfg(target_os = "linux")]
+impl rig_system::Programs for Scheduler {
+    fn find(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn run(&self, call: &rig_system::Call<'_>) -> Result<Vec<u8>, rig_system::CallError> {
+        self.0.lock().unwrap().push(call.to_string());
+        let asks_version = call.args.iter().any(|arg| arg == "--version");
+        Ok(if asks_version { "aqt-rig version 0.11.0 (commit abc)\n".into() } else { Vec::new() })
+    }
+}
+
+/// A `self-upgrade` during the hold leaves the job, so the `resume` that ends it moves the job.
+#[cfg(target_os = "linux")]
+#[test]
+fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
+    let (machine, id) = two_runs();
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let run = |version: &str, args: &[&str]| {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let mut release = aqt_rig::Machine::of_this_process();
+        let binary = machine.home().join(version);
+        fs::write(&binary, "").unwrap();
+        (release.version, release.home) = (version.into(), machine.home().into());
+        (release.executable, release.terminal) = (Some(binary), None);
+        let ran = ran.clone();
+        release.programs = Some(Box::new(move |_, _, _| Box::new(Scheduler(ran.clone()))));
+        release.streams = aqt_rig::Streams { out: out.clone(), err: out.clone(), are_own: false };
+        let repo = machine.repo().into_os_string();
+        let args = args.iter().map(Into::into).chain(["--repo".into(), repo]).collect();
+        let code = aqt_rig::run(args, &mut release);
+        let said = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        (code, said)
+    };
+    let job = || {
+        let units = machine.home().join(".config/systemd/user");
+        fs::read_to_string(units.join("aqt-rig-sync.service")).unwrap()
+    };
+    assert_eq!(run("0.11.0", &["timer", "on"]).0, 0);
+    let old = job();
+    assert!(old.contains("/0.11.0"), "{old}");
+    assert_eq!(run("0.12.0", &["rollback", &id]).0, 0);
+    ran.lock().unwrap().clear();
+    for args in [&["timer", "on"][..], &["sync"], &["apply"]] {
+        assert_eq!(run("0.12.0", args).0, 3, "{args:?}");
+    }
+    assert_eq!((job(), ran.lock().unwrap().len()), (old, 0));
+    let (code, said) = run("0.12.0", &["resume"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("moved aqt-rig-sync from release 0.11.0 to 0.12.0"), "{said}");
+    assert!(job().contains("/0.12.0"), "{}", job());
+}

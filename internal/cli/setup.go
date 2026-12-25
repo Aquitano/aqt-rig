@@ -290,21 +290,12 @@ func checkout(ctx context.Context, sys *System, p printer, repo string, args []s
 var errRunning = errors.New("another aqt-rig run is in progress; run this again when it ends")
 
 // takeRunLock takes the lock sync holds, so a manual apply and the one a sync runs never
-// change the same files at once.
+// change the same files at once. It fails while a rollback holds the machine.
 func takeRunLock(sys *System) (*lock.Lock, error) {
-	held, err := lock.Take(sync.LockFile(state.Open(sys.Home)))
+	store := state.Open(sys.Home)
+	held, err := store.LockToWrite(sync.LockFile(store))
 	if errors.Is(err, lock.ErrHeld) {
 		return nil, errRunning
-	}
-	if err != nil {
-		return nil, err
-	}
-	if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
-		_ = held.Release()
-		return nil, fmt.Errorf("check the rollback hold: %w", err)
-	} else if rollback {
-		_ = held.Release()
-		return nil, fail(ExitAttention, state.ErrRollbackHold)
 	}
 	return held, err
 }
@@ -433,7 +424,12 @@ func timerUsable(sys *System, system config.OS) error {
 	return nil
 }
 
+// turnOn schedules sync. It takes no lock, since launchd starts a sync as soon as it has the job, and
+// that sync looks for a rollback hold under its own.
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
+	if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+		return err
+	}
 	spec, rig, err := jobSpec(sys, m)
 	if err != nil {
 		return err
@@ -467,7 +463,7 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 		return
 	}
 	spec, rig, err := jobSpec(sys, m)
-	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() {
+	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() || state.Open(sys.Home).EnsureNoRollbackHold() != nil {
 		return
 	}
 	if s, err := scheduler(sys, m); err == nil {
@@ -547,11 +543,6 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			if args[0] == "on" {
-				if rollback, err := state.Open(sys.Home).RollbackHoldExists(); err != nil {
-					return fail(ExitFailed, fmt.Errorf("check the rollback hold: %w", err))
-				} else if rollback {
-					return fail(ExitAttention, state.ErrRollbackHold)
-				}
 				if err := timerUsable(sys, system); err != nil {
 					return err
 				}
@@ -623,10 +614,6 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 				skipped = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
-			case errors.Is(err, state.ErrRollbackHold):
-				skipped = true
-				p.line(apply.Fail, "stopped", state.ErrRollbackHold.Error())
-				return fail(ExitAttention, errQuiet)
 			case err != nil:
 				return fail(ExitFailed, err)
 			}

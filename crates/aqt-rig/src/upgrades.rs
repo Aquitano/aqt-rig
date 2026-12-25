@@ -2,7 +2,7 @@
 
 use rig_config::{Manager, Period, Rig};
 use rig_native::lock::LockError;
-use rig_state::{Remembered, SyncRecord, load};
+use rig_state::{Remembered, SyncRecord, WriterError, load};
 use rig_status::held_back;
 use rig_system::{UNATTENDED_LIMIT, Upgrade, UpgradeError, UpgradeNote, is_due};
 
@@ -80,7 +80,14 @@ impl Session<'_> {
         match upgrade.run(&folder, at, &mut |note| tell(&mut self.screen, &note)) {
             Ok(_) => Ok(true),
             // Another upgrade at work is no failure.
-            Err(UpgradeError::Lock(LockError::Held(_))) => Ok(false),
+            Err(UpgradeError::Writer(WriterError::Lock(LockError::Held(_)))) => Ok(false),
+            // A rollback began after the sync.
+            Err(UpgradeError::Writer(
+                error @ (WriterError::Held { .. } | WriterError::Unreadable(_)),
+            )) => {
+                self.screen.info("upgrade", format!("waits: {error}"));
+                Ok(false)
+            }
             Err(error) => Err(Ended::After(error.to_string())),
         }
     }

@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use rig_config::{Pin, RELEASES, Release};
 use rig_native::links::{resolve, within};
-use rig_native::lock::{Lock, LockError};
+use rig_native::lock::Lock;
 use rig_native::records::StateFolder;
+use rig_state::{Hold, WriterError, lock_to_write};
 use rig_tools::{Http, SendError};
 use serde::Deserialize;
 
@@ -29,7 +30,7 @@ pub enum SelfUpgradeError {
     #[error("mise did not install this aqt-rig")]
     NotMise,
     #[error(transparent)]
-    Lock(#[from] LockError),
+    Writer(#[from] WriterError),
     #[error("{0}")]
     Mise(String),
     #[error("read mise ls: {0}")]
@@ -54,6 +55,8 @@ pub struct SelfUpgrade<'a> {
     pub programs: &'a dyn Programs,
     /// The running binary, with links resolved.
     pub executable: &'a Path,
+    /// The running release, or `None` for a development build.
+    pub running: Option<Release>,
     pub folder: &'a StateFolder,
     /// How long each call of mise may take.
     pub limit: Option<Duration>,
@@ -109,8 +112,27 @@ impl SelfUpgrade<'_> {
         self.install_unless(release, Some(pin))
     }
 
+    /// Fails while a rollback holds this home, except for someone who moves to a newer release: the hold
+    /// ends only on a release that the branch pins. An older one may not know of holds.
+    pub fn refuse_held(&self, release: &Release) -> Result<(), WriterError> {
+        if self.is_newer(release) { Ok(()) } else { Hold::refuse(self.folder) }
+    }
+
+    fn is_newer(&self, release: &Release) -> bool {
+        self.running.as_ref().is_some_and(|running| running.is_older_than(release))
+    }
+
+    fn lock(&self, release: &Release, pin: Option<&Pin>) -> Result<Lock, WriterError> {
+        let path = upgrade_lock(self.folder);
+        if pin.is_none() && self.is_newer(release) {
+            Ok(Lock::take(&path)?)
+        } else {
+            lock_to_write(&path, self.folder)
+        }
+    }
+
     fn install_unless(&self, release: &Release, pin: Option<&Pin>) -> Result<Installed> {
-        let _held = Lock::take(&upgrade_lock(self.folder))?;
+        let _held = self.lock(release, pin)?;
         let named = format!("{TOOL}@{release}");
         let mut listed = self.listed()?;
         let mut chosen = choose(&listed, release, pin);

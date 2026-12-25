@@ -189,7 +189,13 @@ fn play(case: &Value) -> Value {
         }
         what => {
             let executable = Path::new(text("Executable"));
-            let own = SelfUpgrade { programs: &programs, executable, folder: &folder, limit: None };
+            let own = SelfUpgrade {
+                programs: &programs,
+                executable,
+                running: None,
+                folder: &folder,
+                limit: None,
+            };
             let release = Release::new(text("Release")).unwrap();
             let done = match what {
                 "install" => own.install(&release).map(|path| path.to_str().unwrap().to_owned()),

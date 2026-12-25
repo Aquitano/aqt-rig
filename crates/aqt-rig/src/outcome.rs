@@ -1,6 +1,7 @@
 use rig_apply::Stopped;
 use rig_config::{ConfigError, FindRepoError, Problems};
 use rig_native::lock::LockError;
+use rig_state::WriterError;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -176,6 +177,17 @@ impl From<LockError> for Failure {
                     .coded(ErrorCode::LockHeld)
             }
             LockError::Io { .. } => Self::new(error),
+        }
+    }
+}
+
+impl From<WriterError> for Failure {
+    fn from(error: WriterError) -> Self {
+        match error {
+            WriterError::Lock(error) => error.into(),
+            WriterError::Held { .. } | WriterError::Unreadable(_) => {
+                Self::new(error).ending(Exit::NeedsYou)
+            }
         }
     }
 }
