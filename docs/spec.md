@@ -237,6 +237,8 @@ The skill's [status.md](../skills/aqt-rig/status.md) describes the results and [
 
 ## Modules
 
+The Argus module owns `~/.config/argus/rig-worker.json` as a whole. A successful replacement drops jobs omitted from the declaration. Before replacing or removing a managed policy, Rig suspends new jobs. Only a managed Rust worker can activate it. A standalone worker refuses a policy with an activation marker, even a damaged one.
+
 Each module of the library has a page of its own: [agents](modules/agents.md), [argus](../hub/rig/README.md), [cliproxy](modules/cliproxy.md), [git](modules/git.md) and [t3code](modules/t3code.md).
 
 ## Releases

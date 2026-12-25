@@ -153,6 +153,7 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
             if args.managed {
                 Gate::new(authority()?, home).grant()?;
             } else {
+                Standalone::new(config.clone()).check()?;
                 Policy::parse(&fs::read(&config)?, &config, &home)?.read_token()?;
             }
             return done("check");

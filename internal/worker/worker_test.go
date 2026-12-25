@@ -73,6 +73,9 @@ func TestGoWorkerCannotUseAManagedPolicyEvenWhenTheMarkerIsDamaged(t *testing.T)
 		t.Fatal(err)
 	}
 	writeFile(t, file+".activation", "{")
+	if err := Check(file, home); err == nil || !strings.Contains(err.Error(), "--managed") {
+		t.Fatalf("check accepted a managed config: %v", err)
+	}
 	if err := w.reload(); err == nil || !strings.Contains(err.Error(), "--managed") {
 		t.Fatalf("reloaded a managed config: %v", err)
 	}

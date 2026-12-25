@@ -339,6 +339,11 @@ fn the_program_checks_its_config_and_ends_well_when_it_is_told_to() {
     let said = [output.stdout, output.stderr].concat();
     assert!(output.status.success(), "{}", output.status);
     assert!(!String::from_utf8(said).unwrap().contains(TOKEN));
+
+    fs::write(machine.home().join("worker.json.activation"), "{").unwrap();
+    let unmanaged = check();
+    assert_eq!(unmanaged.status.code(), Some(1));
+    assert!(String::from_utf8(unmanaged.stderr).unwrap().contains("--managed"));
 }
 
 /// The Task Scheduler can stop conhost without the worker below it.

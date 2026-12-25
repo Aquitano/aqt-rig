@@ -391,6 +391,9 @@ func (w *worker) start(ctx context.Context, wait int, holds bool) (bool, error) 
 }
 
 func Check(file, home string) error {
+	if err := standalone(file); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		return err
