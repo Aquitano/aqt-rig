@@ -54,6 +54,19 @@ test "a state that lost its text or its shape stops the run" {
     }
 }
 
+test "a secret written as a whole file has no named keys in its record" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let store = Store { folder: std.sys.Fs.resolve(made)? }
+            let address = Address { path: [], want: .Some(text_data("value")) }
+            let kept = Kept { path: [], declared: address.names(true), profile: "main", record: Record { before: .None, base: address.want.clone() } }
+            store.save_records(FileRecords { target: "~/.t", format: "text", secret: true, records: [kept] })?
+            let .Some(saved) = store.records("~/.t")? else { assert false; return }
+            assert saved.records[0].declared.is_none() && !saved.lacks_names([address])
+        }?
+    }
+}
+
 test "a JSON file with half a character is not read, so it is never written back changed" {
     for half in ["\\ud83d", "\\uD83D x", "\\ude00", "\\ud83d\\ud83d\\ude00", "\\ud83d\\u0041"] {
         assert (try read_json("{\"a\": \"${half}\"}")) is .Err(_) && (try read_json("{\"${half}\": 1}")) is .Err(_)

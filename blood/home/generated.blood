@@ -309,8 +309,8 @@ fn FileEnv.addresses(env: FileEnv, file: RigFile, r: Rendering, stored: FileReco
     addresses
 }
 
-/// How much of the path of a record `rig.ts` named. The Go release does not save it, so without it the
-/// plan tells, and in a file with a secret only the first name is sure to be none of its keys.
+/// Older records omit how much of a path `rig.ts` named. Without the plan, only the first name
+/// in a file with a secret is sure to be none of its keys.
 fn Rendering.names(r: Rendering, stored: FileRecords, kept: Kept) -> Option<u64> {
     if kept.declared.is_some() { return kept.declared }
     for leaf in r.leaves {
@@ -320,8 +320,10 @@ fn Rendering.names(r: Rendering, stored: FileRecords, kept: Kept) -> Option<u64>
     if stored.secret && kept.path.len() > 1 { .Some(1) } else { .None }
 }
 
-/// What a record saves of that: in a file without a secret, only what is no plain path.
-fn Address.names(a: Address, secret: bool) -> Option<u64> { if a.declared.is_none() && secret { .Some(a.path.len()) } else { a.declared } }
+fn Address.names(a: Address, secret: bool) -> Option<u64> {
+    if a.path.is_empty() { return .None }
+    if a.declared.is_none() && secret { .Some(a.path.len()) } else { a.declared }
+}
 
 fn address_key(keyed: bool, path: Vec<str>) -> str { if keyed { json_list([json_text(name) for name in path]) } else { "" } }
 

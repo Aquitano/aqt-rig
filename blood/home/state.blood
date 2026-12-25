@@ -157,10 +157,7 @@ fn Store.save_records(s: Store, r: FileRecords) needs { std.sys.Fs, std.sys.FsSy
         let k = Object {}
         if kept.record.enforced { k.raw("enforced", "true") }
         k.raw("address", json_list([json_text(name) for name in kept.path]))
-        // `named` is the on-disk name used by the Go release. Keep the
-        // implementation's `declared` wording internal so both engines share
-        // one records format.
-        if kept.declared is .Some(count) { k.raw("named", "${count}") }
+        if kept.declared is .Some(count) && count > 0 { k.raw("named", "${count}") }
         if kept.record.before is .Some(data) { k.raw("before", data.record()) }
         if kept.record.base is .Some(data) { k.raw("base", data.record()) }
         if kept.record.pending is .Some(data) { k.raw("pending", data.record()) }
