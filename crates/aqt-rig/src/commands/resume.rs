@@ -63,13 +63,12 @@ impl Command for Resume {
         let is_failed_step = |item: &&Item| (item.kind, item.action) == (Kind::Step, Action::Fail);
         let steps: BTreeSet<_> =
             applied.report.items.iter().filter(is_failed_step).map(|item| &item.target).collect();
+        // Waiting values, links in the way and undo-waiting steps are ordinary apply outcomes. The
+        // branch is live again once no phase stopped and no file or link failed. A held-back run is
+        // represented by `Gap::HeldBack` in `incomplete` and therefore keeps the hold.
         let clear = applied.report.stopped.is_none()
             && applied.report.incomplete.is_empty()
             && applied.report.result.failed.iter().all(|name| steps.contains(name))
-            && applied.report.result.held_back.is_empty()
-            && applied.report.result.waiting.is_empty()
-            && applied.report.result.in_the_way.is_empty()
-            && applied.report.result.undo_waiting.is_empty()
             && applied.report.result.error.is_none();
         if clear {
             session.clear_rollback_hold()?;

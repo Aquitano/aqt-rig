@@ -1025,6 +1025,31 @@ fn resume_keeps_the_hold_on_a_release_that_the_branch_does_not_allow() {
     assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
 }
 
+#[test]
+fn resume_clears_the_hold_when_a_link_is_in_the_way() {
+    let machine = Machine::new();
+    fs::write(machine.repo().join("rc"), "first\n").unwrap();
+    machine.commit(r#"m.link("~/.rc", "rc"); m.text("~/.greeting", "first\n");"#);
+    machine.apply();
+    fs::write(machine.repo().join("rc"), "second\n").unwrap();
+    machine.commit(r#"m.link("~/.rc", "rc"); m.text("~/.greeting", "second\n");"#);
+    machine.apply();
+
+    let first = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let rolled_back = machine.rig(&["rollback", &first]);
+    assert!(rolled_back.status.success(), "{rolled_back:?}");
+    let link = machine.home().join(".rc");
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, "owner\n").unwrap();
+
+    let (code, answer) = machine.json(&["resume"]);
+    assert_eq!((code, &answer["result"]["hold_cleared"]), (Some(0), &true.into()));
+    assert!(
+        !rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json").exists()
+    );
+    assert_eq!(fs::read_to_string(link).unwrap(), "owner\n");
+}
+
 /// Sync and apply would wait for as long as one step fails, though everything else is back.
 #[test]
 fn a_step_that_fails_in_resume_does_not_keep_the_hold() {
