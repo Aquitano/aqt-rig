@@ -267,6 +267,36 @@ func TestOnlySSHKeygenSignsWithoutPrompt(t *testing.T) {
 	}
 }
 
+func TestIncomingCountsNoOpenPGPSignatureBesideAnSSHHeader(t *testing.T) {
+	gpg := script(t, "gpg", filepath.Join(t.TempDir(), "gpg.log"), "[GNUPG:] GOODSIG 0123456789ABCDEF someone\\n[GNUPG:] TRUST_ULTIMATE\\n", 0)
+	repo := newRepo(t, "unused", "[gpg]\n program = "+gpg)
+	commitFile := filepath.Join(repo.Dir, "commit")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "file"), []byte("text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, repo.Dir, "base")
+	base := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+	tree := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD^{tree}"))
+	const (
+		openPGP = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n"
+		fakeSSH = "gpgsig-sha256 -----BEGIN SSH SIGNATURE-----\n AAAA\n -----END SSH SIGNATURE-----\n"
+	)
+	for _, headers := range []string{openPGP, fakeSSH + openPGP, openPGP + fakeSSH} {
+		object := "tree " + tree + "\nparent " + base + "\nauthor a <a@example.test> 1700000000 +0000\ncommitter a <a@example.test> 1700000000 +0000\n" + headers + "\nforged\n"
+		if err := os.WriteFile(commitFile, []byte(object), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		forged := strings.TrimSpace(gitIn(t, repo.Dir, "hash-object", "-t", "commit", "-w", "--no-filters", commitFile))
+		if verdict := strings.TrimSpace(gitIn(t, repo.Dir, "log", "-1", "--format=%G?", forged)); verdict != "G" {
+			t.Fatalf("git calls the signature %q, and the test needs one it calls good", verdict)
+		}
+		incoming, err := repo.Incoming(context.Background(), base, forged, commitFile, "ssh-keygen")
+		if err != nil || len(incoming) != 1 || incoming[0].Signed {
+			t.Errorf("with the headers %q: %+v %v", headers, incoming, err)
+		}
+	}
+}
+
 func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -530,15 +530,20 @@ func (r Repo) Incoming(ctx context.Context, from, to, signers, keygen string) ([
 	return commits, nil
 }
 
-// sshSigned says whether a commit object's signature is an SSH signature.
+// sshSigned says whether a commit object is signed and every signature header holds an SSH
+// signature. git checks only the header of the repository's object format and ignores the other.
 func sshSigned(commit []byte) bool {
 	headers, _, _ := bytes.Cut(commit, []byte("\n\n"))
+	signed := false
 	for line := range strings.Lines(string(headers)) {
 		if name, value, _ := strings.Cut(line, " "); name == "gpgsig" || name == "gpgsig-sha256" {
-			return strings.HasPrefix(value, "-----BEGIN SSH SIGNATURE-----")
+			if !strings.HasPrefix(value, "-----BEGIN SSH SIGNATURE-----") {
+				return false
+			}
+			signed = true
 		}
 	}
-	return false
+	return signed
 }
 
 // ChecksSSHSignatures says whether git can check SSH signatures, which it can from 2.34 on, and
