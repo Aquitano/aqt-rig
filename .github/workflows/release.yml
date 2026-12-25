@@ -9,7 +9,64 @@ permissions:
   packages: write
 
 jobs:
+  rust-release:
+    if: startsWith(github.ref_name, 'v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-13
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          # Windows ARM64 is intentionally excluded. The hosted runner does not
+          # provide a supported ARM64 MSVC linker environment for this workspace.
+          # The Go release continues to publish its Windows ARM64 archive.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: node rust
+      - name: Build and smoke-test the Rust binaries
+        shell: bash
+        env:
+          AQT_RIG_VERSION: ${{ github.ref_name }}
+          AQT_RIG_COMMIT: ${{ github.sha }}
+          AQT_RIG_DATE: ${{ github.event.repository.updated_at }}
+        run: node scripts/build-rust-release.ts "$RUNNER_TEMP/rust-release" "${{ matrix.target }}"
+      - name: Package the Rust binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          archive="$RUNNER_TEMP/aqt-rig_${version}_${TARGET}"
+          if [[ "$TARGET" == *windows* ]]; then
+            7z a -tzip "$archive.zip" "$RUNNER_TEMP/rust-release/aqt-rig.exe" "$RUNNER_TEMP/rust-release/argus-worker.exe"
+          else
+            tar -C "$RUNNER_TEMP/rust-release" -czf "$archive.tar.gz" aqt-rig argus-worker
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-${{ matrix.target }}
+          path: ${{ runner.temp }}/aqt-rig_*
+          if-no-files-found: error
+
   release:
+    needs: rust-release
+    if: ${{ always() && (startsWith(github.ref_name, 'argus-') || needs.rust-release.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -17,6 +74,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check the Rust release target policy
+        if: startsWith(github.ref_name, 'v')
+        run: node scripts/check-rust-release-targets.ts
       - name: Check the release tag and select its notes
         id: notes
         shell: bash
@@ -41,6 +101,13 @@ jobs:
           cache: false
       - name: Build Argus and pin the worker files before building Rig
         run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" bin/argus-release
+      - name: Download the Rust release assets
+        if: startsWith(github.ref_name, 'v')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: rust-*
+          path: bin/rust-release
+          merge-multiple: true
       - name: Publish the Argus Hub image named in the release Compose file
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

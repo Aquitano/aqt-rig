@@ -46,6 +46,14 @@ run = "go test -count=1 ./internal/rigts -run ^TestBundledAgentSchemas$ -update-
 description = "Check the GoReleaser config and build every archive into dist/ without publishing"
 run = ["goreleaser check", "goreleaser release --snapshot --clean"]
 
+[tasks.release-rust]
+description = "Build and smoke-test Rust release binaries; requires AQT_RIG_VERSION and accepts RUST_TARGET"
+run = "test -n \"$AQT_RIG_VERSION\" || { echo 'set AQT_RIG_VERSION to a release such as 0.12.0' >&2; exit 2; }; node scripts/build-rust-release.ts dist/rust ${RUST_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+
+[tasks.release-rust-policy]
+description = "Verify the explicit Rust release target matrix"
+run = "node scripts/check-rust-release-targets.ts"
+
 [tasks.vet-windows]
 description = "Compile and vet the code and the tests for Windows"
 env = { GOOS = "windows" }

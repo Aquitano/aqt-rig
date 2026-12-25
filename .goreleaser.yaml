@@ -52,3 +52,4 @@ release:
   extra_files:
     - glob: ./docs/report.schema.json
     - glob: ./bin/argus-release/argus-*
+    - glob: ./bin/rust-release/*

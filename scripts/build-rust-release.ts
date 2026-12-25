@@ -1,0 +1,67 @@
+// Builds the Rust binaries that are attached to a release and proves that they
+// carry the same release identity that the release workflow is publishing.
+//
+//   mise exec -- node scripts/build-rust-release.ts dist/rust x86_64-unknown-linux-gnu
+//
+// The target is explicit so a release job cannot accidentally publish a binary
+// for the runner's host while naming it as another platform.
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const [destination, target] = process.argv.slice(2);
+if (!destination || !target) {
+  console.error("usage: node scripts/build-rust-release.ts <directory> <rust target>");
+  process.exit(2);
+}
+
+const version = process.env.AQT_RIG_VERSION?.trim();
+if (!version || !/^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version)) {
+  throw new Error("AQT_RIG_VERSION must be a semantic release version");
+}
+
+const release = version.replace(/^v/, "");
+const commit = process.env.AQT_RIG_COMMIT?.trim() || "unknown";
+const date = process.env.AQT_RIG_DATE?.trim() || new Date().toISOString();
+const root = resolve(import.meta.dirname, "..");
+const targetDir = process.env.CARGO_TARGET_DIR ?? join(root, "target");
+const extension = target.includes("windows") ? ".exe" : "";
+const env = {
+  ...process.env,
+  AQT_RIG_VERSION: release,
+  AQT_RIG_COMMIT: commit,
+  AQT_RIG_DATE: date,
+  ARGUS_WORKER_VERSION: release,
+};
+
+const run = (program: string, args: string[], extraEnv = env): string =>
+  execFileSync(program, args, { cwd: root, env: extraEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+
+run("cargo", ["build", "--release", "--locked", "--target", target, "-p", "aqt-rig", "-p", "argus-worker"]);
+
+const built = join(targetDir, target, "release");
+const output = resolve(destination);
+rmSync(output, { recursive: true, force: true });
+mkdirSync(output, { recursive: true });
+
+const names = [`aqt-rig${extension}`, `argus-worker${extension}`];
+for (const name of names) {
+  const source = join(built, name);
+  const destinationPath = join(output, name);
+  copyFileSync(source, destinationPath);
+  if (!extension) chmodSync(destinationPath, 0o755);
+}
+
+const rig = join(output, names[0]);
+const worker = join(output, names[1]);
+const rigVersion = run(rig, ["--version"], { ...process.env, HOME: output }).trim();
+const workerVersion = run(worker, ["--version"], { ...process.env, HOME: output }).trim();
+if (!rigVersion.includes(`aqt-rig version ${release}`)) {
+  throw new Error(`aqt-rig has the wrong version: ${rigVersion}`);
+}
+if (!workerVersion.includes(`argus-worker ${release}`)) {
+  throw new Error(`argus-worker has the wrong version: ${workerVersion}`);
+}
+
+console.log(`Built Rust release ${release} for ${target}`);
+for (const name of readdirSync(output).sort()) console.log(join(output, name));
