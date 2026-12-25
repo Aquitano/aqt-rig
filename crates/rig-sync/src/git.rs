@@ -24,11 +24,13 @@ use crate::trust::Admitted;
 mod clone;
 mod departures;
 mod mode;
+mod vouch;
 
 pub use clone::{cloned_commit, start_clone, start_clone_files, start_clone_hook};
 pub use departures::{AtHead, Departed, Departure, IgnoreRule};
 use mode::Mode;
 pub use mode::{Live, Plan};
+pub use vouch::NotVouched;
 
 const LOCAL: Duration = Duration::from_mins(1);
 const NETWORK: Duration = Duration::from_mins(2);
@@ -436,6 +438,68 @@ impl<M: Mode> Git<M> {
         self.text(args.into_iter().chain(parents).chain([tree])).map(Revision::new)
     }
 
+    /// The commits that these revisions name, with whether a key in the signers file signed each.
+    fn signed(&self, revisions: &[&str], signers: &Path) -> Result<History> {
+        if let Err(error) = std::fs::read(signers) {
+            return Ok(History::CannotCheck(format!(
+                "the allowed signers file machine.yaml names cannot be read: {error}"
+            )));
+        }
+        let version = self.text(["version"])?;
+        if !checks_ssh_signatures(&version) {
+            return Ok(History::CannotCheck(format!(
+                "{version} cannot check SSH signatures, which needs git 2.34 or later"
+            )));
+        }
+        let Some(keygen) = &self.ssh_keygen else {
+            return Ok(History::CannotCheck("ssh-keygen is not on the tool path".into()));
+        };
+        // Set on the command line, these win over every config file, so the user's own config
+        // neither adds a key nor revokes one.
+        let setting = |name: &str, value: &Path| {
+            OsString::from_iter([OsStr::new(name), OsStr::new("="), value.as_os_str()])
+        };
+        let flag = || OsString::from("-c");
+        let mut args = vec![
+            flag(),
+            setting("gpg.ssh.allowedSignersFile", signers),
+            flag(),
+            setting("gpg.ssh.program", keygen),
+            flag(),
+            "gpg.ssh.revocationFile=".into(),
+        ];
+        let format = "--format=%H%x00%P%x00%G?%x00%s";
+        let list = ["rev-list", "--topo-order", "--no-commit-header", format, "--end-of-options"];
+        args.extend(list.iter().chain(revisions).map(OsString::from));
+        let output = self.run(args)?;
+        let mut incoming = Vec::new();
+        for line in output.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+            let line = String::from_utf8_lossy(line);
+            let [revision, parents, signature, subject] =
+                line.splitn(4, '\0').collect::<Vec<_>>()[..]
+            else {
+                return Err(GitError::Unreadable {
+                    command: "rev-list".into(),
+                    output: line.into_owned(),
+                });
+            };
+            incoming.push(Incoming {
+                revision: Revision::new(revision),
+                parents: parents.split_whitespace().map(Revision::new).collect(),
+                subject: subject.into(),
+                // G is a good signature by a key in the file, U a good one by another key.
+                trusted: signature == "G",
+            });
+        }
+        let good: Vec<_> =
+            incoming.iter().filter(|i| i.trusted).map(|i| i.revision.as_str()).collect();
+        let ssh = self.ssh_signed(&good)?;
+        for each in &mut incoming {
+            each.trusted &= ssh.get(each.revision.as_str()).copied().unwrap_or_default();
+        }
+        Ok(History::Checked(incoming))
+    }
+
     /// Which of these commits hold an SSH signature. One that git checks with gpg never counts.
     fn ssh_signed(&self, commits: &[&str]) -> Result<HashMap<String, bool>> {
         let mut signed = HashMap::new();
@@ -753,68 +817,12 @@ impl<M: Mode> SyncSource for Git<M> {
     }
 
     fn history(&self, from: &Revision, to: &Revision, signers: &Path) -> Result<History> {
-        let waits = "sync takes in no commits until it can check their signatures";
-        if let Err(error) = std::fs::read(signers) {
-            return Ok(History::CannotCheck(format!(
-                "the allowed signers file machine.yaml names cannot be read: {error}; {waits}"
-            )));
-        }
-        let version = self.text(["version"])?;
-        if !checks_ssh_signatures(&version) {
-            return Ok(History::CannotCheck(format!(
-                "{version} cannot check SSH signatures, which needs git 2.34 or later; {waits}"
-            )));
-        }
-        let Some(keygen) = &self.ssh_keygen else {
-            return Ok(History::CannotCheck(format!(
-                "ssh-keygen is not on the tool path; {waits}"
-            )));
-        };
-        // Set on the command line, these win over every config file, so the user's own config
-        // neither adds a key nor revokes one.
-        let setting = |name: &str, value: &Path| {
-            OsString::from_iter([OsStr::new(name), OsStr::new("="), value.as_os_str()])
-        };
-        let flag = || OsString::from("-c");
-        let mut args = vec![
-            flag(),
-            setting("gpg.ssh.allowedSignersFile", signers),
-            flag(),
-            setting("gpg.ssh.program", keygen),
-            flag(),
-            "gpg.ssh.revocationFile=".into(),
-        ];
-        let format = "--format=%H%x00%P%x00%G?%x00%s";
-        let without = format!("^{from}");
-        let list = ["rev-list", "--topo-order", "--no-commit-header", format, "--end-of-options"];
-        args.extend(list.iter().chain(&[to.as_str(), &without]).map(OsString::from));
-        let output = self.run(args)?;
-        let mut incoming = Vec::new();
-        for line in output.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
-            let line = String::from_utf8_lossy(line);
-            let [revision, parents, signature, subject] =
-                line.splitn(4, '\0').collect::<Vec<_>>()[..]
-            else {
-                return Err(GitError::Unreadable {
-                    command: "rev-list".into(),
-                    output: line.into_owned(),
-                });
-            };
-            incoming.push(Incoming {
-                revision: Revision::new(revision),
-                parents: parents.split_whitespace().map(Revision::new).collect(),
-                subject: subject.into(),
-                // G is a good signature by a key in the file, U a good one by another key.
-                trusted: signature == "G",
-            });
-        }
-        let good: Vec<_> =
-            incoming.iter().filter(|i| i.trusted).map(|i| i.revision.as_str()).collect();
-        let ssh = self.ssh_signed(&good)?;
-        for each in &mut incoming {
-            each.trusted &= ssh.get(each.revision.as_str()).copied().unwrap_or_default();
-        }
-        Ok(History::Checked(incoming))
+        Ok(match self.signed(&[to.as_str(), &format!("^{from}")], signers)? {
+            History::CannotCheck(why) => History::CannotCheck(format!(
+                "{why}; sync takes in no commits until it can check their signatures"
+            )),
+            checked @ History::Checked(_) => checked,
+        })
     }
 }
 

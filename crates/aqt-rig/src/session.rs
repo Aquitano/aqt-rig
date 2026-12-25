@@ -1,10 +1,11 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use rig_config::{Os, Repo, shell_path};
 use rig_native::links::{self, clean, same_place};
 use rig_native::lock::{Lock, LockError};
+use rig_native::process;
 use rig_native::records::StateFolder;
 use rig_state::{Hold, Moment, lock_to_write};
 use rig_system::{Programs, extensions_lock, upgrade_lock};
@@ -145,6 +146,13 @@ impl<'m> Session<'m> {
         let make = self.machine.programs.as_ref();
         let make = make.ok_or_else(|| Failure::new("this build cannot run other programs"))?;
         Ok(make(&self.home, &self.machine.environment, interrupt))
+    }
+
+    /// The program that checks signatures.
+    pub fn ssh_keygen(&self) -> Option<PathBuf> {
+        let variable = |name: &str| self.machine.environment.get(name);
+        let path = process::tool_path(&self.home, variable);
+        process::find(OsStr::new("ssh-keygen"), &path, variable)
     }
 
     /// Fails once someone interrupted the run.

@@ -1360,6 +1360,7 @@ fn refuses(machine: &Machine, id: &str, why: &str) {
         let said = said(&output);
         assert_eq!(output.status.code(), Some(3), "{args:?}: {said}");
         assert!(said.contains(why), "{args:?}: {said}");
+        assert_eq!(said.contains("dry run"), args.contains(&"--dry-run"), "{args:?}: {said}");
         assert!(!marker(machine).exists(), "{args:?}");
         assert_eq!(machine.shot(), before, "{args:?}");
     }
@@ -1420,4 +1421,108 @@ fn a_rollback_shows_no_worker_an_earlier_policy_through_a_link() {
     }
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     refuses(&machine, &id, "another Argus worker policy in ~/.config/argus/worker.json");
+}
+
+/// With `signers`, a rollback goes only to a commit of this history that a trusted key signed itself.
+#[test]
+fn a_rollback_on_a_machine_with_signers_needs_a_trusted_signature_of_the_target() {
+    let machine = Machine::new();
+    let at = |name: &str| machine.home().join(name);
+    for key in ["key", "other"] {
+        let args = ["-q", "-t", "ed25519", "-C", "test", "-N", "", "-f"];
+        let made = Command::new("ssh-keygen").args(args).arg(at(key)).status().unwrap();
+        assert!(made.success());
+    }
+    let allow = |key: &str| {
+        let public = fs::read_to_string(at(&format!("{key}.pub"))).unwrap();
+        fs::write(at("signers"), format!("sample@example.org {public}")).unwrap();
+    };
+    allow("key");
+    fs::create_dir_all(at(".config/aqt-rig")).unwrap();
+    fs::write(at(".config/aqt-rig/machine.yaml"), "signers: ~/signers\n").unwrap();
+    // Settings of the repo win over those of whoever runs this.
+    machine.git(&["config", "gpg.format", "ssh"]);
+    machine.git(&["config", "gpg.ssh.program", "ssh-keygen"]);
+    let commit = |key: Option<&str>| {
+        machine.git(&["add", "-A"]);
+        let key = key.map(|key| format!("-S{}", at(key).display()));
+        let args = ["commit", "-qm", "change"].into_iter().chain(key.as_deref());
+        machine.git(&args.collect::<Vec<_>>());
+        machine.apply();
+        machine.runs()[0]["id"].as_str().unwrap().to_owned()
+    };
+    let greet = |text: &str| machine.declare(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+    greet("signed");
+    let signed = commit(Some("key"));
+    greet("unsigned");
+    let unsigned = commit(None);
+    // Sync takes a skill in without a signature. A rollback has no such exception.
+    fs::create_dir_all(machine.repo().join("skills/one")).unwrap();
+    fs::write(machine.repo().join("skills/one/SKILL.md"), "one\n").unwrap();
+    let skill = commit(None);
+    greet("other");
+    let other = commit(Some("other"));
+    greet("last");
+    let last = commit(Some("key"));
+
+    let no_signature = "itself has no valid SSH signature";
+    for id in [&unsigned, &skill, &other] {
+        refuses(&machine, id, no_signature);
+    }
+    assert!(machine.rig(&["rollback", &last, "--dry-run"]).status.success(), "HEAD itself");
+    for args in [&["rollback", &signed, "--dry-run"][..], &["rollback", &signed]] {
+        let done = machine.rig(args);
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    }
+    assert_eq!(machine.shot()[3], "signed\n");
+    assert!(machine.rig(&["resume"]).status.success());
+
+    // The file of today decides, not the one of that run.
+    allow("other");
+    refuses(&machine, &signed, no_signature);
+    assert!(machine.rig(&["rollback", &other, "--dry-run"]).status.success());
+    fs::remove_file(at("signers")).unwrap();
+    refuses(&machine, &signed, "signers file machine.yaml names cannot be read");
+    allow("key");
+
+    // Git shows the signed commit under the id of the unsigned one, and the other way round.
+    let revision = |id: &str| {
+        let runs = machine.runs();
+        let run = runs.iter().find(|run| run["id"] == id).unwrap();
+        run["revision"].as_str().unwrap().to_owned()
+    };
+    let replaced = "makes git show other commits";
+    machine.git(&["replace", &revision(&unsigned), &revision(&signed)]);
+    refuses(&machine, &unsigned, replaced);
+    // A variable that hides the replacement from git reaches no git that aqt-rig starts.
+    let with = |id: &str, name: &str, value: &Path| {
+        let output = machine.start(&["rollback", id, "--dry-run"]).env(name, value).output();
+        let output = output.unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        said(&output)
+    };
+    let hidden = with(&unsigned, "GIT_REPLACE_REF_BASE", Path::new("refs/none"));
+    assert!(hidden.contains(replaced), "{hidden}");
+    machine.git(&["replace", "-d", &revision(&unsigned)]);
+    machine.git(&["replace", &revision(&signed), &revision(&unsigned)]);
+    refuses(&machine, &signed, replaced);
+    machine.git(&["replace", "-d", &revision(&signed)]);
+
+    // The same key signs another history, which the checkout is on now.
+    machine.git(&["checkout", "-q", "--orphan", "unrelated"]);
+    greet("unrelated");
+    machine.git(&["add", "-A"]);
+    machine.git(&["commit", &format!("-S{}", at("key").display()), "-qm", "unrelated"]);
+    machine.git(&["branch", "-M", "main"]);
+    machine.apply();
+    let elsewhere = "is not in the history of the current commit";
+    refuses(&machine, &signed, elsewhere);
+    let head = machine.git(&["rev-parse", "HEAD"]);
+    fs::write(at("grafts"), format!("{head} {}\n", revision(&signed))).unwrap();
+    let grafted = with(&signed, "GIT_GRAFT_FILE", &at("grafts"));
+    assert!(grafted.contains(elsewhere), "{grafted}");
+    let grafts = machine.repo().join(".git/info/grafts");
+    fs::create_dir_all(grafts.parent().unwrap()).unwrap();
+    fs::copy(at("grafts"), &grafts).unwrap();
+    refuses(&machine, &signed, replaced);
 }

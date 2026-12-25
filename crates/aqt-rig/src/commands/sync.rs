@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -7,7 +7,6 @@ use rig_apply::Report as ApplyReport;
 use rig_config::{Machine as Remembered, Release, Repo, Rig};
 use rig_native::atomic::make_private_folder;
 use rig_native::lock::LockError;
-use rig_native::process;
 use rig_state::{
     ApplyResult, Changes, Event, Hold, SyncRecord, SyncResult, WantedRelease, WriterError, load,
     lock_to_write, update,
@@ -137,11 +136,7 @@ impl Sync {
         }
         let root = repo.path.clone();
         let (rig, problems) = Rig::load(&root);
-        let keygen = remembered.signers.as_ref().and_then(|_| {
-            let variable = |name: &str| session.machine.environment.get(name);
-            let path = process::tool_path(&session.home, variable);
-            process::find(OsStr::new("ssh-keygen"), &path, variable)
-        });
+        let keygen = remembered.signers.as_ref().and_then(|_| session.ssh_keygen());
         let git = Git::new(root.clone(), rig.sync.branch.clone(), keygen);
         let signers = remembered.signers.clone();
         let machine = session.machine.hostname.clone();

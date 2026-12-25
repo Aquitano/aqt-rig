@@ -8,7 +8,7 @@ History counts as done when the commands below exist, their state is saved, and 
 
 `crates/rig-state` keeps the journal in `runs/` of the state folder, one file for each run, and `aqt-rig` writes it for every apply of a whole checkout. A run that repeats the one before it and changed nothing takes its place, so an hourly sync does not push out the last good run. An interrupted run that still saved its result counts as failed.
 
-`rollback <run-id> --dry-run` reads the revision from Git without touching the checkout and shows which calls and steps differ and what would refuse it. It does not check signatures yet, and says so on a machine with `signers`. Without `--dry-run`, a clean checkout with no changed install steps is detached at the recorded commit, the normal Rust engine applies it, and the original branch is restored. The branch and shared history are unchanged. A durable hold is written before the detached checkout, so `sync`, `apply` and `init` stop until `resume` reapplies the current branch. `status` shows the hold. A target with changed install steps still refuses before any write.
+`rollback <run-id> --dry-run` reads the revision from Git without touching the checkout and shows which calls and steps differ and what would refuse it. On a machine with `signers` it checks [the signature of the target](#the-target-on-a-machine-with-signers). Without `--dry-run`, a clean checkout with no changed install steps is detached at the recorded commit, the normal Rust engine applies it, and the original branch is restored. The branch and shared history are unchanged. A durable hold is written before the detached checkout, so `sync`, `apply` and `init` stop until `resume` reapplies the current branch. `status` shows the hold. A target with changed install steps still refuses before any write.
 
 ## What people type
 
@@ -39,6 +39,12 @@ The ownership records stay the only source for giving a value back. The journal 
 - An edit by a person or an app stays, under the same rules as in every apply.
 - A worker takes its policy as soon as the file changes, so an earlier one could let a job run again that was revoked since. A target that declares `~/.config/argus/worker.json` or `~/.config/argus/rig-worker.json` in another way than the current config, or only one of the two does, is refused. A link that leads there counts, since it shows the target while the rollback applies it. When the current config cannot be read, a target or a home with such a file is refused, and any other rollback goes on.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
+
+## The target on a machine with `signers`
+
+The target has to be the current commit or one before it, and a key in the signers file of today has to have signed that commit itself. It goes through the check that sync uses: the signers file alone says which key counts, and any signature that is not SSH is none. That also refuses a key that was removed since the run, a missing signers file, a git before 2.34 and a missing `ssh-keygen`. `git replace` and a grafts file can show another commit under a signed id or another history, so a rollback refuses while one is there.
+
+Sync admits more: an unsigned commit that only changes a skill, or one whose config equals that of a signed one. A rollback cannot use that rule, since it compares with what the checkout already had, and here the whole tree of the target replaces the current one. So a run whose commit is an unsigned skill commit or merge that sync made is no target. The way back is the nearest run on a signed commit.
 
 ## The hold
 
@@ -71,7 +77,7 @@ A later format gets a new version. An aqt-rig that meets a version it does not k
 - The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
 - With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before. A worker counts by the process that runs, not only by the file at its path: an upgrade replaces the file while the old process still finishes a claim.
 - The Go binary from this handshake runs `sync` in each phase of a hold: it stops and moves nothing. A binary from before this change does not know `rollback.json`, so the cutover must remove it from scheduled paths before a hold can be created.
-- The target's signer was removed since, its pin does not fit, or its commit is gone: refused before any change.
+- The target's pin does not fit, or its commit is gone: refused before any change.
 - A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.
 - An edit made during the hold survives the resume.
 - The journal stays at its limit, and a damaged entry hides no other.

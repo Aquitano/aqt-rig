@@ -18,9 +18,9 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use rig_sync::{
-    Attendance, Basis, Checkout, Code, Git, GitError, History, Host, Options, Published, Report,
-    Revision, Scope, ShareCommit, SharedChange, State, Stopped, Surveyed, SyncSource, Update, Why,
-    may_have_history, plan, run,
+    Attendance, Basis, Checkout, Code, Git, GitError, History, Host, NotVouched, Options,
+    Published, Report, Revision, Scope, ShareCommit, SharedChange, State, Stopped, Surveyed,
+    SyncSource, Update, Why, may_have_history, plan, run,
 };
 use tempfile::TempDir;
 
@@ -638,6 +638,8 @@ fn a_git_that_cannot_check_ssh_signatures_lets_nothing_in() {
     let history = world.source().history(&head, &head, &signers).unwrap();
     let History::CannotCheck(why) = history else { panic!("{history:?}") };
     assert!(why.contains("2.33.8"), "{why}");
+    let refused = world.source().vouch(&head, &signers).unwrap_err();
+    assert!(matches!(refused, NotVouched::CannotCheck(_)), "{refused}");
 }
 
 fn keygen(key: &Path, passphrase: &str) {
@@ -667,6 +669,19 @@ fn a_signature_counts_by_the_signers_file_alone() {
         incoming[0].trusted
     };
     assert!(trusted(&world.head()));
+    let vouch = |of: &Revision| world.source().vouch(of, &signers);
+    vouch(&world.head()).unwrap();
+    let info = world.root.join(".git/info");
+    fs::remove_dir_all(&info).unwrap();
+    fs::write(&info, "").unwrap();
+    let refused = vouch(&world.head()).unwrap_err();
+    assert!(matches!(refused, NotVouched::Git(_)), "{refused}");
+    fs::remove_file(&info).unwrap();
+    // It leads to the signed commit now, and could lead to another one later.
+    git(&world.root, &["tag", "-a", "--no-sign", "-m", "tag", "tag"]);
+    for name in ["HEAD", "main", &git(&world.root, &["rev-parse", "tag"])] {
+        assert!(vouch(&Revision::new(name)).is_err(), "{name}");
+    }
 
     // Git shows a good OpenPGP signature as G too, and never looks at the other header.
     let good = "[GNUPG:] GOODSIG 0123456789ABCDEF test";
@@ -688,6 +703,9 @@ fn a_signature_counts_by_the_signers_file_alone() {
         let shown = git(&world.root, &["log", "-1", "--format=%G?", forged.as_str()]);
         assert_eq!(shown, "G");
         assert!(!trusted(&forged), "{signatures}");
+        git(&world.root, &["update-ref", "HEAD", forged.as_str()]);
+        let refused = vouch(&forged).unwrap_err();
+        assert!(matches!(refused, NotVouched::Unsigned { .. }), "{refused}");
     }
 }
 

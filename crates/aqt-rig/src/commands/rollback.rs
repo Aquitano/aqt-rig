@@ -281,9 +281,11 @@ impl Preview {
         if !changes.is_empty() {
             obstacles.push(format!("the checkout has {} local change(s)", changes.len()));
         }
-        if found.remembered.signers.is_some() {
-            let text = "machine.yaml names signers, and whether one of them still vouches for that revision is not checked yet";
-            obstacles.push(text.into());
+        if let (Some(signers), Some(revision)) = (&found.remembered.signers, &run.revision) {
+            let checking = Git::new(repo.clone(), String::new(), session.ssh_keygen());
+            if let Err(why) = checking.vouch(revision, signers) {
+                obstacles.push(format!("machine.yaml names signers, and {why}"));
+            }
         }
         let mut unread = None;
         let target = Self::target(&run, session, repo, &mut obstacles)?;
@@ -481,7 +483,14 @@ impl Outcome for Preview {
         for obstacle in &self.obstacles {
             screen.fail("refused", obstacle);
         }
-        screen.warn("done", "dry run, nothing changed; a real rollback saves a local hold and sync resumes only after `aqt-rig resume`");
+        if self.dry_run {
+            screen.warn("done", "dry run, nothing changed; a real rollback saves a local hold and sync resumes only after `aqt-rig resume`");
+        } else {
+            screen.fail(
+                "stopped",
+                "the rollback did not start, so nothing changed and nothing is held",
+            );
+        }
     }
 
     fn json(&self) -> serde_json::Result<Json> {
