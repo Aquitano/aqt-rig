@@ -19,7 +19,7 @@ Blood has no usable Windows support for links, which are the core of aqt-rig, so
 
 ## Decision
 
-- Rust takes over the native code of aqt-rig and of the worker. Go stays the shipped program and the reference until the Rust program passes the gates below. Then one release switches and the Go code goes, as [the end state](#the-end-state) says. There is no permanent second implementation.
+- Rust takes over the native code of aqt-rig and of the worker. Go remains the default and the reference until the Rust program passes the gates below. The [transition release](../releases/v0.12.0.md) packages Rust separately so an owner can test a machine and switch back. The final switch removes Go, as [the end state](#the-end-state) says.
 - `rig.ts` and its modules stay TypeScript and keep their API. No other configuration language, and no dependency for `rig.ts`.
 - Both programs read and write the same state folder in the same format, so a machine can go back.
 - Git stays the way machines exchange changes. Sync talks to it through a trait, so another transport can take its place.
@@ -49,7 +49,7 @@ This is a replacement. During the migration Go is only what the Rust code is com
 | Commands | `cli`, `cmd/aqt-rig` | `aqt-rig` | #212 |
 | History and rollback | None | `rig-state`, `aqt-rig` | #214, with what is left in [decision 0002](0002-history-and-rollback.md). What each run applied: [decision 0003](0003-compiled-revisions.md) |
 
-`rig-worker` decides and speaks the protocol, and the program `argus-worker` runs on it. The Go worker stays the released one until the new one passes its tests on Linux, macOS and Windows and against Argus.
+`rig-worker` decides and speaks the protocol, and the program `argus-worker` runs on it. The Go worker stays the default in the module's release pins. Both CLIs can install an explicitly selected Rust worker with managed activation.
 
 Most scenarios are still Go tests that run the Rust program beside the Go one. They move to Rust before the Go code goes, or its removal would take the proof with it. `rig-oracle` goes in the same release.
 
@@ -94,7 +94,7 @@ Tests compare every other case with the Go code while they run, not with a saved
 
 ## Order of the work
 
-Every step is a pull request on the one before it.
+The early pull requests record the order of the port. [#223](https://github.com/Aquitano/aqt-rig/pull/223) combines the layers with the fixes discovered above them. In particular, the first history implementation alone lacks the later recovery fixes.
 
 1. This record and the proposal.
 2. `rig-domain`.
@@ -102,14 +102,14 @@ Every step is a pull request on the one before it.
 4. `rig-worker`: the policy, its activation and the protocol.
 5. `rig-script` and `rig-yaml`.
 6. The worker program.
-7. `rig-sync`, then the crates on top of it and the `aqt-rig` program, which is built but not released.
-8. Speed, measured against Go and the table above.
-9. The scenarios as Rust tests, the release that switches, and the removal of the Go code.
-10. History and rollback.
+7. `rig-sync`, the crates on top of it and the `aqt-rig` program.
+8. History, compiled revisions, rollback and performance measurements.
+9. A Go release that respects the rollback hold, plus separate Rust archives.
+10. The remaining scenarios as independent Rust tests, performance checks on release binaries, the switch and Go removal.
 
 ## Going back
 
-A machine can return to the Go release after any run of the Rust program, also one that was killed. After Go, then Rust, then Go on one home folder:
+Use the Go release that understands the hold. A machine in a rollback must first run `resume` in Rust. After Go, then Rust, then Go on one home folder:
 
 - Go reads every record that Rust wrote, and settles a claim that a killed run left.
 - Every declared value is live as declared, or held for the reason Go alone would give.
@@ -128,7 +128,7 @@ An [intended difference](#intended-differences-from-go) may show in between. Rus
 - The cases of the Go tests in `internal/rigts`, those for text comparison, dates and the time zone among them, build the same plan or give the same error in the Rust program. The intended differences are listed by name. `verify.mjs --rust` does not show this: it runs an early prototype, which matched six of nine such cases.
 - Go and Rust take turns on one home folder, also ending with Go, and [going back](#going-back) holds.
 - A run killed at each change to the disk recovers.
-- One owner writes the whole worker policy, as [the proposal](../proposals/worker-and-forge.md) says, so that a job removed from `rig.ts` cannot start. Until then the module offers no managed worker.
+- One owner writes the whole worker policy, as [the proposal](../proposals/worker-and-forge.md) says. The updated module does this in `rig-worker.json`. Older copies in private repos need a deliberate update.
 - Every command is faster than Go and none is slower than Blood's column, measured with release builds on one machine in one session, and memory stays under 16 MB.
 - The release builds for every system and processor the Go release has.
 
@@ -167,8 +167,8 @@ of them and about equal with 500 keys. Three limits remain:
 - Rust uses more processor time than Blood in `status`, both `sync` workloads and an `apply` inside a
   git repository, about 10 to 100 percent, though each ends sooner.
 - The Rust program is 12.8 MiB and Blood's is 6.4 MiB.
-- The other commands, Windows, macOS and arm64 were not measured, and no release or CI job runs the
-  build script yet.
+- The other commands, Windows, macOS and arm64 were not measured. The release workflow builds native
+  targets, including GNU Linux. Repeat the benchmark with those archives before changing the default.
 
 `rig-native`:
 
@@ -187,11 +187,11 @@ of them and about equal with 500 keys. Three limits remain:
 - The policy and the messages take each key once and only by its exact name, and only valid UTF-8. Go takes the last of two equal keys, ignores case and replaces bad bytes.
 - A job is refused when the policy or the token changed between the offer and the start.
 - A policy change first marks the active policy as withdrawn on disk. When the power goes right after the new policy is published, the worker can stay suspended until the next apply.
-- The worker remembers the last 1,024 jobs it started and refuses to start one of them again. Go also refuses an older one that still runs.
+- The worker records the last 1,024 assignment IDs on disk before admitting them. Replays within that window are refused across restarts. Long-term deduplication still depends on the Hub. After a hard kill an orphan process can outlive the worker. A restart preserves a workspace marked active for inspection.
 
 `argus-worker`:
 
-- A managed worker that aqt-rig suspended keeps sending heartbeats without offers. `--managed` turns the activation on, and its `service install` publishes one once the config, the program and the registration are in place. The `argus` module does not pass the flag: it writes `worker.json` key by key, so a removed project stays there and stays allowed until someone deletes it by hand, and an activation would confirm it.
+- The [Argus module](../../hub/rig/README.md) passes `--managed` for `managed: true` with an explicit Rust worker. A managed worker that aqt-rig suspended offers no work. Its `service install` publishes the policy after verifying the file and installed program. A standalone worker refuses a file with an activation marker.
 - After a job was refused, the worker claims nothing until its next heartbeat, so a changed policy does not use up the queue.
 - A job stays with the Hub and the token that offered it, also while the config names another one.
 - An error text of the Hub leaves out the token.
@@ -199,7 +199,7 @@ of them and about equal with 500 keys. Three limits remain:
 
 `aqt-rig`:
 
-- The state folder has a journal of the last runs in `runs/`, and `rollback.json` while a rollback holds the machine. Go neither reads nor removes them. [Decision 0002](0002-history-and-rollback.md) says what they are for.
+- Rust keeps recent runs in `runs/`, their compiled plans in `revisions/` and a hold in `rollback.json` during rollback. Both CLIs stop writers at a hold. Only Rust creates the hold, shows it in status and resumes. [Decision 0002](0002-history-and-rollback.md) covers recovery.
 
 `rig-files`:
 

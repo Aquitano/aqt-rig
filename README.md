@@ -36,6 +36,11 @@ To install a prebuilt release on Linux, macOS or Windows (amd64 or arm64), use m
 mise use -g --pin github:Aquitano/aqt-rig@latest
 ```
 
+The standard archives contain the Go CLI. From 0.12.0, each Rig release also has a separate
+`aqt-rig-rust_<version>_<target>` archive with the Rust CLI and Argus worker. Both CLIs use the
+same TypeScript config, Git checkout and ownership records. Read the [migration steps](docs/releases/v0.12.0.md)
+before switching a machine with a timer or a worker.
+
 ## Set up your first machine
 
 Start with the [example config](examples/config-repo). The `plan` command below previews the Linux profile (`lin`). Use `mac` for macOS or `win` for Windows.
@@ -115,7 +120,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig apply [--dry-run] [--require-values]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. Add `--require-values` in a script to exit with 3 when a file or step waits for values or Varlock gave none. |
 | `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
-| `aqt-rig history` | Lists the last whole-checkout runs recorded on this machine. This and the three commands below are in the Rust program, which is not released yet. |
+| `aqt-rig history` | Lists up to 30 whole-checkout runs recorded on this machine. This and the three commands below require the Rust CLI. |
 | `aqt-rig rollback <run-id> [--dry-run]` | Previews or applies an earlier recorded revision locally. A real rollback saves a hold, so `sync` and `apply` wait for `resume`. |
 | `aqt-rig resume` | Reapplies the current branch and clears a local rollback hold. |
 | `aqt-rig revision <profile>` | Prints the name of what a profile declares at this commit, which `history --json` has for each run. Add `--json` for all of it. |
@@ -197,7 +202,7 @@ If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, whi
 
 ## Upgrade
 
-[0.11.0](docs/releases/v0.11.0.md) upgrades aqt-rig with one command and shows the last hour of every machine in Argus.
+The [0.12.0 migration guide](docs/releases/v0.12.0.md) covers the optional Rust programs, rollback holds, and migration from the old Argus worker policy. Upgrade every scheduled copy before trying rollback.
 
 **Upgrading from 0.10?** It has no `self-upgrade`, so [the first step is by hand](docs/releases/v0.11.0.md#upgrading-from-010). **From 0.9?** If `rig.yaml` pins `0.9.0`, [update the pin](docs/releases/v0.10.0.md#upgrading-from-09) first.
 
@@ -240,7 +245,7 @@ Do not commit, push, sync or apply changes.
 - [Spec](docs/spec.md) says what aqt-rig promises: what it never overwrites, what it gives back, when sync stops, and what other programs may rely on.
 - Each library module has a page: [agents](docs/modules/agents.md), [argus](hub/rig/README.md), [cliproxy](docs/modules/cliproxy.md), [git](docs/modules/git.md) and [t3code](docs/modules/t3code.md).
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
-- [Argus](hub) is an optional dashboard. [Run the Hub with Docker Compose](hub/README.md#docker-behind-your-existing-access-proxy) on one server using the image from a release. The [Rig module](hub/rig) installs a separate Go worker on the profiles you choose. It sends readings and can run named jobs. Rig can also send reports on its own.
+- [Argus](hub) is an optional dashboard. [Run the Hub with Docker Compose](hub/README.md#docker-behind-your-existing-access-proxy) on one server using the image from a release. The [Rig module](hub/rig) installs a separate worker on the profiles you choose. It defaults to the pinned Go worker and supports managed activation with a Rust worker. Rig can also send reports on its own.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
 
 ## License

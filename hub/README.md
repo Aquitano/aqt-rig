@@ -2,7 +2,7 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The released worker is a separate Go executable called `argus-worker`. The Rust worker in `crates/argus-worker` speaks the same [HTTP protocol](protocol.md) and is exercised in CI, but is not a release asset yet. The Node CLI, `rig-hub.cjs`, is for submitters: it queues, follows and cancels jobs.
+The standalone `argus-worker-<os>_<arch>` downloads contain the Go worker. Rig releases from 0.12.0 also package the Rust worker in the `aqt-rig-rust_<version>_<target>` archives listed in `checksums.txt`. Both speak the same [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, queues, follows and cancels jobs.
 
 ## Try it locally
 
@@ -95,7 +95,7 @@ Open **Settings** and choose **Connect machine or CLI**, or choose **Connect mac
 
 ### With Rig
 
-With Rig 0.7.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+With Rig 0.12.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, managed activation, migration from an older copy and removal.
 
 On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 

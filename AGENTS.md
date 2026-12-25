@@ -1,6 +1,6 @@
 # aqt-rig
 
-A command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour. Go is what ships. The Rust code in `crates/` replaces it step by step, as [decision 0001](docs/adr/0001-rust-core.md) says.
+A command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour. Go remains the default and parity reference. Rig releases also package the Rust programs separately during the transition described in [decision 0001](docs/adr/0001-rust-core.md).
 
 ## Commands
 
@@ -17,6 +17,8 @@ mise run lint
 mise run lint-rust
 mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
+mise run release-rust-policy   # verify the six native runner and target pairs
+AQT_RIG_VERSION=0.12.0 mise run release-rust   # build and smoke-test the two native Rust programs on this host
 ```
 
 A change is ready when `mise run check` passes. CI picks the same tests on a pull request and runs every test on main. `scripts/test-go.ts` and `scripts/test-rust.ts` pick them. A file they do not know affects every test, so add a file there only when no test reads it.
@@ -57,7 +59,7 @@ internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, a
 crates/rig-domain  Rust: the rule for every write and give-back, and the steps of a run, without input or output
 crates/rig-native  Rust: JSON, TOML, INI and git config files, records, checked file changes, links, locks and process trees
 crates/rig-worker  Rust: what a worker may run, how a policy takes effect, and the checks and messages before a job starts
-crates/argus-worker  Rust: the worker program, its loop, jobs, readings of the machine and service. It is built and tested, and not released
+crates/argus-worker  Rust: the worker program, its loop, jobs, readings of the machine and service
 crates/rig-yaml    Rust: YAML as events with their lines, or an error with its line
 crates/rig-script  Rust: rig.ts with its types removed, its imports checked, run in QuickJS inside the program
 crates/rig-sync    Rust: what a sync commits, takes in and pushes, over a SyncSource, and Git as the one source
@@ -68,12 +70,13 @@ crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-apply   Rust: the apply run that the commands and sync share
 crates/rig-status  Rust: collecting and rendering the status, and the problems of a config
 crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report and upgrades
-crates/aqt-rig     Rust: the program, its commands, flags and output. It is built and tested, and not released
+crates/aqt-rig     Rust: the program, its commands, flags and output
 crates/rig-oracle  Rust, tests only: runs a Go package so a Rust test can compare with it
 scripts/test-go.ts  picks the packages a change affects and tests them, here and in CI
 scripts/test-rust.ts  picks the crates a change affects and tests them, here and in CI
 scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
 scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
+scripts/build-rust-release.ts  builds and verifies the native Rust CLI and worker with the release's Argus pins
 test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI
