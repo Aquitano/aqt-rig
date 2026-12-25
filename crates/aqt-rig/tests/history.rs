@@ -1400,10 +1400,10 @@ fn a_rollback_brings_no_other_worker_policy_back() {
         let policy =
             || fs::read_to_string(machine.home().join(".config/argus").join(name)).unwrap();
         let current = policy();
-        let why = format!("another Argus worker policy in ~/.config/argus/{name}");
+        let why = "another Argus worker policy";
         // One with more jobs, and one without a policy.
-        refuses(&machine, &ids[0], &why);
-        refuses(&machine, &ids[1], &why);
+        refuses(&machine, &ids[0], why);
+        refuses(&machine, &ids[1], why);
         assert_eq!(policy(), current);
 
         // The same policy goes back with the rest, unless the current config cannot say what it is.
@@ -1433,7 +1433,7 @@ fn a_rollback_shows_no_worker_an_earlier_policy_through_a_link() {
         machine.apply();
     }
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
-    refuses(&machine, &id, "another Argus worker policy in ~/.config/argus/worker.json");
+    refuses(&machine, &id, "another Argus worker policy");
 }
 
 /// With `signers`, a rollback goes only to a commit of this history that a trusted key signed itself.
@@ -1538,4 +1538,253 @@ fn a_rollback_on_a_machine_with_signers_needs_a_trusted_signature_of_the_target(
     fs::create_dir_all(grafts.parent().unwrap()).unwrap();
     fs::copy(at("grafts"), &grafts).unwrap();
     refuses(&machine, &signed, replaced);
+}
+
+const MANAGED_POLICY: &str = "~/.config/argus/rig-worker.json";
+const DEPLOYS: &str = r#"{"deploy":true}"#;
+const NO_JOBS: &str = r#"{"deploy":false}"#;
+
+/// A call that writes a policy whole, as the Argus module does, or by its keys, as older copies of it do.
+fn policy_call(target: &str, policy: &str) -> String {
+    if target == MANAGED_POLICY {
+        format!("m.text(\"{target}\", {policy:?});")
+    } else {
+        format!("m.json(\"{target}\", {policy});")
+    }
+}
+
+/// Applies each of these policies in a commit of its own, and gives the runs in that order.
+fn applied_policies(machine: &Machine, target: &str, policies: &[Option<&str>]) -> Vec<String> {
+    for (n, policy) in policies.iter().enumerate() {
+        let call = policy.map(|policy| policy_call(target, policy)).unwrap_or_default();
+        machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {call}"#));
+        machine.apply();
+    }
+    let runs = machine.runs();
+    runs.iter().rev().map(|run| run["id"].as_str().unwrap().to_owned()).collect()
+}
+
+/// The policy on disk is the one that counts. A checkout that allows a withdrawn job again, without an
+/// apply since, says the same as the earlier revision.
+#[test]
+fn a_rollback_brings_no_job_back_that_the_last_apply_withdrew() {
+    for target in ["~/.config/argus/worker.json", MANAGED_POLICY] {
+        let machine = Machine::new();
+        let path = machine.home().join(target.trim_start_matches("~/"));
+        let ids = applied_policies(&machine, target, &[Some(DEPLOYS), Some(NO_JOBS)]);
+        // The mark of a managed worker. No rollback touches it, and it allows no other policy.
+        let activation = path.with_extension("json.activation");
+        fs::write(&activation, "active").unwrap();
+        let policy = fs::read(&path).unwrap();
+        let again = policy_call(target, DEPLOYS);
+        machine.commit(&format!(r#"m.text("~/.greeting", "again\n"); {again}"#));
+        refuses(&machine, &ids[0], &format!("change the Argus worker policy in {target}"));
+        assert_eq!(fs::read(&path).unwrap(), policy);
+        assert_eq!(fs::read_to_string(&activation).unwrap(), "active");
+    }
+}
+
+/// Someone removed the file to stop the worker.
+#[test]
+fn a_rollback_writes_no_worker_policy_that_is_gone() {
+    // Some file systems see one file in the last two.
+    for (target, policy) in [
+        ("~/.config/argus/worker.json", "~/.config/argus/worker.json"),
+        (MANAGED_POLICY, MANAGED_POLICY),
+        ("~/.config/argus/RIG-WORKER.JSON", MANAGED_POLICY),
+        ("~/.Config/Argus/rig-worker.json", MANAGED_POLICY),
+    ] {
+        let machine = Machine::new();
+        let path = machine.home().join(target.trim_start_matches("~/"));
+        let ids = applied_policies(&machine, target, &[Some(DEPLOYS), Some(DEPLOYS)]);
+        fs::remove_file(&path).unwrap();
+        refuses(&machine, &ids[0], &format!("change the Argus worker policy in {policy}"));
+        assert!(!path.exists());
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+        refuses(&machine, &ids[0], &format!("change the Argus worker policy in {policy}"));
+    }
+}
+
+/// Neither revision declares the policy, but aqt-rig still owns the file and would give back what the
+/// owner had there before.
+#[test]
+fn a_rollback_gives_no_earlier_worker_policy_back() {
+    for target in ["~/.config/argus/worker.json", MANAGED_POLICY] {
+        let machine = Machine::new();
+        let path = machine.home().join(target.trim_start_matches("~/"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, DEPLOYS).unwrap();
+        machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+        machine.apply();
+        let call = policy_call(target, NO_JOBS);
+        machine.commit(&format!(r#"m.text("~/.greeting", "second\n"); {call}"#));
+        assert!(machine.rig(&["apply", "--overwrite", target]).status.success());
+        let policy = fs::read(&path).unwrap();
+        assert!(String::from_utf8_lossy(&policy).contains("false"));
+        machine.commit(r#"m.text("~/.greeting", "third\n");"#);
+        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        if target == MANAGED_POLICY {
+            refuses(&machine, &id, &format!("change the Argus worker policy in {target}"));
+        } else {
+            // A key keeps its value when its line goes, so there is nothing to give back.
+            assert!(machine.rig(&["rollback", &id]).status.success());
+        }
+        assert_eq!(fs::read(&path).unwrap(), policy);
+    }
+}
+
+/// What no rollback would write is no reason to refuse one.
+#[test]
+fn a_rollback_beside_a_worker_policy_that_stays_works() {
+    let machine = Machine::new();
+    let path = machine.home().join(MANAGED_POLICY.trim_start_matches("~/"));
+    let ids = applied_policies(&machine, MANAGED_POLICY, &[Some(DEPLOYS), Some(DEPLOYS)]);
+    // An apply keeps an edit of a whole file while the config stays as it was, and so does a rollback.
+    for policy in [DEPLOYS, NO_JOBS] {
+        fs::write(&path, policy).unwrap();
+        let done = machine.rig(&["rollback", &ids[0]]);
+        assert!(done.status.success(), "{done:?}");
+        assert_eq!(machine.shot()[3], "0\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), policy);
+        assert!(machine.rig(&["resume"]).status.success());
+    }
+    // A policy of the owner, for a worker that aqt-rig knows nothing of.
+    let machine = Machine::new();
+    let ids = applied_policies(&machine, MANAGED_POLICY, &[None, None]);
+    let path = machine.home().join(".config/argus/worker.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, DEPLOYS).unwrap();
+    assert!(machine.rig(&["rollback", &ids[0]]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), DEPLOYS);
+}
+
+/// The worker reads a policy through the links of the owner and of the profile.
+#[cfg(unix)]
+#[test]
+fn a_rollback_changes_no_worker_policy_behind_a_link() {
+    let machine = Machine::new();
+    let elsewhere = machine.home().join("elsewhere");
+    fs::create_dir_all(machine.home().join(".config")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, machine.home().join(".config/argus")).unwrap();
+    let ids =
+        applied_policies(&machine, "~/elsewhere/rig-worker.json", &[Some(DEPLOYS), Some(NO_JOBS)]);
+    refuses(&machine, &ids[0], &format!("change the Argus worker policy in {MANAGED_POLICY}"));
+
+    for folder in [".config/argus", ".config/ARGUS"] {
+        let machine = Machine::new();
+        fs::create_dir(machine.repo().join("argus")).unwrap();
+        fs::write(machine.repo().join("argus/worker.json"), DEPLOYS).unwrap();
+        for n in 0..2 {
+            let calls = format!(r#"m.link("~/{folder}", "argus");"#);
+            machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {calls}"#));
+            machine.apply();
+        }
+        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        let link = machine.home().join(folder);
+        fs::remove_file(&link).unwrap();
+        refuses(&machine, &id, "change the Argus worker policy in ~/.config/argus/worker.json");
+        assert!(link.symlink_metadata().is_err());
+        machine.apply();
+        assert!(machine.rig(&["rollback", &id]).status.success());
+        assert_eq!(fs::read_to_string(link.join("worker.json")).unwrap(), DEPLOYS);
+    }
+}
+
+/// Git alone changes what such a link shows, before anything is applied.
+#[cfg(unix)]
+#[test]
+fn a_rollback_checks_out_no_worker_policy_that_the_owner_linked() {
+    // The policy of each revision, where the second is the one that counts.
+    for policies in [[Some(DEPLOYS), Some(NO_JOBS)], [Some(DEPLOYS), None], [None, Some(NO_JOBS)]] {
+        for link in ["argus", "argus/worker.json"] {
+            let machine = Machine::new();
+            let source = machine.repo().join("argus/worker.json");
+            fs::create_dir(machine.repo().join("argus")).unwrap();
+            fs::write(machine.repo().join("argus/note"), "").unwrap();
+            let place = machine.home().join(".config").join(link);
+            fs::create_dir_all(place.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(machine.repo().join(link), &place).unwrap();
+            for (n, policy) in policies.iter().enumerate() {
+                let _ = fs::remove_file(&source);
+                if let Some(policy) = policy {
+                    fs::write(&source, policy).unwrap();
+                }
+                machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n");"#));
+                machine.apply();
+            }
+            machine.commit(r#"m.text("~/.greeting", "last\n");"#);
+            machine.apply();
+            let ids: Vec<_> = machine.runs().iter().map(|run| run["id"].clone()).collect();
+            // Git adds a line here for every checkout.
+            let head = machine.repo().join(".git/logs/HEAD");
+            let moves = fs::read(&head).unwrap();
+            refuses(&machine, ids[2].as_str().unwrap(), "reads its policy from this checkout");
+            assert_eq!(fs::read(&head).unwrap(), moves, "the checkout moved");
+            let done = machine.rig(&["rollback", ids[1].as_str().unwrap()]);
+            assert!(done.status.success(), "the same policy: {done:?}");
+        }
+    }
+}
+
+/// The dry run knows the values of this checkout. The run knows those of the revision it goes to, and stops
+/// before its first change.
+#[cfg(unix)]
+#[test]
+fn a_rollback_whose_values_give_another_worker_policy_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new();
+    let varlock = machine.home().join("programs/varlock");
+    fs::create_dir_all(varlock.parent().unwrap()).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = [varlock.parent().unwrap().into()].into_iter().chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(path).unwrap();
+    let rig = |args: &[&str]| machine.start(args).env("PATH", &path).output().unwrap();
+    let script = r#"#!/bin/sh
+[ "$1" = --version ] && echo 1.25.0 && exit
+echo "$1" >> "$HOME/asked"
+jobs=$(cat "$HOME/repo/jobs")
+echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
+"#;
+    fs::write(&varlock, script).unwrap();
+    fs::set_permissions(&varlock, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(machine.repo().join(".env.schema"), "# @defaultSensitive=false\n# ---\nJOBS=\n")
+        .unwrap();
+    let calls = |greeting: &str, policy: &str| {
+        format!(r#"m.text("~/.greeting", "{greeting}\n"); m.text("{MANAGED_POLICY}", {policy});"#)
+    };
+    let policy = machine.home().join(MANAGED_POLICY.trim_start_matches("~/"));
+    for jobs in ["deploy", "none"] {
+        fs::write(machine.repo().join("jobs"), jobs).unwrap();
+        machine.commit(&calls(jobs, "env.JOBS"));
+        let applied = rig(&["apply"]);
+        assert!(policy.exists(), "{}", said(&applied));
+    }
+    assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    assert!(rig(&["rollback", &id, "--dry-run"]).status.success());
+    let before = machine.shot();
+    let refused = rig(&["rollback", &id]);
+    let why = said(&refused);
+    assert_eq!(refused.status.code(), Some(3), "{why}");
+    assert!(why.contains(&format!("change the Argus worker policy in {MANAGED_POLICY}")), "{why}");
+    assert_eq!((machine.shot(), marker(&machine).exists()), (before, false));
+    assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
+
+    // Nothing is looked up for a rollback that is blocked anyway, or for a file that is no policy.
+    let asked = machine.home().join("asked");
+    fs::remove_file(&asked).unwrap();
+    let draft = machine.repo().join("draft");
+    fs::write(&draft, "").unwrap();
+    assert_eq!(rig(&["rollback", &id, "--dry-run"]).status.code(), Some(3));
+    fs::remove_file(&draft).unwrap();
+    let other = r#"m.text("~/.other", env.JOBS);"#;
+    for greeting in ["earlier", "later"] {
+        machine.commit(&format!("{} {other}", calls(greeting, "\"none\"")));
+        assert!(rig(&["apply"]).status.success());
+    }
+    fs::remove_file(&asked).unwrap();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let done = rig(&["rollback", &id, "--dry-run"]);
+    assert!(done.status.success(), "{done:?}");
+    assert!(!asked.exists(), "{:?}", fs::read_to_string(&asked));
 }

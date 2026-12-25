@@ -211,6 +211,7 @@ impl From<&Stopped> for Failure {
             | Stopped::Ask(_)
             | Stopped::Link(_)
             | Stopped::Worker(_)
+            | Stopped::WorkerPolicy(_)
             | Stopped::Save { stopped: None, .. } => failure,
         }
     }

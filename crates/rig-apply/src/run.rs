@@ -25,6 +25,7 @@ use rig_tools::{
 
 use crate::item::Kind;
 use crate::links::Links;
+use crate::policy::WorkerPolicies;
 use crate::question::Questions;
 use crate::report::{Gap, Ledger, Level, Printer, Report};
 use crate::skills::Skills;
@@ -137,7 +138,8 @@ pub struct Attended<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
     Everything,
-    /// Runs no step and undoes none. Their records stay as they are.
+    /// Runs no step and undoes none. Their records stay as they are, and so does the policy of an Argus
+    /// worker: a run that would change it stops before its first change.
     WithoutSteps,
     /// Only the files edited key by key, so a key an app changed is put back. It saves no result.
     Settings,
@@ -191,6 +193,8 @@ pub enum Stopped {
     Link(#[from] LinkError),
     #[error("suspend the Argus worker: {0}")]
     Worker(#[from] rig_worker::ActivationError),
+    #[error("going back would change the Argus worker policy in {}, which a rollback never does", .0.join(" and "))]
+    WorkerPolicy(Vec<&'static str>),
     #[error("{}save the state: {error}", .stopped.as_ref().map(|why| format!("{why}\n")).unwrap_or_default())]
     Save { stopped: Option<Box<Stopped>>, error: StateError },
 }
@@ -223,6 +227,8 @@ pub struct Run<'a> {
     pub links: Links,
     pub steps: Steps,
     pub skills: Skills,
+    /// The worker policies that this run may not touch.
+    pub policies: Option<WorkerPolicies>,
 }
 
 /// Applies the checkout to the machine.
@@ -291,6 +297,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         after: AfterRelease::default(),
         links: Links::default(),
         skills: Skills::default(),
+        policies: (extent == Extent::WithoutSteps).then(|| WorkerPolicies::of(&place.home)),
     };
     if !dry_run {
         run.sweep(now());
@@ -303,6 +310,12 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
 const NO_LIMITS: StepLimits = StepLimits { check: None, command: None };
 
 impl Run<'_> {
+    /// Whether this run leaves what is at `path` alone. It found before that nothing changes there, and
+    /// someone may have removed a policy since, as while a question was open.
+    pub fn leaves(&self, path: &Path) -> bool {
+        self.policies.as_ref().is_some_and(|policies| policies.includes(path))
+    }
+
     /// Stops the run between two changes once someone interrupted it.
     pub fn go_on(&self) -> Result<(), Stopped> {
         if self.place.interrupt.is_raised() { Err(Stopped::Interrupted) } else { Ok(()) }
@@ -439,6 +452,15 @@ impl Run<'_> {
         let verdicts = plan.calls.iter().map(|call| values.known.decide(&call.when)).collect();
         let calls = Calls { plan, config, values: &values, verdicts, files, overwrite };
         self.prepare_worker(Some(&calls))?;
+        if let Some(policies) = &self.policies {
+            let known = &calls.values.known;
+            let touched =
+                policies.touched_by(plan, known, self.place, self.state, &self.links.recorded);
+            let touched = touched.map_err(Stopped::State)?;
+            if !touched.is_empty() {
+                return Err(Stopped::WorkerPolicy(touched));
+            }
+        }
         if self.extent != Extent::WithoutSteps {
             self.undo_released(&calls)?;
         }

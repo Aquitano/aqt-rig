@@ -369,6 +369,9 @@ impl<'a> Run<'a> {
         mut plan: links::Plan,
         from: Option<(&Calls<'_>, &Link)>,
     ) -> Result<(), Stopped> {
+        if plan.entries.iter().any(|entry| self.leaves(&entry.path)) {
+            return Ok(());
+        }
         let agreed = plan.entries.iter().any(|entry| self.links.agreed.contains(&entry.path));
         if agreed && !self.is_preview {
             let of_links = |state: &mut State| std::mem::take(&mut state.links);

@@ -2,15 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 
-use rig_apply::{Extent, departures};
+use rig_apply::{Extent, Stopped, WorkerPolicies, departures};
 use rig_config::{
-    Config, PinCheck, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree, expand_home,
-    leads_to,
+    Config, Known, PinCheck, Plan, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree,
+    expand_home, facts, user,
 };
 use rig_native::links::{LinkError, located, resolve, same_path, target};
-use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId};
-use rig_sync::{Git, GitError, Revision, SyncSource, list};
+use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, load};
+use rig_sync::{Git, GitError, RepoPath, Revision, SyncSource, list};
 use rig_system::read_commit;
+use rig_tools::{Tools, Values, names};
 use serde::Serialize;
 
 use crate::applying::{Applied, ApplyJson, Applying};
@@ -21,11 +22,6 @@ use crate::commands::resume::leftovers::own_files;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
-
-/// What an Argus worker reads its policy from. It takes a change at once, so an earlier one would let
-/// jobs run again that were revoked since.
-const WORKER_POLICIES: [&str; 2] =
-    ["~/.config/argus/worker.json", "~/.config/argus/rig-worker.json"];
 
 #[derive(clap::Args)]
 pub struct Rollback {
@@ -114,6 +110,10 @@ fn apply_historical(
             extent: Extent::WithoutSteps,
             ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
+        // It stopped before it changed anything, so there is nothing to hold.
+        if let Some(stopped @ Stopped::WorkerPolicy(_)) = &report.stopped {
+            return Err(Failure::from(stopped).ending(Exit::NeedsYou));
+        }
         Ok(Applied::new(session, &place, report, false))
     });
     back_to(&git, &branch).map_err(|error| {
@@ -300,28 +300,41 @@ impl Preview {
             }
         }
         let drift = match &target {
-            Some((plan, _)) => Self::drift(&run, plan, session),
+            Some((plan, ..)) => Self::drift(&run, plan, session),
             None => None,
         };
         let linked = match (&target, &run.revision) {
-            (Some((_, links)), Some(revision)) => {
+            (Some((_, links, _)), Some(revision)) => {
                 Linked::all(links.clone(), &git, repo, revision).map_err(Failure::new)?
             }
             (None, _) | (_, None) => Vec::new(),
         };
-        let (comparison, steps) = match target {
-            Some((target, _)) => match Self::now(found, session) {
+        let policies = WorkerPolicies::of(&session.home);
+        if let (Some(_), Some(revision), Some(head)) =
+            (&target, &run.revision, git.head().map_err(Failure::new)?)
+        {
+            // The owner may have a link into the checkout, which git alone changes then.
+            let shows = |path: &RepoPath| policies.includes(&path.local(repo));
+            let is_shown = policies.includes(repo)
+                && git.changed(&head, revision).map_err(Failure::new)?.iter().any(shows);
+            if is_shown {
+                obstacles.push("an Argus worker reads its policy from this checkout, and that revision has another one there".into());
+            }
+        }
+        let (comparison, steps) = match &target {
+            Some((target, ..)) => match Self::now(found, session) {
                 Ok(now) => {
-                    obstacles.extend(other_worker_policy(&now, &target, &linked));
-                    (Some(target.compare(&now)), different_steps(&now, &target))
+                    if has_other_policy(&policies, &session.home, &now, target, &linked) {
+                        obstacles.push("that revision has another Argus worker policy than this checkout, and a rollback never brings one back".into());
+                    }
+                    (Some(target.compare(&now)), different_steps(&now, target))
                 }
                 Err(failure) => {
                     session.go_on()?;
-                    let has_policy = |file: &str| {
-                        let path = expand_home(Path::new(file), &session.home);
-                        target.declares(file) || path.symlink_metadata().is_ok()
+                    let is_meant = |target: &str| {
+                        policies.includes(&expand_home(Path::new(target), &session.home))
                     };
-                    if WORKER_POLICIES.into_iter().any(has_policy) {
+                    if policies.exist() || target.declares(is_meant) {
                         obstacles.push("this machine or that revision has an Argus worker policy, and the current config cannot be read to compare it, so jobs revoked since could run again".into());
                     }
                     unread = failure.message;
@@ -334,6 +347,13 @@ impl Preview {
             obstacles.push(
                 "the target changes install steps, so rollback refuses to run or undo them".into(),
             );
+        }
+        if let Some((.., plan)) = &target {
+            let is_blocked = !obstacles.is_empty();
+            let touched = touched_policies(&policies, plan, found, session, is_blocked)?;
+            if !touched.is_empty() {
+                obstacles.push(Stopped::WorkerPolicy(touched).to_string());
+            }
         }
         let is_supported = obstacles.is_empty();
         Ok(Self {
@@ -373,13 +393,13 @@ impl Preview {
         Ok(config.describe(&choice.profile)?)
     }
 
-    /// What the revision of the run declares for its profile, and the links it makes.
+    /// What the revision of the run declares for its profile, the links it makes, and its plan.
     fn target(
         run: &Run,
         session: &Session<'_>,
         repo: &Path,
         obstacles: &mut Vec<String>,
-    ) -> Result<Option<(ProfilePlan, Vec<RepoLink>)>, Failure> {
+    ) -> Result<Option<(ProfilePlan, Vec<RepoLink>, Plan)>, Failure> {
         let (Some(revision), Some(profile)) = (&run.revision, &run.profile) else {
             obstacles.push("that run has no revision or no profile to go back to".into());
             return Ok(None);
@@ -391,7 +411,11 @@ impl Preview {
                 build(&machine.streams.err, folder, &session.home, &machine.interrupt)
             };
             let config = Config::read(Tree::of_commit(folder, files), built);
-            (pin, config.describe(profile).and_then(|plan| Ok((plan, config.repo_links(profile)?))))
+            let plan = config.describe(profile).and_then(|described| {
+                let links = config.repo_links(profile)?;
+                Ok((described, links, config.plan(profile, session.os())?))
+            });
+            (pin, plan)
         });
         session.go_on()?;
         let (pin, plan) = match read {
@@ -412,24 +436,47 @@ impl Preview {
     }
 }
 
-/// Why a rollback may not go to a plan with another policy for an Argus worker. A link shows the target
-/// revision while the rollback applies it.
-fn other_worker_policy(
+/// Whether a plan has another policy for an Argus worker. A link shows the target revision while the
+/// rollback applies it.
+fn has_other_policy(
+    policies: &WorkerPolicies,
+    home: &Path,
     now: &ProfilePlan,
     target: &ProfilePlan,
     linked: &[Linked],
-) -> Option<String> {
-    let links: Vec<_> = linked.iter().flat_map(|linked| &linked.links).collect();
-    let differs = |file: &&str| {
-        !target.is_same_at(now, file) || links.iter().any(|link| leads_to(&link.target, file))
+) -> bool {
+    let is_meant = |target: &str| policies.includes(&expand_home(Path::new(target), home));
+    let mut links = linked.iter().flat_map(|linked| &linked.links);
+    !target.is_same_at(now, is_meant) || links.any(|link| is_meant(&link.target))
+}
+
+/// The worker policies on this machine that applying the plan would change, whatever the checkout
+/// declares now. The run asks again with the values that revision gets. A rollback that is blocked anyway
+/// starts no program for a value.
+fn touched_policies(
+    policies: &WorkerPolicies,
+    plan: &Plan,
+    found: &Checkout,
+    session: &Session<'_>,
+    is_blocked: bool,
+) -> Result<Vec<&'static str>, Failure> {
+    let (place, state) = (session.place(found.repo.clone()), session.state());
+    let mut own = plan.clone();
+    own.calls.retain(|call| {
+        let path = |target| expand_home(Path::new(target), &session.home);
+        call.target().is_some_and(|target| policies.includes(&path(target)))
+    });
+    let facts = facts(&session.home, user(|name| session.machine.variable(name)), plan.os);
+    let known = if names(&own).is_empty() {
+        Known { facts, ..Known::default() }
+    } else if is_blocked {
+        return Ok(Vec::new());
+    } else {
+        Values::load(&Tools::new(&place), &own, facts).map_err(Failure::new)?.known
     };
-    let files: Vec<_> = WORKER_POLICIES.into_iter().filter(differs).collect();
-    (!files.is_empty()).then(|| {
-        format!(
-            "that revision has another Argus worker policy in {}, and a rollback never brings one back",
-            files.join(" and ")
-        )
-    })
+    session.go_on()?;
+    let links = load(&state).map_err(Failure::new)?.links;
+    policies.touched_by(plan, &known, &place, &state, &links).map_err(Failure::new)
 }
 
 /// The names of the steps that only one plan has or that differ.

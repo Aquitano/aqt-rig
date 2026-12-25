@@ -8,6 +8,7 @@
 mod files;
 mod item;
 mod links;
+mod policy;
 mod question;
 mod report;
 mod run;
@@ -17,6 +18,7 @@ mod text;
 mod worker;
 
 pub use item::{Action, Item, Key, KeyOutcome, Kind, Reason};
+pub use policy::WorkerPolicies;
 pub use question::Questions;
 pub use report::{Gap, Level, Printer, Report, is_held_by_pin};
 pub use run::{

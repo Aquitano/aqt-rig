@@ -116,6 +116,11 @@ impl Run<'_> {
 
     /// Writes a file, or gives back what is no longer declared in it, and says whether it failed.
     pub fn file(&mut self, calls: &Calls<'_>, file: &TargetFile<'_>) -> bool {
+        if self.leaves(&file.path(&self.place.home)) {
+            let text = format!("{}: left as it is for the Argus worker", file.target);
+            self.out.say(Level::Info, "file", text);
+            return false;
+        }
         let files = self.files(calls);
         let outcome = if self.is_preview {
             files.preview(file, &mut self.after)
