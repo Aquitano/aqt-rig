@@ -239,6 +239,31 @@ impl<'a> Timer<'a> {
         })
     }
 
+    /// A disabled job can return on login. Check the saved definition too, without starting
+    /// another executable named there to find out which release it is.
+    pub fn absent_or_matches(&self, job: &Job) -> Result<bool> {
+        let Some(name) = self.name() else { return Ok(true) };
+        let expected = self.scheduler.files(name, job);
+        let mut present = 0;
+        for file in &expected {
+            if let Some(info) =
+                if_there(file.path.symlink_metadata()).map_err(TimerError::io(&file.path))?
+            {
+                if !info.is_file() || read(&file.path)?.as_ref() != Some(file) {
+                    return Ok(false);
+                }
+                present += 1;
+            }
+        }
+        if present == 0 {
+            return Ok(true);
+        }
+        if present != expected.len() {
+            return Ok(false);
+        }
+        self.command_matches(name, job)
+    }
+
     /// The binary the job runs when it is on and differs from `want` in nothing but that. A job the
     /// owner edited has none.
     pub fn other_binary(&self, want: &Job) -> Result<Option<PathBuf>> {
@@ -259,9 +284,16 @@ impl<'a> Timer<'a> {
             Scheduler::Launchd { .. } | Scheduler::WindowsTasks { .. } => return Ok(false),
         }
         let Some(binary) = self.written_binary(name, job) else { return Ok(false) };
-        let shown = self.programs.run(&show_command(name)).map_err(TimerError::Ask)?;
         let job = Job { binary, ..job.clone() };
-        Ok(is_other_command(&String::from_utf8_lossy(&shown), &job))
+        Ok(!self.command_matches(name, &job)?)
+    }
+
+    fn command_matches(&self, name: &str, job: &Job) -> Result<bool> {
+        if !matches!(self.scheduler, Scheduler::Systemd { .. }) {
+            return Ok(true);
+        }
+        let shown = self.programs.run(&show_command(name)).map_err(TimerError::Ask)?;
+        Ok(!is_other_command(&String::from_utf8_lossy(&shown), job))
     }
 
     /// Whether systemd starts the user's timers at boot, so the job runs without a login. `None` off

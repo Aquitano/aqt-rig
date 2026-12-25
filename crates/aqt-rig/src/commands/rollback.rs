@@ -262,6 +262,7 @@ impl Preview {
     fn of(run: Run, found: &Checkout, session: &mut Session<'_>) -> Result<Self, Failure> {
         let repo = &found.repo.path;
         let mut obstacles = Vec::new();
+        obstacles.extend(session.rollback_timer_obstacle(repo)?);
         match run.ended.map(|ended| ended.end) {
             Some(RunEnd::Complete | RunEnd::Partial) => {}
             Some(RunEnd::Failed) => obstacles.push("that run failed".into()),

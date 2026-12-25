@@ -67,6 +67,8 @@ A damaged marker, one of a later version and a link that leads nowhere are holds
 
 ## An older aqt-rig during a hold
 
+Both preview and rollback check Rig's saved sync job, even if it is disabled. Missing definitions are allowed. A partial set of files, a link, an unreadable or changed definition, a different executable path or an unexpected systemd command blocks rollback with `old-writer`. Run `aqt-rig timer off` or register the current binary with `aqt-rig timer on` first. The check never runs the executable named by a different job. It cannot find jobs under other names, a scheduler registration whose files have all disappeared, or older processes already running.
+
 The current Rust build and the Go source on this branch stop the same commands when `rollback.json` exists. Go has no `resume`, does not read what the marker holds and does not show it in `status`, so its message names the release that rolled back. The comparison of both programs covers all else. A release made before this handshake does not know the marker and can still run during a hold. The release cutover must stop old timers and services before enabling rollback unattended. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
 
 A later format gets a new version. An aqt-rig that meets a version it does not know treats the machine as held and changes nothing.
@@ -75,7 +77,7 @@ A later format gets a new version. An aqt-rig that meets a version it does not k
 
 - A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files back.
 - The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
-- With a timer or a worker service that starts an older release, a rollback is refused as `old-writer` and the disk is as before. A worker counts by the process that runs, not only by the file at its path: an upgrade replaces the file while the old process still finishes a claim.
+- Verify the live scheduler registration on each system in addition to the saved definition. Identify worker versions by the process still running. Replacing the binary can leave an older worker finishing a job.
 - The Go binary from this handshake runs `sync` in each phase of a hold: it stops and moves nothing. A binary from before this change does not know `rollback.json`, so the cutover must remove it from scheduled paths before a hold can be created.
 - The target's pin does not fit, or its commit is gone: refused before any change.
 - A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.

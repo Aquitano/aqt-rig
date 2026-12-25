@@ -1307,7 +1307,7 @@ impl rig_system::Programs for Scheduler {
     fn run(&self, call: &rig_system::Call<'_>) -> Result<Vec<u8>, rig_system::CallError> {
         self.0.lock().unwrap().push(call.to_string());
         let asks_version = call.args.iter().any(|arg| arg == "--version");
-        Ok(if asks_version { "aqt-rig version 0.11.0 (commit abc)\n".into() } else { Vec::new() })
+        Ok(if asks_version { "aqt-rig version 0.12.0 (commit abc)\n".into() } else { Vec::new() })
     }
 }
 
@@ -1340,16 +1340,29 @@ fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
     assert_eq!(run("0.11.0", &["timer", "on"]).0, 0);
     let old = job();
     assert!(old.contains("/0.11.0"), "{old}");
+    let before = machine.shot();
+    ran.lock().unwrap().clear();
+    for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
+        let (code, said) = run("0.12.0", args);
+        assert_eq!(code, 3, "{said}");
+        assert!(said.contains("old-writer") && said.contains("timer off"), "{said}");
+        assert_eq!(machine.shot(), before);
+        assert!(!marker(&machine).exists());
+        assert_eq!(job(), old);
+    }
+    assert!(ran.lock().unwrap().is_empty(), "started an unknown binary");
+    assert_eq!(run("0.12.0", &["timer", "on"]).0, 0);
+    let old = job();
     assert_eq!(run("0.12.0", &["rollback", &id]).0, 0);
     ran.lock().unwrap().clear();
     for args in [&["timer", "on"][..], &["sync"], &["apply"]] {
         assert_eq!(run("0.12.0", args).0, 3, "{args:?}");
     }
     assert_eq!((job(), ran.lock().unwrap().len()), (old, 0));
-    let (code, said) = run("0.12.0", &["resume"]);
+    let (code, said) = run("0.13.0", &["resume"]);
     assert_eq!(code, 0, "{said}");
-    assert!(said.contains("moved aqt-rig-sync from release 0.11.0 to 0.12.0"), "{said}");
-    assert!(job().contains("/0.12.0"), "{}", job());
+    assert!(said.contains("moved aqt-rig-sync from release 0.12.0 to 0.13.0"), "{said}");
+    assert!(job().contains("/0.13.0"), "{}", job());
 }
 
 /// What a dry run and a real rollback to a run answer when both refuse, with nothing changed.

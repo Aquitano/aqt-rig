@@ -87,6 +87,25 @@ fn summary(rig: &Rig) -> String {
 }
 
 impl Session<'_> {
+    /// An older scheduled sync would silently undo a rollback. A custom job must be stopped
+    /// by its owner before creating the hold.
+    pub fn rollback_timer_obstacle(&self, repo: &Path) -> Result<Option<String>, Failure> {
+        let rig = Rig::load(repo).0;
+        let schedule = self.schedule(repo, Some(&rig), &self.machine.interrupt)?;
+        let check = |timer: Timer<'_>| match &schedule.wanted {
+            Some(job) => timer.absent_or_matches(job),
+            None => Ok(false),
+        };
+        let reason = match schedule.timer().and_then(check) {
+            Ok(true) => return Ok(None),
+            Ok(false) => "the saved sync job differs from the one this aqt-rig schedules".into(),
+            Err(error) => format!("the saved sync job cannot be verified ({error})"),
+        };
+        Ok(Some(format!(
+            "old-writer: {reason}. An older sync could undo the rollback. Run `aqt-rig timer off` or register this binary with `aqt-rig timer on` first"
+        )))
+    }
+
     /// Refuses a timer that systemd would never load, since it reads the units of a user only from
     /// their own home folder.
     pub fn check_timer(&self) -> Result<(), Failure> {

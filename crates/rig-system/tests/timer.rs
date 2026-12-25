@@ -233,6 +233,43 @@ fn mac(home: &Path) -> Host {
 }
 
 #[test]
+fn rollback_checks_the_saved_job_even_when_the_scheduler_is_off() {
+    for os in [Os::Linux, Os::Mac, Os::Windows] {
+        let home = tempfile::tempdir().unwrap();
+        let host = Host { os, other_home: false, ..mac(home.path()) };
+        let job = |binary: &str| {
+            Job::new(binary.as_ref(), home.path(), "/repo".as_ref(), Duration::from_hours(1))
+                .unwrap()
+        };
+        let current = job("/new/aqt-rig");
+        let programs = Script::new(vec![End::Prints(String::new())]);
+        let mut timer = Timer::new("aqt-rig", &host, &programs).unwrap();
+        assert!(timer.absent_or_matches(&current).unwrap());
+        assert!(programs.ran.borrow().is_empty());
+        timer.turn_on(&job("/old/aqt-rig")).unwrap();
+        programs.ran.take();
+        assert!(!timer.absent_or_matches(&current).unwrap());
+        assert!(programs.ran.borrow().is_empty());
+        timer.turn_on(&current).unwrap();
+        assert!(timer.absent_or_matches(&current).unwrap());
+        if os == Os::Linux {
+            let override_job = Script::new(vec![End::Prints("argv[]=/other sync ;".into())]);
+            let other = Timer::new("aqt-rig", &host, &override_job).unwrap();
+            assert!(!other.absent_or_matches(&current).unwrap());
+        }
+        let path = definitions(home.path()).pop().unwrap();
+        fs::write(&path, "edited").unwrap();
+        assert!(!timer.absent_or_matches(&current).unwrap());
+        fs::remove_file(&path).unwrap();
+        if os == Os::Linux {
+            assert!(!timer.absent_or_matches(&current).unwrap(), "partial registration");
+        }
+        std::os::unix::fs::symlink("missing", path).unwrap();
+        assert!(!timer.absent_or_matches(&current).unwrap());
+    }
+}
+
+#[test]
 fn another_home_names_its_job_once_and_never_as_the_users_own() {
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let programs = Script::new(vec![End::Prints(String::new())]);
