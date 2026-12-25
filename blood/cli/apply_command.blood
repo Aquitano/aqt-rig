@@ -88,8 +88,9 @@ fn apply_here(at: Here, repo: Repo, dry: bool, overwrite: Vec<str>, require_valu
             Interrupted {} => fail was_interrupted(),
         }
     }
-    let report = run_apply(at, built, ApplyAsk { home: at.home.clone(), repo: repo.path.clone(), chosen: repo.chosen, dry, overwrite: overwrite.clone() }, mut out)?
+    let ran: Result<ApplyReport, Stop> = try run_apply(at, built, ApplyAsk { home: at.home.clone(), repo: repo.path.clone(), chosen: repo.chosen, dry, overwrite: overwrite.clone() }, mut out)
     follow_upgrade(at, repo.path, dry, mut out)
+    let report = match move ran { .Ok(report) => report, .Err(stop) => fail stop }
     let answer = Answer { result: report.json(dry, repo.path) }
     if !report.failed.is_empty() {
         out.say("fail", "failed", std.text.join(report.failed, ", "))
