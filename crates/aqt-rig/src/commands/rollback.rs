@@ -9,7 +9,7 @@ use rig_config::{
 };
 use rig_native::links::{LinkError, located, resolve, same_path, target};
 use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, load};
-use rig_sync::{Git, GitError, RepoPath, Revision, SyncSource, list};
+use rig_sync::{Git, GitError, RepoPath, SyncSource, list};
 use rig_system::read_commit;
 use rig_tools::{Tools, Values, names};
 use serde::Serialize;
@@ -154,23 +154,16 @@ struct Linked {
 }
 
 impl Linked {
-    fn all(
-        links: Vec<RepoLink>,
-        git: &Git,
-        repo: &Path,
-        target: &Revision,
-    ) -> Result<Vec<Self>, GitError> {
-        let Some(head) = git.head()? else { return Ok(Vec::new()) };
-        let changed = git.changed(&head, target)?;
+    fn all(links: &[RepoLink], repo: &Path, changed: &[RepoPath]) -> Vec<Self> {
         let mut sources: BTreeMap<String, Vec<RepoLink>> = BTreeMap::new();
-        for link in links.into_iter().filter(|link| changed.iter().any(|path| link.shows(path))) {
-            sources.entry(link.source.clone()).or_default().push(link);
+        for link in links.iter().filter(|link| changed.iter().any(|path| link.shows(path))) {
+            sources.entry(link.source.clone()).or_default().push(link.clone());
         }
         let linked = sources.into_iter().map(|(source, links)| {
             let is_on_branch = repo.join(&source).exists();
             Self { source, links, is_on_branch }
         });
-        Ok(linked.collect())
+        linked.collect()
     }
 
     /// Leaves out what the home folder does not link here, since its condition does not hold on this
@@ -303,24 +296,23 @@ impl Preview {
             Some((plan, ..)) => Self::drift(&run, plan, session),
             None => None,
         };
+        let policies = WorkerPolicies::of(&session.home);
         let linked = match (&target, &run.revision) {
             (Some((_, links, _)), Some(revision)) => {
-                Linked::all(links.clone(), &git, repo, revision).map_err(Failure::new)?
+                let changed = match git.head().map_err(Failure::new)? {
+                    Some(head) => git.changed(&head, revision).map_err(Failure::new)?,
+                    None => Vec::new(),
+                };
+                // A link made by the owner can show a different policy as soon as Git switches.
+                if policies.includes(repo)
+                    && changed.iter().any(|path| policies.includes(&path.local(repo)))
+                {
+                    obstacles.push("an Argus worker reads its policy from this checkout, and that revision has another one there".into());
+                }
+                Linked::all(links, repo, &changed)
             }
             (None, _) | (_, None) => Vec::new(),
         };
-        let policies = WorkerPolicies::of(&session.home);
-        if let (Some(_), Some(revision), Some(head)) =
-            (&target, &run.revision, git.head().map_err(Failure::new)?)
-        {
-            // The owner may have a link into the checkout, which git alone changes then.
-            let shows = |path: &RepoPath| policies.includes(&path.local(repo));
-            let is_shown = policies.includes(repo)
-                && git.changed(&head, revision).map_err(Failure::new)?.iter().any(shows);
-            if is_shown {
-                obstacles.push("an Argus worker reads its policy from this checkout, and that revision has another one there".into());
-            }
-        }
         let (comparison, steps) = match &target {
             Some((target, ..)) => match Self::now(found, session) {
                 Ok(now) => {
@@ -334,8 +326,8 @@ impl Preview {
                     let is_meant = |target: &str| {
                         policies.includes(&expand_home(Path::new(target), &session.home))
                     };
-                    if policies.exist() || target.declares(is_meant) {
-                        obstacles.push("this machine or that revision has an Argus worker policy, and the current config cannot be read to compare it, so jobs revoked since could run again".into());
+                    if policies.may_exist() || target.declares(is_meant) {
+                        obstacles.push("this machine or that revision may have an Argus worker policy, and the current config cannot be read to compare it, so jobs revoked since could run again".into());
                     }
                     unread = failure.message;
                     (None, BTreeSet::new())

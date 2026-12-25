@@ -41,7 +41,7 @@ The ownership records stay the only source for giving a value back. The journal 
   - Applying the target would write, remove, give back or ask to replace a policy on this machine. A policy that is gone counts, and so does one whose value is missing, since nobody can tell what it would say.
   - The target declares a policy in another way than the current config, or only one of the two does. A link that leads there counts, since it shows the target while the rollback applies it.
   - A link on this machine, also one that no config declares, leads the worker to a file in the checkout that differs between the two commits or that only one of them has. Git alone would change it.
-  - The current config cannot be read, and the target or the machine has a policy.
+  - The current config cannot be read, and the target declares a policy or Rig cannot confirm that both policy files are absent.
 
   A policy that stays as it is stands in no rollback's way. All of this is checked before the checkout moves. The apply at the target checks the first case again, with the values that revision gets, before its first change. After that it writes to neither path.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.

@@ -1422,6 +1422,20 @@ fn a_rollback_brings_no_other_worker_policy_back() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_rollback_cannot_assume_a_worker_policy_is_absent_when_its_folder_is_unreadable() {
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "hello\n");"#);
+    machine.apply();
+    let id = machine.runs()[0]["id"].as_str().unwrap().to_owned();
+    machine.commit("this is no TypeScript");
+    let config = machine.home().join(".config");
+    fs::create_dir_all(&config).unwrap();
+    std::os::unix::fs::symlink("argus", config.join("argus")).unwrap();
+    refuses(&machine, &id, "the current config cannot be read to compare it");
+}
+
 /// A link shows the earlier revision while the rollback applies it, which is long enough for a worker.
 #[test]
 fn a_rollback_shows_no_worker_an_earlier_policy_through_a_link() {

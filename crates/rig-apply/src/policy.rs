@@ -25,9 +25,12 @@ impl WorkerPolicies {
         Self(POLICIES.map(|name| (name, ways_to(path_of(name, home)))).into())
     }
 
-    /// Whether anything is at the place of one.
-    pub fn exist(&self) -> bool {
-        self.0.iter().any(|(_, ways)| ways.iter().any(|way| way.symlink_metadata().is_ok()))
+    /// An unreadable folder cannot tell us that a policy is absent.
+    pub fn may_exist(&self) -> bool {
+        self.0.iter().any(|(_, ways)| {
+            ways.iter()
+                .any(|way| !way.symlink_metadata().is_err_and(|e| rig_native::is_missing(&e)))
+        })
     }
 
     /// The policies that are at `path`, in it, or behind a link at it.
