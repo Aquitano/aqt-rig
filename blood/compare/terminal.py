@@ -2,11 +2,17 @@
 
 python3 terminal.py <go> <blood>     It needs pywinpty on Windows."""
 import os, re, signal, sys, threading, time
-from stories import MISE, SYSTEM, WINDOWS, World, cfg, clone, program, put, src
+from stories import MISE, SYSTEM, WINDOWS, World, cfg, clone, local_tool, program, put, src
 if WINDOWS: from winpty import PtyProcess
 else: import pty, select
 
 bad = 0
+
+
+def ready(w, fresh, prompt):
+    # "upgrading" precedes the spawn. Interrupt only once the grandchild exists.
+    if prompt is None: return os.path.isfile(os.path.join(w.home, ".started"))
+    return plain(fresh).rstrip().endswith(prompt)
 
 
 def talk(w, args, answers):
@@ -23,7 +29,7 @@ def talk(w, args, answers):
     heard = 0
     while p.isalive() and time.time() - began < 60:
         time.sleep(0.2)
-        if todo and plain("".join(seen[heard:])).rstrip().endswith(todo[0][0]):
+        if todo and ready(w, "".join(seen[heard:]), todo[0][0]):
             heard = len(seen); p.write(todo.pop(0)[1])
     if p.isalive(): p.terminate(force=True); return None, plain("".join(seen)), todo
     time.sleep(0.5)
@@ -40,9 +46,12 @@ def talk_unix(w, args, answers):
             try: said = os.read(screen, 4096)
             except OSError: break
             if not said: break
-            seen += said.decode("utf-8", "replace"); fresh += said.decode("utf-8", "replace")
-            if todo and plain(fresh).rstrip().endswith(todo[0][0]): fresh = ""; os.write(screen, todo.pop(0)[1].encode())
-        elif todo and plain(fresh).rstrip().endswith(todo[0][0]): fresh = ""; os.write(screen, todo.pop(0)[1].encode())
+            text = said.decode("utf-8", "replace")
+            seen += text
+            fresh += text
+        if todo and ready(w, fresh, todo[0][0]):
+            fresh = ""
+            os.write(screen, todo.pop(0)[1].encode())
     late = time.time() - began >= 60
     if late: os.kill(pid, signal.SIGKILL)
     code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]); os.close(screen)
@@ -88,12 +97,16 @@ values = [src(".env.schema", "# The address in commits\n# @required @sensitive=f
           cfg('m.text("~/.a", env.MAIL)\nm.text("~/.t", env.TOKEN)'), clone]
 check("init downloads after a yes, asks for values and shows no secret", "values", values, init, [("[y/N]:", "y\r\n"), ("MAIL:", "me@x é\r\n"), ("TOKEN:", "s3cret-word\r\n")],
       lambda w, code, screen, left: code == 0 and not left and "The address in commits" in screen and "s3cret" not in screen and text(w, "home/.a") == "me@x é" and text(w, "home/.t") == "s3cret-word")
-late = 'start "" /b cmd /c "ping -n 6 127.0.0.1 >nul & echo late>%USERPROFILE%\\.late"'
+late = 'start "" /b cmd /c "echo started>%USERPROFILE%\\.started & ping -n 6 127.0.0.1 >nul & echo late>%USERPROFILE%\\.late"'
 SLOW_SH = """#!/bin/sh
 [ "$1" = upgrade ] || { echo '{"node": [{"version":"1","installed":true,"active":true}]}'; exit; }
-(sleep 6; touch "$HOME/.late") & sleep 30; touch "$HOME/.up"
+(touch "$HOME/.started"; sleep 6; touch "$HOME/.late") & sleep 30; touch "$HOME/.up"
 """
-slow = lambda w: program(w, "mise", MISE.replace("(echo progress 1>&2", "(echo progress 1>&2 & " + late + " & ping -n 30 127.0.0.1 >nul"), SLOW_SH)
-check("Ctrl-C in an upgrade ends it and what it started", "upgrade", [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), slow], ["upgrade"], [("upgrading", "\x03")],
+def slow(w):
+    program(w, "mise", MISE.replace("(echo progress 1>&2", "(echo progress 1>&2 & " + late + " & ping -n 30 127.0.0.1 >nul"), SLOW_SH)
+    local_tool(w, "mise")
+
+
+check("Ctrl-C in an upgrade ends it and what it started", "upgrade", [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), slow], ["upgrade"], [(None, "\x03")],
       lambda w, code, screen, left: stopped(code) and not left and not time.sleep(8) and not any(os.path.exists(os.path.join(w.home, name)) for name in (".up", ".late")))
 sys.exit(bad > 0)
