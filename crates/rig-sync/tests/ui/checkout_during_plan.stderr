@@ -1,12 +1,12 @@
-error[E0599]: no method named `checkout_detached` found for struct `Git<rig_sync::git::mode::Plan>` in the current scope
+error[E0599]: no method named `checkout_detached` found for struct `rig_sync::Git<rig_sync::git::mode::Plan>` in the current scope
  --> tests/ui/checkout_during_plan.rs:5:9
   |
 5 |     dry.checkout_detached(old)?;
-  |         ^^^^^^^^^^^^^^^^^ method not found in `Git<rig_sync::git::mode::Plan>`
+  |         ^^^^^^^^^^^^^^^^^ method not found in `rig_sync::Git<rig_sync::git::mode::Plan>`
   |
-  = note: the method was found for `Git`
+  = note: the method was found for `rig_sync::Git`
 
-error[E0599]: no method named `checkout_branch` found for struct `Git<rig_sync::git::mode::Plan>` in the current scope
+error[E0599]: no method named `checkout_branch` found for struct `rig_sync::Git<rig_sync::git::mode::Plan>` in the current scope
  --> tests/ui/checkout_during_plan.rs:6:9
   |
 6 |     dry.checkout_branch("main")
