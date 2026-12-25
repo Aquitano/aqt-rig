@@ -221,6 +221,12 @@ impl Worker {
         while !(self.is_stopped
             || self.is_draining && self.active.is_empty() && self.pending.is_none())
         {
+            // `Stop` raises the shared interrupt before it queues the event. A finished job can be
+            // waiting at the same time, so inspect the flag before giving the slot to another job.
+            if self.setup.interrupt.is_raised() {
+                self.is_stopped = true;
+                break;
+            }
             let next = match self.finished.pop_front() {
                 Some(id) => Ok(Event::Finished(id)),
                 None => self.events.recv_timeout(left_until(self.next_beat)),
@@ -474,6 +480,9 @@ impl Worker {
     /// Claims for the slot a finished job freed, so a job that came since the last heartbeat does not
     /// wait for the next one. Only a Hub that holds claims open expects that.
     fn refill(&mut self) -> Result<(), Trouble> {
+        if self.setup.interrupt.is_raised() {
+            return Err(Trouble::Stopped);
+        }
         self.notice_replacement();
         let holds = self.reply.claim_wait > 0 && !self.reply.reserved;
         let has_time = Instant::now() < self.claims_end();
@@ -508,6 +517,9 @@ impl Worker {
     /// each refused. The answer to a claim that got none is still asked for while
     /// the worker drains, since the Hub may have given it a job.
     fn start_one(&mut self, wait: u32) -> Result<bool, Trouble> {
+        if self.setup.interrupt.is_raised() {
+            return Ok(false);
+        }
         let pending = match self.pending.take() {
             Some(pending) => pending,
             None if self.is_draining => return Ok(false),
@@ -525,12 +537,21 @@ impl Worker {
         let assignment = match answer {
             Ok(assignment) => assignment,
             Err(trouble) => {
-                self.pending = Some(pending).filter(|pending| Instant::now() < pending.until);
+                // A replacement must finish even when the claim cannot be answered. The Hub can
+                // expire this claim after the worker drops it, and retaining it would keep the
+                // draining loop alive forever.
+                if !self.is_draining {
+                    self.pending = Some(pending).filter(|pending| Instant::now() < pending.until);
+                }
                 return Err(trouble);
             }
         };
         let Some(assignment) = assignment else { return Ok(false) };
-        let attempt = Attempt::of(pending.claim.assigned(assignment).admit());
+        let attempt = if self.is_draining {
+            Attempt::of(Err(pending.claim.assigned(assignment).refuse(Denied::Draining)))
+        } else {
+            Attempt::of(pending.claim.assigned(assignment).admit())
+        };
         let attempt = attempt.map_err(Trouble::Refused)?;
         let is_admitted = matches!(attempt, Attempt::Admitted(_));
         self.is_offering &= is_admitted;

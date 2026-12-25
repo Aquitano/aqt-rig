@@ -59,6 +59,10 @@ pub enum Denied {
     PolicyChanged,
     #[error("the worker token changed after this job was offered")]
     TokenChanged,
+    #[error("the worker is stopping")]
+    Draining,
+    #[error("the job was not offered by this worker")]
+    NotOffered,
     #[error("Job is not configured on this worker")]
     NotConfigured,
     #[error("the job was already started")]
@@ -188,7 +192,9 @@ impl OfferSet {
 
     /// A claim for one of these offers, with an ID of its own.
     pub fn claim(&self) -> Claim {
-        Claim { grant: self.grant.clone(), request_id: uuid::Uuid::new_v4().to_string() }
+        let offers =
+            self.offers.iter().map(|offer| (offer.project.clone(), offer.task.clone())).collect();
+        Claim { grant: self.grant.clone(), offers, request_id: uuid::Uuid::new_v4().to_string() }
     }
 }
 
@@ -197,6 +203,7 @@ impl OfferSet {
 #[derive(Debug)]
 pub struct Claim {
     grant: Grant,
+    offers: Vec<(String, String)>,
     request_id: String,
 }
 
@@ -210,7 +217,7 @@ impl Claim {
     }
 
     pub fn assigned(self, assignment: Assignment) -> Assigned {
-        Assigned { grant: self.grant, assignment }
+        Assigned { grant: self.grant, offers: self.offers, assignment }
     }
 }
 
@@ -219,6 +226,7 @@ impl Claim {
 #[must_use]
 pub struct Assigned {
     grant: Grant,
+    offers: Vec<(String, String)>,
     assignment: Assignment,
 }
 
@@ -269,7 +277,7 @@ impl Assigned {
     /// Checks the job against what the machine allows now, before anything is prepared for it. A job
     /// is taken once, also when it is refused here.
     pub fn admit(self) -> Result<Admitted, Box<Refused>> {
-        let Self { grant, assignment } = self;
+        let Self { grant, offers, assignment } = self;
         let gate = &grant.0.gate;
         let found = gate.take(assignment.id()).and_then(|()| {
             let _lock = gate.lock()?;
@@ -277,6 +285,11 @@ impl Assigned {
             let project = grant.policy().projects.get(assignment.project());
             let project = project.ok_or(Denied::NotConfigured)?;
             let recipe = project.jobs.get(assignment.task()).ok_or(Denied::NotConfigured)?;
+            if !offers.iter().any(|(offered_project, offered_task)| {
+                offered_project == assignment.project() && offered_task == assignment.task()
+            }) {
+                return Err(Denied::NotOffered);
+            }
             Ok((project.clone(), recipe.clone()))
         });
         match found {
@@ -285,6 +298,11 @@ impl Assigned {
             }
             Err(reason) => Err(Box::new(Refused { grant, assignment, reason })),
         }
+    }
+
+    /// Refuses an assignment without preparing or launching it.
+    pub fn refuse(self, reason: Denied) -> Box<Refused> {
+        Box::new(Refused { grant: self.grant, assignment: self.assignment, reason })
     }
 }
 

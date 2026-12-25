@@ -266,6 +266,25 @@ fn an_offer_says_what_the_config_says() {
     );
 }
 
+#[test]
+fn a_claim_cannot_admit_a_project_that_was_not_offered() {
+    let folder = TempDir::new().unwrap();
+    let machine = Machine::new(&folder);
+    machine.apply(&config(&["test"]));
+    let offers =
+        machine.gate().grant().unwrap().offer(|id, _| (id == "missing").then(|| "a".repeat(40)));
+    let body = json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "project": "aqt-rig",
+        "task": "test",
+        "commit": "a".repeat(40),
+        "patch": "",
+    });
+    let assignment = Assignment::decode(body.to_string().as_bytes()).unwrap().unwrap();
+    let refused = offers.claim().assigned(assignment).admit().unwrap_err();
+    assert!(matches!(refused.reason, Denied::NotOffered));
+}
+
 /// A power cut can undo renames, so every file that was ever the record has to deny work.
 #[test]
 fn a_withdrawal_suspends_the_file_that_was_active_and_a_torn_one_denies() {

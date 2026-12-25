@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use rig_native::atomic::make_private_folder;
 use rig_native::if_there;
 use rig_native::links::resolve;
+use rig_sync::shown_url;
 use rig_worker::Project;
 use rig_worker::protocol::Assignment;
 
@@ -147,7 +148,7 @@ fn option(start: &str, path: &Path) -> OsString {
 /// branches, which clone records there. A repository without origin leaves the clone without one.
 fn point_origin_upstream(quiet: &NoHooks<'_>, repo: &Path, work: &Path) -> Result<(), GitError> {
     let upstream = match quiet.git(repo, &words(&["remote", "get-url", "origin"])) {
-        Ok(url) => Some(from_repo(repo, String::from_utf8_lossy(&url).trim())),
+        Ok(url) => Some(upstream_url(repo, String::from_utf8_lossy(&url).trim())),
         Err(GitError::Failed { code: Some(2), .. }) => None,
         Err(error) => return Err(error),
     };
@@ -180,6 +181,11 @@ fn point_origin_upstream(quiet: &NoHooks<'_>, repo: &Path, work: &Path) -> Resul
         quiet.git(work, &["symbolic-ref".as_ref(), name.as_ref(), leads_to.as_ref()])?;
     }
     Ok(())
+}
+
+fn upstream_url(repo: &Path, url: &str) -> OsString {
+    let url = shown_url(url.trim());
+    from_repo(repo, &url)
 }
 
 fn words<'a>(args: &[&'a str]) -> Vec<&'a OsStr> {
@@ -231,5 +237,27 @@ fn allow_removal(path: &Path, _: bool) {
         #[expect(clippy::permissions_set_readonly_false, reason = "Windows has no mode to widen")]
         permissions.set_readonly(false);
         let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upstream_url;
+    use std::path::Path;
+
+    #[test]
+    fn a_job_clone_does_not_keep_credentials_in_its_origin() {
+        assert_eq!(
+            upstream_url(Path::new("/repo"), "https://worker:secret@example.test/project.git"),
+            "https://example.test/project.git"
+        );
+    }
+
+    #[test]
+    fn a_relative_origin_stays_relative_to_the_project() {
+        assert_eq!(
+            upstream_url(Path::new("/repo"), "../upstream"),
+            Path::new("/repo/../upstream").as_os_str()
+        );
     }
 }
