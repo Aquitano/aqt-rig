@@ -403,6 +403,13 @@ impl Worker {
         };
         for entry in left {
             let path = entry.path();
+            if checkout::JobFolder::is_active(&path) {
+                (self.setup.log)(&format!(
+                    "leave unconfirmed job folder {} in place",
+                    path.display()
+                ));
+                continue;
+            }
             let removed = entry.file_type().and_then(|kind| {
                 if kind.is_dir() { checkout::remove(&path) } else { fs::remove_file(&path) }
             });

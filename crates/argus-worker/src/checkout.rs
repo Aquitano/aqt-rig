@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::make_private_folder;
+use rig_native::atomic::{make_private_folder, write_private};
 use rig_native::if_there;
 use rig_native::links::resolve;
 use rig_sync::shown_url;
@@ -47,15 +47,34 @@ fn disk(what: &'static str) -> impl Fn(io::Error) -> CheckoutError {
 #[must_use]
 pub struct JobFolder(PathBuf);
 
+/// A folder with this marker may still belong to a job whose worker was interrupted. It is never
+/// removed by a later worker without an explicit completion marker.
+pub(crate) const ACTIVE_MARKER: &str = ".aqt-rig-active";
+const DONE_MARKER: &str = ".aqt-rig-done";
+
 impl JobFolder {
     pub fn new(folders: &Path) -> Result<Self, CheckoutError> {
         make_private_folder(folders).map_err(disk("create the folder of job folders"))?;
         let folder = tempfile::Builder::new().prefix("job-").tempdir_in(folders);
-        Ok(Self(folder.map_err(disk("create the job folder"))?.keep()))
+        let folder = folder.map_err(disk("create the job folder"))?.keep();
+        if let Err(error) = write_private(&folder.join(ACTIVE_MARKER), &[]) {
+            let _ = remove(&folder);
+            return Err(disk("mark the job folder active")(error));
+        }
+        Ok(Self(folder))
     }
 
     pub fn remove(self) -> io::Result<()> {
+        let active = self.0.join(ACTIVE_MARKER);
+        let done = self.0.join(DONE_MARKER);
+        if if_there(fs::symlink_metadata(&active))?.is_some() {
+            fs::rename(active, done)?;
+        }
         remove(&self.0)
+    }
+
+    pub(crate) fn is_active(folder: &Path) -> bool {
+        fs::symlink_metadata(folder.join(ACTIVE_MARKER)).is_ok()
     }
 
     /// Makes the clone of `job` in this folder and gives its path.
@@ -103,8 +122,11 @@ impl JobFolder {
 
 impl Drop for JobFolder {
     fn drop(&mut self) {
-        // The next worker that starts here tries again.
-        let _ = remove(&self.0);
+        // A live marker means the job was not confirmed complete. Leave it for the next owner to
+        // inspect rather than deleting a checkout whose process may have outlived this worker.
+        if !Self::is_active(&self.0) {
+            let _ = remove(&self.0);
+        }
     }
 }
 

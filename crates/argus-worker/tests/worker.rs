@@ -358,6 +358,26 @@ fn a_changed_config_counts_at_the_next_heartbeat_and_a_broken_one_ends_offers() 
     assert!(machine.logged().starts_with("read worker config: line 1"), "{}", machine.logged());
 }
 
+#[test]
+fn a_new_worker_leaves_an_unconfirmed_job_folder() {
+    let machine = Machine::new();
+    let hub = Hub::start(hands_out(Vec::new()));
+    machine.configure(&hub, &["prints"]);
+    let worker = machine.run();
+    hub.first("heartbeat");
+    drop(worker);
+
+    let mut folders = fs::read_dir(machine.home().join(".argus-jobs")).unwrap();
+    let folder = folders.next().unwrap().unwrap().path().join("job-of-a-killed-worker");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(".aqt-rig-active"), []).unwrap();
+
+    let _worker = machine.run();
+    hub.next_beat();
+    assert!(folder.exists(), "a worker removed an unconfirmed checkout");
+    assert!(machine.logged().contains("leave unconfirmed job folder"));
+}
+
 /// Windows cannot replace a program that runs.
 #[cfg(unix)]
 #[test]
