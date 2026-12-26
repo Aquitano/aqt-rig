@@ -287,6 +287,51 @@ def has(path, text):
     return move
 
 
+def works(*args):
+    """Runs a command whose words the two programs may choose. The next command compares what it left."""
+    def move(w):
+        code, out, err = w.bare(list(args))
+        if code: raise AssertionError(f"{w.who}: {args} ended with {code}\n{out}{err}")
+    return move
+
+
+def repo_at(path):
+    """A repo of the owner in the home, with a file that no commit has."""
+    def move(w):
+        at = os.path.join(w.home, path)
+        write(os.path.join(at, "rig.yaml"), ""); write(os.path.join(at, "rig.ts"), rig(""))
+        g(at, "init", "-q", "-b", "main"); g(at, "add", "-A"); g(at, "commit", "-qm", "first")
+        write(os.path.join(at, "mine.ts"), "mine")
+    return move
+
+
+def older(module):
+    """Lists the copy of a module as one that an older release made, with a file that is gone since."""
+    def move(w):
+        folder = os.path.join(w.repo, "lib", module); files = {}
+        write(os.path.join(folder, "gone.ts"), "export const gone = 1;\n")
+        for at, _, names in os.walk(folder):
+            for name in names: files[os.path.relpath(os.path.join(at, name), folder).replace("\\", "/")] = open(os.path.join(at, name), "rb").read().replace(b"\r\n", b"\n")
+        listed = os.path.join(w.repo, "lib", "modules.json"); copies = json.load(open(listed))
+        for copy in copies["modules"]:
+            if copy["name"] == module: copy.update(version="1.0.0", hash=hashlib.sha256(b"".join(b"%s\0%d\0%s" % (name.encode(), len(files[name]), files[name]) for name in sorted(files))).hexdigest())
+        write(listed, json.dumps(copies, indent=2) + "\n")
+    return move
+
+
+def move_in(what, path, to):
+    """Copies or renames a folder of the repo, as a run that was cut off leaves it."""
+    return lambda w: {"copy": shutil.copytree, "rename": os.rename}[what](os.path.join(w.repo, path), os.path.join(w.repo, to))
+
+
+def lib_is(*names):
+    """What the folder of copies holds, so that two programs that fail alike do not pass."""
+    def move(w):
+        found = sorted(os.listdir(os.path.join(w.repo, "lib")))
+        if found != sorted(names): raise AssertionError(f"{w.who}: lib holds {found}")
+    return move
+
+
 def swap(w):
     """The other program goes on with this home."""
     w.program = BLOOD if w.program == GO else GO
@@ -408,6 +453,7 @@ def git_shim(w):
 dry = ("run", "apply", "--dry-run"); dj = ("run", "apply", "--dry-run", "--json"); aj = ("run", "apply", "--json")
 sy = ("run", "sync"); sj = ("run", "sync", "--json"); sd = ("run", "sync", "--dry-run")
 st = ("run", "status"); sjs = ("run", "status", "--json")
+add = ("run", "module", "add", "argus"); update = ("run", "module", "update", "argus")
 SK = 'm.skills("~/.claude/skills", "s")'
 
 STORIES = {
@@ -501,6 +547,19 @@ STORIES = {
     "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), unavailable_mise, ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
     "self-upgrade": [unavailable_mise, ("run", "self-upgrade", "0.10.0"), from_mise, ("run", "timer", "on"), ("run", "self-upgrade", "0.10.0", "--dry-run"), ("run", "self-upgrade", "0.10.0"), ("run", "self-upgrade", "0.10.0", "--json")],
     "new": [("bare", "new", "ROOT\\fresh"), ("bare", "validate", "--repo", "ROOT\\fresh"), ("bare", "module", "list", "--repo", "ROOT\\fresh"), ("bare", "module", "add", "git", "--repo", "ROOT\\fresh"), ("bare", "module", "outdated", "--repo", "ROOT\\fresh"), ("bare", "module", "update", "--repo", "ROOT\\fresh"), ("bare", "new", "ROOT\\fresh"), ("bare", "new", "ROOT\\two", "--values", "--upgrade", "mise", "--skill", "local", "--json")],
+    # What is beside a new folder, or where a copy waits for its place, can be the owner's.
+    "init-beside": [repo_at(".x.aqt-rig-new"), works("init", "ROOT\\home\\.x.aqt-rig-new", "--repo", "ROOT\\home\\x", "--no-timer", "--install-tools", "never"), has(".x.aqt-rig-new/mine.ts", "mine"), has("x/rig.yaml", ""), has("x/mine.ts", None), ("bare", "status", "--repo", "ROOT\\home\\x")],
+    "new-beside": [put(".n.aqt-rig-new/mine.ts", "mine"), ("bare", "new", "ROOT\\home\\n", "--yes", "--skill", "none"), has(".n.aqt-rig-new/mine.ts", "mine"), put("e/.aqt-rig-new/mine.ts", "mine"), ("bare", "new", "ROOT\\home\\e", "--yes", "--skill", "none"), has("e/.aqt-rig-new/mine.ts", "mine"),
+        lambda w: os.mkdir(os.path.join(w.home, "empty")), ("bare", "new", "ROOT\\home\\empty", "--yes", "--skill", "none")],
+    "skill-beside": [put(".claude/skills/.aqt-rig.aqt-rig-new/mine", "mine"), ("bare", "skill", "install", "--global"), has(".claude/skills/.aqt-rig.aqt-rig-new/mine", "mine")],
+    "module-stage": [src("lib/.argus.aqt-rig-new/mine.ts", "mine"), add, lib_is(".argus.aqt-rig-new"), lambda w: drop(os.path.join(w.repo, "lib")), add, older("argus"), src("lib/.argus.aqt-rig-new/mine.ts", "mine"), update, add, lib_is(".argus.aqt-rig-new", "argus", "modules.json"),
+        lambda w: drop(os.path.join(w.repo, "lib/.argus.aqt-rig-new")), src("lib/.argus.aqt-rig-new", "mine"), update, lambda w: drop(os.path.join(w.repo, "lib/.argus.aqt-rig-new")),
+        src("lib/.argus.aqt-rig-new/.aqt-rig-tmp-x", "mine"), update, lambda w: drop(os.path.join(w.repo, "lib/.argus.aqt-rig-new")), update, lib_is("argus", "modules.json")],
+    "module-old": [add, older("argus"), move_in("rename", "lib/argus", "lib/.argus.aqt-rig-old"), src("lib/argus/mine.ts", "mine"), update, add, lib_is(".argus.aqt-rig-old", "argus", "modules.json"),
+        lambda w: drop(os.path.join(w.repo, "lib/argus")), src("lib/.argus.aqt-rig-old/more.ts", "mine"), move_in("copy", "lib/.argus.aqt-rig-old", "lib/argus"), update, lib_is(".argus.aqt-rig-old", "argus", "modules.json")],
+    # What a run that was cut off left is ended, whichever program began it.
+    "module-recovery": [add, older("argus"), move_in("rename", "lib/argus", "lib/.argus.aqt-rig-old"), update, lib_is("argus", "modules.json"), older("argus"), move_in("copy", "lib/argus", "lib/.argus.aqt-rig-old"), update, lib_is("argus", "modules.json"),
+        older("argus"), move_in("copy", "lib/argus", "lib/.argus.aqt-rig-new"), update, lib_is("argus", "modules.json"), move_in("copy", "lib/argus", "lib/.argus.aqt-rig-new"), src("lib/.argus.aqt-rig-new/.aqt-rig-tmp-index.ts", "import"), src("lib/.argus.aqt-rig-new/.index.ts.ABCDEFGHIJKLMNOPQRSTUVWXYZ", ""), older("argus"), update, lib_is("argus", "modules.json")],
     "skill": [("bare", "skill", "install", "--global"), ("bare", "skill", "install", "--global"), put(".claude/skills/aqt-rig/sync.md", "old"), ("bare", "skill", "install", "--global")],
     "pin": [("run", "pin", "0.6.1", "--dry-run"), ("run", "pin", "0.6.1"), ("run", "pin", "99.0.0"), st],
     "env": [("run", "env", "add", "NPM_TOKEN"), ("run", "env", "add", "MAIL", "--public"), ("run", "env", "add", "NPM_TOKEN", "--json")],

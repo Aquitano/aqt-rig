@@ -144,7 +144,7 @@ fn copy_statuses(repo: str) -> Vec<CopyStatus> needs { std.sys.Fs, Shipped } fai
 /// Whether the path of a copy does not name a folder of the repo by its own names.
 fn leads_elsewhere(repo: str, path: str) -> bool needs { std.sys.Fs } {
     let names = path.split("/")
-    names.contains("") || names.contains(".") || names.contains("..") || !link_in_path(repo, path).is_empty()
+    names.contains("") || names.contains(".") || names.contains("..") || on_windows() && !is_plain_on_windows(path) || !link_in_path(repo, path).is_empty()
 }
 
 /// The files of a copy, none when it is not a folder of the repo.
@@ -198,11 +198,15 @@ fn add_module(repo: str, name: str) -> ModuleAdded needs { std.sys.FsSys, Progra
     let is_there = exists_at(folder)
     if find_copy(copies, name).is_some() && is_there { fail Trouble { why: "${into} is there already; aqt-rig module update ${name} updates it" } }
     if is_there && hash_files(copied_files(repo, into)) != hash_files(module.files) { fail Trouble { why: "${into} is there already and ${COPIES} does not list it; move it away and add again" } }
+    if !is_there { clear_stage(repo, into, "", module.files)? }
     let done = ModuleAdded {}
     let changed = pointed_files(repo, module, mut done.untouched)?
     try {
         if !is_there {
-            make_whole_folder(folder, module.files)?
+            let stage = stage_of(folder)
+            fill_stage(stage, module.files, 0o750)?
+            errdefer remove_folder(stage)
+            rename_entry(stage, folder)?
             for file in module.files { done.files.push("${into}/${file.path}") }
         }
         for file in changed {
@@ -266,15 +270,92 @@ fn push_repo_files(mut files: Vec<str>, folder: str, below: str) needs { std.sys
     }
 }
 
-/// Ends what an update that was cut off began while two folders changed places: the copy it had moved
-/// aside comes back, or goes once the new one is in its place.
-fn restore_copies(repo: str) needs { std.sys.Fs } fails { Trouble } {
+/// Where a copy is on its way in, `new`, or out, `old`. The Go and the Rust program use the same names,
+/// so each of them ends what another one began.
+fn beside_copy(path: str, what: str) -> str {
+    let cut = (try std.text.rfind(path, "/")).ok()
+    match cut { .Some(at) => "${path[..at + 1]}.${path[at + 1..]}.aqt-rig-${what}", .None => ".${path}.aqt-rig-${what}" }
+}
+
+fn not_left(path: str) -> Trouble { Trouble { why: "${path} is not what an add or an update of aqt-rig leaves there when it is cut off; move what you need out of it and remove it" } }
+
+/// Ends what an add or an update that was cut off began: the copy it had moved aside comes back, or goes
+/// when it and the one in its place are as they were copied. What may be someone's own stops this and
+/// stays. The caller holds the lock.
+fn restore_copies(repo: str) needs { std.sys.Fs, Shipped } fails { Trouble } {
     for copy in read_copies(repo)? {
         if leads_elsewhere(repo, copy.path) { continue }
+        let shipped: Vec<TextFile> = if is_shipped(copy.name) { library_module(copy.name).files } else { [] }
+        clear_stage(repo, copy.path, copy.hash, shipped)?
         let folder = join_path(repo, copy.path)
-        let aside = aside_of(stage_of(folder))
-        if !(entry_at(aside) is .Some(.Dir)) { continue }
-        if exists_at(folder) { remove_folder(aside) } else { rename_entry(aside, folder)? }
+        let old = beside_copy(copy.path, "old")
+        let aside = join_path(repo, old)
+        match entry_at(aside) { .None => continue, .Some(.Dir) => {}, _ => fail not_left(old) }
+        if !exists_at(folder) { rename_entry(aside, folder)?; continue }
+        let left = "an update that was cut off left your copy at ${old}"
+        if whole_hash(aside) != copy.hash { fail Trouble { why: "${left}: it is not the copy ${COPIES} lists; move what you need out of it and remove it" } }
+        let there = whole_hash(folder)
+        if there != copy.hash && (shipped.is_empty() || there != hash_files(shipped)) { fail Trouble { why: "${left}, and ${copy.path} holds something else now; move what you need out of one of them and remove it" } }
+        // Under this name the rest of a removal that is cut off is not taken for the copy to put back.
+        let stage = stage_of(folder)
+        rename_entry(aside, stage)?
+        try { std.sys.Fs.remove_tree(stage)? } catch { e => fail trouble(e) }
+    }
+}
+
+/// Removes the folder a new copy is written in, or an old one is removed in, once every file in it is
+/// known: it is the copy of that hash, or part of the module that ships.
+fn clear_stage(repo: str, path: str, hash: str, shipped: Vec<TextFile>) needs { std.sys.Fs } fails { Trouble } {
+    let shown = beside_copy(path, "new")
+    let stage = join_path(repo, shown)
+    match entry_at(stage) { .None => return, .Some(.Dir) => {}, _ => fail not_left(shown) }
+    let files = try { whole_files(stage)? } catch { _ => fail not_left(shown) }
+    if hash_files(files) != hash {
+        for file in files { if !shipped.any({ whole => holds_file([file.clone()], whole) }) && !is_start_of(file, shipped) { fail not_left(shown) } }
+    }
+    try { std.sys.Fs.remove_tree(stage)? } catch { e => fail trouble(e) }
+}
+
+/// Whether a file has the name of a temporary one, of this program or the Go one, and holds a file of the
+/// module, or its start.
+fn is_start_of(file: TextFile, shipped: Vec<TextFile>) -> bool {
+    let name = last_name(file.path)
+    let parts = name.split(".")
+    let random = parts[parts.len() - 1].clone()
+    let is_go = parts.len() > 2 && parts[0].is_empty() && !parts[1].is_empty() && random.len() == 26 && is_base32(random)
+    (is_go || name.starts_with(TEMPORARY) && name != TEMPORARY) && shipped.any({ whole => whole.text.starts_with(file.text) })
+}
+
+fn is_base32(text: str) -> bool {
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if !(byte >= 65 && byte <= 90 || byte >= 50 && byte <= 55) { return false }
+    }
+    true
+}
+
+/// The hash of a folder, or one that no folder has when a part of it cannot be read.
+fn whole_hash(folder: str) -> str needs { std.sys.Fs } {
+    let files: Result<Vec<TextFile>, Trouble> = try whole_files(folder)
+    match files { .Ok(found) => hash_files(found), .Err(_) => "unreadable" }
+}
+
+/// Every file of a folder, for what decides that the folder goes away.
+fn whole_files(folder: str) -> Vec<TextFile> needs { std.sys.Fs } fails { Trouble } {
+    let files: Vec<TextFile> = []
+    push_whole(mut files, folder, "")?
+    files.sort_by { (a: TextFile, b: TextFile) -> std.Ordering => a.path.cmp(b.path) }
+    files
+}
+
+fn push_whole(mut files: Vec<TextFile>, folder: str, below: str) needs { std.sys.Fs } fails { Trouble } {
+    for name in list_names(folder)? {
+        let path = join_path(folder, name)
+        match entry_at(path) {
+            .Some(.Dir) => push_whole(mut files, path, "${below}${name}/")?,
+            .Some(.File) => files.push(TextFile { path: "${below}${name}", text: read_whole(path)? }),
+            _ => fail Trouble { why: "${path} is not a regular file" },
+        }
     }
 }
 
@@ -295,18 +376,26 @@ fn update_copy(repo: str, copy: ModuleCopy) -> Vec<str> needs { std.sys.Fs, std.
     for file in old { if !has_file(module.files, file.path) { changed.push("${copy.path}/${file.path}") } }
     if !changed.is_empty() {
         let mode = folder_mode(folder)
-        let stage = fill_stage(folder, fresh, mode)?
-        errdefer remove_folder(stage)
+        let stage = stage_of(folder)
+        let aside = join_path(repo, beside_copy(copy.path, "old"))
+        fill_stage(stage, fresh, mode)?
         try {
+            errdefer remove_folder(stage)
             for file in kept {
                 let path = join_path(stage, file.path)
                 make_folders(folder_of(path), mode)?
                 std.sys.Fs.link_os(std.path.OsPath.from_str(join_path(folder, file.path)), std.path.OsPath.from_str(path))?
             }
-            exchange_folders(stage, folder)?
+            exchange_folders(stage, folder, aside)?
         } catch { e => fail trouble(e) }
+        // The stage holds what was in place until now, which someone may have edited since it was read.
+        if whole_hash(stage) != hash_files(old) {
+            try { exchange_folders(stage, folder, aside)? } catch { e => fail Trouble { why: "${copy.path} changed meanwhile, and what it held is now at ${beside_copy(copy.path, "new")}: ${trouble(e).why}" } }
+            remove_folder(stage)
+            fail Trouble { why: "${copy.path} changed meanwhile, so it stays as it is" }
+        }
+        remove_folder(stage)
     }
-    remove_folder(stage_of(folder))
     record_copy(repo, module, copy.path)?
     changed.push(COPIES.clone())
     changed

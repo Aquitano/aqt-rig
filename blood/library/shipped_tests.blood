@@ -27,14 +27,28 @@ test "a copy that a cut off update left aside comes back, and goes once the new 
         std.r#test.with_temp_dir("aqt-rig-") { made: str =>
             let _ = add_module(made, "git")?
             let folder = join_path(made, "${MODULES}/git")
-            let aside = aside_of(stage_of(folder))
+            let aside = join_path(made, "${MODULES}/.git.aqt-rig-old")
             let whole = hash_files(copied_files(made, "${MODULES}/git"))
             rename_entry(folder, aside)?
             restore_copies(made)?
             assert hash_files(copied_files(made, "${MODULES}/git")) == whole && !exists_at(aside)
-            make_folders(aside, 0o700)?
+            fill_stage(aside, library_module("git").files, 0o700)?
             restore_copies(made)?
             assert hash_files(copied_files(made, "${MODULES}/git")) == whole && !exists_at(aside)
+        }?
+    }
+}
+
+test "a new folder leaves alone what is beside it" {
+    provide { std.sys.Host, Owner, std.sys.FsSys } {
+        std.r#test.with_temp_dir("aqt-rig-") { made: str =>
+            let mine = TextFile { path: "mine.ts", text: "mine" }
+            fill_stage(join_path(made, ".x.aqt-rig-new"), [mine.clone()], 0o700)?
+            make_whole_folder(join_path(made, "x"), [TextFile { path: "a", text: "a" }])?
+            let names = names_in(made)
+            names.sort()
+            assert names == [".x.aqt-rig-new", "x"]
+            assert read_whole(join_path(made, ".x.aqt-rig-new/mine.ts"))? == "mine"
         }?
     }
 }

@@ -127,11 +127,13 @@ fn get_checkout(at: Here, repo: str, url: str, mut out: Printer) needs { OnMachi
     if url.is_empty() { fail failed("there is no checkout at ${repo}; give the URL of the config repository to clone it there") }
     out.say("info", "clone", "${without_login(url)} into ${repo}")
     // A clone that is cut off never has the name of the checkout, so the next init clones again.
-    let stage = stage_of(repo)
-    remove_folder(stage)
-    errdefer remove_folder(stage)
     try {
         try { make_folders(folder_of(repo), 0o755)? } catch { e => fail trouble(e) }
+        let beside = make_beside(repo)?
+        // A filter of the owner's may have left something beside the clone.
+        defer remove_empty_folder(beside)
+        let stage = join_path(beside, "clone")
+        errdefer remove_folder(stage)
         clone_into(at, url, stage)?
         rename_entry(stage, repo)?
     } catch { e => fail failed(e.why) }

@@ -77,9 +77,9 @@ fn module_add(at: Here, name: str, mut out: Printer) -> Answer needs { OnMachine
     // home lock. This also creates the state directory expected by Go users.
     let store = open_store(at.home)
     try { make_folders(store.folder, 0o700)? } catch { e => fail failed(trouble(e).why) }
-    let done = try { hold_lock(store.file("sync.lock"), .GiveUp) { => add_module(repo, name)? }? } catch {
+    let done = try { hold_lock(store.file("sync.lock"), .GiveUp) { => restore_copies(repo)?; add_module(repo, name)? }? } catch {
         Trouble { why } => fail failed(why),
-        std.sys.IoError { kind, path } => fail failed(trouble(std.sys.IoError { kind, path }).why),
+        std.sys.IoError { kind, path } => fail lock_failed(std.sys.IoError { kind, path }),
     }
     for file in done.files { out.say("ok", "add", file) }
     for place in done.untouched { out.say("warn", "add", "${place} still names aqt-rig/${name} outside an import with a plain string; change it by hand if it imports the module") }
@@ -99,6 +99,17 @@ struct CopyUpdate { status: CopyStatus, files: Vec<str> = [], diff: str = "" }
 /// says how the plan of each profile changes. It runs `rig.ts` before and after, and no step.
 fn module_update(at: Here, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     let repo = repo_to_read(at.place())?.path
+    let store = open_store(at.home)
+    try {
+        make_folders(store.folder, 0o700)?
+        hold_lock(store.file("sync.lock"), .GiveUp) { => update_modules(at, repo, names, mut out)? }?
+    } catch {
+        std.sys.IoError { kind, path } => fail lock_failed(std.sys.IoError { kind, path }),
+        _ => ?,
+    }
+}
+
+fn update_modules(at: Here, repo: str, names: Vec<str>, mut out: Printer) -> Answer needs { OnMachine, Engine, Shipped } fails { Stop } {
     try { restore_copies(repo)? } catch { e => fail failed(e.why) }
     let updates = [CopyUpdate { status: status.clone() } for status in statuses_of(repo)? if names.is_empty() || names.contains(status.copy.name)]
     for name in names {

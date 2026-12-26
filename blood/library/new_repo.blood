@@ -8,9 +8,6 @@ const EXAMPLE_SKILLS: str = "common/agents/skills"
 /// The agents the example can set up, in the order its module names them.
 const EXAMPLE_AGENTS: [str; 3] = ["claude", "codex", "opencode"]
 
-/// The name of the unfinished repo inside an empty folder that is to become one.
-const NEW_STAGE: str = ".aqt-rig-new"
-
 /// What a new repo has besides the example's basics.
 pub struct NewRepo {
     agents: Vec<str>,
@@ -27,13 +24,10 @@ pub struct NewRepo {
 fn make_repo(folder: str, wanted: NewRepo) -> str needs { OnMachine, Engine, Shipped } fails { Trouble, Problem } {
     // A new folder is renamed into place. An empty one stays and is filled, since a shell can stand in it.
     let fills = is_free(folder)?
-    let stage = if fills { join_path(folder, NEW_STAGE) } else { stage_of(folder) }
-    remove_folder(stage)
-    errdefer remove_folder(stage)
-    try {
-        make_folders(folder_of(stage), 0o750)?
-        make_folders(stage, 0o700)?
-    } catch { e => fail trouble(e) }
+    let beside = make_beside(folder)?
+    defer remove_folder(beside)
+    let stage = join_path(beside, "new")
+    try { make_folders(stage, 0o700)? } catch { e => fail trouble(e) }
     write_new_files(stage, wanted.example(), 0o666, 0o777)?
     write_new_files(stage, wanted.additions(), 0o600, 0o750)?
     let ignored: Vec<Problem> = []
@@ -55,13 +49,11 @@ fn is_free(folder: str) -> bool needs { std.sys.Fs } fails { Trouble } {
         .Some(.Dir) => {},
         _ => fail Trouble { why: "${folder} exists; give a new or empty folder" },
     }
-    let inside = names_in(folder)
-    if inside.is_empty() || inside.len() == 1 && inside[0] == NEW_STAGE { return true }
-    if inside.contains(NEW_STAGE) { fail Trouble { why: "${folder} holds part of a repository from an aqt-rig new that was cut off; remove what is in it, ${NEW_STAGE} included, and run this again" } }
-    fail Trouble { why: "${folder} is not empty; give a new or empty folder" }
+    if !list_names(folder)?.is_empty() { fail Trouble { why: "${folder} is not empty; give a new or empty folder" } }
+    true
 }
 
-/// Moves what is in `stage` into `folder` and removes `stage`. `rig.yaml` goes last, so no command
+/// Moves what is in `stage` into `folder`. `rig.yaml` goes last, so no command
 /// takes the folder for a repo before all of it is there. A failure moves everything back.
 fn move_out(stage: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
     let names = [name.clone() for name in names_in(stage) if name != RIG_FILE]
@@ -79,7 +71,6 @@ fn move_out(stage: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
         for name in moved { rename_entry(join_path(folder, name), join_path(stage, name))? }
         fail e.clone()
     }
-    remove_folder(stage)
 }
 
 /// The files of the example with what the owner chose.

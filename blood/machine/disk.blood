@@ -321,10 +321,9 @@ fn is_network_folder(path: str) -> bool needs { std.sys.Fs, Owner } {
 fn aside_of(path: str) -> str { "${path}-old" }
 
 /// Gives two folders each other's place. On Windows that takes three steps, and a run that is cut off
-/// between them leaves the second folder at `aside_of(a)`.
-fn exchange_folders(a: str, b: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// between them leaves the second folder at `aside`.
+fn exchange_folders(a: str, b: str, aside: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !on_windows() { std.sys.Fs.exchange(a, b)?; return }
-    let aside = aside_of(a)
     std.sys.Fs.rename(b, aside)?
     errdefer { let _ = try std.sys.Fs.rename(aside, b) }
     std.sys.Fs.rename(a, b)?
