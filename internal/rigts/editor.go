@@ -89,10 +89,17 @@ func watchedFiles(repo, index string, files []string, watcher bool) []string {
 // removeOldTypes removes the folders of mappers that were stopped while Varlock ran, as an editor
 // stops one when it closes. One that is newer than Varlock may run belongs to another mapper.
 func removeOldTypes(repo string) {
-	old, _ := filepath.Glob(filepath.Join(repo, ".rig", "types-*"))
-	for _, dir := range old {
-		if info, err := os.Lstat(dir); err == nil && info.IsDir() && time.Since(info.ModTime()) > 2*secrets.TypeCheckTimeout {
-			_ = os.RemoveAll(dir)
+	parent := filepath.Join(repo, ".rig")
+	if info, err := os.Lstat(parent); err != nil || !info.IsDir() {
+		return
+	}
+	entries, _ := os.ReadDir(parent)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "types-") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.IsDir() && time.Since(info.ModTime()) > 2*secrets.TypeCheckTimeout {
+			_ = os.RemoveAll(filepath.Join(parent, entry.Name()))
 		}
 	}
 }

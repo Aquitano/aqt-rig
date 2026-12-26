@@ -2,6 +2,7 @@ package rigts
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,30 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
 	if err != nil || !strings.Contains(empty, `"skills":{}`) {
 		t.Errorf("Helper of a repo without skills: %v", err)
+	}
+}
+
+func TestMapperCleanupTreatsTheRepoNameLiterally(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "cfg[1]")
+	own := filepath.Join(repo, ".rig", "types-1")
+	other := filepath.Join(parent, "cfg1", ".rig", "types-1")
+	for _, dir := range []string{own, other} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(dir, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeOldTypes(repo)
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("the other checkout lost its folder: %v", err)
+	}
+	if _, err := os.Stat(own); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the expired folder in this checkout remains: %v", err)
 	}
 }
 
