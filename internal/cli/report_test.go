@@ -320,6 +320,19 @@ func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
 			return ""
 		},
 	}
+	// Such a text names a folder, whatever stands there, and cleaning it would name the file.
+	for _, end := range []string{"/.", "/", "/.."} {
+		scenarios["to a file as if it were a folder, with "+end] = func(f *fixture, file, name string) string {
+			link(f, "../../vault/"+name+end, file)
+			f.write(f.home, "vault/"+name, "someone else's")
+			return ""
+		}
+		scenarios["to a missing file as if it were a folder, with "+end] = func(f *fixture, file, name string) string {
+			link(f, "../../vault/"+name+end, file)
+			folder(f, filepath.Join(f.home, "vault"))
+			return ""
+		}
+	}
 	for scenario, prepare := range scenarios {
 		for _, name := range []string{"report.token", "machine.yaml"} {
 			t.Run(name+" "+scenario, func(t *testing.T) {
@@ -341,7 +354,8 @@ func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
 				}
 				behind := func() string {
 					entries, err := os.ReadDir(filepath.Join(f.home, "vault"))
-					return fmt.Sprint(entries, errors.Is(err, fs.ErrNotExist))
+					data, _ := os.ReadFile(vault(f, name))
+					return fmt.Sprintf("%v %v %q", entries, errors.Is(err, fs.ErrNotExist), data)
 				}
 				before := behind()
 				code := f.run(args...)
