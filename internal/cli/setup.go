@@ -590,6 +590,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
+			if !dryRun {
+				if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+					return fail(ExitFailed, err)
+				}
+			}
 			m, _, err := g.repoAndOS(sys, "upgrade")
 			if err != nil {
 				return fail(ExitFailed, err)

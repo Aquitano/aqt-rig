@@ -2,7 +2,7 @@ use std::ffi::OsString;
 
 use rig_config::Rig;
 use rig_native::lock::LockError;
-use rig_state::{Event, Remembered, UpgradeResult, WriterError};
+use rig_state::{Event, Hold, Remembered, UpgradeResult, WriterError};
 use rig_system::{Source, UNATTENDED_LIMIT, Upgrade as Upgrading, UpgradeError};
 
 use crate::command::Command;
@@ -27,6 +27,7 @@ impl Command for Upgrade {
         let Self { dry_run } = self;
         if !dry_run {
             session.afterwards(|session| session.after_run(&[Event::Upgrade], Source::Manual));
+            Hold::refuse(&session.state())?;
         }
         let repo = session.repo_to_use("upgrade")?.repo.path;
         let (rig, problems) = Rig::load(&repo);

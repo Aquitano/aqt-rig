@@ -1254,6 +1254,12 @@ fn go_and_rust_stop_at_a_real_hold_until_resume() {
     let changes = ran.lines().filter(|line| !line.contains("is-active") && !line.contains("print"));
     assert_eq!(changes.collect::<Vec<_>>(), [""; 0], "status only asks");
 
+    fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
+    for done in [with_go(&["upgrade"]), machine.rig(&["upgrade"])] {
+        assert_eq!(done.status.code(), Some(3), "{done:?}");
+        assert!(said(&done).contains("aqt-rig resume"), "{done:?}");
+    }
+    machine.git(&["restore", "rig.yaml"]);
     let resumed = machine.rig(&["resume"]);
     assert!(resumed.status.success(), "{resumed:?}");
     assert!(with_go(&["apply"]).status.success());

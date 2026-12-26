@@ -548,6 +548,9 @@ func TestUpgradeWithAnEmptyListOfManagersUpgradesNothing(t *testing.T) {
 	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   never ran here\n") {
 		t.Errorf("status after upgrade:\n%s", out)
 	}
+	f.hold()
+	f.stops("upgrade")
+	f.expect(0, "--repo", f.repo, "upgrade", "--dry-run")
 }
 
 func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
