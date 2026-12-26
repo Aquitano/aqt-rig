@@ -18,6 +18,8 @@ use serde_json::Value as Json;
 pub const SETTINGS: &str = "~/.app/settings.json";
 pub const NOTE: &str = "~/.note";
 
+struct Cut;
+
 pub fn put(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -158,13 +160,13 @@ impl Run {
                 let made = catch_unwind(AssertUnwindSafe(|| {
                     files.decide(file).apply(&mut |point| {
                         if point as u8 + 1 == self.cut {
-                            resume_unwind(Box::new("cut off"));
+                            resume_unwind(Box::new(Cut));
                         }
                     })
                 }));
                 match made {
                     Ok(_) => {}
-                    Err(cut) if cut.is::<&str>() => return true,
+                    Err(cut) if cut.is::<Cut>() => return true,
                     Err(broken) => resume_unwind(broken),
                 }
             }
