@@ -1205,7 +1205,7 @@ fn said(output: &Output) -> String {
 /// program of the machine, and work again after `resume`.
 #[test]
 fn go_and_rust_stop_at_a_real_hold_until_resume() {
-    let machine = rolled_back();
+    let (machine, id) = two_runs();
     let go = machine.home().join(format!("bridge{}", std::env::consts::EXE_SUFFIX));
     let built = rig_oracle::go().args(["build", "-o"]).arg(&go).arg("./cmd/aqt-rig").output();
     assert!(built.as_ref().unwrap().status.success(), "{built:?}");
@@ -1218,10 +1218,32 @@ fn go_and_rust_stop_at_a_real_hold_until_resume() {
         let programs = machine.home().join(".local/bin");
         fs::create_dir_all(&programs).unwrap();
         for name in ["systemctl", "launchctl", "mise", "brew"] {
-            let script = format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", ran.display());
+            let script = "#!/bin/sh\necho \"$0 $*\" >> \"$HOME/ran\"\n";
             fs::write(programs.join(name), script).unwrap();
             fs::set_permissions(programs.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // The hook runs once on the target and once back on the branch, while rollback still holds its locks.
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_aqt-rig"), machine.home().join("rust"))
+            .unwrap();
+        let hook = machine.repo().join(".git/hooks/post-checkout");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = r#"#!/bin/sh
+set -eu
+[ "$3" = 1 ] || exit 0
+for program in bridge rust; do
+  "$HOME/$program" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
+done
+"#;
+        fs::write(&hook, script).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let done = machine.rig(&["rollback", &id]);
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(machine.shot()[3], "first\n");
+    #[cfg(unix)]
+    {
+        let timed = fs::read_to_string(machine.home().join("timed")).unwrap();
+        assert_eq!(timed.matches("another aqt-rig run is in progress").count(), 4, "{timed}");
     }
     let with_go = |args: &[&str]| {
         let mut command = machine.clean(Command::new(&go));
