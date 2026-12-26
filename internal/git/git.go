@@ -933,7 +933,8 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		defer cancel()
 		env = append(env, quietEnv...)
 	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+	// As git makes them, since they are the owner's.
+	if err := os.MkdirAll(filepath.Dir(dir), 0o777); err != nil { //nolint:gosec // The umask of the owner decides.
 		return fmt.Errorf("clone into %s: %w", dir, err)
 	}
 	beside, err := os.MkdirTemp(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone-*")

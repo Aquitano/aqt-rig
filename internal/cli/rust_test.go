@@ -812,6 +812,8 @@ var worded = []struct {
 	// A copy of the extensions has random letters in its name, and Rust keeps it for the next commit
 	// when that has the same extensions.
 	{regexp.MustCompile(`(extensions/|"folder": ")[0-9a-f]{40}-\w+`), "${1}copy"},
+	// Each clone gets a folder with random letters in its name, and git says where it clones into.
+	{regexp.MustCompile(`\.aqt-rig-clone-\w+`), ".aqt-rig-clone"},
 	{regexp.MustCompile(`failed: check: `), "failed: "},
 	{regexp.MustCompile(`read the report token: \S+: missing`), "read the report token: missing"},
 	{regexp.MustCompile(`((?:systemctl|launchctl|schtasks) [^\n"]*): (?:executable file not found in (?:\$PATH|%PATH%)|(?:systemctl|launchctl|schtasks) is not on the tool path)`), "$1: not found"},
