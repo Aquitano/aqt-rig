@@ -48,9 +48,9 @@ pub fn make_private_folder(path: &Path) -> io::Result<()> {
 }
 
 /// Creates a folder with a name of its own in `beside`, for this user alone. It goes with the value.
-pub fn private_draft(prefix: &str, beside: &Path) -> io::Result<tempfile::TempDir> {
+pub fn private_draft(prefix: impl AsRef<OsStr>, beside: &Path) -> io::Result<tempfile::TempDir> {
     let mut draft = tempfile::Builder::new();
-    draft.prefix(prefix);
+    draft.prefix(prefix.as_ref());
     #[cfg(unix)]
     draft.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     draft.tempdir_in(beside)

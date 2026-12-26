@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rig_native::atomic::private_draft;
 use rig_native::if_there;
 use rig_native::process::{Failure as Ended, RunError, Running, Watch};
 use rig_sync::{
@@ -31,8 +32,7 @@ impl Session<'_> {
         let parent = folder.parent().unwrap_or(folder);
         fs::create_dir_all(parent).map_err(failed)?;
         // Kept, since a filter of the owner's may leave something beside the clone.
-        let beside = tempfile::Builder::new().prefix(&name).tempdir_in(parent);
-        let beside = beside.map_err(failed)?.keep();
+        let beside = private_draft(name, parent).map_err(failed)?.keep();
         let partial = beside.join("clone");
         let attendance = match self.is_at_terminal() {
             true => Attendance::Terminal,

@@ -57,7 +57,10 @@ fn a_clone_that_was_cut_off_blocks_no_later_init() {
     assert!(ended.status.success(), "{ended:?}");
     assert!(checkout.join("rig.ts").exists());
     // Nobody can tell what the killed one left from a folder of the owner, so it stays.
-    assert_eq!(beside(&home).len(), 1);
+    let left = beside(&home);
+    assert_eq!(left.len(), 1);
+    let permissions = fs::metadata(home.join(&left[0])).unwrap().permissions();
+    assert_eq!(permissions.mode() & 0o777, 0o700);
     assert_eq!(fs::read_to_string(home.join(".greeting")).unwrap(), "hello\n");
 }
 
