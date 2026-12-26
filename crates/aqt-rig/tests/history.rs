@@ -1657,6 +1657,14 @@ fn global_writers_leave_an_install_in_progress_alone() {
     for path in ["another", ".greeting", ".agents/skills/aqt-rig", ".claude/skills/aqt-rig"] {
         assert!(!machine.home().join(path).exists(), "{path}");
     }
+    let runs = machine.runs();
+    let ended = &runs[0]["ended"];
+    assert_eq!(ended["end"], "failed");
+    let apply = &machine.json(&["status"]).1["apply"];
+    assert_eq!(apply["state"], "error", "{apply}");
+    assert_eq!(ended["at"], apply["at"]);
+    assert!(!serde_json::from_value::<rig_state::Moment>(ended["at"].clone()).unwrap().is_never());
+    assert!(apply["error"].as_str().unwrap().contains("another aqt-rig run is in progress"));
 }
 
 /// Such a marker says that there was a rollback and no more, so nothing runs and `resume` says what a

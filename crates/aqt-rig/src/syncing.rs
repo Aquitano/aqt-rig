@@ -299,7 +299,8 @@ fn stopped_apply(stopped: &ApplyStopped) -> Stopped {
     match stopped {
         ApplyStopped::Interrupted => interrupted(),
         ApplyStopped::Config(error) => refused(error),
-        ApplyStopped::State(_)
+        ApplyStopped::Busy
+        | ApplyStopped::State(_)
         | ApplyStopped::Source(_)
         | ApplyStopped::UnknownFile(_)
         | ApplyStopped::Settings(_)

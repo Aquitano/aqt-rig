@@ -172,10 +172,7 @@ impl From<FindRepoError> for Failure {
 impl From<LockError> for Failure {
     fn from(error: LockError) -> Self {
         match error {
-            LockError::Held(_) => {
-                Self::new("another aqt-rig run is in progress; run this again when it ends")
-                    .coded(ErrorCode::LockHeld)
-            }
+            LockError::Held(_) => Self::from(&Stopped::Busy),
             LockError::Io { .. } => Self::new(error),
         }
     }
@@ -204,9 +201,7 @@ impl From<&Stopped> for Failure {
             Stopped::Save { stopped: Some(why), .. } => {
                 Self { message: failure.message, ..Self::from(&**why) }
             }
-            Stopped::State(rig_native::records::StateError::Lock(LockError::Held(_))) => {
-                failure.coded(ErrorCode::LockHeld)
-            }
+            Stopped::Busy => failure.coded(ErrorCode::LockHeld),
             Stopped::State(_)
             | Stopped::Source(_)
             | Stopped::Settings(_)

@@ -15,7 +15,7 @@ use rig_config::{
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
 use rig_native::atomic::{Whose, sweep};
 use rig_native::links::{self, LinkError};
-use rig_native::lock::Lock;
+use rig_native::lock::{Lock, LockError};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, update};
 use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
@@ -188,6 +188,8 @@ pub enum Point {
 pub enum Stopped {
     #[error("interrupted")]
     Interrupted,
+    #[error("another aqt-rig run is in progress; run this again when it ends")]
+    Busy,
     #[error("read the state: {0}")]
     State(#[source] StateError),
     #[error(transparent)]
@@ -291,6 +293,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
     let before = match load(&state) {
         Ok(before) => before,
         Err(error) => {
+            report.result.at = now();
             report.incomplete.push(Gap::Stopped);
             report.stopped = Some(Stopped::State(error));
             return report;
@@ -323,11 +326,8 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
     if !dry_run && extent != Extent::WithoutSteps {
         match Lock::take(&state.skills_lock()) {
             Ok(held) => run.skills_lock = Some(held),
-            Err(error) => {
-                run.out.report.incomplete.push(Gap::Stopped);
-                run.out.report.stopped = Some(Stopped::State(error.into()));
-                return run.out.report;
-            }
+            Err(LockError::Held(_)) => return run.finish(Some(Stopped::Busy), now()),
+            Err(error) => return run.finish(Some(Stopped::State(error.into())), now()),
         }
     }
     if !dry_run {
