@@ -146,6 +146,47 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
 }
 
 #[test]
+fn either_program_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut cut = Vec::new();
+    let mut again = Vec::new();
+    for point in 1..=3 {
+        for (writer, reader) in [(true, true), (true, false), (false, true), (false, false)] {
+            let name = format!("cut-{point}-go-{writer}-to-go-{reader}");
+            let run = Run::at(&folder.path().join(name));
+            put(&settings(&run), r#"{"keep":1}"#);
+            let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
+            cut.push((Run { cut: point, ..run.clone() }, writer));
+            again.push((run, reader));
+        }
+    }
+    assert!(make(&cut).iter().all(|answer| answer["cut"] == true));
+    let edited = r#"{"keep":1,"model":"app-edit"}"#;
+    let data =
+        |run: &Run| serde_json::from_slice::<Json>(&fs::read(settings(run)).unwrap()).unwrap();
+    let managed = json!({"keep":1, "model":"managed"});
+    for (run, _) in &cut {
+        if run.cut == 1 {
+            assert_eq!(data(run), json!({"keep":1}));
+        } else {
+            assert_eq!(data(run), managed);
+        }
+        put(&settings(run), edited);
+    }
+    for _ in 0..2 {
+        make(&again);
+        for (run, _) in &cut {
+            if run.cut == 3 {
+                assert_eq!(data(run), managed, "{}", run.home.display());
+            } else {
+                let live = fs::read_to_string(settings(run)).unwrap();
+                assert_eq!(live, edited, "{}", run.home.display());
+            }
+        }
+    }
+}
+
+#[test]
 fn what_an_app_writes_after_a_cut_stays() {
     let folder = tempfile::tempdir().unwrap();
     let mut runs = Vec::new();
