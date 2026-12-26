@@ -42,7 +42,7 @@ func TestOlderBinaryStopsWhileARustRollbackHoldExists(t *testing.T) {
 	f.hold()
 	home, repo := snapshot(t, f.home), snapshot(t, f.repo)
 	for _, line := range []string{
-		"sync", "sync --dry-run", "sync --json", "apply", "apply --json", "init --no-timer", "tools", "env add NAME", "module add git", "module update",
+		"sync", "sync --dry-run", "sync --json", "apply", "apply --json", "init --no-timer", "tools", "env add NAME", "module add git", "module update", "pin 0.11.1",
 	} {
 		f.stops(strings.Fields(line)...)
 	}
