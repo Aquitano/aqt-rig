@@ -128,7 +128,7 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
     make(&release);
     check(true);
     println!("{was_cut} of {} runs were cut off", cut.len());
-    assert!(was_cut >= 20, "only {was_cut} runs were cut off");
+    assert_eq!(was_cut, cut.len(), "only {was_cut} runs were cut off");
 }
 
 #[test]
