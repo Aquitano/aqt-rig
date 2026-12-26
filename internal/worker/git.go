@@ -50,6 +50,23 @@ func gitInput(ctx context.Context, repo, input string, args ...string) (string, 
 	return strings.TrimSpace(out.String()), nil
 }
 
+// Both workers check this marker on startup. A job can outlive a worker that was killed.
+const activeMarker = ".aqt-rig-active"
+
+func createJobFolder(jobs string) (string, error) {
+	if err := os.MkdirAll(jobs, 0o700); err != nil {
+		return "", fmt.Errorf("create the folder of job folders: %w", err)
+	}
+	temp, err := os.MkdirTemp(jobs, "job-")
+	if err != nil {
+		return "", fmt.Errorf("create the job folder: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(temp, activeMarker), nil, 0o600); err != nil {
+		return "", errors.Join(fmt.Errorf("mark the job folder active: %w", err), removeJobFolder(temp))
+	}
+	return temp, nil
+}
+
 // inCheckout runs run in a clone that borrows the project's objects, so the config, refs, index and
 // hooks the job writes stay in the job folder.
 func inCheckout(ctx context.Context, jobs string, p project, job *assignment, run func(string) error) (err error) {
@@ -61,12 +78,9 @@ func inCheckout(ctx context.Context, jobs string, p project, job *assignment, ru
 			return fmt.Errorf("fetch commit: %w", err)
 		}
 	}
-	if err := os.MkdirAll(jobs, 0o700); err != nil {
-		return fmt.Errorf("create the folder of job folders: %w", err)
-	}
-	temp, err := os.MkdirTemp(jobs, "job-")
+	temp, err := createJobFolder(jobs)
 	if err != nil {
-		return fmt.Errorf("create the job folder: %w", err)
+		return err
 	}
 	defer func() {
 		if cleanup := removeJobFolder(temp); cleanup != nil {

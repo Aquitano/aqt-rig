@@ -197,7 +197,7 @@ func (w *worker) probe() error {
 	return w.unusable
 }
 
-// sweep removes the job folders a previous run left in jobs, the first time this run uses it. The
+// sweep removes finished job folders a previous run left in jobs, the first time this run uses it. The
 // lock Run holds keeps every other worker with this config, and so with these job folders, away.
 func (w *worker) sweep(jobs string) {
 	if slices.Contains(w.swept, jobs) {
@@ -212,7 +212,14 @@ func (w *worker) sweep(jobs string) {
 		return
 	}
 	for _, entry := range entries {
-		if err := removeJobFolder(filepath.Join(jobs, entry.Name())); err != nil {
+		folder := filepath.Join(jobs, entry.Name())
+		if entry.IsDir() {
+			if _, err := os.Lstat(filepath.Join(folder, activeMarker)); !errors.Is(err, fs.ErrNotExist) {
+				log.Printf("leave unconfirmed job folder %s in place", folder)
+				continue
+			}
+		}
+		if err := removeJobFolder(folder); err != nil {
 			log.Print(err)
 		}
 	}

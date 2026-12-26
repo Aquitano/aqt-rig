@@ -565,12 +565,16 @@ func TestAWorkerRemovesTheJobFoldersALastRunLeftOnItsVolume(t *testing.T) {
 	jobs := filepath.Join(home, "disk", ".argus-jobs")
 	other := filepath.Join(jobs, "another-config", "job-1")
 	left := filepath.Join(jobFolders(filepath.Join(home, "disk"), file), "job-1")
+	active := filepath.Join(filepath.Dir(left), "job-still-running")
 	cache := filepath.Join(left, "work", "pkg", "mod")
-	for _, dir := range []string{cache, other} {
+	for _, dir := range []string{cache, other, active} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	writeFile(t, filepath.Join(active, ".aqt-rig-active"), "")
+	writeFile(t, filepath.Join(active, "work"), "still running")
+	writeFile(t, filepath.Join(left, ".aqt-rig-done"), "")
 	if err := os.WriteFile(filepath.Join(cache, "go.mod"), nil, 0o400); err != nil {
 		t.Fatal(err)
 	}
@@ -586,6 +590,24 @@ func TestAWorkerRemovesTheJobFoldersALastRunLeftOnItsVolume(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("the job folder of a worker with another config: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(active, "work")); err != nil || string(data) != "still running" {
+		t.Errorf("a job may have outlived its worker: %q, %v", data, err)
+	}
+}
+
+func TestAJobKeepsItsFolderMarkedUntilItEnds(t *testing.T) {
+	repo, commit := gitRepo(t, 1)
+	jobs := t.TempDir()
+	err := inCheckout(t.Context(), jobs, project{Repo: repo}, &assignment{Commit: commit}, func(work string) error {
+		_, err := os.Stat(filepath.Join(filepath.Dir(work), ".aqt-rig-active"))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(jobs); err != nil || len(left) != 0 {
+		t.Fatalf("after the job: %v, %v", left, err)
 	}
 }
 
