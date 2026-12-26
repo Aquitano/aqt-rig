@@ -672,7 +672,9 @@ pub fn Git.departures(g: Git, paths: Vec<str>) -> Vec<Departed> needs { Programs
         for other in there.others { if on_disk.insert(other.clone()) { departed.push(Departed { file: other.clone(), how: .NotAFile }) } }
     }
     let in_head = Map.new<str, str>()
-    let head = if g.head().is_empty() { [] } else { g.list_tree(["--end-of-options", "HEAD"], paths)? }
+    let stored = g.clone()
+    stored.env.push("GIT_NO_REPLACE_OBJECTS=1")
+    let head = if g.head().is_empty() { [] } else { stored.list_tree(["--end-of-options", "HEAD"], paths)? }
     for e in head { in_head.insert(e.path.clone(), if e.is_file() { e.object.clone() } else { "" }) }
     let ids = g.blob_ids(files)?
     for i in 0..files.len() {

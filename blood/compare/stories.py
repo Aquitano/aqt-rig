@@ -296,6 +296,19 @@ def commit(message="mine"): return lambda w: (g(w.repo, "add", "-A"), g(w.repo, 
 def push(w): g(w.repo, "push", "-q", "origin", "main")
 
 
+def substitute_tree(w):
+    """Git calls the checkout clean, but the committed tree never declared the new configuration."""
+    original = g(w.repo, "rev-parse", "HEAD^{tree}").strip()
+    g(w.repo, "add", "rig.ts")
+    shown = g(w.repo, "write-tree").strip()
+    g(w.repo, "replace", original, shown)
+
+
+def original_tree(w):
+    g(w.repo, "replace", "-d", g(w.repo, "replace", "-l").strip())
+    g(w.repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", "rig.ts")
+
+
 def other(path, text, message="theirs"):
     def move(w):
         o = os.path.join(w.root, "other"); g(o, "pull", "-q", "--rebase"); write(os.path.join(o, path), text)
@@ -464,6 +477,7 @@ STORIES = {
     "step-undo-edit": [cfg('m.step("u", { check: exists("~/.u"), run: shell`touch ~/.u`, undo: shell`rm ~/.u` })'),"apply",cfg('m.step("u", { check: exists("~/.u"), run: shell`touch ~/.u`, undo: shell`rm ~/.u; touch ~/.gone` })'),dry,"apply",cfg('m.step("v", { check: exists("~/.u"), run: shell`touch ~/.u`, undo: shell`rm ~/.u; touch ~/.gone` })'),dry,"apply",cfg('m.when(m.arch.is("nope"), () => m.step("v", { check: exists("~/.u"), run: shell`touch ~/.u`, undo: shell`rm ~/.u; touch ~/.gone` }))'),dj,"apply"],
     "sync-broken": [src("s/one/SKILL.md","x"),cfg(SK),clone,sy,other("rig.ts","export default nope\n"),sy,sj,src("rig.ts","nope()\n"),sy],
     "sync-offline": [src("s/one/SKILL.md","x"),cfg(SK),clone,sy,lambda w: g(w.repo,"remote","set-url","origin","ssh://nowhere.invalid/x.git"),src("s/one/SKILL.md","y"),old,lambda w: setattr(w,"git",False),sy],
+    "sync-replaced": [cfg('m.text("~/.a", "saved")'),clone,cfg('m.text("~/.a", "other")'),substitute_tree,sy,has(".a",None),original_tree,sy,has(".a","saved")],
     "sync-settings": [cfg('m.json("~/.s.json", { a: 1 })'),clone,sy,put(".s.json",'{"a": 5, "b": 1}'),sy,sj,sd],
     "values-none": [cfg('m.text("~/.a", fmt`n=${env.NAME}\\n`)'),dry,"apply"],
     "case": [cfg('m.text("~/.Conf/A", "x\\n")'), "apply", cfg('m.text("~/.conf/a", "y\\n")'), dry, "apply", cfg(""), "apply"],
