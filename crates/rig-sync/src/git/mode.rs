@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 
+use rig_native::atomic::private_draft;
 use rig_native::os_name;
 use rig_native::process::Input;
 use tempfile::TempDir;
@@ -208,10 +209,9 @@ impl Plan {
             quoted.push(*byte);
         }
         quoted.push(b'"');
-        let objects = tempfile::Builder::new()
-            .prefix("aqt-rig-dry-run-")
-            .tempdir()
-            .map_err(|source| GitError::File { path: std::env::temp_dir(), source })?;
+        let at = std::env::temp_dir();
+        let objects = private_draft("aqt-rig-dry-run-", &at)
+            .map_err(|source| GitError::File { path: at, source })?;
         Ok(Self { objects, store: os_name(&quoted) })
     }
 }

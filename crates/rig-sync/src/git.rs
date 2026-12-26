@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
+use rig_native::atomic::private_draft;
 use rig_native::os_name;
 use rig_native::process::{
     Containment, Failure, Input, Limits, RunError, Running, Streams, Terminal, on_path, start,
@@ -409,9 +410,7 @@ impl<M: Mode> Git<M> {
         change: impl FnOnce(&dyn Fn(&[&OsStr]) -> Result<Vec<u8>>) -> Result<()>,
     ) -> Result<String> {
         let at = std::env::temp_dir();
-        let scratch = tempfile::Builder::new()
-            .prefix("aqt-rig-index-")
-            .tempdir()
+        let scratch = private_draft("aqt-rig-index-", &at)
             .map_err(|source| GitError::File { path: at, source })?;
         let hooks = OsString::from_iter([
             OsStr::new("core.hooksPath="),

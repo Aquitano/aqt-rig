@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rig_config::{MACHINES_FILE, NamedBy, Repo};
+use rig_native::atomic::private_draft;
 use rig_status::validate::uses_mapper;
 use rig_sync::{Git, SKILL_FILE};
 use rig_tools::{CodegenError, Interrupt, Place, SCHEMA};
@@ -122,7 +123,7 @@ fn types_of_values(machine: &Machine, repo: &Path, home: &Path) -> Result<String
     }
     let parent = repo.join(FOLDER);
     remove_left(&parent);
-    let scratch = tempfile::Builder::new().prefix(SCRATCH).tempdir_in(&parent)?;
+    let scratch = private_draft(SCRATCH, &parent)?;
     let name = scratch.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
     let place = Place {
         home: home.into(),

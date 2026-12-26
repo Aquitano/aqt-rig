@@ -533,6 +533,32 @@ fn a_dry_run_says_what_a_run_does_and_changes_nothing() {
     assert_eq!(planned, done);
 }
 
+#[test]
+fn a_dry_run_keeps_the_unpublished_skill_and_its_index_private() {
+    let folder = tempfile::tempdir().unwrap();
+    let modes = folder.path().join("modes");
+    let path = wrapped_git(
+        folder.path(),
+        r#"if [ -n "$GIT_INDEX_FILE" ]; then
+            stat -c 'index %a' "$(dirname "$GIT_INDEX_FILE")" >> "$MODES"
+            stat -c 'objects %a' "$GIT_OBJECT_DIRECTORY" >> "$MODES"
+        fi"#,
+    );
+    let env = [("PATH", path.as_os_str()), ("MODES", modes.as_os_str())];
+    if with_env("a_dry_run_keeps_the_unpublished_skill_and_its_index_private", &env) {
+        let world = World::new();
+        write(&world.root.join(SKILL), "unpublished");
+        let planned = world.plan(&mut Skills::of(&world.root));
+        assert_eq!(planned.committed.len(), 1, "{planned:?}");
+        return;
+    }
+    let modes = fs::read_to_string(modes).unwrap();
+    let mut seen = modes.lines().collect::<Vec<_>>();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, ["index 700", "objects 700"]);
+}
+
 /// The clone's refs follow the remote, so what they name must not go with the plan.
 #[test]
 fn a_dry_run_that_fetches_leaves_a_sound_clone() {
