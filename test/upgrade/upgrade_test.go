@@ -3,6 +3,7 @@
 package upgrade_test
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -45,6 +46,41 @@ func TestUpgradeFromTheLastRelease(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", current, "../../cmd/aqt-rig").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+
+	t.Run("the updated Argus module plans a whole policy and leaves the old file alone", func(t *testing.T) {
+		m := newMachine(t)
+		m.write(filepath.Join(m.repo, "rig.yaml"), "\n")
+		m.write(filepath.Join(m.home, ".config", "argus", "worker.json"), `{"manual": true}`)
+		m.run(released, "--repo", m.repo, "module", "add", "argus")
+		m.write(filepath.Join(m.repo, "rig.ts"), `import { profile, rig } from "aqt-rig";
+import { argus } from "./lib/argus/index.ts";
+export default rig({ profiles: {
+  trial: profile("linux", (m) => { argus(m, { url: "https://hub.example.org", release: "path" }); }),
+}, default: { linux: "trial" } });
+`)
+		before := m.files()
+		m.write(filepath.Join(m.repo, "rig.yaml"), "rig: \">=0.12.0\"\n")
+		m.run(current, "--repo", m.repo, "module", "update", "argus")
+		out := m.run(current, "--repo", m.repo, "plan", "trial", "--json")
+		var plan struct {
+			Result struct {
+				Calls []struct{ Kind, Target, Format string }
+			}
+		}
+		if err := json.Unmarshal(out, &plan); err != nil {
+			t.Fatalf("plan: %v\n%s", err, out)
+		}
+		var files []string
+		for _, call := range plan.Result.Calls {
+			if call.Kind == "file" {
+				files = append(files, call.Target+" "+call.Format)
+			}
+		}
+		if len(files) != 1 || files[0] != "~/.config/argus/rig-worker.json text" {
+			t.Errorf("updated Argus files: %v", files)
+		}
+		m.same(before, m.files())
+	})
 
 	t.Run("changes nothing and follows a moved skill", func(t *testing.T) {
 		m := newMachine(t)
@@ -130,12 +166,13 @@ func (m *machine) write(path, content string) {
 	}
 }
 
-func (m *machine) run(program string, args ...string) {
+func (m *machine) run(program string, args ...string) []byte {
 	m.t.Helper()
 	out, err := exec.Command(program, append(args, "--home", m.home)...).CombinedOutput()
 	if err != nil {
 		m.t.Fatalf("%s %s: %v\n%s", filepath.Base(program), strings.Join(args, " "), err, out)
 	}
+	return out
 }
 
 func (m *machine) commit() {
