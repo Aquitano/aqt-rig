@@ -1870,6 +1870,12 @@ fn a_rollback_whose_values_give_another_worker_policy_changes_nothing() {
     let machine = Machine::new();
     let varlock = machine.home().join("programs/varlock");
     fs::create_dir_all(varlock.parent().unwrap()).unwrap();
+    for name in ["systemctl", "launchctl", "mise", "brew"] {
+        let fake = varlock.with_file_name(name);
+        fs::write(&fake, "#!/bin/sh\nexit 3\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let path = [varlock.parent().unwrap().into()].into_iter().chain(std::env::split_paths(&path));
     let path = std::env::join_paths(path).unwrap();
@@ -1888,12 +1894,16 @@ echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
         format!(r#"m.text("~/.greeting", "{greeting}\n"); m.text("{MANAGED_POLICY}", {policy});"#)
     };
     let policy = machine.home().join(MANAGED_POLICY.trim_start_matches("~/"));
+    let step =
+        r#"m.step("tool", { check: exists("~/tool"), run: shell`echo ran > "$HOME/tool"` });"#;
     for jobs in ["deploy", "none"] {
         fs::write(machine.repo().join("jobs"), jobs).unwrap();
-        machine.commit(&calls(jobs, "env.JOBS"));
+        machine.commit(&format!("{} {step}", calls(jobs, "env.JOBS")));
         let applied = rig(&["apply"]);
-        assert!(policy.exists(), "{}", said(&applied));
+        assert!(applied.status.success(), "{}", said(&applied));
     }
+    let tool = machine.home().join("tool");
+    fs::remove_file(&tool).unwrap();
     assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     assert!(rig(&["rollback", &id, "--dry-run"]).status.success());
@@ -1906,6 +1916,9 @@ echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
     assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
     assert!(saved_state(&machine) == state, "the refused run was saved as the last apply");
     assert_eq!(machine.runs()[0]["ended"]["end"], "failed");
+    let synced = rig(&["sync", "--scheduled", "--no-push"]);
+    assert!(synced.status.success(), "{}", said(&synced));
+    assert!(!tool.exists(), "the next sync ran the install step on an unchanged checkout");
 
     // Nothing is looked up for a rollback that is blocked anyway, or for a file that is no policy.
     let asked = machine.home().join("asked");

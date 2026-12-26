@@ -28,6 +28,8 @@ aqt-rig resume                       # reapply the current branch and leave the 
 
 An entry has an id, its start and end, the revision, the profile, the [compiled revision](0003-compiled-revisions.md), the aqt-rig version, why the revision was trusted, how many things changed, waited or were refused, and its end: complete, partial, failed or interrupted. It is written before the first change and finished after the last one, so an entry without an end is a run that was cut off. An entry says whether the checkout held just that revision. That compares the bytes of every file the plan was read from, since git lists no ignored file and no edit in one it was told to skip. A rollback refuses a run that is not exact, and stops before it applies when the checkout keeps such an edit.
 
+A run ID starts with a UTC second, such as `20261223T231841Z`. More runs in that second get `-02`, `-03` and so on. The next ID follows the newest one even when the clock goes back. The `started` field keeps the actual time. Combining or expiring runs never frees an ID for a different revision. A file whose ID disagrees with its name is reported as damaged. Pruning leaves damaged entries, entries from a newer version and unrelated files alone.
+
 The ownership records stay the only source for giving a value back. The journal never decides a write.
 
 ## Limits people must be able to see
@@ -43,7 +45,7 @@ The ownership records stay the only source for giving a value back. The journal 
   - A link on this machine, also one that no config declares, leads the worker to a file in the checkout that differs between the two commits or that only one of them has. Git alone would change it.
   - The current config cannot be read, and the target declares a policy or Rig cannot confirm that both policy files are absent.
 
-  A policy that stays as it is stands in no rollback's way, and neither does a change of another skill in the same folder. All of this is checked before the checkout moves. The apply at the target checks the first case again, with the values that revision gets, before its first change. After that it writes to neither path.
+  An unchanged policy allows rollback, even when another skill in the same folder changes. Rig checks these cases before switching revisions. It checks the first case again with the target's values before making any change. If this check refuses, history records the failed attempt. Rig restores the branch and clears the hold. It leaves the last apply intact so the next scheduled sync does not retry install steps on an unchanged checkout. After a successful check, rollback still skips both policy paths. A worker launched with a custom `--config` path is outside this check.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
 
 ## The target on a machine with `signers`
