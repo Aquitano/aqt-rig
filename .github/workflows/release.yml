@@ -19,6 +19,11 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the push before it. Each tag has a group of its own.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.12.0' || github.ref_name }}
 
