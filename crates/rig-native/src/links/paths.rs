@@ -3,12 +3,13 @@
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, Metadata};
+use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use super::LinkError;
-use crate::is_missing;
+use crate::atomic::make_folder;
+use crate::{is_missing, unless_missing};
 
 /// Whether a path is a symbolic link or, on Windows, a junction.
 pub fn is_link(info: &Metadata) -> bool {
@@ -38,11 +39,9 @@ pub fn clean(path: &Path) -> PathBuf {
 /// `None` when `path` is no link. A target this account cannot follow stays as written.
 pub fn target(path: &Path) -> Result<Option<PathBuf>, LinkError> {
     let failed = LinkError::io("read the link", path);
-    match fs::symlink_metadata(path) {
-        Ok(info) if is_link(&info) => {}
-        Ok(_) => return Ok(None),
-        Err(error) if is_missing(&error) => return Ok(None),
-        Err(error) => return Err(failed(error)),
+    let info = unless_missing(fs::symlink_metadata(path)).map_err(&failed)?;
+    if !info.is_some_and(|info| is_link(&info)) {
+        return Ok(None);
     }
     let written = fs::read_link(path).map_err(failed)?;
     let mut target = without_verbatim(&written).unwrap_or(written);
@@ -136,12 +135,7 @@ fn below_home(path: &Path, home: &Path) -> Result<bool, LinkError> {
 /// it. Folders are compared as files, so case and the links on the way do not matter.
 pub fn in_repo(path: &Path, repo: &Path) -> Result<bool, LinkError> {
     let Some(repo_itself) = identity(repo, true)? else { return Ok(false) };
-    let is_folder = match fs::symlink_metadata(path) {
-        Ok(info) => info.is_dir(),
-        Err(error) if is_missing(&error) => false,
-        Err(error) => return Err(LinkError::io("look at", path)(error)),
-    };
-    if is_folder {
+    if look_at(path)?.is_some_and(|info| info.is_dir()) {
         let folder = identity(path, false)?;
         for above in canonical(repo)?.ancestors() {
             if identity(above, true)? == folder {
@@ -165,11 +159,8 @@ pub fn on_the_way(path: &Path, from: &Path, home: &Path) -> Result<(), LinkError
     }
     let above = clean(&parent(path));
     for folder in above.ancestors().take_while(|folder| !same_path(folder, from)) {
-        match fs::symlink_metadata(folder) {
-            Ok(info) if is_link(&info) => return Err(LinkError::OnTheWay(display(folder, home))),
-            Ok(_) => {}
-            Err(error) if is_missing(&error) => {}
-            Err(error) => return Err(LinkError::io("look at", folder)(error)),
+        if look_at(folder)?.is_some_and(|info| is_link(&info)) {
+            return Err(LinkError::OnTheWay(display(folder, home)));
         }
     }
     Ok(())
@@ -211,12 +202,9 @@ fn link_text(at: &Path, source: &Path) -> PathBuf {
     relative(&parent(at), source, cfg!(windows)).unwrap_or_else(|| source.into())
 }
 
-pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o750);
-    builder.create(folder)
+/// What is at `path`, a link itself and not what it leads to, or `None` for nothing.
+pub(super) fn look_at(path: &Path) -> Result<Option<Metadata>, LinkError> {
+    unless_missing(fs::symlink_metadata(path)).map_err(LinkError::io("look at", path))
 }
 
 pub(super) use system::{linkable, remove_link};
@@ -227,11 +215,7 @@ pub(super) struct Identity(u64, u64);
 
 /// The identity of what is at `path`, or of what it leads to, or `None` for nothing.
 pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, LinkError> {
-    match system::identity(path, follow) {
-        Ok(identity) => Ok(Some(identity)),
-        Err(error) if is_missing(&error) => Ok(None),
-        Err(error) => Err(LinkError::io("look at", path)(error)),
-    }
+    unless_missing(system::identity(path, follow)).map_err(LinkError::io("look at", path))
 }
 
 /// What tells the folder at `path` from every other one: the volume it is on and its number there.
@@ -340,13 +324,9 @@ fn follow(path: &Path) -> Result<Walk, LinkError> {
             continue;
         }
         let next = walk.at.join(&name);
-        let info = match fs::symlink_metadata(&next) {
-            Ok(info) => info,
-            Err(error) if is_missing(&error) => {
-                walk.rest.push_front(name);
-                return Ok(walk);
-            }
-            Err(error) => return Err(LinkError::io("look at", &next)(error)),
+        let Some(info) = look_at(&next)? else {
+            walk.rest.push_front(name);
+            return Ok(walk);
         };
         if !is_link(&info) {
             walk.at = next;
@@ -484,6 +464,7 @@ mod system {
     use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 
     use super::{Identity, LinkError, canonical};
+    use crate::check;
 
     pub fn link_file(at: &Path, text: &Path) -> Result<(), LinkError> {
         symlink_file(text, at).map_err(|error| {
@@ -589,17 +570,14 @@ mod system {
         let link = open(path, false)?;
         let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
         // SAFETY: the handle is open, and info is of the kind asked for and as large as given.
-        let done = unsafe {
+        check(unsafe {
             GetFileInformationByHandleEx(
                 link.as_raw_handle(),
                 FileAttributeTagInfo,
                 from_mut(&mut info).cast(),
                 size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
             )
-        };
-        if done == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        })?;
         Ok(info.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
     }
 
@@ -619,9 +597,7 @@ mod system {
         let file = open(path, follow)?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: the handle is open, and info is a struct of this function to fill.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) })?;
         let index = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
         Ok(Identity(info.dwVolumeSerialNumber.into(), index))
     }

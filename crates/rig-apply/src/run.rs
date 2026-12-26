@@ -3,10 +3,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
-use std::thread::{self, ScopedJoinHandle};
+use std::thread;
 
 use rig_config::{
     CallKind, Config, ConfigError, Decision, Known, MACHINES_FILE, Machine, Os, Plan, expand_home,
@@ -14,6 +13,7 @@ use rig_config::{
 };
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
 use rig_native::atomic::{Whose, sweep};
+use rig_native::joined;
 use rig_native::links::{self, LinkError};
 use rig_native::lock::{Lock, LockError};
 use rig_native::records::{StateError, StateFolder};
@@ -581,9 +581,6 @@ impl Run<'_> {
             let unguarded = is_asked.then(|| threads.spawn(|| find_unguarded(place)));
             let is_used = !names(plan).is_empty();
             let loaded = is_used.then(|| Values::load(&tools, plan, facts.clone()));
-            let joined = |thread: ScopedJoinHandle<'_, _>| {
-                thread.join().unwrap_or_else(|panic| resume_unwind(panic))
-            };
             (unguarded.map(joined), loaded)
         });
         self.warn_of_unguarded_values(unguarded);

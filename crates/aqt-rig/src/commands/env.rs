@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use rig_config::is_variable_name;
-use rig_native::if_there;
+use rig_native::{if_there, joined};
 use rig_tools::{LOCAL, SCHEMA, Tool, Tools, is_local_ignored};
 
 use crate::command::{Command, Operands};
@@ -51,10 +51,7 @@ impl Command for Add {
         let (has_varlock, is_ignored) = std::thread::scope(|threads| {
             let has_varlock = threads.spawn(|| tools.has_varlock());
             let is_ignored = declared.is_new && is_local_ignored(&place).unwrap_or_default();
-            (
-                has_varlock.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                is_ignored,
-            )
+            (joined(has_varlock), is_ignored)
         });
         session.go_on()?;
         if !has_varlock {

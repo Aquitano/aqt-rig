@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
-use rig_native::{is_missing, os_bytes};
+use rig_native::{if_there, is_missing, os_bytes, unless_missing};
 use serde::Deserialize;
 
 use crate::path::RepoPath;
@@ -58,18 +58,15 @@ impl Scope {
             !scope.folders.iter().any(|dir| mark.is_or_is_in(dir) || dir.is_or_is_in(mark))
         });
         let manifest = root.join(MANIFEST);
-        match fs::read(&manifest) {
-            Ok(data) => scope.add_copied(&data)?,
-            Err(error) if is_missing(&error) => {}
-            Err(error) => return Err(unreadable(&manifest)(error)),
+        if let Some(data) = unless_missing(fs::read(&manifest)).map_err(unreadable(&manifest))? {
+            scope.add_copied(&data)?;
         }
         for folder in &scope.folders {
             let path = folder.local(root);
-            match fs::metadata(&path) {
-                Ok(found) if found.is_dir() => skills_in(root, folder, 2, &mut scope.skills)?,
-                Ok(_) => return Err(ScopeError::NotAFolder(folder.clone())),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(unreadable(&path)(error)),
+            match if_there(fs::metadata(&path)).map_err(unreadable(&path))? {
+                Some(found) if found.is_dir() => skills_in(root, folder, 2, &mut scope.skills)?,
+                Some(_) => return Err(ScopeError::NotAFolder(folder.clone())),
+                None => {}
             }
         }
         Ok(scope)
@@ -185,11 +182,8 @@ fn skills_in(
 /// Looks for the exact name, as the source does. A plain stat finds skill.md too on Windows and
 /// macOS.
 fn holds_skill_file(folder: &Path) -> Result<bool, ScopeError> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(unreadable(folder)(error)),
-    };
+    let entries = if_there(fs::read_dir(folder)).map_err(unreadable(folder))?;
+    let Some(entries) = entries else { return Ok(false) };
     for entry in entries {
         let entry = entry.map_err(unreadable(folder))?;
         if entry.file_name() == SKILL_FILE {
@@ -284,23 +278,17 @@ fn last_change(path: &Path) -> Result<Seen, ScopeError> {
     let mut newest = changed_at(path, &found)?;
     let mut folders = if found.is_dir() { vec![path.to_path_buf()] } else { Vec::new() };
     while let Some(folder) = folders.pop() {
-        let entries = match fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            // It went while this ran.
-            Err(error) if is_missing(&error) => continue,
-            Err(error) => return Err(unreadable(&folder)(error)),
-        };
+        let entries = unless_missing(fs::read_dir(&folder)).map_err(unreadable(&folder))?;
+        // It went while this ran.
+        let Some(entries) = entries else { continue };
         for entry in entries {
             let entry = entry.map_err(unreadable(&folder))?;
             if entry.file_name() == ".git" {
                 return Ok(Seen::NestedRepo);
             }
             // On Windows a listing can give a folder the time it had before its last change.
-            let found = match fs::symlink_metadata(entry.path()) {
-                Ok(found) => found,
-                Err(error) if is_missing(&error) => continue,
-                Err(error) => return Err(unreadable(&entry.path())(error)),
-            };
+            let found = unless_missing(fs::symlink_metadata(entry.path()));
+            let Some(found) = found.map_err(unreadable(&entry.path()))? else { continue };
             newest = newest.max(changed_at(&entry.path(), &found)?);
             if found.is_dir() {
                 folders.push(entry.path());

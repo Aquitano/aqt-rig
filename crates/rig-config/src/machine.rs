@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::write_private;
+use rig_native::atomic::{make_folder, write_private};
 use rig_native::if_there;
 
 use crate::problem::{ConfigError, Problem, Problems};
@@ -49,11 +49,7 @@ pub fn save_report_token(home: &Path, token: &[u8]) -> io::Result<()> {
 /// Only the user may read the file, also in a `~/.config` that others can look into. A link stays, and
 /// the file it leads to is written.
 fn write_settings(file: &Path, data: &[u8]) -> io::Result<()> {
-    let mut folders = fs::DirBuilder::new();
-    folders.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folders, 0o750);
-    file.parent().map_or(Ok(()), |folder| folders.create(folder))?;
+    file.parent().map_or(Ok(()), make_folder)?;
     write_private(&settings_target(file)?, data)
 }
 

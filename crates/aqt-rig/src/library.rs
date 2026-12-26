@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use include_dir::{Dir, include_dir};
-use rig_native::atomic::{ChangeError, TEMPORARY, Whose, rename_new, sweep, write_private};
+use rig_native::atomic::{
+    ChangeError, TEMPORARY, Whose, make_folder, rename_new, sweep, write_private,
+};
 use rig_native::links::link_on_the_way;
-use rig_native::{hex, if_there, is_missing};
+use rig_native::{hex, if_there, unless_missing};
 use rig_script::specifiers;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,7 +21,7 @@ use similar::TextDiff;
 
 use crate::editor;
 use crate::example::EXAMPLE;
-use crate::repo_files::{Change, Changes, make_folder};
+use crate::repo_files::{Change, Changes};
 
 /// Where the copies of a repo are.
 pub const FOLDER: &str = "lib";
@@ -560,12 +562,8 @@ fn is_as_copied(own: &Files, copied: &Copied, shipped: Option<&Files>) -> bool {
 
 /// How a copy differs from the module that ships, as a unified diff.
 pub fn difference(repo: &Path, copy: &Copy) -> io::Result<String> {
-    let own = match read_copy(repo, &copy.path) {
-        Ok(own) => own,
-        // A copy that is gone, or that a link leads to, differs in every file.
-        Err(error) if is_missing(&error) => Files::new(),
-        Err(error) => return Err(error),
-    };
+    // A copy that is gone, or that a link leads to, differs in every file.
+    let own = unless_missing(read_copy(repo, &copy.path))?.unwrap_or_default();
     let shipped = shipped(&copy.name).unwrap_or_default();
     let names: BTreeSet<_> = own.keys().chain(shipped.keys()).collect();
     let mut diff = String::new();

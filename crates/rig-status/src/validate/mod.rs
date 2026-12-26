@@ -9,10 +9,10 @@ mod values;
 
 use std::fmt;
 use std::io;
-use std::panic::resume_unwind;
 use std::thread;
 
 use rig_config::{Config, MACHINES_FILE, RIG_FILE, SkillNames};
+use rig_native::joined;
 use rig_sync::{Contents, Departed, Departure, Git, GitError, IgnoreRule, RepoPath};
 use rig_tools::{
     CodegenError, GuardError, SCHEMA, Tools, Unguarded, Unread, find_unguarded, in_work_tree,
@@ -168,10 +168,6 @@ fn ignored_input(Departed { path, how }: Departed) -> Option<Problem> {
         "ignored by {source}:{line} ({pattern}) and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed"
     );
     Some(Problem::new(path.to_string(), 0, message))
-}
-
-fn joined<T>(thread: thread::ScopedJoinHandle<'_, T>) -> T {
-    thread.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 fn sorted(mut problems: Vec<Problem>) -> Vec<Problem> {

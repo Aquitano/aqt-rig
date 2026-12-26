@@ -19,7 +19,7 @@ mod system {
     use std::sync::Arc;
 
     use rustix::event::{PollFd, PollFlags, poll};
-    use rustix::io::{Errno, ioctl_fionbio, read, write};
+    use rustix::io::{Errno, ioctl_fionbio, read, retry_on_intr, write};
 
     use super::Now;
 
@@ -60,14 +60,11 @@ mod system {
         }
 
         pub fn read_now(&self, buffer: &mut [u8]) -> Now {
-            loop {
-                return match read(&self.0, &mut *buffer) {
-                    Ok(0) => Now::Ended,
-                    Ok(read) => Now::Read(read),
-                    Err(Errno::INTR) => continue,
-                    Err(Errno::AGAIN) => Now::Empty,
-                    Err(_) => Now::Ended,
-                };
+            match retry_on_intr(|| read(&self.0, &mut *buffer)) {
+                Ok(0) => Now::Ended,
+                Ok(read) => Now::Read(read),
+                Err(Errno::AGAIN) => Now::Empty,
+                Err(_) => Now::Ended,
             }
         }
 
@@ -85,11 +82,9 @@ mod system {
             loop {
                 let mut waits =
                     [PollFd::new(&*stopped.0, PollFlags::IN), PollFd::new(&self.0, ready)];
-                match poll(&mut waits, None) {
-                    Err(Errno::INTR) => continue,
-                    Err(_) => return None,
-                    Ok(_) if !waits[0].revents().is_empty() => return None,
-                    Ok(_) => {}
+                retry_on_intr(|| poll(&mut waits, None)).ok()?;
+                if !waits[0].revents().is_empty() {
+                    return None;
                 }
                 match act() {
                     Err(Errno::INTR | Errno::AGAIN) => {}

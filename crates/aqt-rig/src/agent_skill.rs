@@ -7,12 +7,14 @@ use std::path::{Component, Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
 use rig_config::{Release, expand_home, skill_folder_of};
-use rig_native::atomic::{ChangeError, TEMPORARY, private_draft, rename_new, write_private};
+use rig_native::atomic::{
+    ChangeError, TEMPORARY, make_folder, private_draft, rename_new, write_private,
+};
 use rig_native::if_there;
 use rig_native::links::{self, LinkError};
 use serde::Serialize;
 
-use crate::repo_files::{change, make_folder};
+use crate::repo_files::change;
 
 static SKILL: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../skills/aqt-rig");
 

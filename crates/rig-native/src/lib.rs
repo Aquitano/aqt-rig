@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
+use std::panic::resume_unwind;
+use std::thread::ScopedJoinHandle;
 
 pub mod atomic;
 pub mod doc;
@@ -24,6 +26,34 @@ pub fn if_there<T>(done: io::Result<T>) -> io::Result<Option<T>> {
 /// Whether an error means that a path does not exist, also because a folder on its way is a file.
 pub fn is_missing(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+/// As [`if_there`], and also `None` when a folder on the way is a file.
+pub fn unless_missing<T>(done: io::Result<T>) -> io::Result<Option<T>> {
+    match done {
+        Err(error) if is_missing(&error) => Ok(None),
+        done => done.map(Some),
+    }
+}
+
+/// What a thread gave. A panic in it goes on in this one.
+pub fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|panic| resume_unwind(panic))
+}
+
+/// JSON as the Go release writes it. The characters are nowhere in JSON but in its strings.
+pub fn escape_html(json: &str) -> String {
+    json.replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// Why a Windows call failed that gives zero when it does.
+#[cfg(windows)]
+pub(crate) fn check(done: i32) -> io::Result<()> {
+    if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 /// Bytes as text, in lower case.

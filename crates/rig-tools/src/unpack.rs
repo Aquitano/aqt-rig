@@ -3,6 +3,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
+use rig_native::atomic::make_folder;
 use zip::ZipArchive;
 
 use crate::pins::Packing;
@@ -108,14 +109,6 @@ fn place(
     let _ = mode;
     io::copy(from, &mut options.open(target)?)?;
     Ok(())
-}
-
-fn make_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o750);
-    builder.create(folder)
 }
 
 /// The names of a slash path that stays in the folder it is taken from, on every system.

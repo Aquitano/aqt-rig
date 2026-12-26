@@ -13,11 +13,11 @@ use rig_domain::{
     Release,
 };
 use rig_native::doc;
-use rig_native::is_missing;
 use rig_native::links::{
     Found, LinkError, Seen, canonical, in_home, in_repo, inspect, on_the_way, reach, within,
 };
 use rig_native::records::{self, StateError, StateFolder, StoreRecords};
+use rig_native::unless_missing;
 
 use crate::apply::{Point, Step};
 use crate::error::{FileError, Unusable};
@@ -301,11 +301,8 @@ impl<'a> Files<'a> {
             }
             Found::Replaceable(_) | Found::OtherLink(_) | Found::RealFile => {}
         }
-        let info = match fs::metadata(path) {
-            Ok(info) => info,
-            Err(error) if is_missing(&error) => return Ok(None),
-            Err(error) => return Err(FileError::io("read", path)(error)),
-        };
+        let info = unless_missing(fs::metadata(path)).map_err(FileError::io("read", path))?;
+        let Some(info) = info else { return Ok(None) };
         if info.is_dir() && matches!(found, Found::OtherLink(_)) {
             return Ok(None);
         }
@@ -314,11 +311,7 @@ impl<'a> Files<'a> {
             let error = io::Error::new(io::ErrorKind::InvalidInput, "it is no regular file");
             return Err(FileError::io("read", path)(error));
         }
-        match fs::read(path) {
-            Ok(live) => Ok(Some(live)),
-            Err(error) if is_missing(&error) => Ok(None),
-            Err(error) => Err(FileError::io("read", path)(error)),
-        }
+        unless_missing(fs::read(path)).map_err(FileError::io("read", path))
     }
 
     /// The addresses of a file: what its parts want, in order, then what the records hold that they

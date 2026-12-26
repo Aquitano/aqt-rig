@@ -166,7 +166,7 @@ fn bring_folder_back(
     };
     let from = PathBuf::from(std::mem::take(&mut stored.moved_to));
     let back = outcome.folder_back.insert(FolderBack { from: from.clone(), how: None });
-    let how: GivenBack = give_back(&from, &outcome.path, home, repo)?;
+    let how: GivenBack = give_back(&from, &outcome.path, home, home, repo)?;
     back.how = Some(how);
     state.save_records(&stored).map_err(FileError::SaveRecords)
 }

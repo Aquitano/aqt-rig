@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
 use rig_config::{Manager, RELEASES, Release};
-use rig_native::atomic::{private_draft, rename_new};
+use rig_native::atomic::{make_folder, private_draft, rename_new};
 use rig_native::if_there;
 use rig_sync::{Git, GitError, list};
 use rig_tools::SCHEMA;
 
 use crate::agent_skill::{self, SkillError};
 use crate::library::MANIFEST;
-use crate::repo_files::make_folder;
 
 pub static EXAMPLE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../examples/config-repo");
 

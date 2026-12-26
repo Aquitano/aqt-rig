@@ -1,7 +1,8 @@
-use std::panic::resume_unwind;
 use std::path::Path;
 use std::thread;
 use std::time::SystemTime;
+
+use rig_native::joined;
 
 use crate::git::{CHANGES, Git, GitError, may_have_history};
 use crate::path::RepoPath;
@@ -119,9 +120,7 @@ impl Surveyed for Git {
             let remotes = scope.spawn(|| self.text(["remote"]));
             let upstream = scope.spawn(|| self.tracking("@{upstream}"));
             let status = self.run(STATUS);
-            let remotes = remotes.join().unwrap_or_else(|panic| resume_unwind(panic));
-            let upstream = upstream.join().unwrap_or_else(|panic| resume_unwind(panic));
-            (status, remotes, upstream)
+            (status, joined(remotes), joined(upstream))
         });
         let (mut seen, changes) = match status {
             Ok(output) => {

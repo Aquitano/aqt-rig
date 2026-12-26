@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
-use std::panic::resume_unwind;
 use std::path::Path;
 use std::thread;
 
 use rig_config::{Call, CallKind, Choice, Config, Os, Plan, Reference, Rig, facts, user};
 use rig_files::{Files as Generated, TargetFile};
+use rig_native::joined;
 use rig_native::links::{self, Action, own_paths};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{
@@ -144,10 +144,6 @@ where
         extensions: Extensions::new(state.extensions.as_ref(), machine.extensions_off),
         logs: Logs { sync: sync_log(&folder) },
     })
-}
-
-fn joined<T>(thread: thread::ScopedJoinHandle<'_, T>) -> T {
-    thread.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 impl Timer {

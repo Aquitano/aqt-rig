@@ -161,15 +161,7 @@ pub struct RunError {
 impl RunError {
     /// The exit code of a program that ran to its own end.
     pub fn code(&self) -> Option<i32> {
-        match &self.failure {
-            Failure::Exit(status) => status.code(),
-            Failure::Start(_)
-            | Failure::Contain(_)
-            | Failure::Deadline(_)
-            | Failure::Cancelled
-            | Failure::OutputHeld
-            | Failure::Wait(_) => None,
-        }
+        if let Failure::Exit(status) = &self.failure { status.code() } else { None }
     }
 }
 
@@ -357,10 +349,6 @@ impl fmt::Debug for Running {
 }
 
 impl Running {
-    pub fn id(&self) -> u32 {
-        self.child.id()
-    }
-
     pub fn canceller(&self) -> Cancel {
         self.cancel.clone()
     }
@@ -877,6 +865,7 @@ mod tree {
     };
 
     use super::{Containment, Terminal};
+    use crate::check;
 
     #[link(name = "ntdll", kind = "raw-dylib")]
     unsafe extern "system" {
@@ -899,10 +888,6 @@ mod tree {
         }
     }
 
-    fn done(result: i32) -> io::Result<()> {
-        if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-    }
-
     impl Tree {
         pub fn hold(child: &Child, terminal: Terminal) -> io::Result<Self> {
             if terminal == Terminal::Shared {
@@ -919,7 +904,7 @@ mod tree {
                 let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
                 limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 // SAFETY: the job is open, and limits is of the kind and size given.
-                done(unsafe {
+                check(unsafe {
                     SetInformationJobObject(
                         job.as_raw_handle(),
                         JobObjectExtendedLimitInformation,
@@ -929,7 +914,7 @@ mod tree {
                 })?;
             }
             // SAFETY: the job and the process are open.
-            done(unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) })?;
+            check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) })?;
             // SAFETY: the process is open.
             let status = unsafe { NtResumeProcess(child.as_raw_handle()) };
             if status != 0 {

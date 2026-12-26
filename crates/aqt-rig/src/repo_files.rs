@@ -1,19 +1,9 @@
 //! Changes to files of a config repo that never lose what the owner wrote there.
 
-use std::fs::{self, DirBuilder};
-use std::io;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::{ChangeError, remove_checked, replace_checked};
-
-/// Creates a folder of the repo and what leads to it.
-pub fn make_folder(path: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o750);
-    builder.create(path)
-}
+use rig_native::atomic::{ChangeError, make_folder, remove_checked, replace_checked};
 
 /// Files that are written together. Each is written only while it holds what the caller read there.
 pub struct Changes<'r> {

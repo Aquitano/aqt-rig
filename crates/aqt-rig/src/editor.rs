@@ -9,16 +9,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rig_config::{RIG_FILE, Tree};
-use rig_native::atomic::stage;
-use rig_native::if_there;
+use rig_native::atomic::{make_folder, stage};
 use rig_native::links::{self, link_on_the_way};
+use rig_native::{if_there, joined};
 use rig_status::validate::{MAPPER_MANIFEST, is_own_mapper, uses_mapper};
 use rig_sync::{Git, SKILL_FILE, may_have_history};
 use rig_tools::{CodegenError, Place, SCHEMA, Tools};
 use serde::Serialize;
 use serde_json::json;
-
-use crate::repo_files::make_folder;
 
 const HELPER: &str = include_str!("../../../internal/rigts/helper.ts");
 const STATUS: &str = include_str!("../../../internal/rigts/status.ts");
@@ -100,7 +98,7 @@ pub fn refresh(place: &Place, mapper: &Path) -> Result<Written, EditorError> {
         let sources =
             threads.spawn(|| files(repo).and_then(|files| repository_types(repo, &files)));
         let types = generate(place);
-        (types, sources.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        (types, joined(sources))
     });
     inside(repo, FOLDER)?;
     write(repo, HELPER_FILE, &whole(&types, &text.map_err(EditorError::List)?))?;

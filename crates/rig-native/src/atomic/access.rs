@@ -25,7 +25,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::system::wide;
-use crate::if_there;
+use crate::{check, if_there};
 
 /// The access list of a file, in a security descriptor that holds nothing else. Windows wants it at an
 /// address that four divides.
@@ -190,10 +190,6 @@ impl Access {
     fn descriptor(&mut self) -> *mut core::ffi::c_void {
         self.0.as_mut_ptr().cast()
     }
-}
-
-fn check(done: i32) -> io::Result<()> {
-    if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn other(why: &str) -> io::Error {

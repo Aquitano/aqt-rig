@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::atomic::{ChangeError, Whose, is_temporary, remove_private, sweep, write_private};
 use crate::lock::{Lock, LockError};
-use crate::{hex, if_there};
+use crate::{escape_html, hex, if_there};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -327,7 +327,7 @@ fn parse_records(path: &Path, data: &[u8]) -> Result<StoreRecords, StateError> {
 
 fn save(path: PathBuf, text: serde_json::Result<String>) -> Result<(), StateError> {
     let text = match text {
-        Ok(text) => escaped_as_go(&text),
+        Ok(text) => escape_html(&text),
         Err(source) => return Err(StateError::Encode { path, source }),
     };
     write_private(&path, text.as_bytes()).map_err(|source| StateError::Io {
@@ -335,22 +335,6 @@ fn save(path: PathBuf, text: serde_json::Result<String>) -> Result<(), StateErro
         path,
         source,
     })
-}
-
-/// Go escapes these in every string, and JSON has them nowhere else.
-fn escaped_as_go(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match letter {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '&' => out.push_str("\\u0026"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            _ => out.push(letter),
-        }
-    }
-    out
 }
 
 fn is_false(value: &bool) -> bool {

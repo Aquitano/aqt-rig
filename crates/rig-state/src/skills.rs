@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use rig_config::{SkillFolder, Tree, clashing_skills};
 use rig_native::atomic::{KEPT, with_suffix};
-use rig_native::is_missing;
 use rig_native::links::{self, LinkError, Want, canonical, display, same_path, within};
 use rig_native::records::LinkRecord;
+use rig_native::{is_missing, unless_missing};
 use rig_sync::{RepoPath, SKILL_FILE};
 
 use crate::state::State;
@@ -320,11 +320,8 @@ fn skill_links_in(folder: &Path, source: &Path) -> Result<Vec<LinkRecord>, LinkE
 
 fn names(folder: &Path) -> Result<Vec<OsString>, LinkError> {
     let failed = |source| LinkError::Io { doing: "list", path: folder.into(), source };
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if is_missing(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(failed(error)),
-    };
+    let entries = unless_missing(fs::read_dir(folder)).map_err(failed)?;
+    let Some(entries) = entries else { return Ok(Vec::new()) };
     let mut names: Vec<_> =
         entries.map(|entry| Ok(entry?.file_name())).collect::<io::Result<_>>().map_err(failed)?;
     names.sort();

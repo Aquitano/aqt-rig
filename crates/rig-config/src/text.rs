@@ -7,6 +7,7 @@ use std::{fs, io};
 use icu_casemap::CaseMapper;
 use icu_properties::CodePointMapData;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+pub use rig_native::escape_html;
 
 /// Gives "; did you mean <known>?" for the known name closest to `name`, when at most a quarter of
 /// its letters differ, or one letter of a short name. Else it gives nothing.
@@ -141,15 +142,6 @@ pub fn shell_word(path: &str) -> Option<String> {
         _ => [Some(c), None],
     };
     Some(format!("'{}'", path.chars().flat_map(doubled).flatten().collect::<String>()))
-}
-
-/// JSON as the Go release writes it, which escapes what HTML and JavaScript read.
-pub fn escape_html(json: &str) -> String {
-    json.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
 }
 
 /// Reads a file. Windows says of a folder that access is denied, which sends people to its permissions.

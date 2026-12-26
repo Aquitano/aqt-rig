@@ -5,6 +5,7 @@ use rig_config::{
     Config, Machine as Remembered, Manager, NamedBy, Os, Release, Repo, Rig, expand_home,
     shell_path, skill_folder_of,
 };
+use rig_native::joined;
 use rig_native::links::clean;
 use rig_tools::Tool;
 use serde::Serialize;
@@ -124,7 +125,7 @@ fn build(session: &Session<'_>, building: &Building) -> Result<(String, Config),
             editor::refresh(&place, mapper).map(drop).map_err(|error| error.to_string())
         });
         let config = session.read_config(building.path());
-        (config, prepared.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        (config, joined(prepared))
     });
     let config = config?;
     prepared.map_err(Failure::new)?;

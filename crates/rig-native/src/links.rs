@@ -9,16 +9,15 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::atomic::KEPT;
-use crate::atomic::{free_path, move_aside, occupied, rename_new, with_suffix};
-use crate::is_missing;
+use crate::atomic::{KEPT, free_path, make_folder, move_aside, occupied, rename_new, with_suffix};
 use crate::records::LinkRecord;
+use crate::{is_missing, unless_missing};
 
 mod paths;
 
 #[cfg(windows)]
 pub(crate) use paths::folder_id;
-use paths::{Identity, identity, inside, linkable, make_folder, parent, remove_link};
+use paths::{Identity, identity, inside, linkable, look_at, parent, remove_link};
 pub use paths::{
     canonical, clean, display, in_home, in_repo, is_link, link_on_the_way, located, make,
     on_the_way, reach, resolve, same_path, same_place, target, within,
@@ -91,11 +90,7 @@ impl fmt::Display for Found {
 
 /// Says what is at `path`. `recorded` tells whether a record holds the link there.
 pub fn inspect(path: &Path, repo: &Path, recorded: bool) -> Result<Found, LinkError> {
-    let info = match fs::symlink_metadata(path) {
-        Ok(info) => info,
-        Err(error) if is_missing(&error) => return Ok(Found::Nothing),
-        Err(error) => return Err(LinkError::io("look at", path)(error)),
-    };
+    let Some(info) = look_at(path)? else { return Ok(Found::Nothing) };
     if !is_link(&info) {
         return Ok(if info.is_dir() { Found::RealFolder } else { Found::RealFile });
     }
@@ -125,11 +120,7 @@ struct Object {
 impl Seen {
     pub fn at(path: &Path) -> Result<Self, LinkError> {
         let failed = LinkError::io("look at", path);
-        let info = match fs::symlink_metadata(path) {
-            Ok(info) => info,
-            Err(error) if is_missing(&error) => return Ok(Self(None)),
-            Err(error) => return Err(failed(error)),
-        };
+        let Some(info) = look_at(path)? else { return Ok(Self(None)) };
         let Some(identity) = identity(path, false)? else { return Ok(Self(None)) };
         let link = if is_link(&info) { Some(fs::read_link(path).map_err(failed)?) } else { None };
         Ok(Self(Some(Object { identity, modified: info.modified().ok(), link })))
@@ -331,7 +322,7 @@ fn decide(
     record: Option<&LinkRecord>,
     skills: bool,
 ) -> Result<Action, LinkError> {
-    if !occupied(source).map_err(LinkError::io("look at", source))? {
+    if look_at(source)?.is_none() {
         return Ok(Action::SourceMissing);
     }
     if is_in_place(path, source)? {
@@ -390,7 +381,7 @@ fn released(path: &Path, record: &LinkRecord) -> Result<Action, LinkError> {
     if still_made(path, record)? {
         return Ok(Action::RemoveStale);
     }
-    let gone = !occupied(path).map_err(LinkError::io("look at", path))?;
+    let gone = look_at(path)?.is_none();
     Ok(if gone && record.moved_to.is_some() { Action::MoveBack } else { Action::Forget })
 }
 
@@ -404,11 +395,8 @@ pub fn still_made(path: &Path, record: &LinkRecord) -> Result<bool, LinkError> {
 
 fn dead_links(folder: &Path, repo: &Path) -> Result<Vec<PathBuf>, LinkError> {
     let failed = LinkError::io("list", folder);
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if is_missing(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(failed(error)),
-    };
+    let entries = unless_missing(fs::read_dir(folder)).map_err(&failed)?;
+    let Some(entries) = entries else { return Ok(Vec::new()) };
     let mut dead = Vec::new();
     for entry in entries {
         let path = clean(&folder.join(entry.map_err(&failed)?.file_name()));
@@ -617,7 +605,8 @@ impl Plan {
             Action::RemoveStale => {
                 reach(&entry.path, &entry.from, &self.home, &self.repo)?;
                 if let Some(copy) = &entry.restore {
-                    may_move_back(copy, &entry.path, &self.home, &entry.from, &self.repo)?;
+                    way_unchanged(copy, &entry.path, &self.home, &entry.from, &self.repo)?;
+                    not_a_link(copy)?;
                 }
                 remove_seen(entry)?;
                 outcome.removed = true;
@@ -632,12 +621,12 @@ impl Plan {
         let entry = &outcome.entry;
         match &entry.restore {
             Some(copy) => {
-                let back = give_back_from(copy, &entry.path, &self.home, &entry.from, &self.repo)?;
+                let back = give_back(copy, &entry.path, &self.home, &entry.from, &self.repo)?;
                 outcome.copy = Some(back);
             }
             // A path that cannot be looked at keeps its record.
             None => {
-                occupied(&entry.path).map_err(LinkError::io("look at", &entry.path))?;
+                look_at(&entry.path)?;
             }
         }
         Ok(())
@@ -691,17 +680,9 @@ pub fn records(skills: bool, outcomes: &[Outcome], before: &[LinkRecord]) -> Vec
 }
 
 /// Moves the copy of what was at `path` back, once the line that moved it aside is gone. The way to
-/// both must still be the one the copy was moved along. An error keeps the record of the copy.
+/// both must still be the one the copy was moved along, below `from` for `path`. An error keeps the
+/// record of the copy.
 pub fn give_back(
-    copy: &Path,
-    path: &Path,
-    home: &Path,
-    repo: &Path,
-) -> Result<GivenBack, LinkError> {
-    give_back_from(copy, path, home, home, repo)
-}
-
-fn give_back_from(
     copy: &Path,
     path: &Path,
     home: &Path,
@@ -712,13 +693,10 @@ fn give_back_from(
         return Ok(GivenBack::Kept);
     }
     way_unchanged(copy, path, home, from, repo)?;
-    match fs::symlink_metadata(path) {
-        Ok(_) => return Ok(GivenBack::Kept),
-        Err(error) if is_missing(&error) && below_a_file(path) => return Ok(GivenBack::Kept),
-        Err(error) if is_missing(&error) => {}
-        Err(error) => return Err(LinkError::io("look at", path)(error)),
+    if look_at(path)?.is_some() || below_a_file(path) {
+        return Ok(GivenBack::Kept);
     }
-    if !occupied(copy).map_err(LinkError::io("look at", copy))? {
+    if look_at(copy)?.is_none() {
         return Ok(GivenBack::Gone);
     }
     not_a_link(copy)?;
@@ -736,17 +714,6 @@ fn below_a_file(path: &Path) -> bool {
     above.is_some_and(|info| !info.is_dir())
 }
 
-fn may_move_back(
-    copy: &Path,
-    path: &Path,
-    home: &Path,
-    from: &Path,
-    repo: &Path,
-) -> Result<(), LinkError> {
-    way_unchanged(copy, path, home, from, repo)?;
-    not_a_link(copy)
-}
-
 fn way_unchanged(
     copy: &Path,
     path: &Path,
@@ -761,17 +728,13 @@ fn way_unchanged(
 }
 
 fn not_a_link(copy: &Path) -> Result<(), LinkError> {
-    match fs::symlink_metadata(copy) {
-        Ok(info) if is_link(&info) => Err(LinkError::WayChanged(copy.into())),
-        Ok(_) => Ok(()),
-        Err(error) if is_missing(&error) => Ok(()),
-        Err(error) => Err(LinkError::io("look at", copy)(error)),
-    }
+    let is_a_link = look_at(copy)?.is_some_and(|info| is_link(&info));
+    if is_a_link { Err(LinkError::WayChanged(copy.into())) } else { Ok(()) }
 }
 
 fn source_exists(entry: &Entry) -> Result<bool, LinkError> {
     match &entry.source {
-        Some(source) => occupied(source).map_err(LinkError::io("look at", source)),
+        Some(source) => Ok(look_at(source)?.is_some()),
         None => Ok(false),
     }
 }

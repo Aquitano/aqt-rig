@@ -3,6 +3,7 @@
 
 use std::io;
 
+use rig_native::joined;
 use rig_system::{NodeError, NodeSearch, has_extension};
 use rig_tools::{Tool, Tools, platform};
 
@@ -142,8 +143,4 @@ impl Session<'_> {
     fn confirm(&mut self, question: &str) -> io::Result<bool> {
         self.machine.terminal.as_mut().map_or(Ok(false), |person| person.confirm(question))
     }
-}
-
-fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
-    thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }

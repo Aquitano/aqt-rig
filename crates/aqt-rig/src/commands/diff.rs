@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::panic::resume_unwind;
 use std::thread;
 
 use rig_apply::{KeyOutcome, Reason};
@@ -9,6 +8,7 @@ use rig_domain::Kept;
 use rig_files::{Address, Comparison, Consent, Difference, Effect, Files, TargetFile, Why};
 use rig_files::{KeyDifference, Values as Content};
 use rig_native::doc::{self, Format};
+use rig_native::joined;
 use rig_native::links::own_paths;
 use rig_state::load;
 use rig_tools::{Tools, Values, find_unguarded};
@@ -58,9 +58,7 @@ impl Command for Diff {
                 let values = Values::load(&Tools::new(&place), &plan, facts);
                 Ok((values.map_err(Failure::new)?, plan))
             });
-            let unguarded = unguarded
-                .map(|unguarded| unguarded.join().unwrap_or_else(|panic| resume_unwind(panic)));
-            (read, unguarded)
+            (read, unguarded.map(joined))
         });
         session.go_on()?;
         let (values, plan) = read?;

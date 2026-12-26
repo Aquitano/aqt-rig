@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::is_missing;
+use crate::{is_missing, unless_missing};
 
 use tempfile::TempPath;
 
@@ -40,10 +40,21 @@ pub const KEPT: &str = ".pre-aqt-rig";
 
 /// Creates a folder and what leads to it, for this user alone.
 pub fn make_private_folder(path: &Path) -> io::Result<()> {
+    make_folders(path, 0o700)
+}
+
+/// Creates a folder outside aqt-rig's own, and what leads to it.
+pub fn make_folder(path: &Path) -> io::Result<()> {
+    make_folders(path, 0o750)
+}
+
+fn make_folders(path: &Path, mode: u32) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
+    #[cfg(windows)]
+    let _ = mode;
     builder.create(path)
 }
 
@@ -137,11 +148,8 @@ pub(crate) fn is_temporary(name: &OsStr) -> bool {
 /// copy. The caller holds the run lock, so no change is half done.
 pub fn sweep(folder: &Path, whose: Whose, now: SystemTime) -> Result<(), ChangeError> {
     let unlisted = |source| ChangeError::Failed { doing: "list", path: folder.into(), source };
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if is_missing(&error) => return Ok(()),
-        Err(error) => return Err(unlisted(error)),
-    };
+    let entries = unless_missing(fs::read_dir(folder)).map_err(unlisted)?;
+    let Some(entries) = entries else { return Ok(()) };
     let mut names = Vec::new();
     for entry in entries {
         let name = entry.map_err(unlisted)?.file_name();
@@ -295,11 +303,8 @@ pub fn replace_checked(
 /// `<path>.pre-aqt-rig`, `<path>.pre-aqt-rig-2` and so on.
 pub fn keep_copy(path: &Path, expected: &[u8]) -> Result<PathBuf, ChangeError> {
     let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
-    let is_file = match fs::symlink_metadata(path) {
-        Ok(info) => info.is_file(),
-        Err(error) if is_missing(&error) => false,
-        Err(error) => return Err(failed("look at")(error)),
-    };
+    let info = unless_missing(fs::symlink_metadata(path)).map_err(failed("look at"))?;
+    let is_file = info.is_some_and(|info| info.is_file());
     if !is_file || !holds(path, Some(expected)).map_err(failed("read"))? {
         return Err(ChangeError::Raced(path.into()));
     }
@@ -322,11 +327,8 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
         .prefix(TEMPORARY)
         .suffix(&displaced_suffix(path))
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
-    let aside = match moved {
-        Ok(aside) => aside.into_temp_path(),
-        Err(error) if is_missing(&error) => return Ok(()),
-        Err(error) => return Err(failed("remove")(error)),
-    };
+    let Some(aside) = unless_missing(moved).map_err(failed("remove"))? else { return Ok(()) };
+    let aside = aside.into_temp_path();
     let why = match holds(&aside, Some(expected)) {
         Ok(true) => return fs::remove_file(&aside).map_err(failed("remove")),
         Ok(false) => ChangeError::Raced(path.into()),
@@ -467,11 +469,7 @@ fn holds(path: &Path, expected: Option<&[u8]>) -> io::Result<bool> {
 
 /// Whether something is at `path`, a dead link included.
 pub(crate) fn occupied(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if is_missing(&error) => Ok(false),
-        Err(error) => Err(error),
-    }
+    unless_missing(fs::symlink_metadata(path)).map(|info| info.is_some())
 }
 
 /// Has `rename` move something to `wanted`, or to `wanted` with -2, -3 and so on added when that is
@@ -589,6 +587,7 @@ mod system {
 
     use super::access::Access;
     use super::{At, DISPLACED, Exchange, displaced_suffix};
+    use crate::check;
 
     /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
     pub fn exchange(staged: TempPath, path: &Path, at: At) -> Exchange {
@@ -629,8 +628,7 @@ mod system {
     pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         let (from, to) = (wide(from)?, wide(to)?);
         // SAFETY: both names end in a zero and outlive the call.
-        let done = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
-        if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })
     }
 
     pub fn move_aside(from: &Path, to: &Path) -> io::Result<()> {
