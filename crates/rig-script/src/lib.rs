@@ -184,7 +184,7 @@ pub fn evaluate(
             ),
         ));
     }
-    for (file, ran) in graph.files() {
+    for (file, ran) in &graph.files {
         let disk = std::fs::read(machine.repo.join(file)).map_err(|error| {
             BuildError::new(Reason::Changed, format!("read {file} again after rig.ts ran: {error}"))
         })?;
@@ -200,7 +200,7 @@ pub fn evaluate(
         return Err(changed(file));
     }
     let mut files: BTreeMap<_, _> = graph.missing.iter().map(|file| (file.clone(), None)).collect();
-    files.extend(graph.files().iter().map(|(file, ran)| (file.clone(), Some(ran.clone()))));
+    files.extend(graph.files.iter().map(|(file, ran)| (file.clone(), Some(ran.clone()))));
     let plan = RawValue::from_string(plan).map_err(BuildError::engine)?;
     Ok(Built { plan, files })
 }
@@ -282,10 +282,7 @@ impl Printer {
     /// The part of a line that still fits, where its line break counts too.
     fn keep(&self, mut line: String) -> Option<String> {
         let left = self.left.get();
-        let mut end = line.len().min(left);
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = line.floor_char_boundary(left);
         let whole = line.len() + 1;
         self.dropped.set(self.dropped.get() + whole - whole.min(end + 1).min(left));
         self.left.set(left.saturating_sub(end + 1));

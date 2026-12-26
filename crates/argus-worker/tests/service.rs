@@ -112,7 +112,7 @@ fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
             calls.iter().any(|call| call.contains("start ") || call.contains(" boot"))
         };
         let (first, second) = (build("first"), build("second"));
-        let (path, definition) = service.definition();
+        let (path, definition) = service.definition().unwrap();
         let read = |path: &Path| fs::read_to_string(path).unwrap();
 
         scheduler.is_down.set(true);

@@ -148,12 +148,12 @@ impl Service<'_> {
         self.home.join(".local/share/argus").join(name)
     }
 
-    /// The file that registers the service, and what it says.
-    pub fn definition(&self) -> (PathBuf, String) {
+    /// The file that registers the service, and what it says. The Task Scheduler has none.
+    pub fn definition(&self) -> Option<(PathBuf, String)> {
         let (installed, config) = (self.installed(), self.config.to_string_lossy());
         let installed = installed.to_string_lossy();
         let managed = if self.is_managed { Some("--managed") } else { None };
-        match self.manager {
+        Some(match self.manager {
             Manager::Systemd => {
                 let managed = managed.map(|flag| format!(" {flag}")).unwrap_or_default();
                 let (installed, config) = (for_systemd(&installed), for_systemd(&config));
@@ -170,11 +170,8 @@ impl Service<'_> {
                     .collect();
                 (self.home.join("Library/LaunchAgents").join(format!("{NAME}.plist")), plist(&args))
             }
-            Manager::TaskScheduler => (
-                self.home.join(".config/argus").join(format!("{NAME}.task")),
-                self.task_arguments(),
-            ),
-        }
+            Manager::TaskScheduler => return None,
+        })
     }
 
     /// Whether the installed file is the running program, or a copy of it.
@@ -195,10 +192,7 @@ impl Service<'_> {
                 ManagedWorker::new(self.config.to_owned()).active(&policy, &Digest::of(&binary))?;
             }
         }
-        if matches!(self.manager, Manager::TaskScheduler) {
-            return self.task_status();
-        }
-        let (path, definition) = self.definition();
+        let Some((path, definition)) = self.definition() else { return self.task_status() };
         if !self.found(&path)?.is_some_and(|found| found == definition.as_bytes()) {
             return Err(ServiceError::OtherDefinition(path));
         }
@@ -230,13 +224,10 @@ impl Service<'_> {
     }
 
     fn install(&self) -> Result<(), ServiceError> {
-        if matches!(self.manager, Manager::TaskScheduler) {
-            return self.install_task();
-        }
+        let Some((path, definition)) = self.definition() else { return self.install_task() };
         if self.matching_source()?.is_none() {
-            self.place()?;
+            self.put(&self.stage()?)?;
         }
-        let (path, definition) = self.definition();
         let found = self.found(&path)?;
         let is_changed = found.as_deref() != Some(definition.as_bytes());
         if is_changed {
@@ -258,10 +249,6 @@ impl Service<'_> {
 
     /// Renames a copy of the program into place. A worker that runs the old file goes on with it, and
     /// sees that another one took its place.
-    fn place(&self) -> Result<(), ServiceError> {
-        self.put(&self.stage()?)
-    }
-
     fn put(&self, staged: &Path) -> Result<(), ServiceError> {
         let installed = self.installed();
         fs::rename(staged, &installed).map_err(disk("install", &installed))
@@ -279,10 +266,7 @@ impl Service<'_> {
     }
 
     fn uninstall(&self) -> Result<(), ServiceError> {
-        if matches!(self.manager, Manager::TaskScheduler) {
-            return self.uninstall_task();
-        }
-        let (path, _) = self.definition();
+        let Some((path, _)) = self.definition() else { return self.uninstall_task() };
         if self.found(&path)?.is_none() {
             return Ok(());
         }
@@ -291,14 +275,12 @@ impl Service<'_> {
             Manager::Launchd(uid) if self.is_loaded(uid)? => {
                 self.call("launchctl", &["bootout", &target(uid)])?;
             }
-            Manager::Launchd(_) => {}
-            Manager::TaskScheduler => {}
+            Manager::Launchd(_) | Manager::TaskScheduler => {}
         }
         fs::remove_file(&path).map_err(disk("remove", &path))?;
         match self.manager {
             Manager::Systemd => self.systemctl(&["daemon-reload"]),
-            Manager::Launchd(_) => Ok(()),
-            Manager::TaskScheduler => Ok(()),
+            Manager::Launchd(_) | Manager::TaskScheduler => Ok(()),
         }
     }
 

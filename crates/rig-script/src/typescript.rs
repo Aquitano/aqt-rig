@@ -708,14 +708,10 @@ impl<'a> Placer<'a, '_> {
     }
 
     fn destructured_from(declaration: &VariableDeclaration<'a>) -> Option<u32> {
-        let patterns = declaration
-            .declarations
-            .iter()
-            .filter(|declarator| declarator.id.is_destructuring_pattern());
-        patterns
-            .filter_map(|declarator| declarator.init.as_ref())
-            .map(|init| init.span().start)
-            .next()
+        declaration.declarations.iter().find_map(|declarator| {
+            let init = declarator.init.as_ref()?;
+            declarator.id.is_destructuring_pattern().then(|| init.span().start)
+        })
     }
 }
 
@@ -754,18 +750,13 @@ impl<'a> VisitMut<'a> for Placer<'a, '_> {
         let mut at = 0;
         while let Some(statement) = statements.get(at) {
             let declaration = if let Statement::ExportDeclaration(export) = statement {
-                if let Declaration::VariableDeclaration(declaration) = &export.declaration {
-                    Some(declaration)
-                } else {
-                    None
-                }
-            } else if let Statement::VariableDeclaration(declaration) = statement {
-                Some(declaration)
+                Some(&export.declaration)
             } else {
-                None
+                statement.as_declaration()
             };
-            let from = declaration.and_then(|declaration| Self::destructured_from(declaration));
-            if let Some(from) = from {
+            if let Some(Declaration::VariableDeclaration(declaration)) = declaration
+                && let Some(from) = Self::destructured_from(declaration)
+            {
                 statements.insert(
                     at,
                     Statement::new_expression_statement(SPAN, self.holder(from), &self.builder),

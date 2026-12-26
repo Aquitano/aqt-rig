@@ -1,7 +1,6 @@
 //! One run of `rig.ts` in QuickJS, which gets nothing of the machine but the modules of the repo.
 
 use std::cell::{Cell, RefCell};
-use std::cmp::Ordering;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, atomic};
@@ -143,10 +142,6 @@ fn engine(
     Ok((runtime, context))
 }
 
-fn broken(error: Error) -> BuildError {
-    BuildError::engine(error)
-}
-
 struct State {
     graph: RefCell<Graph>,
     /// The errors that stand for a refused import, which rig.ts may catch.
@@ -195,12 +190,10 @@ impl Loader for Shared {
         name: &str,
         _: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        let loaded = self
-            .0
-            .graph
-            .borrow_mut()
-            .load(name)
-            .map(|loaded| (loaded.url.clone(), loaded.path.clone(), loaded.code().to_owned()));
+        let loaded =
+            self.0.graph.borrow_mut().load(name).map(|loaded| {
+                (loaded.url.clone(), loaded.path.clone(), loaded.script.code.clone())
+            });
         // The graph is free again here, since the engine reads it for the stack of an error.
         let (url, path, code) = loaded.map_err(|refusal| self.refuse(ctx, refusal))?;
         let module = if name == HELPER {
@@ -282,7 +275,7 @@ impl<'js> Run<'js> {
         result.catch(&self.ctx).map_err(|error| match error {
             CaughtError::Exception(exception) => Stop::Thrown(exception.into_object().into_value()),
             CaughtError::Value(value) => Stop::Thrown(value),
-            CaughtError::Error(error) => Stop::Explained(broken(error)),
+            CaughtError::Error(error) => Stop::Explained(BuildError::engine(error)),
         })
     }
 
@@ -382,16 +375,7 @@ impl<'js> Run<'js> {
                                 .map_err(|_| Error::Unknown)?,
                         );
                     }
-                    Ok(
-                        match collator
-                            .as_ref()
-                            .map_or(Ordering::Equal, |collator| collator.compare(&a, &b))
-                        {
-                            Ordering::Less => -1,
-                            Ordering::Equal => 0,
-                            Ordering::Greater => 1,
-                        },
-                    )
+                    Ok(collator.as_ref().map_or(0, |collator| collator.compare(&a, &b) as i32))
                 },
             )?,
         )?;

@@ -246,17 +246,7 @@ fn write_toml(out: &mut String, text: &str, value: &Value) -> Answer {
             out.push_str(written.replace('_', "").trim_start_matches('+'))
         }
         Value::Integer(_) | Value::Float(_) => return Err(refused()),
-        Value::InlineTable(table) => {
-            let mut members = Vec::new();
-            for (key, value) in table {
-                let mut member = String::new();
-                write_text(&mut member, key);
-                member.push(':');
-                write_toml(&mut member, text, value)?;
-                members.push(member);
-            }
-            out.push_str(&format!("{{{}}}", members.join(",")));
-        }
+        Value::InlineTable(table) => write_toml_table(out, text, table)?,
         Value::Array(array) => {
             out.push('[');
             for (index, item) in array.iter().enumerate() {

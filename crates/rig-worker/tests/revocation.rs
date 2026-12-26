@@ -186,7 +186,7 @@ fn removed_jobs_are_neither_offered_nor_started() {
         }
         assert!(run_admitted(preparing).is_err(), "a withdrawn job started");
         assert_eq!(running.recipe().args, ["build"]);
-        assert_eq!(running.grant().policy().offers().count(), 3);
+        assert_eq!(running.grant().policy().projects["aqt-rig"].jobs.len(), 3);
         if left.is_some() {
             let unknown = run(assign(&machine.offers().unwrap(), "build")).unwrap_err();
             assert!(matches!(unknown.reason, Denied::NotConfigured), "{unknown}");

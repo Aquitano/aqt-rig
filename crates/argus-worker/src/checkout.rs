@@ -207,20 +207,16 @@ fn point_origin_upstream(quiet: &NoHooks<'_>, repo: &Path, work: &Path) -> Resul
     Ok(())
 }
 
-fn upstream_url(repo: &Path, url: &str) -> OsString {
-    let url = shown_url(url.trim());
-    from_repo(repo, &url)
-}
-
 fn words<'a>(args: &[&'a str]) -> Vec<&'a OsStr> {
     args.iter().copied().map(OsStr::new).collect()
 }
 
 /// Makes a relative local path, which git reads from `repo`, absolute. Git takes a text whose first
 /// colon comes before its first slash for a URL or `host:path`.
-fn from_repo(repo: &Path, url: &str) -> OsString {
+fn upstream_url(repo: &Path, url: &str) -> OsString {
+    let url = shown_url(url.trim());
     let before_slash = url.split('/').next().unwrap_or_default();
-    if before_slash.contains(':') || Path::new(url).is_absolute() {
+    if before_slash.contains(':') || Path::new(&url).is_absolute() {
         return url.into();
     }
     repo.join(url).into()

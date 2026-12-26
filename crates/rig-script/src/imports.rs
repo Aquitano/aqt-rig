@@ -21,7 +21,7 @@ pub struct Graph {
     repo: String,
     modules: BTreeMap<String, Module>,
     /// The bytes of each file of the repo that an import read.
-    files: BTreeMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Vec<u8>>,
     /// Files an import named that are not there.
     pub missing: Vec<String>,
 }
@@ -29,22 +29,12 @@ pub struct Graph {
 pub struct Module {
     pub url: String,
     pub path: PathBuf,
-    script: Script,
-}
-
-impl Module {
-    pub fn code(&self) -> &str {
-        &self.script.code
-    }
+    pub script: Script,
 }
 
 impl Graph {
     pub fn new(repo: &Path) -> Self {
         Self { repo: folder_url(repo), ..Self::default() }
-    }
-
-    pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
-        &self.files
     }
 
     /// A module of the repo, which a problem may point at. aqt-rig's own scripts and the helper are none.

@@ -177,13 +177,6 @@ impl Policy {
         &self.digest
     }
 
-    /// Every project and task that may run, sorted.
-    pub fn offers(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.projects
-            .iter()
-            .flat_map(|(id, project)| project.jobs.keys().map(|task| (id.as_str(), task.as_str())))
-    }
-
     pub fn read_token(&self) -> Result<Token, TokenError> {
         let data = std::fs::read(&self.token_file).map_err(TokenError::Read)?;
         let first = data.split(|byte| *byte == b'\n').next().unwrap_or_default();

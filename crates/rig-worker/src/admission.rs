@@ -10,6 +10,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use rig_native::atomic::{with_suffix, write_private};
+use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::{self, Limits, RunError, Running, Streams};
 
@@ -132,11 +133,7 @@ impl Gate {
         // Always reload while holding the admission lock, so independent gates cannot overwrite a
         // claim admitted by another worker thread or process.
         let path = with_suffix(self.config(), ".claims");
-        let mut taken = match read_claims_file(&path) {
-            Ok(claims) => claims,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
-            Err(error) => return Err(Denied::Claims(error)),
-        };
+        let mut taken = if_there(read_claims(&path)).map_err(Denied::Claims)?.unwrap_or_default();
         if taken.iter().any(|known| known == id) {
             return Err(Denied::AlreadyStarted);
         }
@@ -146,8 +143,7 @@ impl Gate {
         taken.push_back(id.into());
         let data =
             serde_json::to_vec(&taken).map_err(|error| Denied::Claims(io::Error::other(error)))?;
-        write_private(&path, &data).map_err(Denied::Claims)?;
-        Ok(())
+        write_private(&path, &data).map_err(Denied::Claims)
     }
 
     fn read(&self) -> Result<Granted, Denied> {
@@ -165,27 +161,18 @@ impl Gate {
     }
 }
 
-fn read_claims_file(path: &Path) -> io::Result<VecDeque<String>> {
-    let mut file = std::fs::File::open(path)?;
+fn read_claims(path: &Path) -> io::Result<VecDeque<String>> {
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why);
     let mut bytes = Vec::new();
-    file.by_ref().take((MAX_CLAIM_JOURNAL_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-    read_claims(&bytes)
-}
-
-fn read_claims(bytes: &[u8]) -> io::Result<VecDeque<String>> {
+    let file = std::fs::File::open(path)?;
+    file.take((MAX_CLAIM_JOURNAL_BYTES + 1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_CLAIM_JOURNAL_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the worker's claim journal is too large",
-        ));
+        return Err(invalid("the worker's claim journal is too large"));
     }
-    let claims: VecDeque<String> = serde_json::from_slice(bytes)
+    let claims: VecDeque<String> = serde_json::from_slice(&bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if claims.len() > REMEMBERED_JOBS || claims.iter().any(|id| !is_uuid(id)) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the worker's claim journal is invalid",
-        ));
+        return Err(invalid("the worker's claim journal is invalid"));
     }
     Ok(claims)
 }

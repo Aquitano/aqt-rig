@@ -1,12 +1,11 @@
 //! The JSON a worker and a Hub exchange, as hub/protocol.md describes it.
 
-use std::io;
 use std::num::NonZeroI64;
 
 use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::general_purpose::{GeneralPurpose, PAD};
-use rig_native::hex;
+use rig_native::{escape_html, hex};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -116,30 +115,8 @@ pub struct Skill {
 /// The digest the Go worker sends for the same inventory, so changing the program sends nothing
 /// again.
 pub fn inventory_digest(inventory: &[Inventory]) -> Result<String, serde_json::Error> {
-    let mut json = serde_json::Serializer::with_formatter(Vec::new(), GoStrings);
-    inventory.serialize(&mut json)?;
-    Ok(hex(&Sha256::digest(json.into_inner())[..8]))
-}
-
-/// Escapes in strings what Go's encoder does beyond the JSON standard.
-struct GoStrings;
-
-impl serde_json::ser::Formatter for GoStrings {
-    fn write_string_fragment<W: ?Sized + io::Write>(
-        &mut self,
-        writer: &mut W,
-        fragment: &str,
-    ) -> io::Result<()> {
-        for part in fragment.split_inclusive(['<', '>', '&', '\u{2028}', '\u{2029}']) {
-            match part.char_indices().next_back() {
-                Some((at, c @ ('<' | '>' | '&' | '\u{2028}' | '\u{2029}'))) => {
-                    write!(writer, "{}\\u{:04x}", &part[..at], u32::from(c))?;
-                }
-                _ => writer.write_all(part.as_bytes())?,
-            }
-        }
-        Ok(())
-    }
+    let json = escape_html(&serde_json::to_string(inventory)?);
+    Ok(hex(&Sha256::digest(json)[..8]))
 }
 
 /// The Hub's answer to a heartbeat.
@@ -309,10 +286,6 @@ impl Completion {
     /// too, when the end of its log was lost.
     pub fn explained(self, error: &str) -> Self {
         Self { error: Some(clip_error(error)), ..self }
-    }
-
-    pub fn outcome(&self) -> Outcome {
-        self.outcome
     }
 
     pub fn error(&self) -> Option<&str> {
