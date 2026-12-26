@@ -574,7 +574,7 @@ STORIES = {
         link_text(".config/aqt-rig/" + name, "../../vault/" + name), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, None),
         lambda w: os.mkdir(os.path.join(w.home, "vault")), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, "vault/" + name), ("run", "init", "--no-timer", *flags),
         put("vault/" + name, "id: was\n", 0o644), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, "vault/" + name),
-        lambda w: (drop(os.path.join(w.home, "vault", name)), os.makedirs(os.path.join(w.home, "store"), exist_ok=True)),
+        lambda w, name=name: (drop(os.path.join(w.home, "vault", name)), os.makedirs(os.path.join(w.home, "store"), exist_ok=True)),
         link_text("store/deep", "../vault"), link_text(".config/aqt-rig/" + name, "../../store/deep/../first/" + name), link_text("first/" + name, "../vault/" + name),
         # Windows takes a .. with the name before it, and every other system with what that link leads to.
         link_text("store/first/" + name, "../../vault/windows-" + name),

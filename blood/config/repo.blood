@@ -115,8 +115,10 @@ fn settings_target(file: str) -> str needs { std.sys.Fs } fails { Trouble } {
         let next = join_path(folder_of(at), to)
         let name = name_of(next)
         if name.is_empty() || name == "." || name == ".." || to.ends_with("/") || on_windows() && to.ends_with("\\") { fail no_file }
-        if look_for(folder_of(next))?.is_none() { fail Trouble { why: "it is a link into a folder that does not exist; create that folder or remove the link" } }
-        at = try { join_path(clean_path(std.sys.Fs.resolve(folder_of(next))?), name) } catch { e => fail trouble(e) }
+        // Windows drops the name before a `..` without a look at it, and `resolve` follows it first.
+        let folder = if on_windows() { clean_path(folder_of(next)) } else { folder_of(next) }
+        if look_for(folder)?.is_none() { fail Trouble { why: "it is a link into a folder that does not exist; create that folder or remove the link" } }
+        at = try { join_path(clean_path(std.sys.Fs.resolve(folder)?), name) } catch { e => fail trouble(e) }
     }
     fail Trouble { why: "it is a link that leads back to itself" }
 }
