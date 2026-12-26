@@ -3,6 +3,7 @@ package generated_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -843,6 +844,64 @@ func TestAResetCutOffStaysEnforced(t *testing.T) {
 	o := generated.Apply(m.env(), files)[0]
 	if m.settings()["model"] != "opus" || len(o.Addresses) != 1 || !o.Addresses[0].Reset {
 		t.Errorf("the key was not put back: %+v, %v", o.Addresses, m.settings())
+	}
+}
+
+// A run that was cut off before it ever enforced a key does not make it enforced. What an app then
+// writes there is in the way until a yes, also when the run wrote its value first, since both leave
+// the same records and the same file.
+func TestARunCutOffDoesNotEnforceAKeyForTheFirstTime(t *testing.T) {
+	model := func(text string, mode config.SettingMode) []generated.File {
+		value := config.Text(text)
+		value.Mode = mode
+		return []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: value}}})}
+	}
+	for name, start := range map[string]func(m *machine){
+		"a new key": func(m *machine) { m.edit("~/.claude/settings.json", `{"other": 1}`) },
+		"a key that was local": func(m *machine) {
+			m.edit("~/.claude/settings.json", `{"other": 1}`)
+			generated.Apply(m.env(), model("opus", config.Local))
+		},
+		"a new file": func(*machine) {},
+	} {
+		for _, point := range []engine.Point{engine.Claimed, engine.Written} {
+			t.Run(fmt.Sprintf("%s, point %d", name, point), func(t *testing.T) {
+				m := newMachine(t)
+				start(m)
+				files := model("managed", config.Enforce)
+				cutApply(t, m.env(), files, point)
+				m.edit("~/.claude/settings.json", `{"other": 1, "model": "app"}`)
+				for range 2 {
+					o := generated.Apply(m.env(), files)[0]
+					if m.settings()["model"] != "app" || len(o.Addresses) != 1 || o.Addresses[0].Outcome != engine.InTheWay {
+						t.Fatalf("the app's value is not in the way: %+v, %v", o.Addresses, m.settings())
+					}
+				}
+				generated.Apply(m.env().Agree(generated.ValuesInTheWay(m.env(), files)), files)
+				m.edit("~/.claude/settings.json", `{"other": 1, "model": "again"}`)
+				if o := generated.Apply(m.env(), files)[0]; m.settings()["model"] != "managed" || !o.Addresses[0].Reset {
+					t.Errorf("a yes did not enforce the key: %+v, %v", o.Addresses, m.settings())
+				}
+			})
+		}
+	}
+}
+
+// Without an edit in between, the next run ends what was cut off, and only then is the key enforced.
+func TestARunThatEndsAFirstWriteEnforcesTheKey(t *testing.T) {
+	files := []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: config.Text("managed")}}})}
+	for _, point := range []engine.Point{engine.Claimed, engine.Written, engine.Based} {
+		m := newMachine(t)
+		m.edit("~/.claude/settings.json", `{"other": 1}`)
+		cutApply(t, m.env(), files, point)
+		generated.Apply(m.env(), files)
+		if got := m.settings()["model"]; got != "managed" {
+			t.Fatalf("point %d: the next run left %v", point, got)
+		}
+		m.edit("~/.claude/settings.json", `{"other": 1, "model": "app"}`)
+		if o := generated.Apply(m.env(), files)[0]; m.settings()["model"] != "managed" || !o.Addresses[0].Reset {
+			t.Errorf("point %d: the key was not put back: %+v, %v", point, o.Addresses, m.settings())
+		}
 	}
 }
 

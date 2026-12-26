@@ -99,20 +99,21 @@ var retiredKeys = map[string]string{
 // missing key. With problems it returns what it read besides them, as ParseRig does.
 func LoadRig(repo string) (Rig, error) {
 	var list Errors
-	rig := readRig(repo, &list)
+	rig, _ := readRig(repo, &list)
 	if len(list) > 0 {
 		return rig, list.InRepo(repo)
 	}
 	return rig, nil
 }
 
-func readRig(repo string, list *Errors) Rig {
+// readRig also gives the bytes the settings came from, nil without a file.
+func readRig(repo string, list *Errors) (Rig, []byte) {
 	path := filepath.Join(repo, rigFile)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return DefaultRig()
+		return DefaultRig(), nil
 	}
-	top, p := readOneDocument(path, list)
-	return rigFrom(top, p)
+	top, data, p := readOneDocument(path, list)
+	return rigFrom(top, p), data
 }
 
 // ParseRig reads the settings of a rig.yaml from its bytes, such as a commit has them, filling

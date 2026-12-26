@@ -193,7 +193,7 @@ if (event === "sync" && status.sync.state === "conflict") console.log("a sync ne
 
 - It can observe a run and never change one: its exit code only shows in `status`.
 - It runs from the committed version, never from the working tree, and also after a run that failed or was blocked.
-- It has 2 minutes. None runs after a dry run, after a run that found another one at work, or on a release the pin does not allow.
+- It has 2 minutes. None runs after a dry run, after a run that found another one at work, on a release the pin does not allow, or while the installed copy cannot be checked against the commit or repaired from it.
 - `extensions: off` in `machine.yaml` turns them off on that machine.
 
 ## Report

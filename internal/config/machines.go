@@ -35,10 +35,12 @@ const (
 )
 
 // Choice is the profile a machine uses and where it came from. It is empty when the repo has no
-// default for the OS, and Load then says so.
+// default for the OS, and Load then says so. Read is what machines.yaml held for a machine with an
+// id, nil when it was not there.
 type Choice struct {
 	Profile string
 	Source  ProfileSource
+	Read    map[string][]byte
 }
 
 // assignment is one entry of machines.yaml. Its problems stop only the machine it names.
@@ -51,12 +53,14 @@ type assignment struct {
 // readAssignments reads machines.yaml entry by entry, as written: it takes no anchors or merge
 // keys, so an alias or a << is a problem of the entry that holds it. A file that cannot be read
 // or parsed is a problem in list, which stops every machine; an entry keeps its own problems.
-func readAssignments(repo string, list *Errors) []assignment {
+// It also gives the bytes of the file, nil without one.
+func readAssignments(repo string, list *Errors) ([]assignment, []byte) {
 	path := filepath.Join(repo, MachinesFile)
 	if !isFile(path) {
-		return nil
+		return nil, nil
 	}
-	return assignments(readPlain(path, list))
+	top, data, p := readPlain(path, list)
+	return assignments(top, p), data
 }
 
 // AssignedProfiles gives the editor the same profile spellings as ChooseProfile,
@@ -108,7 +112,8 @@ func assignments(top *yaml.Node, p problems) []assignment {
 // repo does not declare when the profiles could be read.
 func checkMachinesFile(repo string, profiles Profiles, profilesRead bool, list *Errors) {
 	var valid []assignment
-	for _, a := range readAssignments(repo, list) {
+	assigned, _ := readAssignments(repo, list)
+	for _, a := range assigned {
 		*list = append(*list, a.problems...)
 		if len(a.problems) == 0 {
 			valid = append(valid, a)
@@ -138,9 +143,11 @@ func checkAssignments(repo string, assignments []assignment, profiles Profiles, 
 // machine is not this machine's. An assigned or remembered profile the repo does not declare is an
 // error that wraps ErrUnknownProfile, never a reason to fall back.
 func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
+	var read map[string][]byte
 	if id := machine.ID; id != "" {
 		var list Errors
-		assignments := readAssignments(repo, &list)
+		assignments, data := readAssignments(repo, &list)
+		read = map[string][]byte{MachinesFile: data}
 		if len(list) > 0 {
 			return Choice{}, list.InRepo(repo)
 		}
@@ -156,7 +163,7 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 			if len(list) > 0 {
 				return Choice{}, list.InRepo(repo)
 			}
-			return Choice{assignments[i].profile, ProfileAssigned}, nil
+			return Choice{assignments[i].profile, ProfileAssigned, read}, nil
 		}
 	}
 	if name := machine.Profile; name != "" {
@@ -165,7 +172,7 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 		_, declared := profiles.Named[name]
 		switch {
 		case declared || !profiles.built:
-			return Choice{name, ProfileRemembered}, nil
+			return Choice{name, ProfileRemembered, read}, nil
 		case len(profiles.Named) == 0:
 			return Choice{}, profiles.noDefault(os)
 		}
@@ -178,7 +185,7 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 		return Choice{}, err
 	}
 	if name := profiles.Default[os]; name != "" {
-		return Choice{name, ProfileDefault}, nil
+		return Choice{name, ProfileDefault, read}, nil
 	}
-	return Choice{}, nil
+	return Choice{Read: read}, nil
 }

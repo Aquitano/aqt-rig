@@ -100,7 +100,7 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		inputs = append(inputs, plan.Inputs...)
 	}
 	slices.Sort(inputs)
-	departed, err := git.Repo{Dir: repo}.Departures(ctx, slices.Compact(inputs))
+	departed, err := git.Repo{Dir: repo}.Departures(ctx, slices.Compact(inputs), nil)
 	if err != nil {
 		return fmt.Errorf("compare the inputs with HEAD: %w", err)
 	}

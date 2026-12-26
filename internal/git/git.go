@@ -4,6 +4,9 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // Git names a blob by its SHA-1.
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -195,7 +198,8 @@ func Head(ctx context.Context, repo string) string {
 
 // Own is the checkout in repo itself, or false when repo has no .git. Its commands read the git
 // dir that .git is or names, never one of a checkout around repo or one the environment points
-// at, and they fetch no object a partial clone left out, so reading changes nothing.
+// at, they take no object that git replace shows in place of the stored one, and they fetch none a
+// partial clone left out, so reading changes nothing.
 func Own(repo string) (Repo, bool, error) {
 	dot := filepath.Join(repo, ".git")
 	_, err := os.Lstat(dot)
@@ -205,7 +209,7 @@ func Own(repo string) (Repo, bool, error) {
 	if err != nil {
 		return Repo{}, false, err
 	}
-	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
+	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"}
 	return Repo{Dir: repo, env: env}, true, nil
 }
 
@@ -1286,8 +1290,10 @@ func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignor
 // of the file on disk against the one in HEAD's tree. A folder is compared file by file: the
 // regular files under it on disk against those HEAD's tree holds under it. Ignore rules, index
 // flags and a repo nested in Dir do not change the answer. A file that equals HEAD, or that
-// neither disk nor HEAD holds, is missing from the result.
-func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error) {
+// neither disk nor HEAD holds, is missing from the result. read holds what some of files held when
+// they were read, nil for one that was not there. Such a file departs as well when HEAD does not
+// hold that, since the disk may have changed since.
+func (r Repo) Departures(ctx context.Context, files []string, read map[string][]byte) ([]Departed, error) {
 	var departed []Departed
 	var regular []string
 	onDisk := map[string]bool{}
@@ -1325,8 +1331,74 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
+	read = maps.Clone(read)
+	maps.DeleteFunc(read, func(file string, _ []byte) bool {
+		return slices.ContainsFunc(departed, func(d Departed) bool { return d.File == file })
+	})
+	since, err := r.departedSince(ctx, read, head)
+	if err != nil {
+		return nil, err
+	}
+	departed = append(departed, since...)
 	r.nameIgnoreRules(ctx, files, departed)
 	return departed, nil
+}
+
+// departedSince are the files of read that head, the blob ids HEAD holds, does not hold as they were
+// read.
+func (r Repo) departedSince(ctx context.Context, read map[string][]byte, head map[string]string) ([]Departed, error) {
+	var departed []Departed
+	for _, file := range slices.Sorted(maps.Keys(read)) {
+		how, err := r.departure(ctx, file, read[file], head)
+		if err != nil {
+			return nil, err
+		}
+		if how != "" {
+			departed = append(departed, Departed{File: file, How: how})
+		}
+	}
+	return departed, nil
+}
+
+// IsBlob says whether id is the blob that holds data as it is, without a filter.
+func IsBlob(data []byte, id string) bool {
+	hash := sha1.New() //nolint:gosec // Git names a blob by its SHA-1.
+	if len(id) == hex.EncodedLen(sha256.Size) {
+		hash = sha256.New()
+	}
+	fmt.Fprintf(hash, "blob %d\x00%s", len(data), data)
+	return hex.EncodeToString(hash.Sum(nil)) == id
+}
+
+// departure is how data, which file held when it was read or nil when it was not there, departs from
+// the blob ids of head, and "" when it does not.
+func (r Repo) departure(ctx context.Context, file string, data []byte, head map[string]string) (Departure, error) {
+	id, ok := head[file]
+	switch {
+	case data == nil:
+		for held := range head {
+			if held == file || strings.HasPrefix(held, file+"/") {
+				return NotAsHead, nil
+			}
+		}
+		return "", nil
+	case !ok:
+		return NotInHead, nil
+	case id == "":
+		return NotAsHead, nil
+	}
+	if IsBlob(data, id) {
+		return "", nil
+	}
+	// A filter or a line ending may make another blob of it.
+	out, err := r.runWith(ctx, timeout, nil, bytes.NewReader(data), "hash-object", "--stdin", "--path="+file)
+	switch {
+	case err != nil:
+		return "", err
+	case strings.TrimSpace(string(out)) != id:
+		return NotAsHead, nil
+	}
+	return "", nil
 }
 
 // nameIgnoreRules sets the rule that ignores each file of departed that HEAD does not hold, of
@@ -1382,7 +1454,10 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 	if len(files) == 0 {
 		return head, nil
 	}
-	entries, err := r.lsTree(ctx, "HEAD", literal(files...), "-r")
+	// What git replace shows in place of the commit is not what the commit holds.
+	stored := r
+	stored.env = append(slices.Clone(r.env), "GIT_NO_REPLACE_OBJECTS=1")
+	entries, err := stored.lsTree(ctx, "HEAD", literal(files...), "-r")
 	if err != nil {
 		if _, unborn := r.Resolve(ctx, "HEAD"); unborn != nil {
 			return head, nil //nolint:nilerr // A HEAD without a commit holds nothing.
