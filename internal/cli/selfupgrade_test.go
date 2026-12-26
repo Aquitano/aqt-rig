@@ -114,7 +114,7 @@ func TestSelfUpgradeUnderRollbackHoldTellsTheOwnerToResume(t *testing.T) {
 	f := withRig(t)
 	f.hold()
 	out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.11.0")
-	if !strings.Contains(out, "run aqt-rig resume with the release that made the rollback hold") {
+	if !strings.Contains(out, "run aqt-rig resume with a release that supports it and that the repo pin allows") {
 		t.Errorf("self-upgrade under a rollback hold:\n%s", out)
 	}
 }

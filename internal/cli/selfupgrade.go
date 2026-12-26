@@ -124,7 +124,7 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 
 func upgradeDoneMessage(home, wanted string) string {
 	if state.Open(home).EnsureNoRollbackHold() != nil {
-		return "the next aqt-rig command runs " + wanted + "; run aqt-rig resume with the release that made the rollback hold"
+		return "the next aqt-rig command runs " + wanted + "; run aqt-rig resume with a release that supports it and that the repo pin allows"
 	}
 	return "the next aqt-rig command runs " + wanted + "; aqt-rig sync takes in and applies the config with it"
 }

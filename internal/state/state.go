@@ -20,7 +20,7 @@ import (
 
 // ErrRollbackHold stops a run that would undo a rollback of a later release, which leaves a marker until
 // its resume command ends it. This release has neither command.
-var ErrRollbackHold = errors.New("a rollback hold stops this run; end it with aqt-rig resume in the release that rolled back, since this one has no resume")
+var ErrRollbackHold = errors.New("a rollback hold stops this run; end it with aqt-rig resume from a release that supports it and that the repo pin allows")
 
 // State is the remembered result of earlier runs.
 type State struct {
