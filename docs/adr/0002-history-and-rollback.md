@@ -79,6 +79,8 @@ Two things go on during a hold, so that it can end. `timer off` works. `self-upg
 
 A damaged marker, one of a later version and a link that leads nowhere are holds, with exit code 3 like a good one. `resume` cannot go back by them. It keeps the marker and says what to do by hand, or that a later release has to resume.
 
+The hold names the full commit ID and the original local branch. A tag of the same name cannot stand in for that branch. When the checkout may still be switching, `resume` also requires the commit to exist and refuses Git replacements. Otherwise a comparison against a moving name such as `HEAD` could hide files left by the interrupted switch. Once the branch is back, `resume` can apply it even if Git has since pruned the historical commit.
+
 ## An older aqt-rig during a hold
 
 Both preview and rollback check Rig's saved sync job, even if it is disabled. Missing definitions are allowed. A partial set of files, a link, an unreadable or changed definition, a different executable path or an unexpected systemd command blocks rollback with `old-writer`. Run `aqt-rig timer off` or register the current binary with `aqt-rig timer on` first. The check never runs the executable named by a different job. It cannot find jobs under other names, a scheduler registration whose files have all disappeared, or older processes already running.
