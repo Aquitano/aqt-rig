@@ -128,35 +128,20 @@ pub struct Setting {
 }
 
 /// One run of sync.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub state: State,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<Stopped>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub committed: Vec<Committed>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Waiting>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<Update>,
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub incoming: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub pushed: usize,
     /// How many revisions wait for the owner's own push, and the files outside skills they change.
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub held: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_by: Vec<RepoPath>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_only: bool,
-    #[serde(default, rename = "shared_settings", skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 /// A message on one line, short enough for a status line.

@@ -303,10 +303,10 @@ impl<'a> Timer<'a> {
     }
 
     fn is_loaded(&self, name: &str) -> Result<bool> {
-        let (question, no_such_job) = self.scheduler.ask(name);
+        let (question, is_no_such_job) = self.scheduler.ask(name);
         match self.programs.run(&question) {
             Ok(_) => Ok(true),
-            Err(CallError { why: Why::Exit(code), .. }) if no_such_job.is(code) => Ok(false),
+            Err(CallError { why: Why::Exit(code), .. }) if is_no_such_job(code) => Ok(false),
             Err(error) => Err(TimerError::Ask(error)),
         }
     }

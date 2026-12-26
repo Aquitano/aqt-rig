@@ -68,55 +68,29 @@ pub enum Code {
 
 impl Code {
     /// Worst first.
-    const ALL: [Self; 21] = [
-        Self::SyncStopped,
-        Self::RigVersionHeld,
-        Self::ApplyFailed,
-        Self::RepoUnreadable,
-        Self::SkillsUnreadable,
-        Self::FileFailing,
-        Self::PushFailing,
-        Self::PushHeld,
-        Self::ApplyHeld,
-        Self::SyncOverdue,
-        Self::InTheWay,
-        Self::UndoWaiting,
-        Self::WaitingForValues,
-        Self::FilesUnchecked,
-        Self::TimerOff,
-        Self::TimerOutdated,
-        Self::TimerUnknown,
-        Self::LingerOff,
-        Self::ExtensionFailed,
-        Self::UpgradeFailed,
-        Self::ReportFailed,
+    const ALL: [(Self, Severity); 21] = [
+        (Self::SyncStopped, Severity::Failing),
+        (Self::RigVersionHeld, Severity::Failing),
+        (Self::ApplyFailed, Severity::Failing),
+        (Self::RepoUnreadable, Severity::Failing),
+        (Self::SkillsUnreadable, Severity::Failing),
+        (Self::FileFailing, Severity::Failing),
+        (Self::PushFailing, Severity::Attention),
+        (Self::PushHeld, Severity::Attention),
+        (Self::ApplyHeld, Severity::Attention),
+        (Self::SyncOverdue, Severity::Attention),
+        (Self::InTheWay, Severity::Attention),
+        (Self::UndoWaiting, Severity::Attention),
+        (Self::WaitingForValues, Severity::Attention),
+        (Self::FilesUnchecked, Severity::Attention),
+        (Self::TimerOff, Severity::Attention),
+        (Self::TimerOutdated, Severity::Attention),
+        (Self::TimerUnknown, Severity::Attention),
+        (Self::LingerOff, Severity::Attention),
+        (Self::ExtensionFailed, Severity::Attention),
+        (Self::UpgradeFailed, Severity::Attention),
+        (Self::ReportFailed, Severity::Attention),
     ];
-
-    pub fn severity(self) -> Severity {
-        match self {
-            Self::SyncStopped
-            | Self::RigVersionHeld
-            | Self::ApplyFailed
-            | Self::RepoUnreadable
-            | Self::SkillsUnreadable
-            | Self::FileFailing => Severity::Failing,
-            Self::PushFailing
-            | Self::PushHeld
-            | Self::ApplyHeld
-            | Self::SyncOverdue
-            | Self::InTheWay
-            | Self::UndoWaiting
-            | Self::WaitingForValues
-            | Self::FilesUnchecked
-            | Self::TimerOff
-            | Self::TimerOutdated
-            | Self::TimerUnknown
-            | Self::LingerOff
-            | Self::ExtensionFailed
-            | Self::UpgradeFailed
-            | Self::ReportFailed => Severity::Attention,
-        }
-    }
 
     /// What to say about it, or `None` when it does not apply.
     fn message(self, facts: &Facts, now: Moment) -> Option<String> {
@@ -232,9 +206,9 @@ impl Code {
 pub fn judge(facts: &Facts, now: Moment) -> Health {
     let findings: Vec<_> = Code::ALL
         .into_iter()
-        .filter_map(|code| {
+        .filter_map(|(code, severity)| {
             let message = code.message(facts, now)?;
-            Some(Finding { severity: code.severity(), code, message })
+            Some(Finding { severity, code, message })
         })
         .collect();
     let verdict = match findings.first().map(|worst| worst.severity) {

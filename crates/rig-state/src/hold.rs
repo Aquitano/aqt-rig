@@ -75,14 +75,13 @@ impl Hold {
 
     pub fn read(state: &StateFolder) -> Result<Option<Self>, HoldError> {
         let path = Self::path(state);
+        let damaged = |reason: String| HoldError::Damaged { path: path.clone(), reason };
         let data = match if_there(fs::read(&path)) {
             Ok(Some(data)) => data,
             Ok(None) => {
                 return match if_there(fs::symlink_metadata(&path)) {
                     Ok(None) => Ok(None),
-                    Ok(Some(_)) => {
-                        Err(HoldError::Damaged { path, reason: "a link that leads nowhere".into() })
-                    }
+                    Ok(Some(_)) => Err(damaged("a link that leads nowhere".into())),
                     Err(source) => Err(HoldError::Io { path, source }),
                 };
             }
@@ -94,15 +93,10 @@ impl Hold {
         {
             return Err(HoldError::Later { path, version });
         }
-        let hold: Self = serde_json::from_slice(&data).map_err(|error| HoldError::Damaged {
-            path: path.clone(),
-            reason: error.to_string(),
-        })?;
+        let hold: Self =
+            serde_json::from_slice(&data).map_err(|error| damaged(error.to_string()))?;
         if hold.version != VERSION {
-            return Err(HoldError::Damaged {
-                path,
-                reason: format!("no aqt-rig wrote version {}", hold.version),
-            });
+            return Err(damaged(format!("no aqt-rig wrote version {}", hold.version)));
         }
         hold.check(path)?;
         Ok(Some(hold))

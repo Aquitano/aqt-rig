@@ -151,26 +151,17 @@ fn hint(report: &Report) -> Option<&'static str> {
 impl Apply {
     /// The apply last saved, with its paths in `repo` and the folders of skills as people name them.
     pub fn new(last: Option<&Remembered<ApplyResult>>, repo: &Path, home: &Path) -> Self {
-        let empty = |state, error| Self {
-            state,
-            started_at: None,
-            at: None,
-            unattended: false,
-            head: None,
-            failed: Vec::new(),
-            held_back: Vec::new(),
-            held_back_since: None,
-            in_the_way: Vec::new(),
-            undo_waiting: Vec::new(),
-            error,
-            changes: Changes::default(),
-        };
+        let ran = last.is_some();
         let last = match last {
-            None => return empty(ApplyState::Never, None),
-            Some(Remembered::Later(_)) => return empty(ApplyState::Error, Some(LATER.into())),
+            None => ApplyResult::default(),
+            Some(Remembered::Later(_)) => {
+                ApplyResult { error: Some(LATER.into()), ..ApplyResult::default() }
+            }
             Some(Remembered::Read(last)) => last.clone(),
         };
-        let state = if last.error.is_some() {
+        let state = if !ran {
+            ApplyState::Never
+        } else if last.error.is_some() {
             ApplyState::Error
         } else if !last.failed.is_empty() {
             ApplyState::Failed

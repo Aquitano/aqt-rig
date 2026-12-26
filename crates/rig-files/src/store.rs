@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rig_config::FileFormat;
-use rig_domain::{Content, Decided, Decision, Observation, Store, WriteError};
+use rig_domain::{Content, Observation, Store, WriteError};
 use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked};
 use rig_native::atomic::{KEPT, with_suffix};
 use rig_native::doc::{self, Change, Format};
@@ -48,7 +48,6 @@ pub(crate) fn with_newlines(text: &[u8]) -> Vec<u8> {
 }
 
 /// The file with the changes staged so far.
-#[derive(Clone)]
 pub(crate) enum Staged {
     Keys { format: Format, tree: doc::Value, changes: Vec<Change> },
     Whole(Option<Vec<u8>>),
@@ -87,20 +86,6 @@ impl Staged {
                     Some(Held::Key(_)) | None => None,
                 };
             }
-        }
-    }
-
-    /// Stages what was decided for one address.
-    pub fn decided(&mut self, answer: &Decided<doc::Path, Held>) {
-        match &answer.decision {
-            Decision::Write { to, .. } => self.stage(&answer.key, Some(to)),
-            Decision::GiveBack(to) => self.stage(&answer.key, to.as_ref()),
-            Decision::Adopt(_)
-            | Decision::InStep(_)
-            | Decision::Release
-            | Decision::Abandon
-            | Decision::Keep(_)
-            | Decision::Nothing => {}
         }
     }
 

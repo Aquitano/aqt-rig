@@ -38,10 +38,10 @@ pub struct StoreRecords {
     #[serde(default)]
     pub format: String,
     /// A run wrote a value from a secret into the store, or was about to.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret: bool,
     /// The store did not exist before aqt-rig first wrote it.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub created: bool,
     /// Where a folder in the way went, or empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -54,7 +54,7 @@ pub struct StoreRecords {
 /// to write, each as compact JSON and absent for nothing.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Record {
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub enforced: bool,
     #[serde(default, deserialize_with = "list", serialize_with = "list_or_null")]
     pub address: Vec<String>,
@@ -337,20 +337,16 @@ fn save(path: PathBuf, text: serde_json::Result<String>) -> Result<(), StateErro
     })
 }
 
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
-fn is_zero(value: &usize) -> bool {
+pub fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
-fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Vec<T>, D::Error> {
+pub fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Vec<T>, D::Error> {
     Ok(Option::deserialize(from)?.unwrap_or_default())
 }
 
 /// Go writes a list nothing was added to as null.
-fn list_or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok, S::Error> {
+pub fn list_or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok, S::Error> {
     if list.is_empty() { to.serialize_none() } else { list.serialize(to) }
 }
 

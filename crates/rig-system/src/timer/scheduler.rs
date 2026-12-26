@@ -28,21 +28,6 @@ pub enum Scheduler {
     WindowsTasks { folder: PathBuf, conhost: String },
 }
 
-/// The exit codes that say a scheduler has no such job. Any other one means it could not be asked.
-pub enum NoSuchJob {
-    Codes(&'static [i32]),
-    AnyCode,
-}
-
-impl NoSuchJob {
-    pub fn is(&self, code: i32) -> bool {
-        match self {
-            Self::Codes(codes) => codes.contains(&code),
-            Self::AnyCode => code > 0,
-        }
-    }
-}
-
 /// Stands for the binary in a definition. No encoding changes it.
 const BINARY: &str = "aqt-rig-binary";
 
@@ -92,22 +77,22 @@ impl Scheduler {
         }
     }
 
-    pub fn ask(&self, name: &str) -> (Call<'static>, NoSuchJob) {
+    /// The question whether a job is loaded, and which exit codes say that there is no such job. Any
+    /// other one means the scheduler could not be asked.
+    pub fn ask(&self, name: &str) -> (Call<'static>, fn(i32) -> bool) {
         match self {
             // 3 is a unit that is not active, and 4 is no such unit.
             Self::Systemd { .. } => {
                 let args = ["is-active", "--quiet", &format!("{name}.timer")];
-                (systemctl(&args), NoSuchJob::Codes(&[3, 4]))
+                (systemctl(&args), |code| matches!(code, 3 | 4))
             }
             // launchctl documents no exit code for a service it cannot find.
             Self::Launchd { domain, .. } => {
-                (launchctl(&["print", &format!("{domain}/{name}")]), NoSuchJob::AnyCode)
+                (launchctl(&["print", &format!("{domain}/{name}")]), |code| code > 0)
             }
             // schtasks says 1 for most other failures too. Its message is translated, so the code is
             // all there is to go on.
-            Self::WindowsTasks { .. } => {
-                (schtasks(&["/Query", "/TN", name]), NoSuchJob::Codes(&[1]))
-            }
+            Self::WindowsTasks { .. } => (schtasks(&["/Query", "/TN", name]), |code| code == 1),
         }
     }
 

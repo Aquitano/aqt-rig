@@ -2,9 +2,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rig_config::{Action, Command, Manager, Shell};
-use rig_native::records::{self, LinkRecord, StateError, StateFolder, path_text};
+use rig_native::records::{
+    self, LinkRecord, StateError, StateFolder, list, list_or_null, path_text,
+};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::apply::ApplyResult;
@@ -366,13 +368,4 @@ pub struct ToolChange {
     pub from: String,
     /// Empty for a tool that is gone.
     pub to: String,
-}
-
-fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Vec<T>, D::Error> {
-    Ok(Option::deserialize(from)?.unwrap_or_default())
-}
-
-/// Go writes a list nothing was added to as null.
-fn list_or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok, S::Error> {
-    if list.is_empty() { to.serialize_none() } else { list.serialize(to) }
 }

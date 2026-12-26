@@ -8,10 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rig_config::{Decision as Verdict, FileFormat, Known, Mode as Declared};
-use rig_domain::{
-    Address as Asked, Authority, Content, Decided as Answer, Decision, Intent, Mode, Plan, Record,
-    Release,
-};
+use rig_domain::{Address as Asked, Authority, Decision, Intent, Mode, Plan, Release};
 use rig_native::doc;
 use rig_native::links::{
     Found, LinkError, Seen, canonical, in_home, in_repo, inspect, on_the_way, reach, within,
@@ -203,16 +200,14 @@ impl<'a> Files<'a> {
             Staged::Keys { tree, .. } => Some(tree.clone()),
             Staged::Whole(_) => None,
         };
-        let mut after = staged.clone();
         let records: BTreeMap<_, _> = asked
             .addresses
             .iter()
             .filter_map(|address| Some((address.key.clone(), address.record.clone()?)))
             .collect();
         let plan = Plan::new(FileStore { staged, job: job.clone() }, asked.addresses, authority);
-        plan.decided().iter().for_each(|answer| after.decided(answer));
-        let content =
-            after.content(&job.borrow()).map_err(|error| State::BrokenRendering(error.into()))?;
+        let content = plan.store().staged.content(&job.borrow());
+        let content = content.map_err(|error| State::BrokenRendering(error.into()))?;
 
         let writes = plan.writes();
         let changes = writes && (live.is_none() || content != live);
@@ -223,7 +218,8 @@ impl<'a> Files<'a> {
             && live.as_ref().is_some_and(|live| !live.is_empty())
             && !stored.kept.created
             && plan.decided().iter().all(|answer| {
-                records.get(&answer.key).is_none_or(|record| is_untouched(record, answer))
+                let record = records.get(&answer.key);
+                record.is_none_or(|record| record.settled(answer.seen.live()).untouched())
             });
         let secret_where = |holds: fn(&Decision<Held>) -> bool| {
             plan.decided().iter().any(|answer| {
@@ -421,21 +417,6 @@ fn release_of(format: FileFormat, rendering: &Rendering, key: &doc::Path) -> Rel
     match leaves.iter().find(|leaf| doc::overlaps(keys, &leaf.path, key)) {
         Some(leaf) => Release::MakeRoom { needed_by: leaf.path.clone() },
         None => Release::Keep,
-    }
-}
-
-/// Whether aqt-rig changed nothing at an address yet, once a run that was cut off is counted.
-fn is_untouched(record: &Record<Held>, answer: &Answer<doc::Path, Held>) -> bool {
-    let live = answer.seen.live();
-    let pending = record.pending.as_ref().filter(|pending| is_same(live, Some(pending)));
-    is_same(record.before.as_ref(), pending.or(record.base.as_ref()))
-}
-
-fn is_same(a: Option<&Held>, b: Option<&Held>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.same(b),
-        (None, Some(_)) | (Some(_), None) => false,
     }
 }
 

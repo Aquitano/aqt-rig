@@ -72,14 +72,10 @@ impl<'p> Tools<'p> {
         self.place
     }
 
-    fn repo_has(&self, name: &str) -> bool {
-        self.place.repo.path.join(name).exists()
-    }
-
     /// Whether the repo has a use for the tool, so `aqt-rig tools` offers it.
     pub fn needs(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Varlock => self.repo_has(SCHEMA),
+            Tool::Varlock => self.place.repo.path.join(SCHEMA).exists(),
             Tool::TypeScript => self.place.repo.path.join(TSCONFIG).is_file(),
             Tool::Node => false,
         }
@@ -87,12 +83,20 @@ impl<'p> Tools<'p> {
 
     /// Says how to download a tool this machine lacks, when the repo needs it and there is one.
     pub fn install_hint(&self, tool: Tool) -> Option<String> {
-        install_hint(tool, self.needs(tool), &self.platform)
+        let offered = self.needs(tool) && tool.download_for(&self.platform).is_some();
+        // It names no flags: a command copied from a run with --home would download into the real home.
+        offered.then(|| "aqt-rig tools downloads one for this checkout".into())
     }
 
     /// Says how to get a tool that is not here at all, when the repo needs it.
     pub fn missing_hint(&self, tool: Tool) -> Option<String> {
-        missing_hint(tool, self.needs(tool), &self.platform)
+        let elsewhere = || {
+            format!(
+                "aqt-rig has no download of {} for this machine, so install one on the tool path, for example with mise",
+                tool.name()
+            )
+        };
+        self.install_hint(tool).or_else(|| self.needs(tool).then(elsewhere))
     }
 
     fn folder(&self, tool: Tool) -> PathBuf {
@@ -222,20 +226,4 @@ impl<'p> Tools<'p> {
             Tool::Node => "",
         }
     }
-}
-
-pub(crate) fn install_hint(tool: Tool, needed: bool, platform: &str) -> Option<String> {
-    let offered = needed && tool.download_for(platform).is_some();
-    // It names no flags: a command copied from a run with --home would download into the real home.
-    offered.then(|| "aqt-rig tools downloads one for this checkout".into())
-}
-
-pub(crate) fn missing_hint(tool: Tool, needed: bool, platform: &str) -> Option<String> {
-    let elsewhere = || {
-        format!(
-            "aqt-rig has no download of {} for this machine, so install one on the tool path, for example with mise",
-            tool.name()
-        )
-    };
-    install_hint(tool, needed, platform).or_else(|| needed.then(elsewhere))
 }

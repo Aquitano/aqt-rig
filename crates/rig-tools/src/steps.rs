@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::{self, Display, Formatter};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,7 +18,7 @@ use crate::http::{Expected, FetchError, Http};
 use crate::place::{How, Place};
 use crate::values::Audience;
 use crate::varlock::exit_status;
-use rig_native::hex;
+use rig_native::{hex, if_there};
 
 /// A step with the values of this machine filled in.
 #[derive(Clone, Debug)]
@@ -275,11 +275,9 @@ impl Runner<'_> {
         let command = match check {
             Action::IsLink(path) | Action::Exists(path) => {
                 let path = expand_home(Path::new(path), &self.place.home);
-                return match fs::symlink_metadata(&path) {
-                    Ok(info) => Ok(matches!(check, Action::Exists(_)) || links::is_link(&info)),
-                    Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-                    Err(error) => Err(StepError::io(&path)(error)),
-                };
+                let info = if_there(fs::symlink_metadata(&path)).map_err(StepError::io(&path))?;
+                let counts = |info| matches!(check, Action::Exists(_)) || links::is_link(&info);
+                return Ok(info.is_some_and(counts));
             }
             Action::OnPath(name) => &on_path(name),
             Action::Command(_) => check,
@@ -453,11 +451,8 @@ impl Runner<'_> {
     /// to replace.
     fn has_download(&self, file: &Download) -> Result<bool, StepError> {
         let path = self.reached(file)?;
-        let info = match fs::symlink_metadata(&path) {
-            Ok(info) => info,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(StepError::io(&path)(error)),
-        };
+        let info = if_there(fs::symlink_metadata(&path)).map_err(StepError::io(&path))?;
+        let Some(info) = info else { return Ok(false) };
         if !info.is_file() {
             return Err(StepError::NotAFile(file.target.clone()));
         }

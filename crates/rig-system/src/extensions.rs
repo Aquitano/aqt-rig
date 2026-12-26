@@ -251,10 +251,8 @@ fn remove(folder: &StateFolder) -> Result<()> {
         rig_state::update(folder, |state| state.extensions = None)?;
     }
     let path = installs(folder);
-    match if_there(fs::remove_dir_all(&path)) {
-        Ok(_) => Ok(()),
-        Err(source) => Err(ExtensionError::Io { path, source }),
-    }
+    let removed = if_there(fs::remove_dir_all(&path)).map(drop);
+    removed.map_err(|source| ExtensionError::Io { path, source })
 }
 
 /// Removes every other install, and what a run that was cut off left behind.

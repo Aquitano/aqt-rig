@@ -6,29 +6,10 @@ use std::time::Duration;
 
 use rig_native::is_missing;
 use rig_native::process::{Failure, Output, RunError};
-use rig_sync::may_have_history;
+use rig_sync::{may_have_history, points_elsewhere};
 
 use crate::place::{How, Place};
 use crate::varlock::LOCAL;
-
-/// The variables of `git rev-parse --local-env-vars` that point a command at another repository, such
-/// as the one whose hook started aqt-rig.
-const LOCATION: [&str; 14] = [
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CONFIG",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_IMPLICIT_WORK_TREE",
-    "GIT_GRAFT_FILE",
-    "GIT_INDEX_FILE",
-    "GIT_NO_REPLACE_OBJECTS",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_PREFIX",
-    "GIT_INTERNAL_SUPER_PREFIX",
-    "GIT_SHALLOW_FILE",
-    "GIT_COMMON_DIR",
-];
 
 /// This machine's `.env.local`, which a commit could take to the remote.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,9 +101,7 @@ pub fn in_work_tree(place: &Place) -> bool {
 fn git(place: &Place, args: &[&str]) -> Result<Output, RunError> {
     let path = place.environment.get("PATH").unwrap_or_default();
     let program = place.find("git", &path).unwrap_or_else(|| PathBuf::from("git"));
-    let environment = place
-        .environment
-        .without(|name| LOCATION.iter().any(|location| name.eq_ignore_ascii_case(location)));
+    let environment = place.environment.without(points_elsewhere);
     let set: [(&str, &OsStr); 6] = [
         ("GIT_TERMINAL_PROMPT", "0".as_ref()),
         // Git reads an empty value as unset, so the pathspec keeps its meaning.

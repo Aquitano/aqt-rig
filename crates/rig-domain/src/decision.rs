@@ -24,7 +24,7 @@ impl<V: Content> Record<V> {
     }
 
     /// Reads a run that was cut off: its write happened only if the address holds the pending value.
-    pub(crate) fn settled(&self, live: Option<&V>) -> Self {
+    pub fn settled(&self, live: Option<&V>) -> Self {
         let written = self.pending.as_ref().filter(|pending| same(live, Some(pending)));
         Self {
             before: self.before.clone(),
@@ -34,7 +34,8 @@ impl<V: Content> Record<V> {
         }
     }
 
-    fn untouched(&self) -> bool {
+    /// Whether aqt-rig changed nothing at the address yet.
+    pub fn untouched(&self) -> bool {
         same(self.before.as_ref(), self.base.as_ref())
     }
 }

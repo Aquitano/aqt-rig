@@ -67,41 +67,23 @@ impl Files<'_> {
     /// Says how a file differs and what apply would do about it. It writes nothing.
     pub fn compare(&self, file: &TargetFile<'_>) -> Comparison {
         let Decided { outcome, facts, .. } = self.decide(file);
-        let difference = match (outcome.state, facts) {
-            (State::NeedsValues(names), _) => Difference::WaitsForValues(names),
-            (State::BrokenLive(error) | State::Unreadable(error), _) => {
-                Difference::CannotRead(error)
+        let difference = match outcome.state {
+            State::NeedsValues(names) => Difference::WaitsForValues(names),
+            State::BrokenLive(error) | State::Unreadable(error) => Difference::CannotRead(error),
+            State::BrokenRendering(error) => Difference::CannotRender(error),
+            State::InTheWay(way) => Difference::Obstructed { found: way.found, waits: way.waits },
+            State::Created
+            | State::InStep
+            | State::Updated
+            | State::GaveBack
+            | State::AppEdited
+            | State::KeptLeaves
+            | State::Waiting
+            | State::Overwritten
+            | State::Raced
+            | State::NotApplied => {
+                facts.map_or(Difference::Same, |facts| facts.difference(self.known))
             }
-            (State::BrokenRendering(error), _) => Difference::CannotRender(error),
-            (State::InTheWay(way), _) => {
-                Difference::Obstructed { found: way.found, waits: way.waits }
-            }
-            (
-                State::Created
-                | State::InStep
-                | State::Updated
-                | State::GaveBack
-                | State::AppEdited
-                | State::KeptLeaves
-                | State::Waiting
-                | State::Overwritten
-                | State::Raced
-                | State::NotApplied,
-                Some(facts),
-            ) => facts.difference(self.known),
-            (
-                State::Created
-                | State::InStep
-                | State::Updated
-                | State::GaveBack
-                | State::AppEdited
-                | State::KeptLeaves
-                | State::Waiting
-                | State::Overwritten
-                | State::Raced
-                | State::NotApplied,
-                None,
-            ) => Difference::Same,
         };
         Comparison { target: file.target.clone(), difference }
     }

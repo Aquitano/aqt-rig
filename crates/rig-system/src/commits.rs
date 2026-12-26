@@ -46,14 +46,8 @@ pub(crate) enum Kind {
 
 impl Kind {
     fn of_mode(mode: &str) -> Option<Self> {
-        Some(match mode {
-            "100644" => Self::File,
-            "100755" => Self::Script,
-            "120000" => Self::Link,
-            "160000" => Self::Submodule,
-            "000000" => Self::Absent,
-            _ => return None,
-        })
+        let all = [Self::File, Self::Script, Self::Link, Self::Submodule, Self::Absent];
+        all.into_iter().find(|kind| kind.mode() == mode)
     }
 
     pub fn mode(self) -> &'static str {
@@ -274,11 +268,7 @@ impl Commits {
         &self,
         entries: impl IntoIterator<Item = &'e Entry>,
     ) -> Result<HashMap<String, Vec<u8>>> {
-        let objects: Vec<_> = entries.into_iter().map(|entry| entry.object.as_str()).collect();
-        self.objects(&objects)
-    }
-
-    pub fn objects(&self, names: &[&str]) -> Result<HashMap<String, Vec<u8>>> {
+        let names: Vec<_> = entries.into_iter().map(|entry| entry.object.as_str()).collect();
         let mut contents = HashMap::new();
         if names.is_empty() {
             return Ok(contents);
@@ -287,7 +277,7 @@ impl Commits {
         let output = self.ask_with(&["cat-file", "--batch"], input.into())?;
         let unreadable = || CommitError::Unreadable { command: "cat-file --batch" };
         let mut rest = output.as_slice();
-        for name in names {
+        for name in &names {
             let end = rest.iter().position(|b| *b == b'\n').ok_or_else(unreadable)?;
             let (header, after) = rest.split_at(end);
             rest = after.get(1..).unwrap_or_default();

@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -7,11 +7,8 @@ use std::time::Duration;
 
 use rig_native::hex;
 use sha2::{Digest, Sha256};
-use ureq::config::Config;
-use ureq::http::{StatusCode, Uri};
+use ureq::http::StatusCode;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
-use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Body, Proxy, ProxyProtocol};
 
 use crate::place::{Environment, Interrupt};
@@ -85,15 +82,6 @@ impl Http {
         let roots = roots.iter().map(|der| Certificate::from_der(der).to_owned());
         let roots: Vec<_> = roots.collect();
         Self::trusting(RootCerts::new_with_certs(&roots), environment)
-    }
-
-    /// Asks `server` in place of every other one, for a test. It trusts only `root`, in DER.
-    pub fn answered_by(server: SocketAddr, root: &[u8]) -> Self {
-        let agent = Self::with_roots(&[root], &Environment::default()).0;
-        Self(agent.map(|agent| {
-            let connector = DefaultConnector::new();
-            Agent::with_parts(agent.config().clone(), connector, Everywhere(server))
-        }))
     }
 
     fn trusting(roots: RootCerts, environment: &Environment) -> Self {
@@ -209,22 +197,6 @@ impl Http {
                 }
             }
         }
-    }
-}
-
-#[derive(Debug)]
-struct Everywhere(SocketAddr);
-
-impl Resolver for Everywhere {
-    fn resolve(
-        &self,
-        _: &Uri,
-        _: &Config,
-        _: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let mut addresses = self.empty();
-        addresses.push(self.0);
-        Ok(addresses)
     }
 }
 

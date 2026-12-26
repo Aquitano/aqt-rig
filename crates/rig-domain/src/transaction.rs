@@ -181,6 +181,11 @@ impl<S: Store> Plan<S> {
         Self { store, decided }
     }
 
+    /// The store with every write of the plan staged.
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
     pub fn decided(&self) -> &[Decided<S::Key, S::Value>] {
         &self.decided
     }

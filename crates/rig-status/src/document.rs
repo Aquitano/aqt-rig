@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rig_config::{ChosenBy, Manager, Os, PinCheck, escape_html};
 use rig_files::Difference as FileState;
-use rig_native::records::path_text;
+use rig_native::records::{list_or_null, path_text};
 use rig_state::{
     Changes, ExtensionFailure, ManagerUpgrade, Moment, Remembered, ReportResult, SelfUpgradeFailure,
 };
@@ -154,7 +154,7 @@ pub struct Sync {
     pub held_since: Option<Moment>,
     pub interval_seconds: u64,
     pub reason: Option<Reason>,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub committed: Vec<Commit>,
     pub pushed: usize,
     pub held: usize,
@@ -197,9 +197,9 @@ pub struct WaitCounts {
     pub marked_files_staged: usize,
     pub marked_files_nested_repo: usize,
     /// The own skills and marked files the next sync commits.
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub own_skills_ready: Vec<String>,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub files: Vec<WaitingFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<&'static str>,
@@ -245,7 +245,7 @@ pub struct Apply {
     pub unattended: bool,
     #[serde(serialize_with = "or_empty")]
     pub head: Option<Revision>,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub failed: Vec<String>,
     #[serde(serialize_with = "paths_or_null")]
     pub held_back: Vec<PathBuf>,
@@ -255,7 +255,7 @@ pub struct Apply {
     #[serde(serialize_with = "paths_or_null")]
     pub in_the_way: Vec<PathBuf>,
     /// The released steps whose undo waits for an apply run by hand.
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub undo_waiting: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -338,7 +338,7 @@ pub struct Agent {
     #[serde(serialize_with = "path_text::one")]
     pub dir: PathBuf,
     pub linked: usize,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub not_linked: Vec<NotLinked>,
     /// The folder is itself a link, so nothing is linked in it.
     pub blocked: bool,
@@ -372,9 +372,9 @@ pub enum UpgradeState {
 pub struct Upgrade {
     pub state: UpgradeState,
     pub at: Option<Moment>,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub failed: Vec<Manager>,
-    #[serde(serialize_with = "or_null")]
+    #[serde(serialize_with = "list_or_null")]
     pub managers: Vec<ManagerUpgrade>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -435,15 +435,11 @@ fn or_empty<S: Serializer, T: Serialize>(value: &Option<T>, to: S) -> Result<S::
     }
 }
 
-fn or_null<S: Serializer, T: Serialize>(list: &[T], to: S) -> Result<S::Ok, S::Error> {
-    if list.is_empty() { to.serialize_none() } else { list.serialize(to) }
-}
-
 fn read_or_null<S: Serializer, T: Serialize>(
     list: &[Remembered<T>],
     to: S,
 ) -> Result<S::Ok, S::Error> {
-    or_null(&list.iter().filter_map(Remembered::read).collect::<Vec<_>>(), to)
+    list_or_null(&list.iter().filter_map(Remembered::read).collect::<Vec<_>>(), to)
 }
 
 fn paths_or_null<S: Serializer>(paths: &[PathBuf], to: S) -> Result<S::Ok, S::Error> {

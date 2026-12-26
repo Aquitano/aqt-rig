@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rig_native::links::{same_path, same_place};
-use rig_native::records::path_text;
+use rig_native::records::{is_zero, path_text};
 use rig_sync::{
     Code, Committed, RepoPath, Report, Setting, State as SyncState, Stopped, Update, Waiting,
 };
@@ -74,11 +74,6 @@ struct Wanted {
         serialize_with = "path_text::optional"
     )]
     repo: Option<PathBuf>,
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 impl From<Wanted> for Option<WantedRelease> {
