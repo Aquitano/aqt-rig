@@ -18,6 +18,17 @@ use super::{Git, GitError, Result, With, fields, line, literal, os_name};
 use crate::path::RepoPath;
 use crate::source::Revision;
 
+/// Whether `id` is the blob that holds these bytes as they are, without a filter.
+pub fn is_unfiltered_blob(bytes: &[u8], id: &str) -> bool {
+    let header = format!("blob {}\0", bytes.len());
+    let hash = if id.len() == 64 {
+        hex(&Sha256::new().chain_update(header).chain_update(bytes).finalize())
+    } else {
+        hex(&Sha1::new().chain_update(header).chain_update(bytes).finalize())
+    };
+    hash == id
+}
+
 /// What the last commit has at a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtHead {
@@ -308,13 +319,7 @@ impl<M: Mode> Git<M> {
 
     /// Whether git stores these bytes of a file as `blob`, as they are or by its filters.
     fn is_blob(&self, path: &RepoPath, bytes: &[u8], blob: &str) -> Result<bool> {
-        let header = format!("blob {}\0", bytes.len());
-        let unfiltered = if blob.len() == 64 {
-            hex(&Sha256::new().chain_update(header).chain_update(bytes).finalize())
-        } else {
-            hex(&Sha1::new().chain_update(header).chain_update(bytes).finalize())
-        };
-        if unfiltered == blob {
+        if is_unfiltered_blob(bytes, blob) {
             return Ok(true);
         }
         let mut named = OsString::from("--path=");

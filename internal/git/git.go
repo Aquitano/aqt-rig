@@ -204,7 +204,8 @@ func Head(ctx context.Context, repo string) string {
 
 // Own is the checkout in repo itself, or false when repo has no .git. Its commands read the git
 // dir that .git is or names, never one of a checkout around repo or one the environment points
-// at, and they fetch no object a partial clone left out, so reading changes nothing.
+// at, they take no object that git replace shows in place of the stored one, and they fetch none a
+// partial clone left out, so reading changes nothing.
 func Own(repo string) (Repo, bool, error) {
 	dot := filepath.Join(repo, ".git")
 	_, err := os.Lstat(dot)
@@ -214,7 +215,7 @@ func Own(repo string) (Repo, bool, error) {
 	if err != nil {
 		return Repo{}, false, err
 	}
-	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
+	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"}
 	return Repo{Dir: repo, env: env}, true, nil
 }
 
@@ -1473,6 +1474,16 @@ func (r Repo) departedSince(ctx context.Context, read map[string][]byte, head ma
 	return departed, nil
 }
 
+// IsBlob says whether id is the blob that holds data as it is, without a filter.
+func IsBlob(data []byte, id string) bool {
+	hash := sha1.New() //nolint:gosec // Git names a blob by its SHA-1.
+	if len(id) == hex.EncodedLen(sha256.Size) {
+		hash = sha256.New()
+	}
+	fmt.Fprintf(hash, "blob %d\x00%s", len(data), data)
+	return hex.EncodeToString(hash.Sum(nil)) == id
+}
+
 // departure is how data, which file held when it was read or nil when it was not there, departs from
 // the blob ids of head, and "" when it does not.
 func (r Repo) departure(ctx context.Context, file string, data []byte, head map[string]string) (Departure, error) {
@@ -1490,12 +1501,7 @@ func (r Repo) departure(ctx context.Context, file string, data []byte, head map[
 	case id == "":
 		return NotAsHead, nil
 	}
-	hash := sha1.New() //nolint:gosec // Git names a blob by its SHA-1.
-	if len(id) == hex.EncodedLen(sha256.Size) {
-		hash = sha256.New()
-	}
-	fmt.Fprintf(hash, "blob %d\x00%s", len(data), data)
-	if hex.EncodeToString(hash.Sum(nil)) == id {
+	if IsBlob(data, id) {
 		return "", nil
 	}
 	// A filter or a line ending may make another blob of it.

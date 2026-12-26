@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,7 +57,8 @@ func LockFile(store state.Store) string {
 }
 
 // Install makes the install match the commit HEAD of repo is on, read from git objects and never
-// from the working tree, and records the commit. A commit without extensions removes the
+// from the working tree, and records the commit. It keeps the install while the commit has the same
+// extensions and the installed files are still theirs. A commit without extensions removes the
 // install. A folder without its own .git, a branch with no commit, a commit without rig.yaml, or
 // whose rig.yaml does not load, or a failed install, leaves the previous one whole.
 func Install(ctx context.Context, store state.Store, repo string) error {
@@ -68,22 +70,24 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if err != nil {
 		return err
 	}
-	current := st.Extensions != nil && helperIsCurrent(ctx, filepath.Join(Dir(store), st.Extensions.Folder))
-	if current && st.Extensions.Commit == head {
+	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
+	if err != nil {
+		return err
+	}
+	files := filesOf(entries)
+	keep := st.Extensions != nil && (st.Extensions.Commit == head || st.Extensions.Files == files) &&
+		isWhole(ctx, filepath.Join(Dir(store), st.Extensions.Folder), entries)
+	if keep && st.Extensions.Commit == head {
 		return removeOthers(Dir(store), st.Extensions.Folder)
 	}
 	if loads, err := configLoads(ctx, r, head); !loads || err != nil {
 		return err
 	}
-	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
-	if err != nil {
-		return err
-	}
 	if len(entries) == 0 {
 		return remove(store, st)
 	}
-	installed := state.Extensions{Commit: head, Files: filesOf(entries)}
-	if current && st.Extensions.Files == installed.Files {
+	installed := state.Extensions{Commit: head, Files: files}
+	if keep {
 		installed.Folder = st.Extensions.Folder
 	} else if installed.Folder, err = unpack(ctx, r, head, entries, Dir(store)); err != nil {
 		return fmt.Errorf("install the extensions of %s: %w", head, err)
@@ -169,10 +173,42 @@ func readFailed(repo string, err error) error {
 	return fmt.Errorf("read the commit %s is on: %w", repo, err)
 }
 
+// isWhole says whether the install in dir still has each entry as the commit has it, and the helper.
+func isWhole(ctx context.Context, dir string, entries []git.TreeEntry) bool {
+	for _, e := range entries {
+		data, executable, err := readInstalled(dir, e.Path)
+		if err != nil || !git.IsBlob(data, e.Object) {
+			return false
+		}
+		if runtime.GOOS != "windows" && executable != (e.Mode == "100755") {
+			return false
+		}
+	}
+	return helperIsCurrent(ctx, dir)
+}
+
+// readInstalled reads a file of the install in dir. An install has no links, so one on the way is an
+// error.
+func readInstalled(dir, file string) (data []byte, executable bool, err error) {
+	at := dir
+	for _, name := range strings.Split(file, "/") {
+		if info, err := os.Lstat(at); err != nil || !info.IsDir() {
+			return nil, false, errors.Join(err, fmt.Errorf("%s is no folder", at))
+		}
+		at = filepath.Join(at, name)
+	}
+	info, err := os.Lstat(at)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false, errors.Join(err, fmt.Errorf("%s is no file", at))
+	}
+	data, err = os.ReadFile(at)
+	return data, info.Mode().Perm()&0o100 != 0, err
+}
+
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new
 // aqt-rig installs its own helper again.
 func helperIsCurrent(ctx context.Context, dir string) bool {
-	installed, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rigts.HelperFile)))
+	installed, _, err := readInstalled(dir, rigts.HelperFile)
 	if err != nil {
 		return false
 	}

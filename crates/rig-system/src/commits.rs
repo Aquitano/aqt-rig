@@ -111,7 +111,8 @@ impl Commits {
     }
 
     /// The checkout in `folder` itself and the commit it is on, or `None` when `folder` has no .git of
-    /// its own or its branch no commit yet. Reading fetches no object a partial clone left out.
+    /// its own or its branch no commit yet. Reading takes no object that `git replace` shows in place of the
+    /// stored one, and fetches none a partial clone left out.
     pub fn checked_out(folder: &Path) -> Result<Option<(Self, String)>> {
         let dot = folder.join(".git");
         match fs::symlink_metadata(&dot) {
@@ -123,6 +124,7 @@ impl Commits {
             ("GIT_DIR", dot.into()),
             ("GIT_CEILING_DIRECTORIES", folder.parent().unwrap_or(folder).into()),
             ("GIT_NO_LAZY_FETCH", "1".into()),
+            ("GIT_NO_REPLACE_OBJECTS", "1".into()),
         ];
         let commits = Self { variables, ..Self::around(folder) };
         if let Some(head) = commits.branch_head() {

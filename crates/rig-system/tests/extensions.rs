@@ -107,7 +107,13 @@ fn installed(folder: &StateFolder) -> Option<(Extensions, BTreeMap<String, Strin
 }
 
 fn ask(repo: &Path, home: &Path, commits: &[String]) -> Vec<Value> {
-    let asked = json!({ "Repo": repo, "Home": home, "Commits": commits }).to_string();
+    ask_each(repo, &[(home.into(), commits.to_vec())]).remove(0)
+}
+
+fn ask_each(repo: &Path, homes: &[(PathBuf, Vec<String>)]) -> Vec<Vec<Value>> {
+    let homes: Vec<_> =
+        homes.iter().map(|(home, commits)| json!({ "Home": home, "Commits": commits })).collect();
+    let asked = json!({ "Repo": repo, "Homes": homes }).to_string();
     let go = rig_oracle::ask("./internal/extensions", "TestOracleInstalls", asked.as_bytes());
     serde_json::from_slice(&go).unwrap()
 }
@@ -173,6 +179,104 @@ fn each_commit_installs_what_go_installs_and_the_same_folder_is_never_installed_
     assert!(!left.exists());
     ask(&repo, &homes[1], one);
     assert_eq!(folders(), before);
+}
+
+/// Changes an install, which gets it and a copy of it elsewhere.
+type Drift = fn(&Path, &Path);
+
+#[test]
+fn an_install_that_changed_on_disk_is_made_again_when_go_makes_it_again() {
+    use std::os::unix::fs::symlink;
+    const ENTRY: &str = "extensions/a/index.ts";
+    const HELPER: &str = "extensions/lib/helper.ts";
+    let drifts: [(&str, bool, Drift); 9] = [
+        ("empty", false, |install, _| fs::write(install.join(ENTRY), "").unwrap()),
+        ("other text", false, |install, _| fs::write(install.join(HELPER), "// hElper").unwrap()),
+        ("gone", false, |install, _| fs::remove_file(install.join(HELPER)).unwrap()),
+        ("a link", false, |install, elsewhere| {
+            fs::remove_file(install.join(ENTRY)).unwrap();
+            symlink(elsewhere.join(ENTRY), install.join(ENTRY)).unwrap();
+        }),
+        ("a linked folder", false, |install, elsewhere| {
+            fs::remove_dir_all(install.join("extensions/lib")).unwrap();
+            symlink(elsewhere.join("extensions/lib"), install.join("extensions/lib")).unwrap();
+        }),
+        ("a linked helper", false, |install, elsewhere| {
+            fs::remove_dir_all(install.join(".rig")).unwrap();
+            symlink(elsewhere.join(".rig"), install.join(".rig")).unwrap();
+        }),
+        ("a folder", false, |install, _| {
+            fs::remove_file(install.join(HELPER)).unwrap();
+            fs::create_dir(install.join(HELPER)).unwrap();
+        }),
+        ("no script", false, |install, _| {
+            let mode = fs::Permissions::from_mode(0o600);
+            fs::set_permissions(install.join("extensions/lib/run.sh"), mode).unwrap();
+        }),
+        ("nothing", true, |_, _| {}),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"], b"");
+    let mut stream = String::new();
+    for (mark, more) in [
+        "M 100644 inline rig.yaml\ndata 0\n\nM 100644 inline extensions/a/index.ts\ndata 6\n// one\nM 100644 inline extensions/lib/helper.ts\ndata 9\n// helper\nM 100755 inline extensions/lib/run.sh\ndata 9\n#!/bin/sh\n",
+        "from refs/heads/c0\nM 100644 inline README\ndata 1\nx\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        write!(stream, "commit refs/heads/c{mark}\ncommitter a <a@b.c> 1 +0000\ndata 1\nx\n{more}\n").unwrap();
+    }
+    git(&repo, &["fast-import", "--quiet"], stream.as_bytes());
+    let commits = ["c0", "c1"].map(|branch| git(&repo, &["rev-parse", branch], b""));
+    let mut cases = Vec::new();
+    for (at, drift) in drifts.into_iter().enumerate() {
+        for commit in &commits {
+            let homes = ["go", "rust"].map(|who| root.path().join(format!("{who}-{at}-{commit}")));
+            cases.push((drift, commit, homes));
+        }
+    }
+    // Go writes both installs, so each program is asked about the same one.
+    let homes = cases.iter().flat_map(|(_, _, homes)| homes);
+    let homes: Vec<_> = homes.map(|home| (home.clone(), commits[..1].to_vec())).collect();
+    let first: Vec<_> = ask_each(&repo, &homes).into_iter().flatten().collect();
+    for (((_, _, change), _, homes), first) in cases.iter().zip(first.chunks(2)) {
+        for (home, first) in homes.iter().zip(first) {
+            let install = StateFolder::of(home).path().join("extensions");
+            let install = install.join(first["Folder"].as_str().unwrap());
+            let elsewhere = home.join("elsewhere");
+            let copied = Command::new("cp").arg("-R").args([&install, &elsewhere]).status();
+            assert!(copied.unwrap().success());
+            change(&install, &elsewhere);
+        }
+    }
+    let homes = cases.iter().map(|(_, commit, [home, _])| (home.clone(), vec![(*commit).clone()]));
+    let go = ask_each(&repo, &homes.collect::<Vec<_>>());
+    for ((((name, stays, _), commit, homes), first), go) in
+        cases.iter().zip(first.chunks(2)).zip(go.iter().flatten())
+    {
+        assert_eq!(go["Folder"] == first[0]["Folder"], *stays, "{name} at {commit} in Go");
+        assert_eq!(go["Files"], first[0]["Files"], "{name} at {commit} in Go");
+        git(&repo, &["update-ref", "refs/heads/main", commit], b"");
+        let folder = StateFolder::of(&homes[1]);
+        let helper = first[1]["Helper"].as_str().unwrap();
+        let mut last = None;
+        for _ in 0..2 {
+            install_extensions(&folder, &repo, &|_| Ok(helper.into())).unwrap();
+            let (now, files) = installed(&folder).unwrap();
+            assert_eq!(json!(files), go["Files"], "{name} at {commit}");
+            assert_eq!(now.commit, **commit, "{name} at {commit}");
+            assert_eq!(
+                now.folder == first[1]["Folder"].as_str().unwrap(),
+                *stays,
+                "{name} at {commit}"
+            );
+            assert!(last.is_none_or(|last| last == now.folder), "{name} at {commit}");
+            last = Some(now.folder);
+        }
+    }
 }
 
 #[test]

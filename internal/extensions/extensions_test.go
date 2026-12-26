@@ -261,6 +261,141 @@ func TestAnInstallStaysWhileItsFilesDoAndLeavesNothingBeside(t *testing.T) {
 	}
 }
 
+// An installed file that changed comes back from the commit, also when HEAD did not move, and the draft in
+// the checkout is not what comes back.
+func TestAnInstallThatChangedOnDiskIsMadeAgainFromTheCommit(t *testing.T) {
+	const entry, helper, script = "extensions/changelog/index.ts", "extensions/lib/helper.ts", "extensions/lib/run.sh"
+	committed := map[string]string{entry: "// committed\n", helper: "// helper\n", script: "#!/bin/sh\n"}
+	at := func(install, path string) string { return filepath.Join(install, filepath.FromSlash(path)) }
+	remove := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(t *testing.T, to, path string) {
+		t.Helper()
+		remove(t, path)
+		if err := os.Symlink(to, path); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
+	}
+	// Each gets the install and a copy of it elsewhere, which stays as it is.
+	for name, c := range map[string]struct {
+		change func(t *testing.T, install, elsewhere string)
+		stays  bool
+	}{
+		"an extension is empty": {change: func(t *testing.T, install, _ string) { t.Helper(); write(t, install, entry, "") }},
+		"a helper says other":   {change: func(t *testing.T, install, _ string) { t.Helper(); write(t, install, helper, "// hElper\n") }},
+		"a helper is gone":      {change: func(t *testing.T, install, _ string) { t.Helper(); remove(t, at(install, helper)) }},
+		"an extension is a link": {change: func(t *testing.T, install, elsewhere string) {
+			t.Helper()
+			link(t, at(elsewhere, entry), at(install, entry))
+		}},
+		"a folder is a link": {change: func(t *testing.T, install, elsewhere string) {
+			t.Helper()
+			link(t, at(elsewhere, "extensions/lib"), at(install, "extensions/lib"))
+		}},
+		"the own helper is a link": {change: func(t *testing.T, install, elsewhere string) {
+			t.Helper()
+			link(t, at(elsewhere, ".rig"), at(install, ".rig"))
+		}},
+		"a script cannot run": {change: func(t *testing.T, install, _ string) {
+			t.Helper()
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows has no file modes")
+			}
+			if err := os.Chmod(at(install, script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"an extension nobody committed": {change: func(t *testing.T, install, _ string) { t.Helper(); write(t, install, "extensions/more/index.ts", "") }},
+		"nothing":                       {change: func(*testing.T, string, string) {}, stays: true},
+	} {
+		for _, isNewCommit := range []bool{false, true} {
+			t.Run(name+pick(isNewCommit, " and HEAD moved", ""), func(t *testing.T) {
+				repo, store := t.TempDir(), state.Open(t.TempDir())
+				write(t, repo, "rig.yaml", "")
+				for path, text := range committed {
+					write(t, repo, path, text)
+				}
+				git(t, repo, "init", "-q", "-b", "main")
+				git(t, repo, "add", "-A")
+				git(t, repo, "update-index", "--chmod=+x", script)
+				git(t, repo, "commit", "-qm", "extensions")
+				if err := extensions.Install(context.Background(), store, repo); err != nil {
+					t.Fatal(err)
+				}
+				install, elsewhere := installedFolder(t, store), t.TempDir()
+				if err := os.CopyFS(elsewhere, os.DirFS(install)); err != nil {
+					t.Fatal(err)
+				}
+				if isNewCommit {
+					write(t, repo, "README.md", "more\n")
+					git(t, repo, "add", "README.md")
+					git(t, repo, "commit", "-qm", "readme")
+				}
+				write(t, repo, entry, "// draft\n")
+				c.change(t, install, elsewhere)
+
+				if err := extensions.Install(context.Background(), store, repo); err != nil {
+					t.Fatal(err)
+				}
+				now := installedFolder(t, store)
+				if (now == install) != c.stays {
+					t.Errorf("the install went from %s to %s", install, now)
+				}
+				for path, text := range committed {
+					info, err := os.Lstat(at(now, path))
+					if err != nil || !info.Mode().IsRegular() || read(t, at(now, path)) != text {
+						t.Errorf("%s is %v (%v), want what the commit has", path, info, err)
+					}
+					if runtime.GOOS != "windows" && err == nil && (info.Mode().Perm() == 0o700) != (path == script) {
+						t.Errorf("%s has mode %v", path, info.Mode())
+					}
+					if got := read(t, at(elsewhere, path)); got != text {
+						t.Errorf("%s elsewhere is %q now", path, got)
+					}
+				}
+				if _, err := os.Lstat(at(now, "extensions/more")); err == nil {
+					t.Error("the extension nobody committed is still installed")
+				}
+				if got := read(t, at(repo, entry)); got != "// draft\n" {
+					t.Errorf("the draft is %q now", got)
+				}
+				if err := extensions.Install(context.Background(), store, repo); err != nil || installedFolder(t, store) != now {
+					t.Errorf("the next run installed again: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// What git replace shows for a file is not what the commit holds.
+func TestAnInstallTakesNoReplacedObject(t *testing.T) {
+	repo, store := installedExtension(t)
+	install := installedFolder(t, store)
+	write(t, repo, "other", "// replaced\n")
+	other := git(t, repo, "hash-object", "-w", "other")
+	git(t, repo, "replace", git(t, repo, "rev-parse", "HEAD:extensions/changelog/index.ts"), other)
+	write(t, install, "extensions/changelog/index.ts", "")
+	for range 2 {
+		if err := extensions.Install(context.Background(), store, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := read(t, filepath.Join(installedFolder(t, store), "extensions", "changelog", "index.ts")); got != "// committed\n" {
+		t.Errorf("the install has %q", got)
+	}
+}
+
+func pick(yes bool, one, other string) string {
+	if yes {
+		return one
+	}
+	return other
+}
+
 // A file whose name holds a line break fails the install, and the previous install stays.
 func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 	if runtime.GOOS == "windows" {

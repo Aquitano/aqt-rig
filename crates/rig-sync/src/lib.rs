@@ -25,8 +25,8 @@ pub use engine::{
 };
 pub use git::{
     AtHead, Contents, Departed, Departure, Flagged, Git, GitError, IgnoreRule, NotVouched,
-    cloned_commit, may_have_history, points_elsewhere, start_clone, start_clone_files,
-    start_clone_hook,
+    cloned_commit, is_unfiltered_blob, may_have_history, points_elsewhere, start_clone,
+    start_clone_files, start_clone_hook,
 };
 pub use login::{may_go_on_as_url, shown_url, without_logins};
 pub use path::RepoPath;

@@ -16,61 +16,74 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// TestOracleInstalls moves a checkout from commit to commit and says what each install left.
+// TestOracleInstalls moves a checkout from commit to commit, for each home, and says what each install left.
 func TestOracleInstalls(t *testing.T) {
 	var question struct {
-		Repo, Home string
-		Commits    []string
+		Repo  string
+		Homes []struct {
+			Home    string
+			Commits []string
+		}
 	}
 	oracle(t, &question, func() any {
-		type answer struct {
-			Error          string
-			Has            bool
-			Commit, Folder string
-			Helper         string
-			Files          map[string]string
-		}
-		store := state.Open(question.Home)
-		answers := make([]answer, 0, len(question.Commits))
-		for _, commit := range question.Commits {
-			git(t, question.Repo, "update-ref", "refs/heads/main", commit)
-			got := answer{Files: map[string]string{}}
-			if err := extensions.Install(context.Background(), store, question.Repo); err != nil {
-				got.Error = err.Error()
-			}
-			has, err := extensions.HasExtension(context.Background(), question.Repo)
-			if err != nil {
-				t.Fatal(err)
-			}
-			st, err := store.Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			got.Has = has
-			if st.Extensions != nil {
-				got.Commit, got.Folder = st.Extensions.Commit, st.Extensions.Folder
-				dir := filepath.Join(extensions.Dir(store), got.Folder)
-				got.Helper = read(t, filepath.Join(dir, ".rig", "aqt-rig.ts"))
-				err := filepath.WalkDir(filepath.Join(dir, "extensions"), func(path string, entry fs.DirEntry, err error) error {
-					if err != nil || entry.IsDir() {
-						return err
-					}
-					info, err := entry.Info()
-					if err != nil {
-						return err
-					}
-					name, err := filepath.Rel(dir, path)
-					got.Files[name] = info.Mode().String() + " " + read(t, path)
-					return err
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			answers = append(answers, got)
+		answers := make([][]installAnswer, 0, len(question.Homes))
+		for _, home := range question.Homes {
+			answers = append(answers, installEach(t, question.Repo, home.Home, home.Commits))
 		}
 		return answers
 	})
+}
+
+type installAnswer struct {
+	Error          string
+	Has            bool
+	Commit, Folder string
+	Helper         string
+	Files          map[string]string
+}
+
+func installEach(t *testing.T, repo, home string, commits []string) []installAnswer {
+	t.Helper()
+	store := state.Open(home)
+	answers := make([]installAnswer, 0, len(commits))
+	for _, commit := range commits {
+		git(t, repo, "update-ref", "refs/heads/main", commit)
+		got := installAnswer{Files: map[string]string{}}
+		if err := extensions.Install(context.Background(), store, repo); err != nil {
+			got.Error = err.Error()
+		}
+		has, err := extensions.HasExtension(context.Background(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Has = has
+		if st.Extensions != nil {
+			got.Commit, got.Folder = st.Extensions.Commit, st.Extensions.Folder
+			dir := filepath.Join(extensions.Dir(store), got.Folder)
+			got.Helper = read(t, filepath.Join(dir, ".rig", "aqt-rig.ts"))
+			err := filepath.WalkDir(filepath.Join(dir, "extensions"), func(path string, entry fs.DirEntry, err error) error {
+				if err != nil || entry.IsDir() {
+					return err
+				}
+				info, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				name, err := filepath.Rel(dir, path)
+				got.Files[name] = info.Mode().String() + " " + read(t, path)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		answers = append(answers, got)
+	}
+	return answers
 }
 
 // TestOracleRuns runs what is installed in each home and says what failed.

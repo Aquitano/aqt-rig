@@ -28,7 +28,9 @@ mod mode;
 mod vouch;
 
 pub use clone::{cloned_commit, start_clone, start_clone_files, start_clone_hook};
-pub use departures::{AtHead, Contents, Departed, Departure, Flagged, IgnoreRule};
+pub use departures::{
+    AtHead, Contents, Departed, Departure, Flagged, IgnoreRule, is_unfiltered_blob,
+};
 use mode::Mode;
 pub use mode::{Live, Plan};
 pub use vouch::NotVouched;

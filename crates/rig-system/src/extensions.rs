@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,10 +17,11 @@ use rig_native::process::{Stream, Watch};
 use rig_native::records::{StateError, StateFolder};
 use rig_native::{hex, if_there};
 use rig_state::{Event, ExtensionFailure, Moment, Remembered};
+use rig_sync::{RepoPath, is_unfiltered_blob};
 
 use sha2::{Digest, Sha256};
 
-use crate::commits::{CommitError, Commits, Entry, write_file};
+use crate::commits::{CommitError, Commits, Entry, Kind, write_file};
 use crate::programs::{Call, CallError, Programs, Why};
 
 /// Holds the extensions of a repo, one folder each.
@@ -97,8 +98,9 @@ pub fn has_extension(repo: &Path) -> Result<bool> {
 
 /// Makes the install match the commit that `repo` is on, and records the commit. The files come from
 /// git and never from the working tree, and are written again only when the folder of extensions
-/// changed or the helper did. A commit without extensions removes the install. The previous install
-/// stays whole when there is no commit, when its `rig.yaml` is missing or wrong, and when this fails.
+/// changed, the helper did, or an installed file is no longer what the commit has. A commit without
+/// extensions removes the install. The previous install stays whole when there is no commit, when its
+/// `rig.yaml` is missing or wrong, and when this fails.
 ///
 /// `helper` gives the text of `.rig/aqt-rig.ts` for a folder with extensions.
 pub fn install_extensions(
@@ -109,11 +111,15 @@ pub fn install_extensions(
     let failed = |source| ExtensionError::Read { repo: repo.into(), source };
     let Some((commits, head)) = Commits::checked_out(repo).map_err(failed)? else { return Ok(()) };
     let at = installs(folder);
+    let entries = commits.entries(&head, Some(EXTENSIONS_FOLDER)).map_err(failed)?;
+    let files = sum_of(&entries);
     let installed = rig_state::load(folder)?.extensions;
     let whole = installed.filter(|installed| {
         let install = at.join(&installed.folder);
-        fs::read_to_string(install.join(HELPER))
-            .is_ok_and(|text| helper(&install).is_ok_and(|now| now == text))
+        (installed.commit == head || installed.files == files)
+            && read_installed(&install, &RepoPath::new(HELPER.as_bytes()))
+                .is_ok_and(|(text, _)| helper(&install).is_ok_and(|now| now.as_bytes() == text))
+            && holds(&install, &entries)
     });
     if let Some(installed) = whole.as_ref().filter(|installed| installed.commit == head) {
         return remove_others(&at, &installed.folder);
@@ -126,12 +132,10 @@ pub fn install_extensions(
     if !problems.is_empty() {
         return Err(ExtensionError::Config { commit: head, problems });
     }
-    let entries = commits.entries(&head, Some(EXTENSIONS_FOLDER)).map_err(failed)?;
     if entries.is_empty() {
         return remove(folder);
     }
-    let files = sum_of(&entries);
-    let install = match whole.filter(|installed| installed.files == files) {
+    let install = match whole {
         Some(installed) => installed.folder,
         None => unpack(&commits, &head, &entries, &at, helper)
             .map_err(|source| ExtensionError::Install { commit: head.clone(), source })?,
@@ -142,6 +146,37 @@ pub fn install_extensions(
         installed.folder.clone_from(&install);
     })?;
     remove_others(&at, &install)
+}
+
+/// Whether an install still has each entry as the commit has it.
+fn holds(install: &Path, entries: &[Entry]) -> bool {
+    entries.iter().all(|Entry { kind, object, path }| {
+        read_installed(install, path).is_ok_and(|(data, is_script)| {
+            is_unfiltered_blob(&data, object)
+                && (cfg!(windows) || is_script == (*kind == Kind::Script))
+        })
+    })
+}
+
+/// Reads a file of an install, and whether it is executable. An install has no links, so one on the way is
+/// an error.
+fn read_installed(install: &Path, file: &RepoPath) -> io::Result<(Vec<u8>, bool)> {
+    let path = file.local(install);
+    let folders = path.ancestors().skip(1).take_while(|folder| folder.starts_with(install));
+    for folder in folders {
+        if !fs::symlink_metadata(folder)?.is_dir() {
+            return Err(ErrorKind::NotADirectory.into());
+        }
+    }
+    let info = fs::symlink_metadata(&path)?;
+    if !info.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    let is_script = std::os::unix::fs::PermissionsExt::mode(&info.permissions()) & 0o100 != 0;
+    #[cfg(not(unix))]
+    let is_script = false;
+    Ok((fs::read(&path)?, is_script))
 }
 
 /// A hash of the mode, object and path of each entry, as the Go program makes it.
