@@ -6,6 +6,8 @@ out=$2
 repository=${GITHUB_REPOSITORY:-Aquitano/aqt-rig}
 mkdir -p "$out"
 git archive --prefix=argus/ --format=tar.gz -o "$out/argus-source.tar.gz" HEAD:hub
+# From a subdirectory Git can succeed with an archive containing only argus/.
+tar -tzf "$out/argus-source.tar.gz" argus/Dockerfile argus/package.json argus/src/server/main.ts > /dev/null
 
 owner=$(printf '%s' "${repository%%/*}" | tr '[:upper:]' '[:lower:]')
 image="ghcr.io/$owner/argus:$tag"
