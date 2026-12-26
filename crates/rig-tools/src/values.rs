@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-use rig_config::{Available, Call, Fact, Given, Known, Literal, Plan, Reference, Secret};
+use rig_config::{Available, Fact, Given, Known, Literal, Plan, Secret};
 use rig_native::if_there;
 
 use crate::tools::Tools;
@@ -78,23 +78,6 @@ pub enum AskError {
     Save(#[source] io::Error),
 }
 
-/// The names of `.env.schema` that the plan reads.
-pub fn names(plan: &Plan) -> Vec<String> {
-    names_in(plan, Call::references)
-}
-
-fn names_in(plan: &Plan, references: impl Fn(&Call) -> Vec<&Reference>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for call in &plan.calls {
-        for name in references(call).into_iter().filter_map(Reference::env_name) {
-            if !names.iter().any(|known| known == name) {
-                names.push(name.into());
-            }
-        }
-    }
-    names
-}
-
 /// The command that declares a name, for apply and validate alike.
 pub fn declare_hint(name: &str, public_only: bool) -> String {
     if !rig_config::is_variable_name(name) {
@@ -115,7 +98,7 @@ impl Values {
         plan: &Plan,
         facts: BTreeMap<Fact, Literal>,
     ) -> Result<Self, LoadError> {
-        let used = names(plan);
+        let used = plan.values();
         let repo = &tools.place.repo.path;
         let loaded = match profile_header(repo).map_err(LoadError::Schema)? {
             Some(line) => Some(Err(Unread::ProfileHeader { line })),
@@ -149,7 +132,7 @@ impl Values {
             items,
             has_schema,
             local: local_names(&repo.join(LOCAL)).map_err(LoadError::Local)?,
-            public_only: names_in(plan, Call::public_references),
+            public_only: plan.public_values(),
         })
     }
 

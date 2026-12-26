@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rig_config::{Decision, Exposed, FileFormat, Filled, Known, Mode, Value, Waits};
+use rig_config::{Decision, Exposed, FileFormat, Filled, Known, Mode, Value, Waits, add_new};
 use rig_native::doc::{self, DocError, Format, Leaf};
 
 use crate::target::TargetFile;
@@ -28,14 +28,6 @@ pub(crate) enum NotRendered {
     Exposes(Exposed),
     Waits(Vec<String>),
     Broken { error: DocError, format: Format, secret: bool },
-}
-
-fn add_new(names: &mut Vec<String>, more: Vec<String>) {
-    for name in more {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
 }
 
 pub(crate) fn render(known: &Known, file: &TargetFile<'_>) -> Result<Rendering, NotRendered> {

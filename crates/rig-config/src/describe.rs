@@ -245,8 +245,9 @@ impl PlannedCall {
     fn skills(call: &RawSkills) -> Self {
         let from = call.from.clone().unwrap_or_default();
         let options = call.options.as_ref().and_then(|json| serde_json::from_str(json.get()).ok());
-        let options = options.unwrap_or_else(|| serde_json::json!({}));
-        let options = escape_html(&with_sorted_keys(options).to_string());
+        let mut options: serde_json::Value = options.unwrap_or_else(|| serde_json::json!({}));
+        options.sort_all_objects();
+        let options = escape_html(&options.to_string());
         let what = format!("skills {}", call.dir);
         Self {
             id: format!("skills:{}", call.dir),
@@ -275,22 +276,6 @@ impl PlannedCall {
         let mut keys: Vec<_> = members.iter().map(|(key, _)| key.as_str()).collect();
         keys.sort_unstable();
         keys
-    }
-}
-
-fn with_sorted_keys(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(members) => {
-            let mut members: Vec<_> =
-                members.into_iter().map(|(key, value)| (key, with_sorted_keys(value))).collect();
-            members.sort_by(|(a, _), (b, _)| a.cmp(b));
-            serde_json::Value::Object(members.into_iter().collect())
-        }
-        serde_json::Value::Array(items) => items.into_iter().map(with_sorted_keys).collect(),
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_) => value,
     }
 }
 

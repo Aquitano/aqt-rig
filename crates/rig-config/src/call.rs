@@ -62,7 +62,8 @@ impl Display for Os {
 }
 
 /// Where `rig.ts` made a call.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(from = "String")]
 pub struct Site {
     /// A slash path in the repo.
     pub file: String,
@@ -95,12 +96,6 @@ impl From<String> for Site {
             })
         };
         place().unwrap_or_else(|| Self { file: text.clone(), place: None })
-    }
-}
-
-impl<'de> Deserialize<'de> for Site {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -165,7 +160,7 @@ pub enum FileFormat {
 }
 
 impl FileFormat {
-    fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "json" => Self::Keys(doc::Format::Json),
             "toml" => Self::Keys(doc::Format::Toml),

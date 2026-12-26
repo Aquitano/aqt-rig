@@ -36,7 +36,8 @@ pub use describe::{
     ProfilePlan, compare_plans,
 };
 pub use known::{
-    Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, facts, user,
+    Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, add_new, facts,
+    user,
 };
 pub use machine::{
     BadId, MACHINES_FILE, Machine, assigned_profiles, check_id, machine_file, report_token_file,
@@ -48,7 +49,7 @@ pub use problem::{ConfigError, Problem, Problems};
 pub use repo::{FindRepoError, NamedBy, Repo, Search, expand_home};
 pub use rig_file::{Manager, Period, RIG_FILE, Rig, SyncSettings, UpgradeSettings, has_rig_file};
 pub use skills::{SkillFolder, clashing_skills, skill_folder_of};
-pub use text::{Pattern, escape_html, quote, shell_path, shell_word, suggest};
+pub use text::{Pattern, escape_html, ps_literal, quote, shell_path, shell_word, suggest};
 pub use tree::{CommitFile, EntryKind, Tree};
 pub use url::{ReportUrlError, check_report_url};
 pub use value::{Choices, Data, Fact, Leaf, Literal, Mode, Reference, Value, ValueError};

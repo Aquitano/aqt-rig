@@ -93,7 +93,14 @@ fn names_parent(target: &str) -> bool {
 
 /// Checks each call and what spans two calls of a profile.
 pub(crate) fn check_calls(tree: &Tree, os: Option<Os>, calls: &[Call], found: &mut Problems) {
-    let mut seen = Seen { tree, os, ..Seen::new(tree) };
+    let mut seen = Seen {
+        tree,
+        os,
+        links: BTreeMap::new(),
+        parts: BTreeMap::new(),
+        steps: BTreeMap::new(),
+        undos: BTreeMap::new(),
+    };
     for call in calls {
         let mut problems = AtCall { call, found: &mut *found };
         if let Some(problem) = call.target().and_then(|target| unsafe_target(target, os)) {
@@ -124,17 +131,6 @@ struct Seen<'c> {
 }
 
 impl<'c> Seen<'c> {
-    fn new(tree: &'c Tree) -> Self {
-        Self {
-            tree,
-            os: None,
-            links: BTreeMap::new(),
-            parts: BTreeMap::new(),
-            steps: BTreeMap::new(),
-            undos: BTreeMap::new(),
-        }
-    }
-
     fn link(&mut self, call: &'c Call, link: &Link, problems: &mut AtCall<'_>) {
         if !self.tree.holds(&link.source) {
             problems.add(format_args!("{} is outside the repo", link.source));

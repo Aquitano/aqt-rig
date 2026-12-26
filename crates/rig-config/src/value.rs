@@ -215,13 +215,7 @@ impl Value {
     }
 
     fn into_text(self) -> Option<String> {
-        match self.data {
-            Data::Literal(Literal::Text(text)) => Some(text),
-            Data::Literal(Literal::Number(_) | Literal::Bool(_) | Literal::Null)
-            | Data::List(_)
-            | Data::Object(_)
-            | Data::Reference(_) => None,
-        }
+        self.text().map(String::from)
     }
 
     /// Every value of the machine it names, those inside a joined text and a fallback included.

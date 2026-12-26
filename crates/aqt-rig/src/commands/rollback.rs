@@ -12,7 +12,7 @@ use rig_native::links::{LinkError, located, resolve, same_path, target};
 use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, SkillPlan};
 use rig_sync::{Git, RepoPath, SyncSource, list};
 use rig_system::read_commit;
-use rig_tools::{Tools, Values, names};
+use rig_tools::{Tools, Values};
 use serde::Serialize;
 
 use crate::applying::{Applied, ApplyJson, Applying};
@@ -621,7 +621,7 @@ fn touched_policies(
         call.target().is_some_and(|target| policies.includes(&path(target)))
     });
     let facts = facts(&session.home, user(|name| session.machine.variable(name)), plan.os);
-    let known = if names(&own).is_empty() {
+    let known = if own.values().is_empty() {
         Known { facts, ..Known::default() }
     } else if is_blocked {
         return Ok(Vec::new());

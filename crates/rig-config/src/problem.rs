@@ -2,9 +2,10 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// One problem in a config file.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct Problem {
     /// The file as a slash path in the repo, or the whole path of one outside it.
+    #[serde(rename = "file")]
     pub path: String,
     /// From 1, or 0 for a problem of the whole file.
     pub line: u32,

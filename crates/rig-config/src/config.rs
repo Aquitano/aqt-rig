@@ -12,6 +12,7 @@ use serde_json::value::RawValue;
 use crate::call::{Call, CallKind, Os, RawCall, Site};
 use crate::check::{at, check_calls, check_marks, check_sources, mark_of, nested};
 use crate::describe::ProfilePlan;
+use crate::known::add_new;
 use crate::machine::{
     Assignment, MACHINES_FILE, Machine, MachinesData, read_assignments, read_machines,
 };
@@ -303,12 +304,7 @@ impl Config {
     /// Each profile by name with the OS it is for, when nothing stops every command.
     pub fn profiles(&self) -> Result<impl Iterator<Item = (&str, Os)>, ConfigError> {
         self.problems().or(())?;
-        if !self.has_rig_file {
-            return Err(ConfigError::NoRigFile(self.tree.root().into()));
-        }
-        if self.profiles.is_empty() {
-            return Err(declares_none().into());
-        }
+        self.declared()?;
         Ok(self.profiles.iter().filter_map(|(name, profile)| Some((name.as_str(), profile.os?))))
     }
 
@@ -411,13 +407,16 @@ impl Config {
         Ok(links)
     }
 
-    fn checked(&self, profile: &str) -> Result<(Os, &Profile), ConfigError> {
+    /// Fails when the repo declares no profile.
+    fn declared(&self) -> Result<(), ConfigError> {
         if !self.has_rig_file {
             return Err(ConfigError::NoRigFile(self.tree.root().into()));
         }
-        if self.profiles.is_empty() {
-            return Err(declares_none().into());
-        }
+        if self.profiles.is_empty() { Err(declares_none().into()) } else { Ok(()) }
+    }
+
+    fn checked(&self, profile: &str) -> Result<(Os, &Profile), ConfigError> {
+        self.declared()?;
         let found = self.profiles.get(profile).ok_or_else(|| {
             let names: Vec<_> = self.profiles.keys().map(String::as_str).collect();
             let hint = suggest(profile, names.iter().copied());
@@ -439,11 +438,8 @@ impl Config {
         }
         for call in &profile.calls {
             let CallKind::Step(step) = &call.kind else { continue };
-            for path in step.actions().into_iter().filter_map(|action| action.repo_file()) {
-                if !inputs.iter().any(|input| input == path) {
-                    inputs.push(path.into());
-                }
-            }
+            let files = step.actions().into_iter().filter_map(|action| action.repo_file());
+            add_new(&mut inputs, files.map(String::from));
         }
         Plan { profile: name.into(), os, calls, inputs, read }
     }
@@ -479,11 +475,7 @@ impl Config {
             |mark: &&String| marks.iter().all(|other| other == *mark || !nested(mark, other));
         Ok(Shared {
             marks: marks.iter().filter(alone).map(|mark| RepoPath::from(mark.as_str())).collect(),
-            skill_folders: self
-                .skill_sources()
-                .iter()
-                .map(|folder| RepoPath::from(folder.as_str()))
-                .collect(),
+            skill_folders: self.skill_sources().into_iter().map(RepoPath::new).collect(),
         })
     }
 
@@ -565,11 +557,8 @@ impl Config {
 
     /// Why a machine with this OS has no default profile.
     pub fn no_default(&self, os: Os) -> ConfigError {
-        if !self.has_rig_file {
-            return ConfigError::NoRigFile(self.tree.root().into());
-        }
-        if self.profiles.is_empty() {
-            return declares_none().into();
+        if let Err(error) = self.declared() {
+            return error;
         }
         let list = self.list_profiles();
         let message = if self.profiles_for(os).is_empty() {
@@ -602,23 +591,19 @@ impl Config {
 
 impl Plan {
     /// The names of `.env.schema` its calls use, each once.
-    pub fn values(&self) -> Vec<&str> {
+    pub fn values(&self) -> Vec<String> {
         names(self.calls.iter().flat_map(Call::references))
     }
 
     /// Those it uses outside the content of a file, where only a public value may go.
-    pub fn public_values(&self) -> Vec<&str> {
+    pub fn public_values(&self) -> Vec<String> {
         names(self.calls.iter().flat_map(Call::public_references))
     }
 }
 
-fn names<'a>(references: impl Iterator<Item = &'a Reference>) -> Vec<&'a str> {
+fn names<'a>(references: impl Iterator<Item = &'a Reference>) -> Vec<String> {
     let mut names = Vec::new();
-    for name in references.filter_map(Reference::env_name) {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
+    add_new(&mut names, references.filter_map(Reference::env_name).map(String::from));
     names
 }
 

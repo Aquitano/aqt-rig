@@ -113,7 +113,8 @@ impl From<Value> for Resolved {
     }
 }
 
-fn add_new(names: &mut Vec<String>, more: Vec<String>) {
+/// Adds each name that is not there yet.
+pub fn add_new(names: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     for name in more {
         if !names.contains(&name) {
             names.push(name);

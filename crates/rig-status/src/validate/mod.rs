@@ -7,54 +7,20 @@ mod modules;
 mod types;
 mod values;
 
-use std::fmt;
 use std::io;
 use std::thread;
 
+pub use rig_config::Problem;
 use rig_config::{Config, MACHINES_FILE, RIG_FILE, SkillNames};
 use rig_native::joined;
 use rig_sync::{Contents, Departed, Departure, Git, GitError, IgnoreRule, RepoPath};
 use rig_tools::{
     CodegenError, GuardError, SCHEMA, Tools, Unguarded, Unread, find_unguarded, in_work_tree,
 };
-use serde::Serialize;
 
 use types::Types;
 pub use types::{MAPPER_MANIFEST, is_own_mapper, uses_mapper};
 use values::Checked;
-
-/// One thing that is wrong in the config.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub struct Problem {
-    /// A slash path in the repo.
-    pub file: String,
-    /// From 1, or 0 for a problem of the whole file.
-    pub line: u32,
-    pub message: String,
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { file, line, message } = self;
-        if *line == 0 {
-            write!(f, "{file}: {message}")
-        } else {
-            write!(f, "{file}:{line}: {message}")
-        }
-    }
-}
-
-impl Problem {
-    fn new(file: impl Into<String>, line: u32, message: impl Into<String>) -> Self {
-        Self { file: file.into(), line, message: message.into() }
-    }
-}
-
-impl From<rig_config::Problem> for Problem {
-    fn from(problem: rig_config::Problem) -> Self {
-        Self::new(problem.path, problem.line, problem.message)
-    }
-}
 
 /// What a check found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,8 +49,7 @@ pub enum CheckError {
 
 /// Every problem that shows without starting a program.
 pub fn check(config: &Config, skill_names: SkillNames) -> Vec<Problem> {
-    let problems = config.check(skill_names).problems;
-    sorted(problems.0.into_iter().map(Problem::from).collect())
+    sorted(config.check(skill_names).problems.0)
 }
 
 /// What aqt-rig wrote into `.rig` for editors and tsc before the check.
@@ -107,7 +72,7 @@ pub fn run(
     let place = tools.place();
     let repo = &place.repo.path;
     let rig_config::Checked { plans, problems } = config.check(SkillNames::Check);
-    let mut problems: Vec<_> = problems.0.into_iter().map(Problem::from).collect();
+    let mut problems = problems.0;
     problems.append(&mut values::of_profiles(repo, plans.keys())?);
     problems.append(&mut modules::copies(repo, config.rig.pin.as_ref()));
     problems.append(&mut modules::extensions(repo).map_err(CheckError::Extensions)?);

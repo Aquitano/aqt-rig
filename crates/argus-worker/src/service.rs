@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rig_config::ps_literal;
 use rig_native::atomic::{with_suffix, write_private};
 use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
@@ -442,14 +443,6 @@ fn poll(
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
     }
-}
-
-/// PowerShell takes each of these for a single quote, and two in a row for one that is meant.
-const PS_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
-
-fn ps_literal(text: &str) -> String {
-    let twice = |c| std::iter::repeat_n(c, if PS_QUOTES.contains(&c) { 2 } else { 1 });
-    format!("'{}'", text.chars().flat_map(twice).collect::<String>())
 }
 
 fn domain(uid: u32) -> String {

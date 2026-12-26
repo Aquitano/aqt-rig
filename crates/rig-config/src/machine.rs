@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use rig_native::atomic::{make_folder, write_private};
-use rig_native::if_there;
+use rig_native::{if_there, os_bytes, os_name};
 
 use crate::problem::{ConfigError, Problem, Problems};
 use crate::repo::expand_home;
@@ -124,7 +124,7 @@ impl Machine {
         let machine = Self {
             repo: repo
                 .filter(|repo| !repo.is_empty())
-                .map(|repo| expand_home(&path_of(repo), home)),
+                .map(|repo| expand_home(Path::new(&os_name(&repo)), home)),
             profile: profile.filter(|profile| !profile.is_empty()),
             id: read_id(&fields, &mut reader),
             report_url: read_report(&fields, &mut reader),
@@ -138,13 +138,14 @@ impl Machine {
     /// Writes machine.yaml and says whether that changed it.
     pub fn save(&self, home: &Path) -> io::Result<bool> {
         let text = |text: &str| Entry::Text(text.into());
+        let path = |path: &Path| Entry::Text(os_bytes(path.as_os_str()).into_owned());
         let mut fields = Vec::new();
         if self.extensions_off {
             fields.push(("extensions", text("off")));
         }
         fields.extend(self.id.as_deref().map(|id| ("id", text(id))));
         fields.push(("profile", text(self.profile.as_deref().unwrap_or_default())));
-        fields.push(("repo", Entry::Text(self.repo.as_deref().map_or_else(Vec::new, bytes_of))));
+        fields.push(("repo", self.repo.as_deref().map_or_else(|| text(""), path)));
         fields.extend(
             self.report_url
                 .as_deref()
@@ -153,7 +154,7 @@ impl Machine {
         if self.self_upgrade {
             fields.push(("self_upgrade", text("on")));
         }
-        fields.extend(self.signers.as_deref().map(|path| ("signers", Entry::Text(bytes_of(path)))));
+        fields.extend(self.signers.as_deref().map(|signers| ("signers", path(signers))));
         let data = write(Entry::Mapping(fields)).map_err(io::Error::other)?;
         let file = machine_file(home);
         if fs::read(&file).is_ok_and(|old| old == data) {
@@ -162,26 +163,6 @@ impl Machine {
         write_settings(&file, &data)?;
         Ok(true)
     }
-}
-
-#[cfg(unix)]
-fn path_of(bytes: Vec<u8>) -> PathBuf {
-    <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into()
-}
-
-#[cfg(unix)]
-fn bytes_of(path: &Path) -> Vec<u8> {
-    std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).into()
-}
-
-#[cfg(not(unix))]
-fn path_of(bytes: Vec<u8>) -> PathBuf {
-    String::from_utf8_lossy(&bytes).into_owned().into()
-}
-
-#[cfg(not(unix))]
-fn bytes_of(path: &Path) -> Vec<u8> {
-    path.to_string_lossy().into_owned().into_bytes()
 }
 
 fn read_id(fields: &Fields<'_>, reader: &mut Reader<'_>) -> Option<String> {
@@ -234,7 +215,7 @@ fn read_signers(fields: &Fields<'_>, home: &Path, reader: &mut Reader<'_>) -> Op
     let node = fields.get("signers")?;
     let mut reader = reader.within("signers");
     let written = if node.is_null() { Vec::new() } else { reader.bytes(Some(node))? };
-    let path = expand_home(&path_of(written.clone()), home);
+    let path = expand_home(Path::new(&os_name(&written)), home);
     if !path.is_absolute() {
         let written = quote(&String::from_utf8_lossy(&written));
         reader.add(

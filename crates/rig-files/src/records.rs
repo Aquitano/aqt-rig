@@ -6,12 +6,10 @@ use std::rc::Rc;
 
 use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
-use rig_native::doc::{self, Format, from_typed, to_typed};
-use rig_native::hex;
+use rig_native::doc::{self, from_typed, to_typed};
 use rig_native::links::{located, same_place};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
-use sha2::{Digest, Sha256};
 
 use crate::decide::Files;
 use crate::error::SettingsError;
@@ -67,7 +65,7 @@ impl Files<'_> {
         let listing = self.state.all_records()?;
         let mut released = Released { files: Vec::new(), unread: listing.failed };
         for records in listing.read {
-            let Some(format) = format_named(&records.format) else {
+            let Some(format) = FileFormat::named(&records.format) else {
                 let reason = format!("no file has the format {:?}", records.format);
                 released.unread.push(self.damaged(&records.target, reason));
                 continue;
@@ -118,9 +116,7 @@ impl Files<'_> {
     /// The error of a record whose value cannot be read. It quotes nothing, since a record can hold
     /// a secret.
     pub(crate) fn damaged(&self, target: &str, reason: String) -> StateError {
-        let digest = Sha256::digest(target.as_bytes());
-        let name = hex(&digest[..16]);
-        StateError::Damaged { path: self.state.path().join("records").join(name), reason }
+        StateError::Damaged { path: self.state.records_path(target), reason }
     }
 
     pub(crate) fn record_of(
@@ -160,14 +156,6 @@ fn whole(value: doc::Value) -> Option<Held> {
         | doc::Value::Null
         | doc::Value::Datetime(_) => None,
     }
-}
-
-fn format_named(name: &str) -> Option<FileFormat> {
-    [Format::Json, Format::Toml, Format::Ini, Format::Gitconfig]
-        .map(FileFormat::Keys)
-        .into_iter()
-        .chain([FileFormat::Text])
-        .find(|format| format.to_string() == name)
 }
 
 /// An address in the order its record is saved in.

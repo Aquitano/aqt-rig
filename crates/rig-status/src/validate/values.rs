@@ -63,7 +63,7 @@ pub struct Checked {
 pub fn check(tools: &Tools<'_>, plans: &Plans) -> io::Result<Checked> {
     let mut used: Vec<String> = Vec::new();
     for plan in plans.values() {
-        used.extend(plan.values().into_iter().map(String::from));
+        used.extend(plan.values());
     }
     let items = match tools.load(&used)? {
         None => BTreeMap::new(),

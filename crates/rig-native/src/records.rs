@@ -294,7 +294,7 @@ impl StateFolder {
     }
 
     /// The name comes from the target alone, so another target never moves a store's records.
-    fn records_path(&self, target: &str) -> PathBuf {
+    pub fn records_path(&self, target: &str) -> PathBuf {
         let sum = Sha256::digest(target.as_bytes());
         let name = hex(&sum[..16]);
         self.0.join("records").join(name)

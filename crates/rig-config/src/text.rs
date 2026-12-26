@@ -136,12 +136,14 @@ pub fn shell_word(path: &str) -> Option<String> {
     if !cfg!(windows) {
         return Some(format!("'{}'", path.replace('\'', r"'\''")));
     }
-    // PowerShell ends a single-quoted text at any of these, and reads two in a row as one.
-    let doubled = |c: char| match c {
-        '\'' | '\u{2018}'..='\u{201b}' => [Some(c), Some(c)],
-        _ => [Some(c), None],
-    };
-    Some(format!("'{}'", path.chars().flat_map(doubled).flatten().collect::<String>()))
+    Some(ps_literal(path))
+}
+
+/// Text in single quotes for PowerShell, which ends one at any of these and reads two in a row as one.
+pub fn ps_literal(text: &str) -> String {
+    let times = |c| if matches!(c, '\'' | '\u{2018}'..='\u{201b}') { 2 } else { 1 };
+    let doubled = text.chars().flat_map(|c| std::iter::repeat_n(c, times(c)));
+    format!("'{}'", doubled.collect::<String>())
 }
 
 /// Reads a file. Windows says of a folder that access is denied, which sends people to its permissions.

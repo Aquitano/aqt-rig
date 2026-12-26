@@ -21,7 +21,7 @@ use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, upd
 use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
 use rig_tools::{
     AskError, Audience, GuardError, Http, LoadError, Place, Runner, SCHEMA, StepLimits, Tools,
-    Unguarded, Values, Writers, find_unguarded, is_local_ignored, may_have_local, names,
+    Unguarded, Values, Writers, find_unguarded, is_local_ignored, may_have_local,
 };
 
 use crate::item::Kind;
@@ -579,7 +579,7 @@ impl Run<'_> {
         let (unguarded, loaded) = thread::scope(|threads| {
             let is_asked = place.repo.is_chosen() && may_have_local(&place.repo.path);
             let unguarded = is_asked.then(|| threads.spawn(|| find_unguarded(place)));
-            let is_used = !names(plan).is_empty();
+            let is_used = !plan.values().is_empty();
             let loaded = is_used.then(|| Values::load(&tools, plan, facts.clone()));
             (unguarded.map(joined), loaded)
         });

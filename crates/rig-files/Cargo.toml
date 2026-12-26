@@ -13,7 +13,6 @@ rig-domain = { path = "../rig-domain" }
 rig-native = { path = "../rig-native" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-sha2 = "0.11.3"
 similar = "3.2.0"
 thiserror = "2.0.24"
 

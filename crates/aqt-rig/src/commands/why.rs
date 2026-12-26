@@ -9,7 +9,7 @@ use rig_config::{
 use rig_files::{Consent, Files, Held, TargetFile};
 use rig_native::doc;
 use rig_native::links::{clean, display};
-use rig_tools::{Tools, Values, names};
+use rig_tools::{Tools, Values};
 use serde::Serialize;
 use serde_json::value::RawValue;
 
@@ -44,7 +44,7 @@ impl Command for Why {
         let plan =
             Plan { profile, os, calls: declared, inputs: Vec::new(), read: Default::default() };
         let facts = facts(&session.home, user(|name| session.machine.variable(name)), os);
-        let known = if names(&plan).is_empty() {
+        let known = if plan.values().is_empty() {
             Known { facts, ..Known::default() }
         } else {
             let place = session.place(found.repo.clone());
