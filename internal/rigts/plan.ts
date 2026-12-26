@@ -1,5 +1,5 @@
 
-/** The fields of a plan call. Generated from internal/config. */
+/** The fields of a plan call. */
 interface PlanFields {
   readonly id: string;
   readonly kind: "link" | "file" | "step" | "clean" | "skills";

@@ -17,10 +17,27 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 
 ## What runs on a machine
 
-- Rig writes `~/.config/argus/worker.json`. The worker resolves `../aqt-rig/report.token` beside that file, so it uses the home selected by Rig even with `--home`. Override `tokenFile` to run without Rig reports. Keep the token itself out of Git.
+- From 0.12.0, Rig owns the whole file `~/.config/argus/rig-worker.json`. The worker resolves `../aqt-rig/report.token` beside that file. Override `tokenFile` to run without Rig reports. Keep the token itself out of Git. The policy and its step environment hold public data only.
 - A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Its `service install` copies itself to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and the service runs that copy. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
 - The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
-- The worker rereads the config and token between heartbeats. Jobs already running keep their original commands. A missing file leaves the worker waiting. Run `~/.local/share/argus/argus-worker service status` to check registration, or `check` to check the config and token.
+- A successful policy replacement removes omitted jobs and projects. The worker reloads the file between heartbeats. A local edit can prevent replacement. Check the offers on the machine and in the Hub. Choose **Withdraw** in Machines to stop dispatch while a machine is offline or waiting for a fix.
+- Check the installed worker with `~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status`. Use `check` in place of `service status` to check the config and token.
+
+## Managed activation with the Rust worker
+
+The module pins the Rust worker for each platform. Opt in on a participating profile.
+
+```ts
+argus(m, { url: "https://hub.example.org", managed: true });
+```
+
+You can also pass a `WorkerRelease` with URLs and checksums for individual Rust executables. Set `release: "path"` only when your own worker is on the tool path for both manual and scheduled runs. For a managed installation, add `--managed` before `check` or `service status` in the command above.
+
+Rig suspends new jobs before changing or removing the managed policy, even when sync defers uninstall. The service publishes a new activation only after checking the policy and the installed binary. An unresolved replacement or an outside edit can leave it suspended. Review the file, correct the declaration or the edit and run `aqt-rig apply` again. A plain worker refuses a policy with an activation marker. Keep that marker in place. Jobs already started can finish, and jobs run with the worker account's permissions.
+
+## Upgrading an older module
+
+Older copies write individual keys in `~/.config/argus/worker.json`. Removing a job there can leave it runnable. Withdraw the project in Machines and drain the worker. Stop the old service with the installed worker and its original config path. On each machine, upgrade Rig before updating the copy in the shared repo. Set the repo's minimum to 0.12.0, run `aqt-rig --repo . module update argus`, review the diff, validate, and preview the apply. Run a manual apply and check the new service and its offers before approving jobs again. The old file can remain on disk. A manually started worker that uses it still has its own policy.
 
 ## Updates and removal
 

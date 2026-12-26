@@ -1,0 +1,56 @@
+[package]
+name = "aqt-rig"
+description = "Makes a machine match a private config repository"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "aqt_rig"
+
+[[bin]]
+name = "aqt-rig"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+clap = { version = "4.5", default-features = false, features = ["derive", "error-context", "std"] }
+ctrlc = { version = "3.5", features = ["termination"] }
+dialoguer = { version = "0.12.1", default-features = false }
+gethostname = "1.1.0"
+include_dir = "0.7.4"
+notify = "9.0.1"
+rig-apply = { path = "../rig-apply" }
+rig-config = { path = "../rig-config" }
+rig-domain = { path = "../rig-domain" }
+rig-files = { path = "../rig-files" }
+rig-native = { path = "../rig-native" }
+rig-script = { path = "../rig-script" }
+rig-state = { path = "../rig-state" }
+rig-status = { path = "../rig-status" }
+rig-sync = { path = "../rig-sync" }
+rig-system = { path = "../rig-system" }
+rig-tools = { path = "../rig-tools" }
+rpassword = "7.4"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.11.3"
+similar = "3.2.0"
+strsim = "0.11.1"
+tempfile.workspace = true
+thiserror = "2.0.24"
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1.1.7", features = ["process", "termios"] }
+
+# The allocator of musl is slow. This one also takes the calls of the engine, which is C.
+[target."cfg(target_env = \"musl\")".dependencies]
+mimalloc = { version = "3.7.3", default-features = false, features = ["no_thp", "override"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true

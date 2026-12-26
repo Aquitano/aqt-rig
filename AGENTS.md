@@ -1,55 +1,53 @@
 # aqt-rig
 
-A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour.
+A command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour. The CLI, Argus worker and gateway observer use Rust. [Decision 0001](docs/adr/0001-rust-core.md) describes the switch.
 
 ## Commands
 
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
-mise run test
-mise run sim     # run the numbered sync and apply scenarios without the test cache
-mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
-mise run lint
+mise run check   # contracts, formatting, Clippy, workspace tests with tsc, and the gateway observer
+mise run test    # changed crates and their dependents
+mise run test-all   # every workspace test, with TypeScript checks
+mise run sim     # sync and apply scenarios in temporary homes
+mise exec -- cargo test --locked -p aqt-rig --test scenarios s11_   # one scenario
+mise run lint-rust
 mise run fmt
-mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
+mise run release-check   # local release smoke test, with musl-tools and the musl target on Linux
+mise run release-rust-policy   # verify the six native runner and target pairs
+AQT_RIG_VERSION=0.12.0 ARGUS_ASSETS=/path/to/workers mise run release-rust   # build with release pins
 ```
 
-A change is ready when `mise run check` passes.
+A change is ready when `mise run check` passes. CI runs all workspace tests on Linux, macOS and Windows. It also checks the upgrade from the two Go releases on disposable homes, tests the Hub and builds the release archives on native runners. Local `mise run test` uses `scripts/test-rust.ts` to select tests. An unknown file triggers all tests.
 
 ## Layout
 
 ```
-cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
-internal/cli       commands, flags, output for people and for --json
-internal/config    profiles and modules from what rig.ts built, rig.yaml, machine.yaml, which skills are own
-internal/rigdata   reads imported data for rig.ts and the TypeScript content mapper
-internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/aqt-rig.ts
-internal/values    per-machine values and which of them are secret
-internal/secrets   Varlock, which reads the values, and the download of the pinned tools aqt-rig runs
-internal/steps     install steps: a check, and a command that runs when the check fails
-internal/links     links from the home folder into the repo, and cleanup of dead ones
-internal/skills    which skill is linked into which agent, and why not
-internal/generated generated files: base, live file, what the profile wants, and the merge between them
-internal/doc       JSON and TOML files read into one tree and edited key by key, INI and git config written whole
-internal/engine    the one rule that decides every write and give-back, and the run that saves its records
-internal/state     what aqt-rig remembers per machine
-internal/apply     the apply run that the CLI and sync share
-internal/git       running git without prompts and with a timeout
-internal/hook      the pre-push hook of the clone, and the check it runs on a push
-internal/sync      the sync rules
-internal/status    collecting the status and rendering it
-internal/upgrade   package upgrades
-internal/report    sending the status to the URL machine.yaml names, after init, sync, apply and upgrade
-internal/extensions installing the repo's extensions from HEAD and running them before the report
-internal/timer     systemd, launchd and Task Scheduler
-internal/command   starting programs: the tool path, a deadline that ends the whole process tree, one error type; the Runner tests replace
-internal/lock      one run at a time
-internal/validate  reading the whole config and listing every problem in it
-internal/names     lists of names for people: a few, then how many more
-internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
-test/upgrade       CI only: the last release and this checkout, one after the other on the same home folder
+internal/rigts     TypeScript helper, modules, editor types and fixtures
+internal/doc/testdata   document formatting fixtures
+crates/rig-domain  Rust: the rule for every write and give-back, and the steps of a run, without input or output
+crates/rig-native  Rust: JSON, TOML, INI and git config files, records, checked file changes, links, locks and process trees
+crates/rig-worker  Rust: what a worker may run, how a policy takes effect, and the checks and messages before a job starts
+crates/argus-worker  Rust: the worker program, its loop, jobs, readings of the machine and service
+crates/rig-yaml    Rust: YAML as events with their lines, or an error with its line
+crates/rig-script  Rust: rig.ts with its types removed, its imports checked, run in QuickJS inside the program
+crates/rig-sync    Rust: what a sync commits, takes in and pushes, over a SyncSource, and Git as the one source
+crates/rig-config  Rust: profiles and modules from what rig.ts built, rig.yaml, machine.yaml, the pin and the values of a machine
+crates/rig-files   Rust: generated files, what is written into them and given back, and their records
+crates/rig-state   Rust: state.json, rollback hold, the journal of runs, the plan each applied and what is known of each skill
+crates/rig-tools   Rust: Varlock, the pinned downloads, HTTP, and install steps
+crates/rig-apply   Rust: the apply run that the commands and sync share
+crates/rig-status  Rust: collecting and rendering the status, and the problems of a config
+crates/rig-system  Rust: the timer, the pre-push hook, extensions, the report and upgrades
+crates/aqt-rig     Rust: the program, its commands, flags and output
+scripts/test-rust.ts  picks the crates a change affects for local tests
+scripts/bench-cli.ts  compares CLI release binaries in temporary Linux homes
+scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
+scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
+scripts/build-rust-release.ts  builds and verifies the native Rust CLI and worker with the release's Argus pins
+crates/aqt-rig/tests/upgrade.rs  published Go releases and this checkout on the same home folder
+hub/observer       the Rust usage plugin for CLIProxyAPI
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 hub                Argus, the optional standalone dashboard, server and submitter CLI
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
@@ -63,12 +61,13 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
 - Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
-- Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
-- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.
-- Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.
+- Errors are values. Use a variant that names the operation that failed. No panics outside tests.
+- Represent closed sets of states as enums. Clippy refuses a `_` arm over an enum.
+- Test upgrades against the released binary. Record intended differences in decision 0001.
+- Commands write to the streams they are given and return an exit code. Only `main` exits.
 - No command asks a question when standard input is not a terminal.
 - Tests assert what a user or another program can observe: files, links, git history, output, exit codes.
-- No test reaches the real scheduler or a real package manager. They run through a `command.Runner`, and tests pass a fake.
+- No test reaches the real scheduler or a real package manager. Use fake programs or the runner provided by the test.
 - Comments are rare. Write one only where a careful reader would otherwise change the code wrongly.
 - Paths work on Windows, macOS and Linux. Tests run on all three in CI.
 - Commits follow Conventional Commits, one logical change each.

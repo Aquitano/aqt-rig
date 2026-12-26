@@ -16,7 +16,7 @@ git always works on that repo, also when a hook or `git rebase --exec` set `GIT_
 
 The first of these that applies: `init --profile`, the entry for the machine's `id` in `machines.yaml`, the profile `machine.yaml` remembers, the `default` for the OS.
 
-An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
+An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse or is empty. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
 
 ## The config
 
@@ -78,6 +78,7 @@ A step runs when its check fails. It runs again on the next apply when it failed
 - Sync and the timer run no undo, since an uninstall cannot be given back. It waits for the next `apply` or `init`, which runs it also from a script or an agent.
 - `download()` installs only a file with the pinned SHA-256 and never replaces one that is already there. Use another path for each version.
 - Unattended, a check gets 2 minutes and a step 30. Then its whole process tree is stopped.
+- `m.tool()` is a step without an undo. The first of its package managers that the machine has installs the tool while its command is missing, and the step fails when the command is still missing then. It neither compares versions nor removes the tool.
 - Steps run on this machine even with `--home`, which changes only `HOME`.
 
 ## Skills
@@ -100,15 +101,21 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
+Rig keeps up to 30 whole-checkout runs in local history. `rollback <run-id>` applies an exact earlier revision on this machine. It refuses while an upgrade or extension runs, while `git replace` shows other objects than the ones Git stored, or if Rig's saved sync job differs from the job this binary would register or cannot be verified. Stop other scheduled copies of older releases first. A rollback never changes an Argus policy in `~/.config/argus/worker.json` or `rig-worker.json`. It refuses when the target would change the one on the machine or declares another than the current config, and when a link would show the worker another one from the checkout. If the current config is unreadable, Rig must verify that neither the target nor the machine has a policy. Links into the checkout show the restored branch's contents. Rollback names links whose contents differ.
+
+Before changing files, rollback saves a private hold with no config values or secrets. Rig and the final Go release (0.11.1) treat an unreadable or newer marker as a hold. `sync` stops before fetch or apply. It and `apply`, `init`, `upgrade`, `timer on`, `tools`, `env add`, `pin` without `--dry-run`, `skill install`, `new --skill global`, `module add` and `module update` refuse with exit code 3. A manual `apply --dry-run` still works. No extension runs or job moves. Rig still sends configured reports and leaves the saved report unchanged. `timer off` works and manual `self-upgrade` can install a newer release to meet the branch pin.
+
+`status` shows the hold. `resume` restores the branch after an interrupted checkout, reapplies it and clears the hold once no phase stopped and no file or link failed. Waiting values, paths in the way and deferred undo steps stay visible as partial outcomes. A failed install step exits 1 and the next apply retries it.
+
+Each run keeps the plan it applied in the private state folder for as long as `history` lists it: text of the config repo and names of values, and no value of the machine.
+
 An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit as Git stored it, whatever `git replace` shows, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 
 ### The pinned release
 
-`rig: "0.9.0"` in `rig.yaml` names the one release that may apply the repo, and `rig: ">=0.9.0"` the lowest. On any other release `init`, `apply` and `diff` change nothing and exit 3. `sync` still commits own skills, but pushes, takes in and applies nothing, and exits 3 too. It reads the pin of the incoming commit before it takes the commit in. A dev build applies anyway and warns.
+`rig: "0.9.0"` in `rig.yaml` names the one release that may apply the repo, and `rig: ">=0.9.0"` the lowest. On any other release `init`, `apply`, `resume` and `diff` apply nothing and exit 3. `sync` still commits own skills, but pushes, takes in and applies nothing, and exits 3 too. It reads the pin of the incoming commit before it takes the commit in. A dev build applies anyway and warns.
 
 `aqt-rig self-upgrade` installs the latest release, or the one you name, through mise. It exits 3 and changes nothing for a release the pin does not allow, for an older one unless the pin names exactly it, and when mise did not install the running aqt-rig. mise makes the new release the global one only after its binary says it is that release.
-
-A rollback by a newer release leaves a hold in the state folder. Even an unreadable hold stops sync and other writers with exit code 3. You can still run `apply --dry-run`, turn the timer off and install a newer release with `self-upgrade`. The timer stays where it is. Use the newer release to resume.
 
 No release installs itself, except on a machine whose own `machine.yaml` says so:
 
@@ -137,6 +144,7 @@ signers: ~/.config/aqt-rig/allowed_signers
 - Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
 - A signed commit counts only when it descends from a commit the checkout has, since the key may sign in other repositories too. A merge that brings in the history of another repository, even for a skill, needs a signed commit that contains it. Once the checkout has that history, later signed commits of that repository count here too.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync. A pin that stops there installs no release.
+- `rollback` goes only to the commit the checkout is on or one in its history, and only when a key that is in the file today made a valid SSH signature on that commit itself. A signed commit after it does not count. An unsigned commit that only changes a skill is refused too, although sync takes it in. It refuses when it cannot check, or when a grafts file changes what git shows.
 - The setting is not in the repo, so no commit can turn it off.
 - A value that `sync()` shares is config. Sync signs its commit when git config sets `commit.gpgSign`, with the key and format git config names, and leaves it unsigned when it is unset or false. A signature that fails holds the value, and it is never committed unsigned instead. The timer signs only with SSH through git's own `ssh-keygen` on Linux and macOS, with neither `gpg.ssh.program` nor `gpg.ssh.defaultKeyCommand` set, and gives it no terminal, askpass or SSH agent, so only a key file without a passphrase signs. Otherwise, or when that signature fails, it holds the value as `sign-by-hand`, and a sync you start at a terminal signs it with the agent or a passphrase as usual. A machine with `signers` takes it only when a key in its file made an SSH signature. An unsigned commit, an OpenPGP signature or another SSH key stops that machine as `blocked` until you sign a commit that holds the value.
 - Files in a skill folder are not checked, so the config must not link, import or run one. A skill is also text that an agent follows. `init` trusts the first clone. `git pull` by hand is not checked.
@@ -176,7 +184,7 @@ A machine with nobody there to unlock 1Password needs a service account token un
 
 ## Upgrades and the timer
 
-The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release or is gone, and the repo's pin allows the running one. `self-upgrade` moves it to the release it installed by the same rules, also from a newer release when the pin names exactly the one it installed, and so does the timer's sync when it installed one, except on macOS, where launchd would stop that sync. There the job hands each run over to the new release until you start a sync or an apply. Otherwise the timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
+The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply`, a `sync` or a `resume` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release or is gone, and the repo's pin allows the running one. `self-upgrade` moves it to the release it installed by the same rules, also from a newer release when the pin names exactly the one it installed, and so does the timer's sync when it installed one, except on macOS, where launchd would stop that sync. There the job hands each run over to the new release until you start a sync or an apply. Otherwise the timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
 
 The timer's sync upgrades only what `upgrade.managers` in `rig.yaml` names, `mise` or `brew-formulae`, and nothing without that key. A sync you run yourself never upgrades. `aqt-rig upgrade` upgrades both when the key is missing. Every upgrade stays within the versions your files pin. `aqt-rig` never turns on lingering on Linux and says when it is off.
 
@@ -229,6 +237,8 @@ The skill's [status.md](../skills/aqt-rig/status.md) describes the results and [
 
 ## Modules
 
+The Argus module owns `~/.config/argus/rig-worker.json` as a whole. A successful replacement drops jobs omitted from the declaration. Before replacing or removing a managed policy, Rig suspends new jobs. Only a managed worker can activate it. A standalone worker refuses a policy with an activation marker, even a damaged one.
+
 Each module of the library has a page of its own: [agents](modules/agents.md), [argus](../hub/rig/README.md), [cliproxy](modules/cliproxy.md), [git](modules/git.md) and [t3code](modules/t3code.md).
 
 ## Releases
@@ -242,4 +252,4 @@ A tag `vMAJOR.MINOR.PATCH` on `main` releases aqt-rig, and `argus-vMAJOR.MINOR.P
 | 0 | Done. Also `offline`, and `status` whenever it can read |
 | 1 | Something failed, or `validate` found a problem |
 | 2 | Wrong usage |
-| 3 | Stopped safely for a conflict or a block in `sync`, a release the pin does not allow, a `self-upgrade` to an older release or of an aqt-rig mise did not install, a repo that was not chosen, or a module copy or import only a person can change. Also a difference with `--exit-code`, a skipped TypeScript check with `validate --require-types` when no problems were found, or, with `apply --require-values` when nothing failed, a file or step that waits for values or a Varlock that gave none |
+| 3 | Stopped safely for a conflict or a block in `sync`, a rollback that holds the machine, a release the pin does not allow, a `self-upgrade` to an older release or of an aqt-rig mise did not install, a repo that was not chosen, or a module copy or import only a person can change. Also a difference with `--exit-code`, a skipped TypeScript check with `validate --require-types` when no problems were found, or, with `apply --require-values` when nothing failed, a file or step that waits for values or a Varlock that gave none |

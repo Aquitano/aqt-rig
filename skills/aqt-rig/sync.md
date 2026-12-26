@@ -46,6 +46,15 @@ aqt-rig sync --repo "<repo.path>"
 
 `aqt-rig sync` pushes the merge when it changes only own skills, and exits 0. Then `aqt-rig status --json` shows `sync.state` `ok`. Never rebase and never force-push the repo.
 
+## A rollback hold
+
+Rig can put this machine at an earlier revision with `aqt-rig rollback`, and holds it there. `sync`, `apply` and most other commands that change the machine then exit 3 until `aqt-rig resume`. A rollback that was cut off can leave a detached HEAD, which `resume` puts right.
+
+1. Before you switch a branch or repair a detached HEAD, check for a hold. Look for `rollback` in `status --json`. Go 0.11.1 honors the hold but cannot display it. Check for `~/.local/state/aqt-rig/rollback.json` there. Older versions ignore the hold.
+2. While there is one, leave the checkout alone and tell the owner. Never edit or remove `rollback.json`, also when a command calls it damaged.
+3. `aqt-rig history` lists the runs, and `aqt-rig rollback <run-id> --dry-run` previews one. Neither changes the machine. These commands require 0.12.0 or later.
+4. Run `aqt-rig resume` only when the owner wants the current branch again, and `aqt-rig rollback <run-id>` only when they ask for that run. When either refuses, show the owner its lines and do not work around it.
+
 ## The pinned release
 
 `rig: "<version>"` in `rig.yaml` names the one aqt-rig release every machine applies the repo with, and `rig: ">=<version>"` the lowest one. `machine.aqt_rig_pin` in `status --json` is the pin this machine has to meet; after a held sync it is the pin of the incoming commit. `machine.aqt_rig_pin_verdict` says how this aqt-rig stands to it (see `codes.md`).

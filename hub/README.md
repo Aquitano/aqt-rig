@@ -2,13 +2,13 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The worker is a separate Go executable called `argus-worker`. It speaks the [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, is for submitters: it queues, follows and cancels jobs.
+The standalone `argus-worker-<os>_<arch>` downloads contain the Rust worker. It uses the existing [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, queues, follows and cancels jobs.
 
 ## Try it locally
 
-Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
+Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions and Docker build context. CI checks that the files in `src/contract/` match Rig's report schema and TypeScript definitions.
 
-The trial runs the Go worker. Build it from the repository root with `go build -o <path> ./cmd/argus-worker`, or download the release asset for your machine as described in [Without Rig](#without-rig). Set `ARGUS_WORKER` to its path, or put it on your PATH as `argus-worker`.
+The trial runs the Rust worker. Build `target/release/argus-worker` from the repository root with `mise exec -- cargo build --release --locked -p argus-worker`, or download the release asset for your machine as described in [Without Rig](#without-rig). Set `ARGUS_WORKER` to its path, or put it on your PATH as `argus-worker`.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
@@ -95,7 +95,7 @@ Open **Settings** and choose **Connect machine or CLI**, or choose **Connect mac
 
 ### With Rig
 
-With Rig 0.7.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+With Rig 0.12.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, managed activation, migration from an older copy and removal.
 
 On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 
@@ -136,7 +136,7 @@ A submitter token belongs to a CLI or an agent and not to a machine. It can list
 
 ### Worker settings
 
-A fresh worker sends telemetry only. The worker reloads its JSON. For a managed worker, edit the module call and apply it. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. To queue a job behind other work on the machine, put the queue program first, for example `["q", "go", "test", "./..."]`. Use native executables on Windows or put the interpreter first. Relative paths resolve from the worker JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
+A fresh worker sends telemetry only. The worker reloads its JSON. For a managed worker, edit the module call and apply it. [The worker example](worker.example.json) shows Cargo tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. To queue a job behind other work on the machine, put the queue program first, for example `["q", "cargo", "test", "--workspace", "--locked"]`. Use native executables on Windows or put the interpreter first. Relative paths resolve from the worker JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
 
 | Setting | Meaning |
 | --- | --- |
@@ -193,7 +193,9 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 - Every client request times out after 10 seconds. While `watch` or `--wait` follows a job, the CLI repeats a poll that fails with a network error, 429 or 5xx for up to a minute. The CLI sends a submission once. If `run` fails with a network error, the hub may still have queued the job, so check Forge before running it again. The hub rejects a submission that contains an unknown key.
 - A worker with a free slot holds a claim open until shortly before its next heartbeat, and claims again as soon as a job ends, so a job submitted to it starts at once. A job that arrives in the last 1.5 seconds before a heartbeat, after the hold ended, waits for that heartbeat. A worker repeats a claim that got no reply, or a 429 or 5xx, twice with the same request ID. If both fail, it keeps the ID and sends it again after each heartbeat, for up to 90 seconds from the first request. The hub answers a repeated ID with the same job, or with nothing if that job was cancelled or ended in the meantime. A worker never starts one job ID twice. It sends output in numbered parts every 400 milliseconds, and the hub ignores a part it already has. It repeats the last part and the result up to four times, waiting 250 milliseconds and then twice as long each time. If the end of the log still does not arrive, the job's error says the output is incomplete.
 - A worker that gets no heartbeat through for 70 seconds stops its jobs.
-- Each job runs in a folder under `.argus-jobs/<id>` in the `volume` folder, so the disk reserve measures the filesystem that holds the checkouts. `<id>` comes from the path of the worker config. The folders have mode 0700. The worker removes the job folder with the clone and any build products on completion, also when the job left read-only files in it, and logs a folder it could not remove. When it starts, and when `volume` changes, it removes the job folders a previous run of the same config left there. The hub retains up to 524,288 UTF-16 code units of output per job and drops the oldest parts first. It checks once a minute for finished jobs older than 14 days and removes them.
+- Each job runs under `.argus-jobs/<id>` on the configured `volume`, so the disk reserve measures the filesystem that holds the checkouts. `<id>` comes from the path of the worker config. The folders have mode 0700 on Unix. The worker removes the clone and build products when the job ends, including read-only files, and logs any failure.
+- When a worker starts or changes volumes, it cleans up old job folders for the same config. Both workers keep folders marked `.aqt-rig-active` and log their paths. A job can outlive a worker that was killed. Check for running processes and inspect those folders before removing them or resubmitting the job.
+- The hub retains up to 524,288 UTF-16 code units of output per job and drops the oldest parts first. It checks once a minute for finished jobs older than 14 days and removes them.
 - The fleet reply the dashboard polls carries every job a worker holds, the 30 newest queued jobs, the 30 most recently finished and the number of queued jobs per project. Forge loads older jobs from `GET /api/jobs` in pages of 30 when you choose **Show more jobs**. The request takes `section`, `project` and the `cursor` of the previous page. `GET /api/jobs/:id` and `GET /api/submit/jobs/:id` take `after`, the `logEnd` of an earlier reply for the same job, and then send only the output that ends after it. Each reply names `logStart` and `logEnd`, offsets in UTF-16 code units of the job's whole output. A `logStart` past `after` means the hub trimmed output the reader never got. The dashboard and `rig-hub` read output this way.
 
 ## Connect the data sources

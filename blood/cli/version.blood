@@ -1,5 +1,0 @@
-/// The release of this build. A release build writes this file before it compiles.
-namespace aqt_rig
-
-/// `dev` for a build that is no release, which passes every pin.
-const VERSION: str = "dev"

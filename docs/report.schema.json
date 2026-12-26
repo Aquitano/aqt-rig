@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "aqt-rig report",
-  "description": "The body of a report, generated from the Go types in internal/status: what aqt-rig status --json prints, or, when the status could not be collected, who sends it and why, in exactly three keys. A status may hold keys this schema does not name, since adding a key does not change schema_version.",
+  "description": "A report holds what aqt-rig status --json prints. If collection fails, three keys identify the sender and the failure. A status may hold keys this schema does not name, since adding a key does not change schema_version.",
   "oneOf": [
     {
       "$ref": "#/$defs/Status"

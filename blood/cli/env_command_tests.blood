@@ -1,7 +1,0 @@
-namespace aqt_rig
-
-test "a line inside a value of several lines declares no name" {
-    let schema = "# A=\nNOTE=\"\"\"\nTOKEN=inside\n\"\"\"\nPATH_END=\"a\\\\\"\nKEY=inside\n\"\nLIST=[ # ]\n  \"]\",\nIN=1\n]\nCALL=fn(\nALSO=1\n)\n export  KEPT = x\r\nNEVER={\nLAST=1"
-    let declared: Vec<str> = [name.clone() for name in ["A", "NOTE", "TOKEN", "PATH_END", "KEY", "LIST", "IN", "CALL", "ALSO", "KEPT", "NEVER", "LAST"] if declares(schema, name)]
-    assert declared == ["NOTE", "PATH_END", "LIST", "CALL", "KEPT", "NEVER", "LAST"]
-}

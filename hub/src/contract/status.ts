@@ -1,5 +1,5 @@
 
-/** What aqt-rig status --json prints. Generated from the Go types in internal/status. */
+/** What aqt-rig status --json prints. */
 export interface Status {
   readonly schema_version: number;
   readonly machine: {

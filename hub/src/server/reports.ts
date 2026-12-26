@@ -25,7 +25,7 @@ const brief = (text: string) => (text.length > summaryLength ? `${text.slice(0, 
 // A rejected body is untrusted, so only a value its schema proves safe to show survives, and the rest reads as absent.
 const shown = <S extends Schema.Constraint>(field: S) =>
   Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(field));
-// The text of aqt-rig --version (internal/cli.Describe): the release, then maybe its commit and build or commit time.
+// The text of aqt-rig --version (crates/aqt-rig/src/machine.rs): the release, then maybe its commit and build or commit time.
 const described = Schema.String.check(
   Schema.isPattern(
     /^\S+(?: \((?:commit [0-9a-f]{7,40}(?: with local changes)?(?:, (?:built|committed) [\dTZ:.+-]{10,35})?|(?:built|committed) [\dTZ:.+-]{10,35})\))?$/,

@@ -3,49 +3,190 @@ name: Release
 on:
   push:
     tags: ["v*", "argus-v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "Cargo.*"
+      - "crates/**"
+      - "internal/rigts/**"
+      - "examples/**"
+      - "skills/**"
+      - "hub/**"
+      - "scripts/**"
+      - "mise.toml"
+      - "docs/report.schema.json"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.12.0' || github.ref_name }}
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the release tag and select its notes
-        id: notes
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: node
+      - id: targets
+        run: |
+          set -euo pipefail
+          node scripts/check-rust-release-tag.ts "$RELEASE_TAG"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          fi
+          matrix=$(node scripts/check-rust-release-targets.ts)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  worker:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: node rust
+      - name: Prepare the static Linux toolchain
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^(argus-)?v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a release tag such as v0.7.0 or argus-v0.7.1"
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
-            echo "::error::The release commit must be on main"
-            exit 1
-          fi
-          if [[ "$GITHUB_REF_NAME" == v* ]] && previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^); then
-            echo "GORELEASER_PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
-          fi
-          header="docs/releases/${GITHUB_REF_NAME}.md"
-          if [ -f "$header" ]; then echo "args=--release-header $header" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "${{ matrix.target }}"
+      - shell: bash
+        run: node scripts/build-worker.ts bin/worker "${{ matrix.target }}" "$RELEASE_TAG"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          go-version-file: go.mod
-          # A release compiles only what it downloads and checks itself: the check jobs, which run third-party code, write the shared cache.
-          cache: false
-      - name: Build Argus and pin the worker files before building Rig
-        run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" bin/argus-release
-      - name: Publish the Argus Hub image named in the release Compose file
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: worker-${{ matrix.target }}
+          path: bin/worker/argus-worker-*
+          if-no-files-found: error
+
+  argus:
+    needs: worker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: node
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: worker-*
+          path: bin/argus
+          merge-multiple: true
+      - run: |
+          bash scripts/argus-release.sh "$RELEASE_TAG" bin/argus
+          (cd bin/argus && sha256sum -c argus-checksums.txt)
+          docker compose -f bin/argus/argus-compose.yaml config --images
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: argus-assets
+          path: bin/argus
+          if-no-files-found: error
+
+  rig:
+    needs: [prepare, argus]
+    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'v')
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: node rust
+      - name: Prepare the static Linux toolchain
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          image=$(docker compose -f bin/argus-release/argus-compose.yaml config --images)
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "${{ matrix.target }}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: argus-assets
+          path: bin/argus
+      - name: Build, test and unpack the standard CLI archive
+        shell: bash
+        env:
+          AQT_RIG_COMMIT: ${{ github.sha }}
+          AQT_RIG_DATE: ${{ github.event.repository.updated_at }}
+        run: AQT_RIG_VERSION="$RELEASE_TAG" node scripts/build-rust-release.ts bin/rig "${{ matrix.target }}" bin/argus
+      - name: Exercise the Go installer with this archive
+        if: matrix.platform == 'linux_amd64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/previous-release.sh v0.11.0
+          bash scripts/previous-release.sh v0.11.1 bridge
+          node scripts/check-handoff.ts release/aqt-rig bridge/aqt-rig_0.11.1_linux_amd64.tar.gz
+          node scripts/check-handoff.ts release/aqt-rig bin/rig/aqt-rig_*_linux_amd64.tar.gz
+          node scripts/check-handoff.ts bridge/aqt-rig bin/rig/aqt-rig_*_linux_amd64.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rig-${{ matrix.target }}
+          path: bin/rig/aqt-rig_*
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, argus, rig]
+    if: always() && github.event_name == 'push' && needs.prepare.result == 'success' && needs.argus.result == 'success' && (startsWith(github.ref_name, 'argus-') || needs.rig.result == 'success')
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: argus-assets
+          path: bin/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: startsWith(github.ref_name, 'v')
+        with:
+          pattern: rig-*
+          path: bin/release
+          merge-multiple: true
+      - name: Verify the files that will be published
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          cd bin/release
+          sha256sum -c argus-checksums.txt
+          if [[ "$RELEASE_TAG" == v* ]]; then
+            cp ../../docs/report.schema.json .
+            archives=(aqt-rig_*)
+            test "${#archives[@]}" = 6
+            sha256sum aqt-rig_* report.schema.json > checksums.txt
+            sha256sum -c checksums.txt
+          fi
+      - name: Publish the Hub image named in the release Compose file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=$(docker compose -f bin/release/argus-compose.yaml config --images)
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --driver docker-container --use
           docker buildx build --target hub --platform linux/amd64,linux/arm64 \
@@ -53,16 +194,16 @@ jobs:
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
             --tag "$image" --push hub
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        if: startsWith(github.ref_name, 'v')
-        with:
-          version: v2.20.3
-          args: release --clean ${{ steps.notes.outputs.args }}
+      - name: Publish the verified release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
-      - name: Publish an independent Argus release
-        if: startsWith(github.ref_name, 'argus-')
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Argus $GITHUB_REF_NAME" --generate-notes bin/argus-release/argus-*
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--verify-tag --generate-notes)
+          if [[ "$RELEASE_TAG" == argus-* ]]; then
+            args+=(--latest=false --title "Argus $RELEASE_TAG")
+          elif previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^); then
+            args+=(--notes-start-tag "$previous")
+          fi
+          header="docs/releases/$RELEASE_TAG.md"
+          if [[ -f "$header" ]]; then args+=(--notes-file "$header"); fi
+          gh release create "$RELEASE_TAG" "${args[@]}" bin/release/*
