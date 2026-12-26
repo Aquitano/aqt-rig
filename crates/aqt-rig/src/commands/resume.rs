@@ -174,6 +174,11 @@ impl Outcome for Resumed {
     }
 
     fn end(&self) -> Result<Exit, Failure> {
-        if self.clear { self.applied.end() } else { Ok(Exit::NeedsYou) }
+        let end = self.applied.end();
+        if self.clear {
+            return end;
+        }
+        end.map_err(|why| why.ending(Exit::NeedsYou))?;
+        Ok(Exit::NeedsYou)
     }
 }

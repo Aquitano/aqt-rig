@@ -1107,7 +1107,11 @@ fn resume_reverts_nothing_once_the_checkout_is_back_on_its_branch() {
     let (machine, id, first) = two_revisions_of_a_skill();
     machine.cut_off(&["rollback", &id], "--detach", ":");
     machine.commit("this is no TypeScript");
-    assert!(!machine.rig(&["resume"]).status.success());
+    let (code, answer) = machine.json(&["resume"]);
+    assert_eq!(code, Some(3), "{answer}");
+    assert_eq!(answer["result"]["hold_cleared"], false, "{answer}");
+    assert_eq!(answer["error_code"], "config-invalid", "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("rig.ts"), "{answer}");
 
     machine.git(&["checkout", "-q", &first, "--", "rig.ts"]);
     let resumed = machine.rig(&["resume"]);
