@@ -60,15 +60,20 @@ func LockFile(store state.Store) string {
 // from the working tree, and records the commit. It keeps the install while the commit has the same
 // extensions and the installed files are still theirs. A commit without extensions removes the
 // install. A folder without its own .git, a branch with no commit, a commit without rig.yaml, or
-// whose rig.yaml does not load, or a failed install, leaves the previous one whole.
+// whose rig.yaml does not load, or a failed install, leaves the previous one as it is. Then the error
+// says why, and nothing may run from it, since nobody compared it with the commit. Only a NotRemovedError
+// comes with an install that is the commit's.
 func Install(ctx context.Context, store state.Store, repo string) error {
 	r, head, err := checkedOut(ctx, repo)
-	if head == "" || err != nil {
+	if err != nil {
 		return err
 	}
 	st, err := store.Load()
 	if err != nil {
 		return err
+	}
+	if head == "" {
+		return unlessNone(st, fmt.Errorf("%s has no commit to install extensions from", repo))
 	}
 	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
 	if err != nil {
@@ -80,7 +85,10 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if keep && st.Extensions.Commit == head {
 		return removeOthers(Dir(store), st.Extensions.Folder)
 	}
-	if loads, err := configLoads(ctx, r, head); !loads || err != nil {
+	if err := configLoads(ctx, r, head); err != nil {
+		if errors.Is(err, errNoRig) {
+			return unlessNone(st, err)
+		}
 		return err
 	}
 	if len(entries) == 0 {
@@ -109,16 +117,36 @@ func record(store state.Store, installed state.Extensions) error {
 	return removeOthers(Dir(store), installed.Folder)
 }
 
-// configLoads says whether the commit has a rig.yaml, and fails for one that does not load.
-func configLoads(ctx context.Context, r git.Repo, head string) (bool, error) {
+// NotRemovedError is an older install, or what is left of one, that stayed beside the current one.
+type NotRemovedError struct{ err error }
+
+func (e NotRemovedError) Error() string { return e.err.Error() }
+
+func (e NotRemovedError) Unwrap() error { return e.err }
+
+// unlessNone is why, or nothing on a machine without an install, which has none to keep from running.
+func unlessNone(st state.State, why error) error {
+	if st.Extensions == nil {
+		return nil
+	}
+	return why
+}
+
+var errNoRig = errors.New("has no rig.yaml")
+
+// configLoads fails for a commit without a rig.yaml, and for one whose rig.yaml does not load.
+func configLoads(ctx context.Context, r git.Repo, head string) error {
 	data, committed, err := r.Show(ctx, head, "rig.yaml")
-	if err != nil || !committed {
-		return false, err
+	if err != nil {
+		return err
+	}
+	if !committed {
+		return fmt.Errorf("commit %s %w", head, errNoRig)
 	}
 	if _, err := config.ParseRig(data); err != nil {
-		return false, fmt.Errorf("rig.yaml at %s: %w", head, err)
+		return fmt.Errorf("rig.yaml at %s: %w", head, err)
 	}
-	return true, nil
+	return nil
 }
 
 // filesOf is a hash of the path, mode and git object of each entry.
@@ -267,7 +295,7 @@ func remove(store state.Store, st state.State) error {
 func removeOthers(dir, folder string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return NotRemovedError{err}
 	}
 	var failed []error
 	for _, entry := range entries {
@@ -275,7 +303,10 @@ func removeOthers(dir, folder string) error {
 			failed = append(failed, os.RemoveAll(filepath.Join(dir, entry.Name())))
 		}
 	}
-	return errors.Join(failed...)
+	if err := errors.Join(failed...); err != nil {
+		return NotRemovedError{err}
+	}
+	return nil
 }
 
 // Env is what extensions run with.

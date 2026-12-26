@@ -421,18 +421,17 @@ func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *tes
 	for _, tt := range []struct {
 		name   string
 		commit func(t *testing.T, repo string)
-		refuse bool
 	}{
 		{"a broken rig.yaml", func(t *testing.T, repo string) {
 			t.Helper()
 			write(t, repo, "rig.yaml", "sync:\n  every: soon\n")
 			git(t, repo, "commit", "-qam", "broken rig.yaml")
-		}, true},
+		}},
 		{"no rig.yaml in the commit, one in the working tree", func(t *testing.T, repo string) {
 			t.Helper()
 			git(t, repo, "rm", "-q", "--cached", "rig.yaml")
 			git(t, repo, "commit", "-qam", "no rig.yaml")
-		}, false},
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, store := installedExtension(t)
@@ -441,8 +440,8 @@ func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *tes
 			tt.commit(t, repo)
 
 			err := extensions.Install(context.Background(), store, repo)
-			if refused := err != nil && strings.Contains(err.Error(), "rig.yaml"); refused != tt.refuse {
-				t.Errorf("Install = %v, want a refusal of rig.yaml: %v", err, tt.refuse)
+			if err == nil || !strings.Contains(err.Error(), "rig.yaml") {
+				t.Errorf("Install = %v, want an error that names rig.yaml", err)
 			}
 			if after := installedFolder(t, store); after != before || read(t, filepath.Join(after, "extensions", "changelog", "index.ts")) != "// committed\n" {
 				t.Errorf("the install moved from %s to %s", before, after)

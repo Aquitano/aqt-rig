@@ -5,15 +5,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use rig_config::{Machine as Remembered, NamedBy, Repo, Rig, has_rig_file, report_token_file};
+use rig_config::{Machine as Remembered, NamedBy, Repo, Rig, report_token_file};
 use rig_native::links::{clean, same_place};
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::{Stream, Watch};
 use rig_state::{Event, ReportResult, WriterError, load, lock_to_write, update};
 use rig_status::{SCHEMA_VERSION, held_back};
 use rig_system::{
-    COLLECT_LIMIT, EVENT_VARIABLE, ExtensionRun, NodeSearch, Report, Sender, Source,
-    extensions_lock, install_extensions, read_token, report_body,
+    COLLECT_LIMIT, EVENT_VARIABLE, ExtensionError, ExtensionRun, NodeSearch, Report, Sender,
+    Source, extensions_lock, install_extensions, read_token, report_body,
 };
 use rig_tools::{Interrupt, Tool, Tools, Writers};
 
@@ -97,7 +97,7 @@ impl Session<'_> {
     }
 
     /// Installs the extensions of the commit the repo is on, and runs what is installed, whatever state
-    /// the config and the working tree are in.
+    /// the working tree is in. It runs none that the commit cannot vouch for.
     fn install_and_run(
         &mut self,
         repo: &Repo,
@@ -112,10 +112,15 @@ impl Session<'_> {
             self.screen.info("extension", text);
             return Ok(());
         }
-        if has_rig_file(&repo.path) {
-            let helper = |at: &Path| editor::helper_of(at).map_err(|error| error.to_string());
-            if let Err(error) = install_extensions(&folder, &repo.path, &helper) {
-                self.screen.fail("extension", error.to_string());
+        let helper = |at: &Path| editor::helper_of(at).map_err(|error| error.to_string());
+        if let Err(error) = install_extensions(&folder, &repo.path, &helper) {
+            self.screen.fail("extension", error.to_string());
+            if !matches!(error, ExtensionError::NotRemoved { .. }) {
+                if state.extensions.is_some() {
+                    let text = "none run until the extensions of the commit are installed";
+                    self.screen.info("extension", text);
+                }
+                return Ok(());
             }
         }
         if load(&folder).map_err(|error| error.to_string())?.extensions.is_none() {

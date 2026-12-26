@@ -46,6 +46,13 @@ pub enum ExtensionError {
     Config { commit: String, problems: Problems },
     #[error("install the extensions of {commit}: {source}")]
     Install { commit: String, source: InstallError },
+    #[error("{} has no commit to install extensions from", .0.display())]
+    NoCommit(PathBuf),
+    #[error("commit {0} has no {RIG_FILE}")]
+    NoConfig(String),
+    /// An older install, or what is left of one, stayed beside the current one, which is the commit's.
+    #[error("{}: {source}", path.display())]
+    NotRemoved { path: PathBuf, source: io::Error },
     #[error(transparent)]
     State(#[from] StateError),
     #[error("{}: {source}", path.display())]
@@ -99,8 +106,10 @@ pub fn has_extension(repo: &Path) -> Result<bool> {
 /// Makes the install match the commit that `repo` is on, and records the commit. The files come from
 /// git and never from the working tree, and are written again only when the folder of extensions
 /// changed, the helper did, or an installed file is no longer what the commit has. A commit without
-/// extensions removes the install. The previous install stays whole when there is no commit, when its
-/// `rig.yaml` is missing or wrong, and when this fails.
+/// extensions removes the install. The previous install stays as it is when there is no commit, when its
+/// `rig.yaml` is missing or wrong, and when this fails. Then the error says why, and nothing may run from
+/// it, since nobody compared it with the commit. Only [`ExtensionError::NotRemoved`] comes with an install
+/// that is the commit's.
 ///
 /// `helper` gives the text of `.rig/aqt-rig.ts` for a folder with extensions.
 pub fn install_extensions(
@@ -109,11 +118,17 @@ pub fn install_extensions(
     helper: &dyn Fn(&Path) -> Result<String, String>,
 ) -> Result<()> {
     let failed = |source| ExtensionError::Read { repo: repo.into(), source };
-    let Some((commits, head)) = Commits::checked_out(repo).map_err(failed)? else { return Ok(()) };
+    let checked_out = Commits::checked_out(repo).map_err(failed)?;
+    let installed = rig_state::load(folder)?.extensions;
+    // A machine without an install has none to keep from running.
+    let has_none = installed.is_none();
+    let unless_none = |why| if has_none { Ok(()) } else { Err(why) };
+    let Some((commits, head)) = checked_out else {
+        return unless_none(ExtensionError::NoCommit(repo.into()));
+    };
     let at = installs(folder);
     let entries = commits.entries(&head, Some(EXTENSIONS_FOLDER)).map_err(failed)?;
     let files = sum_of(&entries);
-    let installed = rig_state::load(folder)?.extensions;
     let whole = installed.filter(|installed| {
         let install = at.join(&installed.folder);
         (installed.commit == head || installed.files == files)
@@ -125,7 +140,7 @@ pub fn install_extensions(
         return remove_others(&at, &installed.folder);
     }
     let rig = commits.entries(&head, Some(RIG_FILE)).map_err(failed)?;
-    let Some(rig) = rig.first() else { return Ok(()) };
+    let Some(rig) = rig.first() else { return unless_none(ExtensionError::NoConfig(head)) };
     let data = commits.contents([rig]).map_err(failed)?.remove(&rig.object);
     let data = data.ok_or_else(|| failed(CommitError::NoContent(RIG_FILE.into())))?;
     let (_, problems) = Rig::parse(&data);
@@ -226,7 +241,7 @@ fn remove(folder: &StateFolder) -> Result<()> {
 
 /// Removes every other install, and what a run that was cut off left behind.
 fn remove_others(at: &Path, install: &str) -> Result<()> {
-    let failed = |source| ExtensionError::Io { path: at.into(), source };
+    let failed = |source| ExtensionError::NotRemoved { path: at.into(), source };
     let mut result = Ok(());
     for entry in fs::read_dir(at).map_err(failed)? {
         let entry = entry.map_err(failed)?;
@@ -235,8 +250,8 @@ fn remove_others(at: &Path, install: &str) -> Result<()> {
             let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
             let removed =
                 if is_folder { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
-            result = result
-                .and(removed.map_err(|source| ExtensionError::Io { path: path.clone(), source }));
+            result =
+                result.and(removed.map_err(|source| ExtensionError::NotRemoved { path, source }));
         }
     }
     result

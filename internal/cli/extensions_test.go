@@ -126,6 +126,80 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 	}
 }
 
+// An install that cannot be compared with the commit HEAD is on, or made again from it, stays as it is and
+// does not run, since nobody can tell what it holds. Once the commit is in order, it runs again.
+func TestNoExtensionRunsThatTheCommitCannotVouchFor(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		change func(f *fixture, dir string)
+		code   int
+		// why is empty where the extension runs.
+		why string
+		// isUntouched leaves the installed copy as it was. Otherwise it says something else.
+		isUntouched bool
+	}{
+		"a commit in order": {change: func(f *fixture, dir string) {
+			f.git(dir, "commit", "-q", "--allow-empty", "-m", "more")
+		}},
+		"a rig.yaml that does not parse": {change: func(f *fixture, dir string) {
+			f.write(dir, "rig.yaml", "rig: [\n")
+			f.git(dir, "commit", "-qam", "break rig.yaml")
+		}, code: 1, why: "rig.yaml at "},
+		"a rig.yaml with a wrong setting and a whole copy": {change: func(f *fixture, dir string) {
+			f.write(dir, "rig.yaml", "sync:\n  every: soon\n")
+			f.git(dir, "commit", "-qam", "break rig.yaml")
+		}, code: 1, why: "rig.yaml at ", isUntouched: true},
+		"a rig.yaml that only the working tree has": {change: func(f *fixture, dir string) {
+			f.git(dir, "rm", "-q", "--cached", "rig.yaml")
+			f.git(dir, "commit", "-qm", "remove rig.yaml")
+		}, why: "has no rig.yaml"},
+		"a branch without a commit": {change: func(f *fixture, dir string) {
+			f.git(dir, "checkout", "-q", "--orphan", "new")
+		}, why: "has no commit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, dir := tsRepo(t, "record", recorder)
+			f.expect(0, "--repo", dir, "apply")
+			one := f.events()
+			entries, err := filepath.Glob(filepath.Join(f.home, ".local", "state", "aqt-rig", "extensions", "*", "extensions", "record", "index.ts"))
+			if err != nil || len(entries) != 1 || one == "" {
+				t.Fatalf("installed %v, %v, and it wrote %q", entries, err, one)
+			}
+			if !tt.isUntouched {
+				if err := os.WriteFile(entries[0], []byte(strings.Replace(recorder, "[event,", `["DAMAGED",`, 1)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			installed, head := mustRead(t, entries[0]), f.git(dir, "rev-parse", "HEAD")
+
+			tt.change(f, dir)
+			f.expect(tt.code, "--repo", dir, "apply")
+			if tt.why == "" {
+				if got := f.events(); got != one+one {
+					t.Errorf("events.log = %q, want %q", got, one+one)
+				}
+				return
+			}
+			if said := f.out.String() + f.err.String(); !strings.Contains(said, tt.why) || !strings.Contains(said, "extension none run") {
+				t.Errorf("apply does not say why no extension ran:\n%s", said)
+			}
+			if got := f.events(); got != one {
+				t.Errorf("events.log = %q, and before %q", got, one)
+			}
+			if got := mustRead(t, entries[0]); got != installed {
+				t.Errorf("the install holds %q now", got)
+			}
+
+			f.git(dir, "checkout", "-qf", "-B", "main", head)
+			f.expect(0, "--repo", dir, "apply")
+			if got := f.events(); got != one+one {
+				t.Errorf("events.log = %q once the commit is in order, want %q", got, one+one)
+			}
+		})
+	}
+}
+
 // A command on another repo neither installs nor runs its extensions, since this machine has one
 // install, of the checkout machine.yaml remembers.
 func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {

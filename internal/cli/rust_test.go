@@ -812,6 +812,8 @@ var worded = []struct {
 	// A copy of the extensions has random letters in its name, and Rust keeps it for the next commit
 	// when that has the same extensions.
 	{regexp.MustCompile(`(extensions/|"folder": ")[0-9a-f]{40}-\w+`), "${1}copy"},
+	// A Go test that ran rig.ts before does not list it as not run next to a broken rig.yaml.
+	{regexp.MustCompile(`(rig\.yaml:[^\n"]*) \(and 1 more; aqt-rig validate lists them\)`), "$1"},
 	// Each clone gets a folder with random letters in its name, and git says where it clones into.
 	{regexp.MustCompile(`\.aqt-rig-clone-\w+`), ".aqt-rig-clone"},
 	{regexp.MustCompile(`failed: check: `), "failed: "},
