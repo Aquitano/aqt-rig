@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rig_native::atomic::{make_private_folder, write_private};
+use rig_native::atomic::{make_private_folder, private_draft, write_private};
 use rig_native::if_there;
 use rig_native::links::resolve;
 use rig_sync::shown_url;
@@ -55,7 +55,7 @@ const DONE_MARKER: &str = ".aqt-rig-done";
 impl JobFolder {
     pub fn new(folders: &Path) -> Result<Self, CheckoutError> {
         make_private_folder(folders).map_err(disk("create the folder of job folders"))?;
-        let folder = tempfile::Builder::new().prefix("job-").tempdir_in(folders);
+        let folder = private_draft("job-", folders);
         let folder = folder.map_err(disk("create the job folder"))?.keep();
         if let Err(error) = write_private(&folder.join(ACTIVE_MARKER), &[]) {
             let _ = remove(&folder);
@@ -113,7 +113,7 @@ impl JobFolder {
 
         if !job.patch().is_empty() {
             let patch = root.join("changes.patch");
-            rig_native::atomic::write_private(&patch, job.patch()).map_err(disk("save patch"))?;
+            write_private(&patch, job.patch()).map_err(disk("save patch"))?;
             let apply = ["apply", "--binary", "--whitespace=nowarn"].map(OsStr::new);
             let apply = [&apply[..], &[patch.as_ref()]].concat();
             quiet.git(&work, &apply).map_err(git("apply patch"))?;
@@ -268,6 +268,20 @@ fn allow_removal(path: &Path, _: bool) {
 mod tests {
     use super::upstream_url;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_folder_is_private_even_on_an_existing_volume() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let jobs = tempfile::tempdir()?;
+        let folder = super::JobFolder::new(jobs.path())?;
+        let mode = std::fs::metadata(&folder.0)?.permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        folder.remove()?;
+        Ok(())
+    }
 
     #[test]
     fn a_job_clone_does_not_keep_credentials_in_its_origin() {

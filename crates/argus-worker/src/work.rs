@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rig_native::atomic::{make_private_folder, with_suffix};
+use rig_native::atomic::{make_private_folder, private_draft, with_suffix};
 use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use rig_system::Programs;
@@ -705,7 +705,7 @@ fn check_volume(policy: &Policy) -> Result<(), Trouble> {
             return Err(io::ErrorKind::NotADirectory.into());
         }
         make_private_folder(&policy.job_folders)?;
-        tempfile::Builder::new().prefix("probe-").tempdir_in(&policy.job_folders)?.close()
+        private_draft("probe-", &policy.job_folders)?.close()
     };
     check().map_err(|source| Trouble::Volume { path: policy.volume.clone(), source })
 }
