@@ -14,26 +14,6 @@ use rig_tools::{Environment, Http, Interrupt, Place};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-/// Gives the same numbers on every run.
-pub struct Random(pub u64);
-
-impl Random {
-    pub fn below(&mut self, end: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        usize::try_from(self.0 % end as u64).unwrap()
-    }
-
-    pub fn pick<'a, T: ?Sized>(&mut self, from: &[&'a T]) -> &'a T {
-        from[self.below(from.len())]
-    }
-
-    pub fn chance(&mut self, one_in: usize) -> bool {
-        self.below(one_in) == 0
-    }
-}
-
 /// A home folder and a repo in a folder that goes when the test ends.
 pub struct Scratch {
     pub root: TempDir,

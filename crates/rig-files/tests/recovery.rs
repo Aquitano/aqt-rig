@@ -6,14 +6,11 @@ mod common;
 
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use common::{Run, snapshot};
+use common::{NOTE, Run, SETTINGS, put, snapshot};
 use rig_files::Point;
 use serde_json::{Value as Json, json};
-
-const SETTINGS: &str = "~/.app/settings.json";
-const NOTE: &str = "~/.note";
 
 /// What a home folder went through before the run that is cut off.
 struct Scene {
@@ -24,11 +21,6 @@ struct Scene {
 
 fn settings(run: &Run) -> PathBuf {
     run.home.join(".app/settings.json")
-}
-
-fn put(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 const SCENES: [Scene; 8] = [
@@ -74,14 +66,14 @@ const SCENES: [Scene; 8] = [
         prepare: |run| {
             put(&run.home.join(".note"), "mine\n");
             let ours = run.declaring("text", NOTE, json!("ours\n"));
-            Run { overwrite: vec![NOTE.into()], ..ours }.answer();
+            Run { overwrite: vec![NOTE.into()], ..ours }.apply();
             run.clone()
         },
     },
     Scene {
         name: "a file of aqt-rig given back",
         prepare: |run| {
-            run.declaring("text", NOTE, json!("ours\n")).answer();
+            run.declaring("text", NOTE, json!("ours\n")).apply();
             run.clone()
         },
     },
@@ -90,16 +82,16 @@ const SCENES: [Scene; 8] = [
         prepare: |run| {
             let run = run.declaring("json", SETTINGS, json!({"model": "opus"}));
             put(&settings(&run), "{\"model\": \"opus\", \"own\": 1}");
-            run.answer();
+            run.apply();
             put(&settings(&run), "{\"model\": \"app\", \"own\": 2}");
             run
         },
     },
 ];
 
-/// Makes each run with the Rust implementation.
-fn make(runs: &[Run]) -> Vec<Json> {
-    runs.iter().map(Run::answer).collect()
+/// Makes each run and says which were cut off.
+fn make(runs: &[Run]) -> Vec<bool> {
+    runs.iter().map(Run::apply).collect()
 }
 
 #[test]
@@ -109,23 +101,21 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
     for (number, scene) in SCENES.iter().enumerate() {
         let whole = Run::at(&folder.path().join(format!("{number}-whole")));
         let run = (scene.prepare)(&whole);
-        run.answer();
+        run.apply();
         let after = snapshot(whole.home.parent().unwrap());
-        Run { calls: Vec::new(), ..whole.clone() }.answer();
+        Run { calls: Vec::new(), ..whole.clone() }.apply();
         let released = snapshot(whole.home.parent().unwrap());
         for point in 1..=3 {
-            {
-                let what = format!("{number}-{point}");
-                let start = Run::at(&folder.path().join(what));
-                let run = (scene.prepare)(&start);
-                cut.push(Run { cut: point, ..run.clone() });
-                again.push(run.clone());
-                release.push(Run { calls: Vec::new(), ..start });
-                expected.push((scene.name, point, after.clone(), released.clone()));
-            }
+            let what = format!("{number}-{point}");
+            let start = Run::at(&folder.path().join(what));
+            let run = (scene.prepare)(&start);
+            cut.push(Run { cut: point, ..run.clone() });
+            again.push(run.clone());
+            release.push(Run { calls: Vec::new(), ..start });
+            expected.push((scene.name, point, after.clone(), released.clone()));
         }
     }
-    let was_cut = make(&cut).iter().filter(|answer| answer["cut"] == true).count();
+    let was_cut = make(&cut).iter().filter(|is_cut| **is_cut).count();
     make(&again);
     let check = |released: bool| {
         for (run, (name, point, after, at_the_end)) in again.iter().zip(&expected) {
@@ -147,16 +137,14 @@ fn the_run_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
     let mut cut = Vec::new();
     let mut again = Vec::new();
     for point in 1..=3 {
-        {
-            let name = format!("cut-{point}");
-            let run = Run::at(&folder.path().join(name));
-            put(&settings(&run), r#"{"keep":1}"#);
-            let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
-            cut.push(Run { cut: point, ..run.clone() });
-            again.push(run);
-        }
+        let name = format!("cut-{point}");
+        let run = Run::at(&folder.path().join(name));
+        put(&settings(&run), r#"{"keep":1}"#);
+        let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
+        cut.push(Run { cut: point, ..run.clone() });
+        again.push(run);
     }
-    assert!(make(&cut).iter().all(|answer| answer["cut"] == true));
+    assert!(make(&cut).iter().all(|is_cut| *is_cut));
     let edited = r#"{"keep":1,"model":"app-edit"}"#;
     let data =
         |run: &Run| serde_json::from_slice::<Json>(&fs::read(settings(run)).unwrap()).unwrap();
@@ -187,15 +175,13 @@ fn what_an_app_writes_after_a_cut_stays() {
     let folder = tempfile::tempdir().unwrap();
     let mut runs = Vec::new();
     for point in 1..=3 {
-        {
-            let start = Run::at(&folder.path().join(format!("{point}")));
-            put(&start.home.join(".note"), "mine\n");
-            let run = start.declaring("text", NOTE, json!("ours\n"));
-            Run { overwrite: vec![NOTE.into()], cut: point, ..run.clone() }.answer();
-            put(&start.home.join(".note"), "the app's\n");
-            runs.push(run);
-            runs.push(start);
-        }
+        let start = Run::at(&folder.path().join(format!("{point}")));
+        put(&start.home.join(".note"), "mine\n");
+        let run = start.declaring("text", NOTE, json!("ours\n"));
+        Run { overwrite: vec![NOTE.into()], cut: point, ..run.clone() }.apply();
+        put(&start.home.join(".note"), "the app's\n");
+        runs.push(run);
+        runs.push(start);
     }
     let (declared, released): (Vec<_>, Vec<_>) =
         runs.into_iter().partition(|run| !run.calls.is_empty());
@@ -210,28 +196,26 @@ fn what_an_app_writes_after_a_cut_stays() {
 
 #[test]
 fn a_folder_moved_aside_by_a_run_that_died_before_it_wrote_comes_back() {
-    {
-        let folder = tempfile::tempdir().unwrap();
-        let start = Run::at(folder.path());
-        let (path, aside) = (start.home.join(".note"), start.home.join(".note.pre-aqt-rig"));
-        put(&path.join("kept"), "the owner's");
-        let run = start.declaring("text", NOTE, json!("ours\n"));
-        let died = run.on_files(|mut files, declared| {
-            files.consent = rig_files::Consent::to(files.questions(declared));
-            let decided = files.decide(&declared[0]);
-            catch_unwind(AssertUnwindSafe(|| {
-                decided.apply(&mut |point| {
-                    assert_eq!(point, Point::Claimed);
-                    fs::rename(&path, &aside).unwrap();
-                    resume_unwind(Box::new("died"));
-                })
-            }))
-        });
-        assert!(died.is_err());
-        run.answer();
-        assert!(path.is_file() && aside.join("kept").is_file());
-        start.answer();
-        assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "the owner's");
-        assert!(!aside.exists());
-    }
+    let folder = tempfile::tempdir().unwrap();
+    let start = Run::at(folder.path());
+    let (path, aside) = (start.home.join(".note"), start.home.join(".note.pre-aqt-rig"));
+    put(&path.join("kept"), "the owner's");
+    let run = start.declaring("text", NOTE, json!("ours\n"));
+    let died = run.on_files(|mut files, declared| {
+        files.consent = rig_files::Consent::to(files.questions(declared));
+        let decided = files.decide(&declared[0]);
+        catch_unwind(AssertUnwindSafe(|| {
+            decided.apply(&mut |point| {
+                assert_eq!(point, Point::Claimed);
+                fs::rename(&path, &aside).unwrap();
+                resume_unwind(Box::new("died"));
+            })
+        }))
+    });
+    assert!(died.is_err());
+    run.apply();
+    assert!(path.is_file() && aside.join("kept").is_file());
+    start.apply();
+    assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "the owner's");
+    assert!(!aside.exists());
 }

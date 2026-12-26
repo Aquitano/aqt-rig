@@ -4,17 +4,16 @@
 
 mod support;
 
-use std::collections::BTreeMap;
 use std::fs;
 
-use rig_config::{NamedBy, Os};
+use rig_config::{Machine, NamedBy, Os};
 use rig_state::Moment;
 use rig_status::{
     ApplyState, Facts, Reader, Request, Sources, Status, SyncState, UpgradeState, Verdict, collect,
     json, judge, render,
 };
 use serde_json::json;
-use support::{Scratch, assert_is_a_report, machine, moment, rig_ts};
+use support::{Scratch, assert_is_a_report, moment, rig_ts};
 
 fn now() -> Moment {
     moment("2026-12-23T10:00:00Z")
@@ -24,7 +23,7 @@ fn repo(profile: &str) -> Scratch {
     let scratch = Scratch::new();
     scratch.write("repo/rig.yaml", "");
     scratch.write("repo/.env.schema", "EMAIL=\n");
-    scratch.write("repo/rig.ts", &rig_ts(&BTreeMap::from([("dev", profile.into())])));
+    scratch.write("repo/rig.ts", &rig_ts(profile));
     scratch.git(&["init", "-q", "-b", "main"]);
     let calls = scratch.root.path().join("calls");
     let answer = "{\"config\":{\"EMAIL\":{\"value\":\"me\"}},\"errors\":{}}";
@@ -39,7 +38,7 @@ fn calls(scratch: &Scratch) -> String {
 
 fn facts(scratch: &Scratch, named_by: NamedBy) -> Facts {
     let place = scratch.place(named_by);
-    let machine = machine(None, None);
+    let machine = Machine::default();
     let request = Request {
         place: &place,
         machine: &machine,
@@ -50,7 +49,7 @@ fn facts(scratch: &Scratch, named_by: NamedBy) -> Facts {
     };
     let checkout = scratch.checkout();
     let sources = Sources { checkout: &checkout, scheduler: None };
-    collect(&request, &sources, || scratch.build().config(&scratch.repo())).unwrap()
+    collect(&request, &sources, || scratch.config()).unwrap()
 }
 
 #[test]

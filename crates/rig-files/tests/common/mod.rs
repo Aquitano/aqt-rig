@@ -1,4 +1,4 @@
-//! Runs of apply, each on a home folder of its own, and what they give.
+//! Runs of apply, each on a home folder of its own.
 #![allow(clippy::unwrap_used, clippy::panic, dead_code)]
 
 use std::collections::BTreeMap;
@@ -7,23 +7,24 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 
 use rig_config::{
-    Available, Call, CallKind, Condition, Data, File, FileFormat, Given, Known, Literal, Os, Plan,
-    Secret, Site, Value,
+    Available, Call, CallKind, File, FileFormat, Given, Known, Literal, Os, Plan, Secret, Site,
+    Value,
 };
-use rig_domain::Kept;
-use rig_files::{
-    About, Address, Addresses, AfterRelease, Comparison, Consent, Difference, Effect, FileAction,
-    Files, Outcome, State, TargetFile, Values, Why,
-};
-use rig_native::doc::{self, Format, from_json, to_typed};
-use rig_native::links::GivenBack;
+use rig_files::{Consent, Files, TargetFile};
+use rig_native::doc::{self, Format, from_json};
 use rig_native::records::StateFolder;
-use serde::Serialize;
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
+
+pub const SETTINGS: &str = "~/.app/settings.json";
+pub const NOTE: &str = "~/.note";
+
+pub fn put(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
 
 /// One run on one home folder.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Clone, Debug, Default)]
 pub struct Run {
     pub home: PathBuf,
     pub repo: PathBuf,
@@ -32,23 +33,17 @@ pub struct Run {
     pub values: BTreeMap<String, String>,
     pub raw: BTreeMap<String, Json>,
     pub sensitive: Vec<String>,
-    pub unset: Vec<String>,
-    pub links: Vec<PathBuf>,
     pub overwrite: Vec<String>,
-    pub copies: BTreeMap<PathBuf, PathBuf>,
     pub agree: bool,
-    pub dry: bool,
     /// The point the run ends at: 1 claimed, 2 written, 3 based, or 0 for none.
     pub cut: u8,
 }
 
 /// A call of `rig.ts` that sets a file.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Clone, Debug)]
 pub struct Declared {
     pub target: String,
     pub format: String,
-    pub when: Vec<[Json; 2]>,
     pub doc: Json,
 }
 
@@ -60,8 +55,6 @@ pub fn format_named(name: &str) -> FileFormat {
     match name {
         "json" => FileFormat::Keys(Format::Json),
         "toml" => FileFormat::Keys(Format::Toml),
-        "ini" => FileFormat::Keys(Format::Ini),
-        "gitconfig" => FileFormat::Keys(Format::Gitconfig),
         "text" => FileFormat::Text,
         _ => panic!("no format is called {name}"),
     }
@@ -84,16 +77,12 @@ impl Run {
 
     pub fn declaring(&self, format: &str, target: &str, doc: Json) -> Self {
         let (target, format) = (target.into(), format.into());
-        let calls = vec![Declared { target, format, when: Vec::new(), doc }];
+        let calls = vec![Declared { target, format, doc }];
         Self { calls, ..self.clone() }
     }
 
     pub fn plan(&self) -> Plan {
         let calls = self.calls.iter().map(|call| {
-            let when = call.when.iter().map(|[on, is]| match (value(on).data, value(is).data) {
-                (Data::Reference(on), Data::Literal(is)) => Condition { on, is },
-                other => panic!("{other:?} is no condition"),
-            });
             let file = File {
                 target: call.target.clone(),
                 format: format_named(&call.format),
@@ -103,7 +92,7 @@ impl Run {
                 id: format!("file:{}", call.target),
                 at: Site::default(),
                 via: Vec::new(),
-                when: when.collect(),
+                when: Vec::new(),
                 kind: CallKind::File(file),
             }
         });
@@ -134,9 +123,6 @@ impl Run {
             values
                 .insert(name.clone(), given(name, from_json(json.to_string().as_bytes()).unwrap()));
         }
-        for name in &self.unset {
-            values.insert(name.clone(), Available::Public(Given::Unset));
-        }
         Known { values, ..Known::default() }
     }
 
@@ -149,215 +135,42 @@ impl Run {
             state: &state,
             profile: &self.profile,
             known: &known,
-            links: self.links.iter().cloned().collect(),
+            links: Default::default(),
             overwrite: self.overwrite.iter().cloned().collect(),
             consent: Consent::default(),
         };
         act(files, &TargetFile::of_plan(&plan))
     }
 
-    /// Runs the declarations and collects the effects.
-    pub fn answer(&self) -> Json {
-        self.on_files(|files, declared| self.answer_of(files, declared))
-    }
-
-    fn answer_of(&self, mut files: Files<'_>, declared: &[TargetFile<'_>]) -> Json {
-        let released = files.released(declared).unwrap();
-        let names: Vec<_> =
-            released.files.iter().map(|f| format!("{} {}", f.target, f.format)).collect();
-        let all: Vec<_> = released.files.iter().chain(declared).collect();
-        let compared: Vec<_> = all.iter().map(|file| comparison(files.compare(file))).collect();
-        let mut questions = files.questions(declared);
-        questions.sort_by_key(|question| !matches!(question.about, About::Place(_)));
-        let asked: Vec<_> = questions
-            .iter()
-            .map(|question| {
-                let (place, path) = match &question.about {
-                    About::Place(found) => (found.to_string(), json!([])),
-                    About::Key(key) => (String::new(), json!(key.0)),
-                    About::SecretKey => (String::new(), Json::Null),
-                    About::Text => (String::new(), json!([])),
-                };
-                json!({"target": question.target, "place": place, "path": path})
-            })
-            .collect();
-        if self.agree {
-            files.consent = Consent::to(questions);
-        }
-        let mut after = AfterRelease::default();
-        for (path, copy) in &self.copies {
-            after.link_goes(path, Some(copy.clone()));
-        }
-        let mut outcomes = Vec::new();
-        let mut is_cut = false;
-        for file in all {
-            let made = catch_unwind(AssertUnwindSafe(|| {
-                if self.dry {
-                    return files.preview(file, &mut after);
-                }
-                files.decide(file).apply(&mut |point| {
-                    if point as u8 + 1 == self.cut {
-                        resume_unwind(Box::new("cut off"));
-                    }
-                })
-            }));
-            match made {
-                Ok(made) => outcomes.push(outcome(&made)),
-                Err(cut) if cut.is::<&str>() => {
-                    is_cut = true;
-                    break;
-                }
-                Err(broken) => resume_unwind(broken),
+    /// Applies what is declared and gives back the rest. Says whether the run was cut off.
+    pub fn apply(&self) -> bool {
+        self.on_files(|mut files, declared| {
+            let released = files.released(declared).unwrap();
+            let all: Vec<_> = released.files.iter().chain(declared).collect();
+            for file in &all {
+                files.compare(file);
             }
-        }
-        json!({
-            "compared": compared, "questions": asked, "released": names,
-            "unread": !released.unread.is_empty(), "outcomes": outcomes, "cut": is_cut,
+            let questions = files.questions(declared);
+            if self.agree {
+                files.consent = Consent::to(questions);
+            }
+            for file in all {
+                let made = catch_unwind(AssertUnwindSafe(|| {
+                    files.decide(file).apply(&mut |point| {
+                        if point as u8 + 1 == self.cut {
+                            resume_unwind(Box::new("cut off"));
+                        }
+                    })
+                }));
+                match made {
+                    Ok(_) => {}
+                    Err(cut) if cut.is::<&str>() => return true,
+                    Err(broken) => resume_unwind(broken),
+                }
+            }
+            false
         })
     }
-}
-
-fn effect(effect: Effect) -> (u8, bool, bool) {
-    match effect {
-        Effect::Wrote { reset } => (1, reset, false),
-        Effect::FoundAsDeclared => (2, false, false),
-        Effect::GaveBack => (4, false, false),
-        Effect::Released => (5, false, false),
-        Effect::Kept(Kept::InTheWay) => (6, false, false),
-        Effect::Kept(Kept::Blocked) => (6, false, true),
-        Effect::Kept(Kept::ChangedOutside) => (7, false, false),
-        Effect::Kept(Kept::Conflict) => (8, false, false),
-        Effect::ChangedSince => (9, false, false),
-        Effect::NotApplied => (10, false, false),
-        Effect::Raced => (11, false, false),
-    }
-}
-
-fn address<N>(address: &Address<N>, name: Json) -> Json {
-    let (outcome, reset, blocked) = effect(address.effect);
-    let why = match address.why {
-        None => 0,
-        Some(Why::LineGone) => 1,
-        Some(Why::ConditionFalse) => 2,
-        Some(Why::OtherProfile) => 3,
-    };
-    json!({"path": name, "outcome": outcome, "reset": reset, "blocked": blocked, "why": why})
-}
-
-fn typed(value: Option<&doc::Value>) -> Json {
-    value.map_or(Json::Null, |value| serde_json::from_str(&to_typed(value)).unwrap())
-}
-
-fn comparison(comparison: Comparison) -> Json {
-    let (mut diff, mut leaves, mut missing, mut place) =
-        (Json::Null, json!([]), json!([]), String::new());
-    let difference = match comparison.difference {
-        Difference::Same => 0,
-        Difference::NotGenerated => 2,
-        Difference::WaitsForValues(names) => {
-            missing = json!(names);
-            3
-        }
-        Difference::CannotRender(_) => 4,
-        Difference::CannotRead(_) => 5,
-        Difference::Obstructed { found, waits } => {
-            (place, missing) = (found.to_string(), json!(waits));
-            6
-        }
-        Difference::Text(text) => {
-            diff = json!(text);
-            1
-        }
-        Difference::GivesBack(why) => {
-            let given = Address { name: (), effect: Effect::GaveBack, why };
-            let mut leaf = address(&given, json!([]));
-            (leaf["recorded"], leaf["hidden"]) = (json!(true), json!(false));
-            leaves = json!([leaf]);
-            1
-        }
-        Difference::Secret(secret) => {
-            leaves = secret.iter().map(|a| address(a, Json::Null)).collect();
-            1
-        }
-        Difference::Keys(keys) => {
-            let leaf = |key: &rig_files::KeyDifference| {
-                let mut leaf = address(&key.address, json!(key.address.name.0));
-                leaf["recorded"] = json!(key.recorded);
-                leaf["hidden"] = json!(matches!(key.values, Values::Hidden));
-                if let Values::Shown { wants, holds } = &key.values {
-                    (leaf["want"], leaf["holds"]) = (typed(wants.as_ref()), typed(holds.as_ref()));
-                }
-                leaf
-            };
-            leaves = keys.iter().map(leaf).collect();
-            1
-        }
-    };
-    json!({
-        "target": comparison.target, "difference": difference, "diff": diff, "leaves": leaves,
-        "missing": missing, "place": place,
-    })
-}
-
-pub fn state_number(state: &State) -> u8 {
-    match state {
-        State::Created => 0,
-        State::InStep => 1,
-        State::Updated => 2,
-        State::GaveBack => 3,
-        State::AppEdited => 4,
-        State::KeptLeaves => 5,
-        State::Waiting => 6,
-        State::BrokenLive(_) => 7,
-        State::Overwritten => 8,
-        State::NeedsValues(_) => 9,
-        State::BrokenRendering(_) => 10,
-        State::Unreadable(_) => 11,
-        State::InTheWay(_) => 12,
-        State::Raced => 13,
-        State::NotApplied => 14,
-    }
-}
-
-fn outcome(outcome: &Outcome) -> Json {
-    let addresses: Vec<_> = match &outcome.addresses {
-        Addresses::Open(list) => list.iter().map(|a| address(a, json!(a.name.0))).collect(),
-        Addresses::Secret(list) => list.iter().map(|a| address(a, Json::Null)).collect(),
-    };
-    let changed: Vec<_> = outcome
-        .app_changed
-        .iter()
-        .map(|c| json!({"path": c.key.0, "holds": typed(Some(&c.value)), "allowed": c.allowed, "conflict": c.conflict}))
-        .collect();
-    let (mut missing, mut if_replaced) = (Vec::new(), Json::Null);
-    if let State::NeedsValues(names) = &outcome.state {
-        missing.clone_from(names);
-    }
-    if let State::InTheWay(way) = &outcome.state {
-        missing.clone_from(&way.waits);
-        if_replaced = way.if_replaced.as_ref().map_or(Json::Null, self::outcome);
-    }
-    let action = outcome.change().map(|change| match change.action {
-        FileAction::Created => "created",
-        FileAction::Updated => "updated",
-        FileAction::Merged => "merged",
-        FileAction::Overwritten => "overwritten",
-        FileAction::GaveBack => "gave-back",
-        FileAction::Removed => "removed",
-        FileAction::LinkReplaced => "link-replaced",
-        FileAction::SetAside => "set-aside",
-    });
-    let back = outcome.folder_back.as_ref();
-    let how = back.and_then(|back| back.how);
-    json!({
-        "target": outcome.target, "state": state_number(&outcome.state), "addresses": addresses,
-        "app_changed": changed, "written": outcome.written, "removed": outcome.removed,
-        "removes": outcome.removes, "changes": outcome.changes, "missing": missing,
-        "found": outcome.found.to_string(), "moved": outcome.moved, "copy": outcome.copy,
-        "restore": back.map(|back| &back.from), "restored": how == Some(GivenBack::Restored),
-        "gone": how == Some(GivenBack::Gone), "failed": outcome.error().is_some(),
-        "if_replaced": if_replaced, "action": action,
-    })
 }
 
 #[cfg(unix)]

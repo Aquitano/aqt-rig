@@ -7,10 +7,9 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -21,21 +20,7 @@ use rig_system::{
     Call, CallError, ExtensionRun, NodeSearch, Programs, SystemPrograms, install_extensions,
 };
 use rig_tools::{Environment, Interrupt};
-use serde_json::{Value, json};
-
-fn git(folder: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut git = Command::new("git");
-    git.arg("-C").arg(folder).args(args);
-    let names = std::env::vars_os().map(|(name, _)| name);
-    for name in names.filter(|name| name.to_string_lossy().starts_with("GIT_")) {
-        git.env_remove(name);
-    }
-    let mut git = git.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    git.stdin.take().unwrap().write_all(input).unwrap();
-    let output = git.wait_with_output().unwrap();
-    assert!(output.status.success(), "git {args:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use support::git;
 
 fn files(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
     for entry in fs::read_dir(folder).unwrap() {
@@ -209,8 +194,8 @@ esac
     fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A home with three extensions, a folder of helpers and the nodes of a case.
-fn home(home: &Path, on_path: Option<&str>, own: Option<&str>) -> Value {
+/// A home with three extensions, a folder of helpers and a node.
+fn home(home: &Path, version: &str) {
     let folder = StateFolder::of(home);
     let at = folder.path().join("extensions").join("live").join("extensions");
     for file in ["bad/index.ts", "good/index.ts", "quiet/index.ts", "lib/x.ts", "Upper/index.ts"] {
@@ -219,16 +204,7 @@ fn home(home: &Path, on_path: Option<&str>, own: Option<&str>) -> Value {
     }
     rig_state::update(&folder, |state| state.extensions = Some(Extensions::new("c0", "live")))
         .unwrap();
-    // An empty folder on the tool path hides no node of this machine: PATH has none.
-    fs::create_dir_all(home.join(".local/bin")).unwrap();
-    if let Some(version) = on_path {
-        node(&home.join(".local/bin/node"), version);
-    }
-    let own_at = home.join("own/node");
-    if let Some(version) = own {
-        node(&own_at, version);
-    }
-    json!({ "Home": home, "Own": own.map(|_| own_at) })
+    node(&home.join(".local/bin/node"), version);
 }
 
 /// The programs of a home. Homebrew's folder is first on the tool path of macOS, where a Node would
@@ -274,7 +250,7 @@ fn at() -> Moment {
 #[test]
 fn no_extension_starts_after_an_interrupt() {
     let root = tempfile::tempdir().unwrap();
-    let case = home(root.path(), Some("echo v24.1.0"), None);
+    home(root.path(), "echo v24.1.0");
     let interrupt = Interrupt::default();
     let programs = WithoutHomebrew::new(root.path(), interrupt.clone());
     let folder = StateFolder::of(root.path());
@@ -283,7 +259,7 @@ fn no_extension_starts_after_an_interrupt() {
         node: NodeSearch {
             programs: &programs,
             folder: &folder,
-            home: Path::new(case["Home"].as_str().unwrap()),
+            home: root.path(),
             repo: Path::new("/the/repo"),
             own: None,
         },

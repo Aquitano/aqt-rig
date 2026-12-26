@@ -1,26 +1,14 @@
 #![cfg(unix)]
 #![allow(clippy::panic, clippy::unwrap_used)]
 
+mod support;
+
 use std::fs;
-use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use rig_system::{HOOK_SCRIPT, check_push};
-fn git(folder: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut git = Command::new("git");
-    git.arg("-C").arg(folder).args(args);
-    for (name, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
-        git.env_remove(name);
-    }
-    let mut git = git.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    git.stdin.take().unwrap().write_all(input).unwrap();
-    let output = git.wait_with_output().unwrap();
-    assert!(output.status.success(), "git {args:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use support::git;
 
 /// Each commit changes some paths of its parent. A path can be a file, a script, a link, a submodule
 /// or a folder.

@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{Declared, Run};
+use common::{Declared, NOTE, Run, SETTINGS, put};
 use rig_domain::Kept;
 use rig_files::{
     Addresses, Consent, Difference, Effect, FileError, Held, Outcome, Point, SettingsError, State,
@@ -15,9 +15,6 @@ use rig_files::{
 use rig_native::atomic::write_private;
 use rig_native::records::{LinkRecord, StateError};
 use serde_json::{Value as Json, json};
-
-const SETTINGS: &str = "~/.app/settings.json";
-const NOTE: &str = "~/.note";
 
 struct Machine {
     _folder: tempfile::TempDir,
@@ -39,11 +36,6 @@ impl Machine {
         let entries = fs::read_dir(folder).into_iter().flatten();
         entries.map(|entry| entry.unwrap().path()).collect()
     }
-}
-
-fn put(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn read(path: &Path) -> String {
@@ -298,8 +290,7 @@ fn a_secret_found_as_declared_stays_hidden_once_its_line_is_gone() {
 fn a_run_of_settings_takes_only_files_edited_by_key_and_waits_for_a_change_of_kind() {
     let machine = Machine::new();
     let mut run = settings(&machine.run, json!({"model": "opus"}));
-    let note =
-        Declared { target: NOTE.into(), format: "text".into(), when: Vec::new(), doc: json!("") };
+    let note = Declared { target: NOTE.into(), format: "text".into(), doc: json!("") };
     run.calls.push(note);
     let plan = run.plan();
     let targets = |links: &[LinkRecord]| {
