@@ -77,44 +77,52 @@ impl Command for SelfUpgrade {
         let end = if running.as_ref() == Some(&wanted) {
             End::Runs
         } else if self.dry_run {
-            End::Would(upgrade.binary(&wanted).map_err(Failure::new)?)
+            match upgrade.binary(&wanted) {
+                Ok(binary) => End::Would(binary),
+                Err(error) => End::Failed(Failure::new(error)),
+            }
         } else {
             session.screen.info("release", format!("installing {wanted} through mise"));
             let installed = upgrade.install(&wanted);
             session.go_on()?;
             match installed {
                 Ok(binary) => End::Installed(binary),
+                Err(SelfUpgradeError::Writer(WriterError::Lock(error))) => {
+                    End::Failed(error.into())
+                }
                 // A rollback began since the check above.
-                Err(SelfUpgradeError::Writer(
-                    error @ (WriterError::Held { .. } | WriterError::Unreadable(_)),
-                )) => return Err(held(error)),
+                Err(SelfUpgradeError::Writer(error)) => End::Failed(held(error)),
                 Err(error) => {
                     let current = session.release_name();
-                    return Err(Failure::new(format!(
+                    End::Failed(Failure::new(format!(
                         "could not install {wanted}, and {current} stays in use: {error}"
-                    )));
+                    )))
                 }
             }
         };
         let current = session.release_name().to_owned();
         let screen = &mut session.screen;
-        match &end {
-            End::Runs => screen.ok("release", format!("this already is release {wanted}")),
-            End::Would(_) => {
+        let target = match &end {
+            End::Runs => {
+                screen.ok("release", format!("this already is release {wanted}"));
+                Some(&binary)
+            }
+            End::Would(path) => {
                 let text = format!("would install {wanted} through mise in place of {current}");
                 screen.info("release", text);
+                Some(path)
             }
-            End::Installed(_) => {
+            End::Installed(path) => {
                 screen.ok("release", format!("installed {wanted} in place of {current}"));
+                Some(path)
             }
-        }
-        let binary = match &end {
-            End::Runs => &binary,
-            End::Would(binary) | End::Installed(binary) => binary,
+            End::Failed(_) => None,
         };
-        // A job on another release than the one the pin names could never sync, so it moves back too.
-        let back = pin == Some(Pin::Exact(wanted.clone()));
-        session.move_job_to(&repo, binary, &wanted, self.dry_run, back);
+        if let Some(target) = target {
+            // A job on another release than the one the pin names could never sync, so it moves back too.
+            let back = pin == Some(Pin::Exact(wanted.clone()));
+            session.move_job_to(&repo, target, &wanted, self.dry_run, back);
+        }
         Ok(Box::new(Upgraded { dry_run: self.dry_run, from: running, to: wanted, end }))
     }
 }
@@ -170,6 +178,7 @@ enum End {
     Runs,
     Would(PathBuf),
     Installed(PathBuf),
+    Failed(Failure),
 }
 
 struct Upgraded {
@@ -183,13 +192,20 @@ struct Upgraded {
 impl Outcome for Upgraded {
     fn tell(&self, screen: &mut Screen) {
         match self.end {
-            End::Runs => {}
+            End::Runs | End::Failed(_) => {}
             End::Would(_) => screen.ok("done", "dry run, nothing changed"),
             End::Installed(_) => {
                 let to = &self.to;
                 screen.ok("done", format!("the next aqt-rig command runs {to}; aqt-rig sync takes in and applies the config with it"));
             }
         }
+    }
+
+    fn end(&self) -> Result<Exit, Failure> {
+        if let End::Failed(why) = &self.end {
+            return Err(why.clone());
+        }
+        Ok(Exit::Done)
     }
 
     fn json(&self) -> serde_json::Result<Json> {
