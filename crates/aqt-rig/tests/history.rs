@@ -93,6 +93,8 @@ export default rig({{
         fs::write(&binary, "").unwrap();
         (release.version, release.home) = (version.into(), self.home().into());
         (release.executable, release.terminal) = (Some(binary), None);
+        release.make_http =
+            Box::new(|_| rig_tools::Http::answered_by(([127, 0, 0, 1], 0).into(), &[]));
         let scheduler = scheduler.clone();
         release.programs = Some(Box::new(move |_, _, _| Box::new(scheduler.clone())));
         release.streams = aqt_rig::Streams { out: out.clone(), err: out.clone(), are_own: false };
@@ -1326,6 +1328,33 @@ fn rollback_stops_before_checkout_for_a_missing_commit_or_an_incompatible_target
     refuses(&machine, &id, &format!("commit {gone} is not in the repo"));
 }
 
+#[test]
+fn self_upgrade_checks_the_repo_pin_before_contacting_mise_or_github() {
+    let machine = Machine::new();
+    let scheduler = Scheduler::default();
+    let rig = machine.repo().join("rig.yaml");
+    for (pin, args, wanted) in [
+        ("0.12.0", &["pin", "0.12.0", "--json"][..], "0.12.1"),
+        (">=0.12.0", &["pin", "--min", "0.12.0", "--json"], "0.11.1"),
+    ] {
+        let config = format!("rig: \"{pin}\"\n");
+        fs::write(&rig, &config).unwrap();
+        let (code, said) = machine.release("0.12.0", args, &scheduler);
+        assert_eq!(code, 0, "{said}");
+        let result = &serde_json::from_str::<Value>(&said).unwrap()["result"];
+        assert_eq!(result["pin"], pin);
+        assert_eq!(result["changed"], false);
+        let upgrade = ["self-upgrade", wanted, "--json", "--dry-run"];
+        for args in [&upgrade[..3], &upgrade] {
+            let (code, said) = machine.release("0.11.0", args, &scheduler);
+            assert_eq!(code, 3, "{said}");
+            assert_eq!(serde_json::from_str::<Value>(&said).unwrap()["error_code"], "rig-version");
+        }
+        assert_eq!(fs::read_to_string(&rig).unwrap(), config);
+        assert!(scheduler.0.lock().unwrap().is_empty());
+    }
+}
+
 /// Going back to the branch is an apply, so the release that `rig.yaml` pins has to do it.
 #[test]
 fn resume_keeps_the_hold_on_a_release_that_the_branch_does_not_allow() {
@@ -1575,9 +1604,8 @@ fn two_rust_processes_stop_at_a_real_hold_until_resume() {
         let script = r#"#!/bin/sh
 set -eu
 [ "$3" = 1 ] || exit 0
-for program in rust rust; do
-  "$HOME/$program" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
-done
+"$HOME/rust" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
+"$HOME/rust" --repo "$HOME/repo" sync --no-push >> "$HOME/timed"
 "#;
         fs::write(&hook, script).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
