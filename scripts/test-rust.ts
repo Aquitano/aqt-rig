@@ -10,7 +10,7 @@ import { changedFiles, run } from "./changed.ts";
 
 // No Rust test reads these. A change to any other file outside crates/ affects everything, since the
 // tests read files from all over the repo.
-const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^hub\/(src|test)\//];
+const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^hub\/(src|test|observer)\//, /^\.github\//, /^scripts\//];
 
 const { values: options } = parseArgs({
   options: {
@@ -60,7 +60,11 @@ const chosen = [...affected(readPackages())];
 if (chosen.length === 0) {
   console.log("The change affects no Rust test.");
 } else {
-  const args = ["test", "--locked", "--no-fail-fast", ...chosen.flatMap((name) => ["-p", name])];
-  console.log(`cargo ${args.join(" ")}`);
-  process.exitCode = spawnSync("cargo", args, { stdio: "inherit" }).status ?? 1;
+  // cargo test runs one test program after the other, also while a test only waits for a deadline. nextest
+  // shares the cores between all of them, but runs no doctests.
+  const packages = ["--locked", "--no-fail-fast", ...chosen.flatMap((name) => ["-p", name])];
+  for (const args of [["nextest", "run", ...packages], ["test", "--doc", ...packages]]) {
+    console.log(`cargo ${args.join(" ")}`);
+    if (spawnSync("cargo", args, { stdio: "inherit" }).status !== 0) process.exitCode = 1;
+  }
 }

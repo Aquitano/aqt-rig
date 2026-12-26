@@ -1,5 +1,6 @@
 [tools]
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
+cargo-nextest = "0.9.154"
 "github:dmno-dev/varlock" = "1.25.0"
 # The Node the extension tests run with, 22.18 or later, and the TypeScript the tsc tests use,
 # the version aqt-rig pins.
@@ -45,7 +46,7 @@ run = "node scripts/check-rust-release-targets.ts"
 
 [tasks.check]
 description = "Lint and run all Rust tests"
-run = ["node scripts/check-contracts.ts", "mise run lint-rust", "mise run test-all", "mise run observer"]
+run = ["node scripts/check-contracts.ts", { tasks = ["lint-rust", "observer"] }, { task = "test-all" }]
 
 [tasks.observer]
 description = "Lint and test the standalone gateway plugin"

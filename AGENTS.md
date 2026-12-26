@@ -9,6 +9,7 @@ Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 ```sh
 mise run check   # contracts, formatting, Clippy, workspace tests with tsc, and the gateway observer
 mise run test    # changed crates and their dependents
+mise run test --since HEAD   # the same, for what is not committed yet
 mise run test-all   # every workspace test, with TypeScript checks
 mise run sim     # sync and apply scenarios in temporary homes
 mise exec -- cargo test --locked -p aqt-rig --test scenarios s11_   # one scenario
@@ -19,7 +20,7 @@ mise run release-rust-policy   # verify the six native runner and target pairs
 AQT_RIG_VERSION=0.12.0 ARGUS_ASSETS=/path/to/workers mise run release-rust   # build with release pins
 ```
 
-A change is ready when `mise run check` passes. CI runs all workspace tests on Linux, macOS and Windows. It also checks the upgrade from the two Go releases on disposable homes, tests the Hub and builds the release archives on native runners. Local `mise run test` uses `scripts/test-rust.ts` to select tests. An unknown file triggers all tests.
+A change is ready when `mise run check` passes. CI runs all workspace tests on Linux, macOS and Windows. It also checks the upgrade from the two Go releases on disposable homes, tests the Hub and builds the release archives on native runners. Local `mise run test` uses `scripts/test-rust.ts` to select tests. An unknown file triggers all tests. Tests run in cargo-nextest, each in a process of its own, and doctests in `cargo test --doc`.
 
 ## Layout
 
