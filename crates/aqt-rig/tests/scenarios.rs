@@ -1212,3 +1212,18 @@ writeFileSync(process.env.HOME + "/event", event + " " + status.apply.state);
     assert!(failed[0]["error"].as_str().unwrap().contains("test failure"), "{extensions}");
     assert_eq!(m.live("event"), format!("apply {}", status["apply"]["state"].as_str().unwrap()));
 }
+
+#[test]
+fn a_profile_step_can_install_the_global_skill() {
+    let binary = json!(env!("CARGO_BIN_EXE_aqt-rig").replace('\\', "/"));
+    let run = if cfg!(windows) {
+        r#"pwsh`& "$env:RIG_BINARY" --home "$env:HOME" skill install --global`"#
+    } else {
+        r#"shell`"$RIG_BINARY" --home "$HOME" skill install --global`"#
+    };
+    let m = Machine::single(&format!(
+        r#"m.step("skill",{{check:exists("~/.agents/skills/aqt-rig/SKILL.md"),env:{{RIG_BINARY:{binary}}},run:{run}}});"#
+    ));
+    m.apply();
+    assert!(m.home.join(".agents/skills/aqt-rig/SKILL.md").is_file());
+}

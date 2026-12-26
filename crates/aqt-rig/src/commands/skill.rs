@@ -46,13 +46,14 @@ impl Command for Install {
             (false, true) => Scope::Local,
             (false, false) => ask_scope(session)?,
         };
-        let _held = session.lock_run()?;
         let release = session.release();
         let version = version_tag(release.as_ref());
         let mut done =
             SkillInstall { scope, version, repo: None, installed: Vec::new(), stop: None };
         match scope {
             Scope::Global => {
+                // A profile step can install globally while its parent holds the run lock.
+                rig_state::Hold::refuse(&session.state())?;
                 for folder in global_folders() {
                     match install_global(&session.home, &folder, release.as_ref()) {
                         Ok(installed) => done.installed.push(installed),
@@ -64,6 +65,7 @@ impl Command for Install {
                 }
             }
             Scope::Local => {
+                let _held = session.lock_run()?;
                 let (repo, folder) = shared_skills(session)?;
                 let installed = install_local(&repo, &folder, release.as_ref());
                 done.installed.push(installed.map_err(Failure::new)?);
