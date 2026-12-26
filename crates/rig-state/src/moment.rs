@@ -14,6 +14,15 @@ pub struct Moment {
     offset: Offset,
 }
 
+/// The zone of this machine, read as Go does. Only its offset counts here, and the library would list
+/// every zone there is to find the name.
+fn system_zone() -> TimeZone {
+    let is_set = std::env::var_os("TZ").is_some();
+    let data = (cfg!(unix) && !is_set).then(|| std::fs::read("/etc/localtime").ok()).flatten();
+    let zone = data.and_then(|data| TimeZone::tzif("", &data).ok());
+    zone.unwrap_or_else(TimeZone::system)
+}
+
 /// Seconds from 1970 to the start of the year 1, which Go writes for no time.
 const NEVER: i64 = -62_135_596_800;
 
@@ -27,7 +36,7 @@ impl Moment {
     /// The time a clock gave, in the time zone of this machine. A clock outside the years a date can
     /// have gives the default, which is no time.
     pub fn new(at: SystemTime) -> Self {
-        Self::in_zone(at, &TimeZone::system())
+        Self::in_zone(at, &system_zone())
     }
 
     pub fn in_zone(at: SystemTime, zone: &TimeZone) -> Self {
@@ -95,4 +104,18 @@ impl<'de> Deserialize<'de> for Moment {
 /// Reads a time that may be missing, which an earlier release could also write as the year 1.
 pub(crate) fn optional<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Moment>, D::Error> {
     Ok(Option::<Moment>::deserialize(from)?.filter(|at| !at.is_never()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_zone_of_the_machine_has_the_offsets_that_its_name_stands_for() {
+        let day = Duration::from_hours(24);
+        for days in (0..40 * 365).step_by(30) {
+            let at = SystemTime::UNIX_EPOCH + day * days;
+            assert_eq!(Moment::new(at), Moment::in_zone(at, &TimeZone::system()), "day {days}");
+        }
+    }
 }
