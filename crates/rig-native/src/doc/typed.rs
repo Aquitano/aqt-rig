@@ -2,7 +2,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use super::json::{self, MAX_DEPTH, quote};
-use super::{Format, Members, Number, ParseError, Value, get};
+use super::{Format, Members, ParseError, Value, get};
+use crate::escape_html;
 
 /// Writes a value with its kind named and its scalars as written, so that [`from_typed`] gives back
 /// the same value of every format. Records are kept in this form, which the Go program reads too.
@@ -25,16 +26,7 @@ pub fn from_typed(data: &[u8]) -> Result<Value, ParseError> {
 
 /// Quotes text as Go's encoding/json does, which escapes what HTML and JavaScript read.
 pub(super) fn go_quote(text: &str) -> String {
-    let mut out = String::new();
-    for c in quote(text).chars() {
-        match c {
-            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
-                out.push_str(&format!("\\u{:04x}", u32::from(c)));
-            }
-            _ => out.push(c),
-        }
-    }
-    out
+    escape_html(&quote(text))
 }
 
 fn write(out: &mut String, value: &Value) {
@@ -43,8 +35,8 @@ fn write(out: &mut String, value: &Value) {
         Value::Array(_) => ("array", ""),
         Value::String(text) => ("string", text.as_str()),
         Value::Bytes(_) => ("string", ""),
-        Value::Integer(number) => ("integer", number.text.as_str()),
-        Value::Float(number) => ("float", number.text.as_str()),
+        Value::Integer(text) => ("integer", text.as_str()),
+        Value::Float(text) => ("float", text.as_str()),
         Value::Bool(true) => ("bool", "true"),
         Value::Bool(false) => ("bool", "false"),
         Value::Null => ("null", "null"),
@@ -95,7 +87,6 @@ fn write(out: &mut String, value: &Value) {
 fn read(tree: &Value) -> Result<Value, &'static str> {
     let fields = tree.members().ok_or("something other than an object")?;
     let text = text_of(fields, "text")?;
-    let number = || Number::from(text);
     Ok(match text_of(fields, "kind")? {
         "object" => {
             let mut members = Members::new();
@@ -113,8 +104,8 @@ fn read(tree: &Value) -> Result<Value, &'static str> {
             "" => Value::String(text.into()),
             bytes => Value::text(STANDARD.decode(bytes).map_err(|_| "bytes that are not base64")?),
         },
-        "integer" => Value::Integer(number()),
-        "float" => Value::Float(number()),
+        "integer" => Value::Integer(text.into()),
+        "float" => Value::Float(text.into()),
         "bool" if text == "true" => Value::Bool(true),
         "bool" if text == "false" => Value::Bool(false),
         "null" => Value::Null,

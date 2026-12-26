@@ -7,13 +7,14 @@ use std::ops::Range;
 use toml_edit::{Document, Item, Table};
 
 use super::{
-    Change, DocError, Format, Found, Members, Number, ParseError, Problem, Value, find, get,
-    position, remove, set, utf8, with_line_breaks_of,
+    Change, DocError, Format, Found, Members, ParseError, Problem, Value, at_or, find, get, remove,
+    set, utf8, with_line_breaks_of,
 };
 
 type Keys = Vec<String>;
 
 /// The root or one [table]: the lines from its header to the next header.
+#[derive(Default)]
 struct Section {
     path: Keys,
     start: usize,
@@ -122,17 +123,7 @@ impl TomlFile {
         let mut file = Self {
             text: String::new(),
             root: Value::Object(Members::new()),
-            sections: vec![Section {
-                path: Keys::new(),
-                start: 0,
-                header_end: 0,
-                end: 0,
-                last_end: 0,
-                indent: String::new(),
-                entries: 0,
-                editable: true,
-                comment: String::new(),
-            }],
+            sections: vec![Section { editable: true, ..Section::default() }],
             entries: HashMap::new(),
             owners: HashMap::from([(Keys::new(), 0)]),
         };
@@ -164,11 +155,7 @@ impl TomlFile {
         let (members, in_array) = open(&mut self.root, if array { parent(&path) } else { &path })
             .ok_or_else(|| through_leaf(text, at.start))?;
         if let (true, Some(key)) = (array, path.last()) {
-            let i = position(members, key).unwrap_or_else(|| {
-                members.push((key.clone(), Value::Array(Vec::new())));
-                members.len() - 1
-            });
-            let Value::Array(items) = &mut members[i].1 else {
+            let Value::Array(items) = at_or(members, key, Value::Array(Vec::new())) else {
                 return Err(through_leaf(text, at.start));
             };
             items.push(Value::Object(Members::new()));
@@ -189,10 +176,9 @@ impl TomlFile {
             header_end: end,
             end,
             last_end: end,
-            indent: String::new(),
-            entries: 0,
             editable,
             comment: comment.into(),
+            ..Section::default()
         });
         Ok(())
     }
@@ -266,16 +252,10 @@ impl TomlFile {
                 if let Some(section) = self.owner(path).filter(|section| section.path == path) {
                     return self.replace_table(section, path, value.ok_or(Problem::NotLeaf)?);
                 }
-                match live {
-                    Value::Array(_) => self.replace_array_tables(path, value),
-                    Value::Object(_)
-                    | Value::String(_)
-                    | Value::Bytes(_)
-                    | Value::Integer(_)
-                    | Value::Float(_)
-                    | Value::Bool(_)
-                    | Value::Null
-                    | Value::Datetime(_) => Err(Problem::TomlNoPlace),
+                if matches!(live, Value::Array(_)) {
+                    self.replace_array_tables(path, value)
+                } else {
+                    Err(Problem::TomlNoPlace)
                 }
             }
             (Found::Absent | Found::Blocked, None) => Ok(self.text.clone()),
@@ -445,11 +425,7 @@ fn open<'a>(root: &'a mut Value, path: &[String]) -> Option<(&'a mut Members, bo
     let mut members = root.members_mut()?;
     let mut in_array = false;
     for key in path {
-        let i = position(members, key).unwrap_or_else(|| {
-            members.push((key.clone(), Value::Object(Members::new())));
-            members.len() - 1
-        });
-        let mut child = &mut members[i].1;
+        let mut child = at_or(members, key, Value::Object(Members::new()));
         if let Value::Array(items) = child {
             in_array = true;
             child = items.last_mut()?;
@@ -466,11 +442,10 @@ fn through_leaf(text: &str, at: usize) -> ParseError {
 fn value_of(text: &str, value: &toml_edit::Value) -> Result<Value, ParseError> {
     let span = value.span().unwrap_or_default();
     let written = || text[span.clone()].to_string();
-    let number = || Number { text: written(), offset: span.start };
     Ok(match value {
         toml_edit::Value::String(string) => Value::String(string.value().clone()),
-        toml_edit::Value::Integer(_) => Value::Integer(number()),
-        toml_edit::Value::Float(_) => Value::Float(number()),
+        toml_edit::Value::Integer(_) => Value::Integer(written()),
+        toml_edit::Value::Float(_) => Value::Float(written()),
         toml_edit::Value::Boolean(yes) => Value::Bool(*yes.value()),
         toml_edit::Value::Datetime(date) => {
             if date.value().time.and_then(|time| time.second).is_some_and(|second| second > 59) {
@@ -555,9 +530,8 @@ fn splice(text: &str, range: Range<usize>, new: &str) -> String {
 fn toml_text(value: &Value) -> Result<String, Problem> {
     Ok(match value {
         Value::String(text) => quote(text),
-        Value::Integer(number) | Value::Float(number) => number.text.clone(),
+        Value::Integer(text) | Value::Float(text) | Value::Datetime(text) => text.clone(),
         Value::Bool(yes) => yes.to_string(),
-        Value::Datetime(text) => text.clone(),
         Value::Null => return Err(Problem::TomlNull),
         Value::Bytes(_) => return Err(Problem::NotUtf8),
         Value::Array(items) => {

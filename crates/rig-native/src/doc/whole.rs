@@ -103,17 +103,8 @@ fn check_leaf(format: Format, leaf: &Leaf) -> Result<(), Problem> {
         Format::Ini => ini_names(&leaf.path).map(drop),
         Format::Gitconfig => {
             git_names(&leaf.path)?;
-            let items = match value {
-                Value::Array(items) => items.as_slice(),
-                Value::Object(_)
-                | Value::String(_)
-                | Value::Bytes(_)
-                | Value::Integer(_)
-                | Value::Float(_)
-                | Value::Bool(_)
-                | Value::Null
-                | Value::Datetime(_) => std::slice::from_ref(value),
-            };
+            let items =
+                if let Value::Array(items) = value { items } else { std::slice::from_ref(value) };
             if items.iter().all(holds_text) { Ok(()) } else { Err(Problem::GitValue) }
         }
     }
@@ -147,7 +138,7 @@ fn holds(value: &Value, is: &impl Fn(&Value) -> bool) -> bool {
 }
 
 fn beyond_64_bits(value: &Value) -> bool {
-    matches!(value, Value::Integer(n) if integer(&n.text).is_none_or(|n| i64::try_from(n).is_err()))
+    matches!(value, Value::Integer(n) if integer(n).is_none_or(|n| i64::try_from(n).is_err()))
 }
 
 /// The header and the key of a leaf as npm reads them back.

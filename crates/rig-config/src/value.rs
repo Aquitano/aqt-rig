@@ -134,7 +134,7 @@ impl From<doc::Value> for Value {
             }
             doc::Value::String(text) | doc::Value::Datetime(text) => Literal::Text(text),
             doc::Value::Bytes(text) => Literal::Text(String::from_utf8_lossy(&text).into_owned()),
-            doc::Value::Integer(number) | doc::Value::Float(number) => Literal::Number(number.text),
+            doc::Value::Integer(number) | doc::Value::Float(number) => Literal::Number(number),
             doc::Value::Bool(yes) => Literal::Bool(yes),
             doc::Value::Null => Literal::Null,
         };

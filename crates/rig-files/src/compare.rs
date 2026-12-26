@@ -202,8 +202,10 @@ fn strings(value: &doc::Value, out: &mut Vec<String>) {
 fn texts(value: &doc::Value) -> Vec<String> {
     let mut out: Vec<String> = doc::to_json(value).into_iter().collect();
     match value {
-        doc::Value::String(text) | doc::Value::Datetime(text) => out.push(text.clone()),
-        doc::Value::Integer(number) | doc::Value::Float(number) => out.push(number.text.clone()),
+        doc::Value::String(text)
+        | doc::Value::Datetime(text)
+        | doc::Value::Integer(text)
+        | doc::Value::Float(text) => out.push(text.clone()),
         doc::Value::Bytes(text) => out.push(String::from_utf8_lossy(text).into_owned()),
         doc::Value::Array(items) => out.extend(items.iter().flat_map(texts)),
         doc::Value::Object(members) => {

@@ -82,7 +82,7 @@ impl Node {
                 scalar(&String::from_utf8_lossy(text), ScalarStyle::DoubleQuoted)
             }
             doc::Value::Integer(number) | doc::Value::Float(number) => {
-                scalar(&number.text, ScalarStyle::Plain)
+                scalar(number, ScalarStyle::Plain)
             }
             doc::Value::Bool(yes) => {
                 scalar(if *yes { "true" } else { "false" }, ScalarStyle::Plain)

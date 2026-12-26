@@ -48,25 +48,12 @@ pub enum Value {
     String(String),
     /// Text that is not UTF-8, which only a file kept whole can hold. See [`Value::text`].
     Bytes(Vec<u8>),
-    Integer(Number),
-    Float(Number),
+    /// A number as it was written.
+    Integer(String),
+    Float(String),
     Bool(bool),
     Null,
     Datetime(String),
-}
-
-/// A number as it was written.
-#[derive(Clone, Debug)]
-pub struct Number {
-    pub text: String,
-    /// Where the number starts in the file it was read from, not counting a byte order mark.
-    pub offset: usize,
-}
-
-impl From<&str> for Number {
-    fn from(text: &str) -> Self {
-        Self { text: text.into(), offset: 0 }
-    }
 }
 
 impl Value {
@@ -76,31 +63,11 @@ impl Value {
     }
 
     fn members(&self) -> Option<&Members> {
-        match self {
-            Self::Object(members) => Some(members),
-            Self::Array(_)
-            | Self::String(_)
-            | Self::Bytes(_)
-            | Self::Integer(_)
-            | Self::Float(_)
-            | Self::Bool(_)
-            | Self::Null
-            | Self::Datetime(_) => None,
-        }
+        if let Self::Object(members) = self { Some(members) } else { None }
     }
 
     fn members_mut(&mut self) -> Option<&mut Members> {
-        match self {
-            Self::Object(members) => Some(members),
-            Self::Array(_)
-            | Self::String(_)
-            | Self::Bytes(_)
-            | Self::Integer(_)
-            | Self::Float(_)
-            | Self::Bool(_)
-            | Self::Null
-            | Self::Datetime(_) => None,
-        }
+        if let Self::Object(members) = self { Some(members) } else { None }
     }
 }
 
@@ -120,12 +87,10 @@ impl PartialEq for Value {
             (Self::Array(a), Self::Array(b)) => a == b,
             (Self::String(a), Self::String(b)) | (Self::Datetime(a), Self::Datetime(b)) => a == b,
             (Self::Bytes(a), Self::Bytes(b)) => a == b,
-            (Self::Integer(a), Self::Integer(b)) if a.text == b.text => true,
-            (Self::Integer(a), Self::Integer(b)) => match (integer(&a.text), integer(&b.text)) {
-                (Some(a), Some(b)) => a == b,
-                (None, _) | (_, None) => a.text == b.text,
-            },
-            (Self::Float(a), Self::Float(b)) => a.text.replace('_', "") == b.text.replace('_', ""),
+            (Self::Integer(a), Self::Integer(b)) => {
+                a == b || integer(a).zip(integer(b)).is_some_and(|(a, b)| a == b)
+            }
+            (Self::Float(a), Self::Float(b)) => a.replace('_', "") == b.replace('_', ""),
             (Self::Bool(a), Self::Bool(b)) => a == b,
             (Self::Null, Self::Null) => true,
             (
@@ -392,6 +357,15 @@ fn position(members: &Members, key: &str) -> Option<usize> {
     members.iter().position(|(name, _)| name == key)
 }
 
+/// The value under `key`, which is `new` when there was none.
+fn at_or<'a>(members: &'a mut Members, key: &str, new: Value) -> &'a mut Value {
+    let at = position(members, key).unwrap_or_else(|| {
+        members.push((key.into(), new));
+        members.len() - 1
+    });
+    &mut members[at].1
+}
+
 enum Found<'a> {
     Here(&'a Value),
     Absent,
@@ -469,13 +443,7 @@ fn set(tree: &mut Value, path: &[String], value: Value) -> Result<(), Problem> {
         return Err(Problem::NotLeaf);
     };
     let members = tree.members_mut().ok_or(Problem::ThroughLeaf)?;
-    let at = position(members, key).unwrap_or_else(|| {
-        members.push((key.clone(), Value::Object(Vec::new())));
-        members.len() - 1
-    });
-    let Some((_, child)) = members.get_mut(at) else {
-        return Err(Problem::ThroughLeaf);
-    };
+    let child = at_or(members, key, Value::Object(Members::new()));
     if rest.is_empty() {
         *child = value;
         return Ok(());
@@ -526,9 +494,8 @@ pub fn in_format(format: Format, value: Value) -> Option<Value> {
 fn as_text(value: Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.into_iter().map(as_text).collect()),
-        Value::Integer(number) | Value::Float(number) => Value::String(number.text),
+        Value::Integer(text) | Value::Float(text) | Value::Datetime(text) => Value::String(text),
         Value::Bool(yes) => Value::String(yes.to_string()),
-        Value::Datetime(text) => Value::String(text),
         Value::Object(_) | Value::String(_) | Value::Bytes(_) | Value::Null => value,
     }
 }

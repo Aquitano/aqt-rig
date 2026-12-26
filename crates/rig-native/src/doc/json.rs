@@ -5,7 +5,7 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use super::{
-    Change, DocError, Format, Members, Number, ParseError, Problem, Value, integer, utf8,
+    Change, DocError, Format, Members, ParseError, Problem, Value, integer, utf8,
     with_line_breaks_of,
 };
 
@@ -30,21 +30,14 @@ pub(super) fn parse(data: &[u8]) -> Result<Members, ParseError> {
     if str::from_utf8(data).is_ok_and(|text| text.trim().is_empty()) {
         return Ok(Members::new());
     }
-    match from_json(data)? {
-        Value::Object(members) => Ok(members),
-        Value::Array(_)
-        | Value::String(_)
-        | Value::Bytes(_)
-        | Value::Integer(_)
-        | Value::Float(_)
-        | Value::Bool(_)
-        | Value::Null
-        | Value::Datetime(_) => Err(ParseError {
+    let Value::Object(members) = from_json(data)? else {
+        return Err(ParseError {
             format: Format::Json,
             line: 1,
             message: "the file does not hold an object at the top".into(),
-        }),
-    }
+        });
+    };
+    Ok(members)
 }
 
 /// Member order is kept and a new key goes after the existing ones.
@@ -102,14 +95,8 @@ impl<'a> Reader<'a> {
             Some(b't') => Value::Bool(true),
             Some(b'f') => Value::Bool(false),
             Some(b'n') => Value::Null,
-            Some(_) | None => {
-                let number = Number { text: text.into(), offset: self.offset(text) };
-                if text.contains(['.', 'e', 'E']) {
-                    Value::Float(number)
-                } else {
-                    Value::Integer(number)
-                }
-            }
+            Some(_) | None if text.contains(['.', 'e', 'E']) => Value::Float(text.into()),
+            Some(_) | None => Value::Integer(text.into()),
         })
     }
 
@@ -224,15 +211,15 @@ fn write(out: &mut String, value: &Value, indent: Option<usize>) -> Result<(), P
         Value::String(text) | Value::Datetime(text) => out.push_str(&quote(text)),
         Value::Bytes(_) => return Err(Problem::NotUtf8),
         Value::Integer(number) => {
-            let decimal = || integer(&number.text).map(|n| n.to_string());
+            let decimal = || integer(number).map(|n| n.to_string());
             out.push_str(
-                &json_number(&number.text)
+                &json_number(number)
                     .or_else(|| json_number(&decimal()?))
                     .ok_or(Problem::NoJsonForm)?,
             );
         }
         Value::Float(number) => {
-            let plain = number.text.replace('_', "");
+            let plain = number.replace('_', "");
             let plain = plain.strip_prefix('+').unwrap_or(&plain);
             out.push_str(&json_number(plain).ok_or(Problem::NoJsonForm)?);
         }
