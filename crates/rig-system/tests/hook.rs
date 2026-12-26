@@ -357,19 +357,24 @@ fn only_a_missing_or_too_old_aqt_rig_lets_an_unchecked_push_through() {
     let root = tempfile::tempdir().unwrap();
     let hook = root.path().join("pre-push");
     fs::write(&hook, HOOK_SCRIPT).unwrap();
-    let run = || {
+    let run = |code: i32| {
         let mut hook = Command::new("/bin/sh");
-        hook.args([root.path().join("pre-push").to_str().unwrap(), "origin", "url"]);
-        hook.env("PATH", root.path()).output().unwrap().status.code()
+        hook.current_dir(root.path()).args(["pre-push", "origin", "url"]);
+        hook.env("PATH", root.path()).env("STUB_EXIT", code.to_string());
+        hook.output().unwrap().status.code()
     };
-    assert_eq!(run(), Some(0));
-    let program = root.path().join("aqt-rig");
+    assert_eq!(run(9), Some(0));
+    // Let sh read "hook" as data. A concurrent fork can briefly keep a new executable open for writing.
+    symlink("/bin/sh", root.path().join("aqt-rig")).unwrap();
+    fs::write(
+        root.path().join("hook"),
+        r#"[ "$#" = 3 ] && [ "$*" = 'pre-push origin url' ] && exit "$STUB_EXIT"
+exit 9
+"#,
+    )
+    .unwrap();
     for (code, push) in [(0, 0), (1, 1), (2, 0), (3, 3)] {
-        let script =
-            format!("#!/bin/sh\n[ \"$*\" = 'hook pre-push origin url' ] && exit {code}\nexit 9\n");
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(run(), Some(push));
+        assert_eq!(run(code), Some(push));
     }
 }
 
