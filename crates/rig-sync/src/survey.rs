@@ -3,7 +3,7 @@ use std::path::Path;
 use std::thread;
 use std::time::SystemTime;
 
-use crate::git::{Git, GitError, may_have_history};
+use crate::git::{CHANGES, Git, GitError, may_have_history};
 use crate::path::RepoPath;
 use crate::scope::{MANIFEST, Pending, Scope, ScopeError, sort_changes};
 use crate::source::{Distance, LocalChange, Revision, SyncSource};
@@ -178,19 +178,20 @@ struct Seen {
 
 impl Git {
     /// Asks both with one command. That one fails on an index or a remote that cannot be read, which
-    /// says nothing about the commit.
+    /// says nothing about the commit. The checkout is compared with the commit as it is stored, and not
+    /// with what `git replace` shows in its place.
     pub fn basis(&self) -> Basis {
         if !may_have_history(&self.root) {
             return Basis::default();
         }
-        match self.run(BASIS) {
+        match self.run_as_stored(BASIS) {
             Ok(output) => {
                 let (seen, changes) = read_status(&output);
                 Basis { head: seen.head, is_exact: changes.is_empty() }
             }
             Err(_) => {
                 let head = self.head().ok().flatten();
-                let is_clean = self.local_changes().is_ok_and(|changes| changes.is_empty());
+                let is_clean = self.run_as_stored(CHANGES).is_ok_and(|found| found.is_empty());
                 // A commit in between would make the changes those of another revision.
                 let is_exact = is_clean && self.head().ok().flatten() == head;
                 Basis { head, is_exact }

@@ -610,7 +610,7 @@ fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
     assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"]);
 }
 
-/// The runs of three commits, `main` on the last one, with a hook that runs `then` once a checkout puts HEAD
+/// Three commits, `main` on the last one, and the runs of the first and the last, with a hook that runs `then` once a checkout puts HEAD
 /// on the commit `on`. `$git` there is a git without hooks.
 #[cfg(unix)]
 struct Moved {
@@ -2397,6 +2397,12 @@ fn an_apply_asks_git_about_the_values_file_only_when_one_is_there() {
 /// A PATH whose git runs `then` in the checkout once, just before it looks up what a commit holds.
 #[cfg(unix)]
 fn path_that_changes(machine: &Machine, then: &str) -> std::ffi::OsString {
+    path_that_runs(machine, "ls-tree -z -r --end-of-options", then)
+}
+
+/// A PATH whose git runs `then` in the checkout once, just before the command `before`.
+#[cfg(unix)]
+fn path_that_runs(machine: &Machine, before: &str, then: &str) -> std::ffi::OsString {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap();
     let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
@@ -2405,7 +2411,7 @@ fn path_that_changes(machine: &Machine, then: &str) -> std::ffi::OsString {
     let script = format!(
         r#"#!/bin/sh
 git='{}'
-case " $* " in *" ls-tree -z -r --end-of-options "*)
+case " $* " in *" {before} "*)
   if mkdir '{}/changed' 2>/dev/null; then (cd '{}' && {{ {then}; }}) >&2 || exit 1; fi;;
 esac
 exec "$git" "$@"
@@ -2529,5 +2535,127 @@ fn a_checkout_that_git_filters_is_exact() {
     let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
     assert!(synced.status.success(), "{}", said(&synced));
     assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "stable");
+    assert_eq!(machine.runs()[0]["is_exact"], true);
+}
+
+/// `git replace` shows another commit, tree or file under an id, so the commit of a run no longer says
+/// what the run applied.
+#[cfg(unix)]
+#[test]
+fn a_rollback_goes_to_no_commit_that_git_shows_as_another() {
+    for (what, is_packed) in [("", false), ("", true), ("^{tree}", false), (":rig.ts", false)] {
+        let Moved { machine, commits: [first, third, second], id } = Moved::new();
+        machine.git(&["replace", &format!("{first}{what}"), &format!("{third}{what}")]);
+        if is_packed {
+            machine.git(&["pack-refs", "--all"]);
+            assert!(!machine.repo().join(".git/refs/replace").join(&first).exists());
+        }
+        let before = machine.shot();
+        for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
+            let refused = machine.rig(args);
+            let why = said(&refused);
+            assert_eq!(refused.status.code(), Some(3), "{what}: {why}");
+            assert!(why.contains("makes git show other commits"), "{what}: {why}");
+            assert_eq!((machine.shot(), marker(&machine).exists()), (before.clone(), false));
+        }
+        assert_eq!(machine.git(&["rev-parse", "HEAD"]), second);
+        machine.git(&["replace", "-d", &machine.git(&["replace", "-l"])]);
+        assert!(machine.rig(&["rollback", &id]).status.success());
+        assert_eq!(machine.shot()[3], "first\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rollback_applies_nothing_when_a_commit_is_replaced_on_the_way() {
+    for is_gone_again in [false, true] {
+        let Moved { machine, commits: [first, third, second], id } = Moved::new();
+        let mut then = format!("\"$git\" replace {first} {third}");
+        if is_gone_again {
+            // Only the checkout itself sees it.
+            then += &format!(
+                " && \"$git\" checkout --quiet --detach {first} && \"$git\" replace -d {first}"
+            );
+        }
+        let path = path_that_runs(&machine, "checkout --quiet --no-overwrite-ignore", &then);
+        let refused = machine.start(&["rollback", &id]).env("PATH", path).output().unwrap();
+        let why = said(&refused);
+        assert!(!refused.status.success() && why.contains("nothing was applied"), "{why}");
+        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
+        assert_eq!(machine.runs().len(), 2, "{why}");
+        if marker(&machine).exists() {
+            assert!(why.contains("aqt-rig resume"), "{why}");
+            machine.follow_resume();
+            let resumed = machine.rig(&["resume"]);
+            assert!(resumed.status.success(), "{}", said(&resumed));
+        }
+        assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"], "{why}");
+        assert!(!marker(&machine).exists(), "{why}");
+    }
+}
+
+/// The checkout holds what git showed, and the commit that the run names holds something else.
+#[cfg(unix)]
+#[test]
+fn a_run_of_a_commit_that_git_showed_as_another_is_not_exact() {
+    for what in ["", "^{tree}", ":rig.ts"] {
+        let machine = Machine::new();
+        let commit = |text: &str| machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+        let (real, shown) = (commit("real"), commit("shown"));
+        machine.git(&["replace", &format!("{real}{what}"), &format!("{shown}{what}")]);
+        machine.git(&["reset", "-q", "--hard", &real]);
+        let named: Value = serde_json::from_slice(
+            &machine.rig(&["revision", rig_config::Os::current().name(), "--json"]).stdout,
+        )
+        .unwrap();
+        assert_eq!(named["result"]["is_exact"], false, "{what}: {named}");
+        machine.apply();
+        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "shown\n");
+        let run = &machine.runs()[0];
+        assert_eq!((&run["revision"], &run["is_exact"]), (&real.into(), &false.into()), "{what}");
+
+        machine.git(&["replace", "-d", &machine.git(&["replace", "-l"])]);
+        machine.git(&["reset", "-q", "--hard"]);
+        machine.commit(r#"m.text("~/.greeting", "later\n");"#);
+        machine.apply();
+        let id = run["id"].as_str().unwrap();
+        for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
+            assert_eq!(machine.rig(args).status.code(), Some(3), "{what}");
+        }
+        assert_eq!(machine.shot()[3], "later\n");
+    }
+}
+
+/// History from before the check above can call such a run exact. The same release reads the same commit
+/// in the same way, so another plan comes from another commit.
+#[cfg(unix)]
+#[test]
+fn a_revision_that_the_same_release_reads_otherwise_is_not_what_the_run_applied() {
+    let Moved { machine, commits: [first, third, _], id } = Moved::new();
+    let state = rig_native::records::StateFolder::of(machine.home());
+    let store = rig_state::CompiledStore::of(&state);
+    let old = &machine.runs()[1]["compiled"];
+    let mut compiled = store.read(&serde_json::from_value(old.clone()).unwrap()).unwrap().unwrap();
+    compiled.revision = Some(rig_sync::Revision::new(third.clone()));
+    let new = store.save(&compiled).unwrap().to_string();
+    let file = state.path().join("runs").join(format!("{id}.json"));
+    let run = fs::read_to_string(&file).unwrap();
+    fs::write(&file, run.replace(&first, &third).replace(old.as_str().unwrap(), &new)).unwrap();
+    let refused = machine.rig(&["rollback", &id]);
+    let why = said(&refused);
+    assert_eq!(refused.status.code(), Some(3), "{why}");
+    assert!(why.contains("does not declare what that run applied"), "{why}");
+    assert_eq!(machine.shot()[3], "second\n");
+}
+
+/// Joining two histories gives a commit other parents and the same files, so what runs is exact.
+#[cfg(unix)]
+#[test]
+fn a_run_of_a_commit_with_other_parents_is_exact() {
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    let head = machine.commit(r#"m.text("~/.greeting", "second\n");"#);
+    machine.git(&["replace", "--graft", &head]);
+    machine.apply();
     assert_eq!(machine.runs()[0]["is_exact"], true);
 }

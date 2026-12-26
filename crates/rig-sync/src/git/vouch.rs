@@ -11,7 +11,7 @@ pub enum NotVouched {
     #[error("{0}, so no signature can be checked")]
     CannotCheck(String),
     /// Such a commit has the id of one commit and what another holds.
-    #[error("{0} makes git show other commits than the ones it stored; remove it first")]
+    #[error("{0} makes git show other commits or files than the ones it stored; remove it first")]
     Rewritten(String),
     #[error("{} is not in the history of the current commit", .0.short())]
     Elsewhere(Revision),
@@ -22,15 +22,19 @@ pub enum NotVouched {
 }
 
 impl Git {
+    /// Fails while `git replace` shows one object under the id of another, so a commit need not hold what
+    /// git checks out for it. A grafts file changes only the parents of a commit.
+    pub fn replaces_nothing(&self) -> Result<(), NotVouched> {
+        let replaced = ["for-each-ref", "--count=1", "--format=%(refname)", "refs/replace/"];
+        let replaced = self.text(replaced)?;
+        if replaced.is_empty() { Ok(()) } else { Err(NotVouched::Rewritten(replaced)) }
+    }
+
     /// Fails unless `revision` is the current commit or one before it, and a key in the signers file
     /// signed that commit itself. What a signed commit after it holds does not count, since the
     /// checkout would hold the tree of this one.
     pub fn vouch(&self, revision: &Revision, signers: &Path) -> Result<(), NotVouched> {
-        let replaced = ["for-each-ref", "--count=1", "--format=%(refname)", "refs/replace/"];
-        let replaced = self.text(replaced)?;
-        if !replaced.is_empty() {
-            return Err(NotVouched::Rewritten(replaced));
-        }
+        self.replaces_nothing()?;
         let grafts = ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"];
         let grafts = self.text(grafts)?;
         match if_there(Path::new(&grafts).symlink_metadata()) {

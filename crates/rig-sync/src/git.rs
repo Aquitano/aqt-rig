@@ -155,6 +155,9 @@ const UNASKED: [(&str, &str); 4] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
 ];
 
+/// Lists what differs from the last commit.
+pub(crate) const CHANGES: [&str; 5] = ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"];
+
 /// The files that mark a git command left half done, with its name.
 const OPERATIONS: [(&str, &str); 5] = [
     ("MERGE_HEAD", "merge"),
@@ -249,6 +252,15 @@ impl<M: Mode> Git<M> {
         args: impl IntoIterator<Item = A>,
     ) -> Result<Vec<u8>> {
         self.run_with(args, &With::default())
+    }
+
+    /// Runs with every object as it is stored, and not as `git replace` shows it.
+    pub(crate) fn run_as_stored<A: AsRef<OsStr>>(
+        &self,
+        args: impl IntoIterator<Item = A>,
+    ) -> Result<Vec<u8>> {
+        let env = vec![("GIT_NO_REPLACE_OBJECTS", "1".into())];
+        self.run_with(args, &With { env, ..With::default() })
     }
 
     fn run_with<A: AsRef<OsStr>>(
@@ -652,7 +664,7 @@ impl<M: Mode> SyncSource for Git<M> {
     }
 
     fn local_changes(&self) -> Result<Vec<LocalChange>> {
-        let output = self.run(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
+        let output = self.run(CHANGES)?;
         Ok(fields(&output)
             .filter(|entry| entry.len() > 3)
             .map(|entry| LocalChange {

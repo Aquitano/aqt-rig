@@ -100,7 +100,9 @@ fn apply_historical(
     }
     // A hook of the owner's, or the owner, can move the checkout at any time.
     let on_target = || match Whereabouts::of(&git, &hold)? {
-        Whereabouts::Target => Ok(()),
+        Whereabouts::Target => git
+            .replaces_nothing()
+            .map_err(|why| Failure::new(format!("{NOTHING}, since {why}")).ending(Exit::NeedsYou)),
         Whereabouts::Branch => {
             let text = format!(
                 "something put the checkout back on {} at once, maybe a post-checkout hook, so {NOTHING}",
@@ -380,7 +382,9 @@ impl Preview {
         if !changes.is_empty() {
             obstacles.push(format!("the checkout has {} local change(s)", changes.len()));
         }
-        if let (Some(signers), Some(revision)) = (&found.remembered.signers, &run.revision) {
+        if let Err(why) = git.replaces_nothing() {
+            obstacles.push(why.to_string());
+        } else if let (Some(signers), Some(revision)) = (&found.remembered.signers, &run.revision) {
             let checking = Git::new(repo.clone(), String::new(), session.ssh_keygen());
             if let Err(why) = checking.vouch(revision, signers) {
                 obstacles.push(format!("machine.yaml names signers, and {why}"));
@@ -482,6 +486,11 @@ impl Preview {
         }
         match kept.and_then(|kept| kept.map(|kept| kept.declares(plan)).transpose()) {
             Ok(Some(true)) => None,
+            // One release reads one commit in one way.
+            Ok(Some(false)) if run.aqt_rig == session.release_name() => {
+                obstacles.push("that revision does not declare what that run applied, so git showed other files for it then or does now".into());
+                None
+            }
             Ok(Some(false)) => Some(format!(
                 "this aqt-rig reads that revision in another way than {} did then, so going back may not give just what that run applied",
                 run.aqt_rig
