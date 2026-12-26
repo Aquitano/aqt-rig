@@ -155,20 +155,12 @@ fn endpoint(origin: &str) -> Option<String> {
 }
 
 fn proxy_from_env(get: impl Fn(&str) -> Option<String>) -> Option<ureq::Proxy> {
-    let proxy = [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-    ]
-    .into_iter()
-    .filter_map(&get)
-    .find_map(|value| ureq::Proxy::new(&value).ok())?;
-    let mut builder = ureq::Proxy::builder(proxy.protocol())
-        .host(proxy.host())
-        .port(proxy.port());
+    let proxy =
+        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
+            .into_iter()
+            .filter_map(&get)
+            .find_map(|value| ureq::Proxy::new(&value).ok())?;
+    let mut builder = ureq::Proxy::builder(proxy.protocol()).host(proxy.host()).port(proxy.port());
     if let Some(username) = proxy.username() {
         builder = builder.username(username);
     }
@@ -275,6 +267,9 @@ fn forward(queue: Receiver<Measurement>, state: Arc<State>, url: &str, auth: Hea
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn only_redacted_metrics_reach_the_hub() {
@@ -318,5 +313,26 @@ mod tests {
         assert_eq!(proxy.host(), "https.proxy");
         assert_eq!(proxy.port(), 8080);
         assert!(proxy.is_no_proxy(&"https://host.internal.example".parse().unwrap()));
+    }
+
+    #[test]
+    fn socks_proxy_configuration_is_supported() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            let mut greeting = [0; 3];
+            connection.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [5, 1, 0]);
+            connection.write_all(&[5, 0]).unwrap();
+        });
+        let proxy = proxy_from_env(|name| match name {
+            "ALL_PROXY" => Some(format!("socks5h://{address}")),
+            _ => None,
+        })
+        .unwrap();
+        let client: ureq::Agent = ureq::Agent::config_builder().proxy(Some(proxy)).build().into();
+        let _ = client.get("http://example.invalid/").call();
+        server.join().unwrap();
     }
 }

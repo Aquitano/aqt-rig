@@ -98,13 +98,8 @@ impl Lock {
     /// Takes the lock at `path` once no other process holds it.
     pub fn wait(path: &Path) -> Result<Self, LockError> {
         let file = open(path)?;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Self { file }),
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(25)),
-                Err(TryLockError::Error(source)) => return Err(failed(path, source)),
-            }
-        }
+        file.lock().map_err(|source| failed(path, source))?;
+        Ok(Self { file })
     }
 
     /// Takes the lock at `path`, checking `stopped` while another process holds it.

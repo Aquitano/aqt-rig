@@ -124,6 +124,17 @@ impl Home {
         options: Options<'_>,
         told: &mut dyn FnMut(&str),
     ) -> (Report, String) {
+        let interrupt = Interrupt::default();
+        self.apply_while_with(source, options, told, &interrupt)
+    }
+
+    fn apply_while_with(
+        &self,
+        source: &NoCommit,
+        options: Options<'_>,
+        told: &mut dyn FnMut(&str),
+        interrupt: &Interrupt,
+    ) -> (Report, String) {
         let path = format!("{}:/usr/bin:/bin", self.path("bin").display());
         let environment: Environment = [("PATH".into(), path.into())].into_iter().collect();
         let repo = Repo { path: self.path("repo"), named_by: NamedBy::Flag, skipped: None };
@@ -131,7 +142,7 @@ impl Home {
             home: self.path("home"),
             repo,
             environment: environment.clone(),
-            interrupt: Interrupt::default(),
+            interrupt: interrupt.clone(),
         };
         let skills = self.agents.iter().map(|agent| {
             json!({"at": "rig.ts:1:1", "dir": format!("~/.{agent}/skills"), "from": "skills"})
@@ -257,6 +268,48 @@ fn removing_the_worker_closes_admission_before_an_unattended_undo() {
         gate.grant(),
         Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
     ));
+}
+
+#[test]
+fn an_interrupt_after_a_successful_undo_does_not_keep_its_record() {
+    let mut home = Home::new(json!([{
+        "kind": "step",
+        "id": "step:owned",
+        "name": "owned",
+        "strictUndo": true,
+        "check": {"exists": "~/still-there"},
+        "run": {"shell": "touch \"$HOME/installed\""},
+        "undo": {"shell": "rm \"$HOME/installed\""}
+    }]));
+    let (report, lines) = home.apply_with(None, false);
+    assert!(report.stopped.is_none() && report.result.failed.is_empty(), "{report:?} {lines}");
+    assert!(home.path("home/installed").exists());
+
+    home.calls = json!([]);
+    home.write("home/still-there", "keep");
+    let interrupt = Interrupt::default();
+    let raised = interrupt.clone();
+    let mut told = |label: &str| {
+        if label == "step" {
+            raised.raise();
+        }
+    };
+    let options = Options {
+        attendance: Attendance::Attended(Attended::default()),
+        extent: Extent::Everything,
+        dry_run: false,
+    };
+    let (report, lines) = home.apply_while_with(&NoCommit::AsHead, options, &mut told, &interrupt);
+    assert_eq!(
+        report.stopped.as_ref().map(ToString::to_string).as_deref(),
+        Some("interrupted"),
+        "{report:?} {lines}"
+    );
+    assert!(!home.path("home/installed").exists(), "{lines}");
+
+    let (report, lines) = home.apply_with(None, false);
+    assert!(report.stopped.is_none() && report.result.failed.is_empty(), "{report:?} {lines}");
+    assert!(!lines.contains("undo failed"), "{lines}");
 }
 
 #[test]

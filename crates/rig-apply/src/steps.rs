@@ -244,19 +244,21 @@ impl Run<'_> {
                 self.steps.keep_waiting(&before, 0..at + 1);
                 return Err(stopped);
             }
-            let undone = match self.run_step(|run| run.undo(&step, why)) {
-                Ok(undone) => undone,
+            match self.run_step(|run| {
+                let undone = run.undo(&step, why);
+                if undone {
+                    run.steps.installed.remove(at);
+                } else if run.go_on().is_err() {
+                    run.steps.keep_waiting(&before, at..at + 1);
+                }
+                run.save_steps();
+            }) {
+                Ok(()) => {}
                 Err(stopped) => {
-                    self.steps.keep_waiting(&before, 0..at + 1);
+                    self.steps.keep_waiting(&before, 0..at);
                     return Err(stopped);
                 }
-            };
-            if undone {
-                self.steps.installed.remove(at);
-            } else if self.go_on().is_err() {
-                self.steps.keep_waiting(&before, at..at + 1);
             }
-            self.save_steps();
         }
         Ok(())
     }

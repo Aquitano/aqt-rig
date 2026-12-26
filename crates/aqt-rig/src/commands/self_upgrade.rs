@@ -175,7 +175,7 @@ fn install_by_hand(screen: &mut Screen, named: Option<&Release>) {
         "",
         format!("To let mise install it: mise use -g --pin github:Aquitano/aqt-rig@{tool}"),
     );
-    screen.info("", "Then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated.");
+    screen.info("", "Then run aqt-rig resume when status reports a rollback hold, or aqt-rig sync otherwise, which can move the timer to it. Run aqt-rig timer on if status still says the timer is outdated.");
 }
 
 /// What became of the release, with its binary.
