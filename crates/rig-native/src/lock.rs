@@ -28,10 +28,65 @@ impl Drop for Lock {
     }
 }
 
+/// The lock of a folder itself, so every path to it meets the same lock, whatever the home folder of the
+/// run, and nothing is written into it. Dropping it lets the next holder in.
+#[derive(Debug)]
+#[must_use]
+pub struct FolderLock {
+    #[cfg(unix)]
+    _folder: Lock,
+    #[cfg(windows)]
+    _event: std::os::windows::io::OwnedHandle,
+}
+
+impl FolderLock {
+    /// Takes the lock of the folder at `path` without waiting.
+    #[cfg(unix)]
+    pub fn take(path: &Path) -> Result<Self, LockError> {
+        let folder = File::open(path).map_err(|source| failed(path, source))?;
+        Ok(Self { _folder: Lock::of(folder, path)? })
+    }
+
+    /// Takes the lock of the folder at `path` without waiting. It is an event named after the folder,
+    /// since Windows locks no folder, and is there for as long as a process has it open. The Go program
+    /// uses the same name.
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    pub fn take(path: &Path) -> Result<Self, LockError> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::CreateEventW;
+
+        let (volume, index) =
+            crate::links::folder_id(path).map_err(|source| failed(path, source))?;
+        let name = format!("Global\\aqt-rig-folder-{volume:x}-{index:x}\0");
+        let name: Vec<u16> = name.encode_utf16().collect();
+        // SAFETY: the name ends with a zero, and lives until the call returns.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+        let error = io::Error::last_os_error();
+        let is = |code: u32| error.raw_os_error() == Some(code.cast_signed());
+        if event.is_null() {
+            // Another user has it.
+            let is_held = is(ERROR_ACCESS_DENIED);
+            return Err(if is_held { LockError::Held(path.into()) } else { failed(path, error) });
+        }
+        // SAFETY: the call above opened the handle, and nothing else closes it.
+        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        if is(ERROR_ALREADY_EXISTS) {
+            return Err(LockError::Held(path.into()));
+        }
+        Ok(Self { _event: event })
+    }
+}
+
 impl Lock {
     /// Takes the lock at `path` without waiting.
     pub fn take(path: &Path) -> Result<Self, LockError> {
-        let file = open(path)?;
+        Self::of(open(path)?, path)
+    }
+
+    fn of(file: File, path: &Path) -> Result<Self, LockError> {
         match file.try_lock() {
             Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(LockError::Held(path.into())),

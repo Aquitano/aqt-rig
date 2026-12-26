@@ -118,7 +118,7 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			defer func() { _ = held.Release() }()
+			defer held()
 			done, err := rigts.Add(cmd.Context(), repo.Path, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range done.Files {
@@ -154,23 +154,35 @@ func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			defer func() { _ = held.Release() }()
+			defer held()
 			return updateModules(cmd.Context(), sys, g, repo, args)
 		},
 	}
 }
 
-// takeModules takes the run lock, so no two runs change the copies at once, and finishes an add or
-// update that was cut off.
-func takeModules(sys *System, repo string) (*lock.Lock, error) {
-	held, err := takeRunLock(sys)
+// takeModules takes the run lock and the lock of the repo, which runs for other home folders may share,
+// so no two runs change the copies at once. Then it finishes an add or update that was cut off.
+func takeModules(sys *System, repo string) (release func(), err error) {
+	run, err := takeRunLock(sys)
 	if err != nil {
 		return nil, err
 	}
-	if err := rigts.FinishCutOff(repo); err != nil {
-		return nil, errors.Join(err, held.Release())
+	copies, err := lock.TakeFolder(repo)
+	if err != nil {
+		if errors.Is(err, lock.ErrHeld) {
+			err = errRunning
+		}
+		return nil, errors.Join(err, run.Release())
 	}
-	return held, nil
+	release = func() {
+		_ = copies.Release()
+		_ = run.Release()
+	}
+	if err := rigts.FinishCutOff(repo); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // updateModules updates each copy that is as it was copied and differs from the module this

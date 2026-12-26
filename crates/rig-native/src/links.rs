@@ -16,6 +16,8 @@ use crate::records::LinkRecord;
 
 mod paths;
 
+#[cfg(windows)]
+pub(crate) use paths::folder_id;
 use paths::{Identity, identity, inside, linkable, make_folder, parent, remove_link};
 pub use paths::{
     canonical, clean, display, in_home, in_repo, is_link, link_on_the_way, located, make,

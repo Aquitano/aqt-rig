@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use rig_config::{FindRepoError, Machine as Remembered, ProfileChanges, compare_plans, shell_path};
+use rig_native::lock::{FolderLock, Lock};
 use rig_script::BuildError;
 use serde::Serialize;
 
@@ -97,8 +98,7 @@ impl Command for Add {
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let repo = session.repo_to_use("module add")?.repo.path;
-        let _held = session.lock_run()?;
-        library::finish_cut_off(&repo).map_err(Failure::new)?;
+        let _held = take_copies(session, &repo)?;
         let module = operands.first().map(|name| name.to_string_lossy()).unwrap_or_default();
         let added = library::add(&repo, &module, session.release_name()).map_err(Failure::new)?;
         let library::Added { files, untouched } = added;
@@ -137,6 +137,15 @@ impl Outcome for Added {
     }
 }
 
+/// Takes the run lock and the lock of the repo, which runs for other home folders may share, so no two
+/// runs change the copies at once. Then it finishes an add or update that was cut off.
+fn take_copies(session: &Session<'_>, repo: &Path) -> Result<(FolderLock, Lock), Failure> {
+    let run = session.lock_run()?;
+    let held = (FolderLock::take(repo)?, run);
+    library::finish_cut_off(repo).map_err(Failure::new)?;
+    Ok(held)
+}
+
 #[derive(clap::Args)]
 pub struct Update {}
 
@@ -148,8 +157,7 @@ impl Command for Update {
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let repo = session.repo_to_read()?.repo.path;
-        let _held = session.lock_run()?;
-        library::finish_cut_off(&repo).map_err(Failure::new)?;
+        let _held = take_copies(session, &repo)?;
         let mut copies = standing(&repo, session.release_name()).map_err(Failure::new)?;
         let names: Vec<_> = operands.iter().map(|name| name.to_string_lossy()).collect();
         if let Some(name) = names.iter().find(|name| copies.iter().all(|c| c.name != **name)) {

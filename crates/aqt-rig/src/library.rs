@@ -345,7 +345,8 @@ fn place_copy(
 
 /// Puts right what an add or an update that was cut off left beside the copies, before the next one looks
 /// at them: an old copy goes back when none is in its place, and goes when both are as they were copied.
-/// What may be someone's own stops it and stays. The caller holds the run lock.
+/// What may be someone's own stops it and stays. The caller keeps every
+/// other add and update out.
 pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
     // Behind a link, what looks like a leftover is of someone else.
     if let Ok(folder) = folder_of_copy(repo, FOLDER) {

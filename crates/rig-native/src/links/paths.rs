@@ -234,6 +234,12 @@ pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, Li
     }
 }
 
+/// What tells the folder at `path` from every other one: the volume it is on and its number there.
+#[cfg(windows)]
+pub fn folder_id(path: &Path) -> io::Result<(u64, u64)> {
+    system::identity(path, true).map(|Identity(volume, index)| (volume, index))
+}
+
 /// The identity of what `path` leads to, or `None` when it leads to nothing, also because it is a
 /// link that nothing can be opened or made through, such as one that leads to itself.
 fn reached(path: &Path) -> Result<Option<Identity>, LinkError> {

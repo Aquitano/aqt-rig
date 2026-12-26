@@ -24,6 +24,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 )
 
 type copiedModule struct {
@@ -721,6 +722,54 @@ func TestTheNextRunFinishesAnAddOrUpdateThatWasCutOff(t *testing.T) {
 				t.Errorf("modules/agents.ts does not import the copy:\n%s", module)
 			}
 		})
+	}
+}
+
+// Two home folders can share a checkout, so the run lock of one keeps no run of the other out.
+func TestModuleCommandsLeaveACheckoutAloneThatARunForAnotherHomeChanges(t *testing.T) {
+	f := exampleBeforeAdd(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
+	copiedFromAnOlderRelease(t, f)
+	// What the other run has not put in place yet looks like what one that was cut off left.
+	if err := os.Rename(filepath.Join(f.repo, "lib", "agents"), filepath.Join(f.repo, "lib", ".agents.aqt-rig-old")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(f.home, "alias")
+	if err := os.Symlink(f.repo, alias); err != nil {
+		alias = f.repo
+	}
+	before := f.shot(f.repo)
+	other, err := lock.TakeFolder(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{f.repo, alias} {
+		for _, args := range [][]string{{"add", "git"}, {"update"}, {"update", "agents", "--json"}} {
+			f.expect(1, append([]string{"--repo", repo, "module"}, args...)...)
+			if said := f.out.String() + f.err.String(); !strings.Contains(said, "another aqt-rig run is in progress") {
+				t.Errorf("module %v says %s", args, said)
+			}
+		}
+	}
+	f.expect(0, "--repo", f.repo, "module", "outdated")
+	if after := f.shot(f.repo); !reflect.DeepEqual(after, before) {
+		t.Errorf("the checkout holds\n%v\nand before\n%v", after, before)
+	}
+
+	elsewhere := exampleBeforeAdd(t)
+	elsewhere.expect(0, "--repo", elsewhere.repo, "module", "add", "git")
+
+	if err := other.Release(); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(0, "--repo", alias, "module", "update")
+	f.expect(0, "--repo", f.repo, "module", "add", "git")
+	var names []string
+	for _, copied := range readManifest(t, f.repo) {
+		names = append(names, copied.Name)
+	}
+	if !slices.Equal(names, []string{"agents", "git"}) {
+		t.Errorf("the manifest lists %v", names)
 	}
 }
 

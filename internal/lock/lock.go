@@ -16,7 +16,7 @@ var ErrHeld = errors.New("another run holds the lock")
 
 // Lock is a held lock.
 type Lock struct {
-	file *flock.Flock
+	release func() error
 }
 
 // Take takes the lock at path without waiting, creating its folder with mode 0700.
@@ -32,7 +32,17 @@ func Take(path string) (*Lock, error) {
 	if !taken {
 		return nil, fmt.Errorf("%s: %w", path, ErrHeld)
 	}
-	return &Lock{file}, nil
+	return &Lock{file.Unlock}, nil
+}
+
+// TakeFolder takes the lock of the folder at path without waiting. It is of the folder itself, so every
+// path to it meets the same lock, whatever the home folder of the run, and nothing is written into it.
+func TakeFolder(path string) (*Lock, error) {
+	release, err := takeFolder(path)
+	if err != nil {
+		return nil, fmt.Errorf("take the lock of the folder %s: %w", path, err)
+	}
+	return &Lock{release}, nil
 }
 
 // Wait takes the lock at path, waiting while another process holds it.
@@ -44,10 +54,10 @@ func Wait(path string) (*Lock, error) {
 	if err := file.Lock(); err != nil {
 		return nil, fmt.Errorf("take the lock %s: %w", path, err)
 	}
-	return &Lock{file}, nil
+	return &Lock{file.Unlock}, nil
 }
 
 // Release lets the next run through.
 func (l *Lock) Release() error {
-	return l.file.Unlock()
+	return l.release()
 }
