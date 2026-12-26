@@ -12,6 +12,9 @@ use crate::is_missing;
 
 use tempfile::TempPath;
 
+#[cfg(windows)]
+mod access;
+
 /// Starts the name of every temporary file, also in a folder of the owner's, so it says whose it is.
 pub const TEMPORARY: &str = ".aqt-rig-tmp-";
 /// What Go releases before 0.12 began them with. Other programs may do so too.
@@ -232,7 +235,8 @@ fn displaced_suffix(path: &Path) -> OsString {
 
 /// Replaces the file at `path` with `new` while it holds `expected`, where `None` is a path that
 /// holds nothing or a dead link. A link is compared by what it leads to, and the link itself is
-/// replaced. A file keeps its mode, and a new one gets 0600, or 0700 in place of a link to a script.
+/// replaced. A file keeps its mode, and a new one gets 0600, or 0700 in place of a link to a script. On
+/// Windows a file keeps who may open it: see [`stage`].
 ///
 /// The new file and the old one change places in one step, so a change that lands just before is
 /// found and put back. Windows takes two steps, and a change that lands between them stays. Some file
@@ -260,7 +264,7 @@ pub fn replace_checked(
             }
         });
     }
-    match system::exchange(staged, path, At::Owners) {
+    match system::exchange(staged, path, At::Replaced) {
         Exchange::Displaced(old) => match holds(&old, expected) {
             Ok(true) => Ok(()),
             Ok(false) => Err(put_back(old, path, new).unwrap_or_else(raced)),
@@ -287,7 +291,7 @@ pub fn replace_checked(
     }
 }
 
-/// Copies the file at `path`, which holds `expected`, with its mode to the first free path of
+/// Copies the file at `path`, which holds `expected`, with its mode or access list to the first free path of
 /// `<path>.pre-aqt-rig`, `<path>.pre-aqt-rig-2` and so on.
 pub fn keep_copy(path: &Path, expected: &[u8]) -> Result<PathBuf, ChangeError> {
     let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
@@ -386,6 +390,8 @@ fn strand(old: TempPath, path: &Path) -> ChangeError {
 /// Whose version is at a path that is exchanged.
 #[derive(Clone, Copy)]
 enum At {
+    /// The owner's, which the staged version was made to replace.
+    Replaced,
     Owners,
     Ours,
 }
@@ -403,19 +409,29 @@ enum Exchange {
 }
 
 /// Writes `data` to a file beside `path`, for a caller that then renames it there. It is on disk when
-/// this returns.
+/// this returns. On Windows it has no mode. There nobody can open it who may not open the file at `path`,
+/// from the moment it is created, and it fails when that cannot be told or done.
 pub fn stage(path: &Path, data: &[u8], mode: u32) -> io::Result<TempPath> {
-    let mut file = tempfile::Builder::new().prefix(TEMPORARY).tempfile_in(folder_of(path))?;
+    let mut draft = tempfile::Builder::new();
+    draft.prefix(TEMPORARY);
+    #[cfg(unix)]
+    let mut file = draft.tempfile_in(folder_of(path))?;
+    #[cfg(windows)]
+    let access = access::Access::at(path)?;
+    #[cfg(windows)]
+    let mut file =
+        draft.make_in(folder_of(path), |at| access::Access::create(at, access.as_ref()))?;
     file.write_all(data)?;
     #[cfg(unix)]
     file.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
     #[cfg(windows)]
     let _ = mode;
+    #[cfg(windows)]
+    if let Some(access) = access {
+        access.keep(file.as_file())?;
+    }
     file.as_file().sync_all()?;
-    // Windows marks a temporary file as one, which keep takes back.
-    let (file, staged) = file.keep()?;
-    drop(file);
-    TempPath::try_from_path(staged)
+    Ok(file.into_temp_path())
 }
 
 /// The mode a new file at `path` takes. A link gives only the execute bit of what it leads to: a
@@ -571,6 +587,7 @@ mod system {
     use tempfile::TempPath;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
+    use super::access::Access;
     use super::{At, DISPLACED, Exchange, displaced_suffix};
 
     /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
@@ -582,7 +599,12 @@ mod system {
         if let Err(source) = rename_new(path, &displaced) {
             return Exchange::Failed { staged, source };
         }
-        match rename_new(&staged, path) {
+        // Someone may have closed the file since the staged version took over who may open it.
+        let is_kept = match at {
+            At::Replaced => Access::check_kept(&staged, &displaced),
+            At::Owners | At::Ours => Ok(()),
+        };
+        match is_kept.and_then(|()| rename_new(&staged, path)) {
             Ok(()) => Exchange::Displaced(displaced),
             Err(source) if rename_new(&displaced, path).is_ok() => {
                 Exchange::Failed { staged, source }
@@ -596,8 +618,9 @@ mod system {
         let name = staged.file_name().unwrap_or_default().to_string_lossy();
         let mut aside = OsString::from(name.split(DISPLACED).next().unwrap_or_default());
         aside.push("~");
-        if matches!(at, At::Owners) {
-            aside.push(displaced_suffix(path));
+        match at {
+            At::Replaced | At::Owners => aside.push(displaced_suffix(path)),
+            At::Ours => {}
         }
         staged.with_file_name(aside)
     }
@@ -615,7 +638,7 @@ mod system {
     }
 
     /// `path` as Windows takes it, ending in a zero, also when it is longer than 260 characters.
-    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    pub fn wide(path: &Path) -> io::Result<Vec<u16>> {
         const LONGEST_FOLDER: usize = 248;
         let mut name: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
         if name.contains(&0) {

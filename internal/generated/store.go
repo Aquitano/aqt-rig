@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // A generated file is a store of the engine. A file written key by key has an address per leaf,
@@ -156,13 +157,16 @@ func keepCopy(path string) (string, error) {
 		return "", err
 	}
 	copied := links.FreeBackup(path + ".pre-aqt-rig")
-	file, err := os.OpenFile(copied, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, keep, err := state.CreateLike(copied, original)
 	if err != nil {
 		return "", err
 	}
 	_, err = file.Write(data)
 	if err == nil {
 		err = file.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = keep()
 	}
 	if err == nil {
 		err = file.Sync()

@@ -712,7 +712,7 @@ func recordsName(target string) string {
 
 // WriteFile replaces a file atomically: it writes a temporary file beside it and renames that
 // into place, so the file is never cut short. Missing folders are created with mode 0700, and
-// the file has mode 0600.
+// the file has mode 0600. On Windows a file that is replaced keeps its access list: see CreateLike.
 func WriteFile(path string, data []byte) error {
 	return write(path, data, func(string) os.FileMode { return 0o600 }, nil)
 }
@@ -819,13 +819,16 @@ func write(path string, data []byte, mode func(path string) os.FileMode, ready f
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), tempPrefix+"*")
+	temp, keep, err := createTemp(path)
 	if err != nil {
 		return err
 	}
 	_, writeErr := temp.Write(data)
 	if writeErr == nil {
 		writeErr = temp.Chmod(mode(path))
+	}
+	if writeErr == nil {
+		writeErr = keep()
 	}
 	if writeErr == nil {
 		writeErr = temp.Sync()
