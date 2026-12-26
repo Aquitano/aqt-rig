@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use include_dir::{Dir, include_dir};
-use rig_native::atomic::{ChangeError, Whose, rename_new, sweep, write_private};
+use rig_native::atomic::{ChangeError, TEMPORARY, Whose, rename_new, sweep, write_private};
 use rig_native::links::link_on_the_way;
 use rig_native::{hex, if_there, is_missing};
 use rig_script::specifiers;
@@ -129,6 +129,14 @@ pub enum CopyError {
         "an update that was cut off left your copy at {0}: it is not the copy {MANIFEST} lists; move what you need out of it and remove it"
     )]
     LeftAside(String),
+    #[error(
+        "an update that was cut off left your copy at {old}, and {path} holds something else now; move what you need out of one of them and remove it"
+    )]
+    Both { old: String, path: String },
+    #[error(
+        "{0} is not what an add or an update of aqt-rig leaves there when it is cut off; move what you need out of it and remove it"
+    )]
+    NotLeft(String),
 }
 
 /// What a copy of a module changed in the repo.
@@ -327,7 +335,7 @@ fn place_copy(
             Err(source) => CopyError::Aside { why: why.into(), old: old.clone(), source },
         })
     };
-    remove_folder(&staged).map_err(failed)?;
+    clear_staged(repo, into, None, files)?;
     if let Err(why) = place() {
         remove_folder(&staged).map_err(failed)?;
         return Err(why);
@@ -336,27 +344,35 @@ fn place_copy(
 }
 
 /// Puts right what an add or an update that was cut off left beside the copies, before the next one looks
-/// at them: an old copy goes back when none is in its place, and goes when it is as it was copied. The
-/// caller holds the run lock.
+/// at them: an old copy goes back when none is in its place, and goes when both are as they were copied.
+/// What may be someone's own stops it and stays. The caller holds the run lock.
 pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
     sweep(&repo.join(FOLDER), Whose::Owners, SystemTime::now())?;
     for copied in Manifest::read(repo)?.modules {
         let path = &copied.path;
         let Some(folder) = path.rfind('/').map_or(Some(""), |at| path.get(..at)) else { continue };
-        if !folder.is_empty() && folder_of_copy(repo, folder).is_err() {
+        let is_reached = folder.is_empty() || folder_of_copy(repo, folder).is_ok();
+        if !is_reached || link_on_the_way(repo, path).is_some() {
             continue;
         }
         let (staged, old) = (beside(repo, path, NEW), beside(repo, path, OLD));
         let failed = |source| CopyError::File { file: path.clone(), source };
         let kept = |source| CopyError::File { file: sibling(path, NEW), source };
-        remove_folder(&staged).map_err(kept)?;
-        if old.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            continue;
+        let ships = shipped(&copied.name);
+        clear_staged(repo, path, Some(&copied.hash), ships.as_ref().unwrap_or(&Files::new()))?;
+        match if_there(old.symlink_metadata()).map_err(failed)? {
+            None => continue,
+            Some(info) if !info.is_dir() => return Err(CopyError::NotLeft(sibling(path, OLD))),
+            Some(_) => {}
         }
         let at = repo.join(path);
         if at.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound) {
             rename_new(&old, &at).map_err(failed)?;
         } else if files_in(&old).is_ok_and(|files| hash(&files) == copied.hash) {
+            let own = read_copy(repo, path);
+            if !own.is_ok_and(|own| is_as_copied(&own, &copied, ships.as_ref())) {
+                return Err(CopyError::Both { old: sibling(path, OLD), path: path.clone() });
+            }
             discard(&old, &staged).map_err(kept)?;
         } else {
             return Err(CopyError::LeftAside(sibling(path, OLD)));
@@ -365,8 +381,50 @@ pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
     Ok(())
 }
 
-/// Removes an old copy under the name of a staged one, which the next run removes without a look, so a
-/// removal that is cut off leaves no part of the old one that reads as edited.
+/// Removes the folder a new copy is written in, or an old one is removed in, once every file in it is
+/// known: it is the copy of that hash, or part of the module that ships.
+fn clear_staged(
+    repo: &Path,
+    into: &str,
+    copied: Option<&str>,
+    shipped: &Files,
+) -> Result<(), CopyError> {
+    let staged = beside(repo, into, NEW);
+    let is_folder = match if_there(staged.symlink_metadata()) {
+        Ok(None) => return Ok(()),
+        Ok(Some(info)) => info.is_dir(),
+        Err(_) => false,
+    };
+    let is_known = |(file, data): (&String, &Vec<u8>)| {
+        shipped.get(file).is_some_and(|text| with_lf(data) == *text)
+            || is_start_of(file, data, shipped)
+    };
+    let is_left = is_folder
+        && files_in(&staged).is_ok_and(|files| {
+            copied.is_some_and(|copied| hash(&files) == copied) || files.iter().all(is_known)
+        });
+    if !is_left {
+        return Err(CopyError::NotLeft(sibling(into, NEW)));
+    }
+    remove_folder(&staged).map_err(|source| CopyError::File { file: sibling(into, NEW), source })
+}
+
+/// Whether a file has the name of a temporary one, in this program or in Go, and holds a file of the
+/// module, or its start.
+fn is_start_of(file: &str, data: &[u8], shipped: &Files) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let is_go = name.strip_prefix('.').and_then(|name| name.rsplit_once('.')).is_some_and(
+        |(name, random)| {
+            let is_random = |byte| matches!(byte, b'A'..=b'Z' | b'2'..=b'7');
+            !name.is_empty() && random.len() == 26 && random.bytes().all(is_random)
+        },
+    );
+    (is_go || name.len() > TEMPORARY.len() && name.starts_with(TEMPORARY))
+        && shipped.values().any(|text| text.starts_with(data))
+}
+
+/// Removes an old copy under the name of a staged one, so the next run does not take what a removal that
+/// is cut off leaves for the copy to put back.
 fn discard(old: &Path, staged: &Path) -> io::Result<()> {
     rename_new(old, staged)?;
     remove_folder(staged)

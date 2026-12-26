@@ -262,7 +262,7 @@ func thereAlready(manifest Manifest, into, module string) error {
 // one beside its place, where FinishCutOff finds it.
 func placeCopy(root *os.Root, into string, was, files map[string][]byte) error {
 	staged, old := beside(into, "new"), beside(into, "old")
-	if err := root.RemoveAll(staged); err != nil {
+	if err := clearStaged(root, staged, "", files); err != nil {
 		return err
 	}
 	for _, file := range slices.Sorted(maps.Keys(files)) {
@@ -298,7 +298,8 @@ func placeCopy(root *os.Root, into string, was, files map[string][]byte) error {
 
 // FinishCutOff puts right what an add or an update that was cut off left beside the copies in repo,
 // before the next one looks at them: an old copy goes back when none is in its place, and goes when
-// it is as it was copied. The caller keeps every other add and update out.
+// both are as they were copied. What may be someone's own stops it and stays. The caller keeps every
+// other add and update out.
 func FinishCutOff(repo string) (err error) {
 	manifest, root, err := openCopies(repo)
 	if err != nil {
@@ -318,14 +319,17 @@ func FinishCutOff(repo string) (err error) {
 
 func finishCopy(root *os.Root, c CopiedModule) error {
 	staged, old := beside(c.Path, "new"), beside(c.Path, "old")
-	if err := root.RemoveAll(staged); err != nil {
+	if err := clearStaged(root, staged, c.Hash, shippedFiles(c.Name)); err != nil {
 		return err
 	}
-	if _, err := root.Lstat(old); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
+	info, err := root.Lstat(old)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
 		return err
+	case !info.IsDir():
+		return notLeft(old)
 	}
 	if _, err := root.Lstat(c.Path); errors.Is(err, fs.ErrNotExist) {
 		return root.Rename(old, c.Path)
@@ -337,11 +341,59 @@ func finishCopy(root *os.Root, c CopiedModule) error {
 	if err != nil {
 		return fmt.Errorf("an update that was cut off left your copy at %s: %w", old, err)
 	}
+	if _, err := pristineCopy(root, c); err != nil {
+		return fmt.Errorf("an update that was cut off left your copy at %s, and %s holds something else now; move what you need out of one of them and remove it", old, c.Path)
+	}
 	return discard(root, old, staged)
 }
 
-// discard removes the old copy under the name of a staged one, which the next run removes without a
-// look, so a removal that is cut off does not leave a part of old that reads as edited.
+// clearStaged removes the folder a new copy is written in, or an old one is removed in, once every file
+// in it is known: it is the copy of that hash, or part of the module shipped.
+func clearStaged(root *os.Root, staged, hash string, shipped map[string][]byte) error {
+	info, err := root.Lstat(staged)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return notLeft(staged)
+	}
+	files, err := moduleFiles(root.FS(), staged)
+	if err != nil {
+		return notLeft(staged)
+	}
+	if hashFiles(files) != hash {
+		for file, data := range files {
+			text, ships := shipped[file]
+			if known := ships && holds(files, file, text) || isStartOf(file, data, shipped); !known {
+				return notLeft(staged)
+			}
+		}
+	}
+	return root.RemoveAll(staged)
+}
+
+func notLeft(path string) error {
+	return fmt.Errorf("%s is not what an add or an update of aqt-rig leaves there when it is cut off; move what you need out of it and remove it", path)
+}
+
+// temporary is the name of a file that a write which was cut off left, in this program and in Rust.
+var temporary = regexp.MustCompile(`^(\..+\.[A-Z2-7]{26}|\.aqt-rig-tmp-.+)$`)
+
+// isStartOf says whether file is a temporary one that holds a file of the module, or its start.
+func isStartOf(file string, data []byte, shipped map[string][]byte) bool {
+	if !temporary.MatchString(path.Base(file)) {
+		return false
+	}
+	for _, text := range shipped {
+		if bytes.HasPrefix(text, data) {
+			return true
+		}
+	}
+	return false
+}
+
+// discard removes the old copy under the name of a staged one, so the next run does not take what a
+// removal that is cut off leaves for the copy to put back.
 func discard(root *os.Root, old, staged string) error {
 	if err := root.Rename(old, staged); err != nil {
 		return err

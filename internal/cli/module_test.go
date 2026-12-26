@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -107,9 +108,13 @@ func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
 // holds now, as a copy of an older module looks.
 func copiedFromAnOlderRelease(t *testing.T, f *fixture) {
 	t.Helper()
-	agents := filepath.Join(f.repo, "lib", "agents")
+	asAnOlderReleaseCopied(t, f, "agents")
+}
+
+func asAnOlderReleaseCopied(t *testing.T, f *fixture, module string) {
+	t.Helper()
 	m := readManifest(t, f.repo)[0]
-	m.Version, m.Hash = "1.0.0", moduleHash(t, agents)
+	m.Version, m.Hash = "1.0.0", moduleHash(t, filepath.Join(f.repo, "lib", module))
 	data, err := json.MarshalIndent(map[string][]copiedModule{"modules": {m}}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -769,6 +774,141 @@ func TestAnOldCopyRemovedHalfwayDoesNotStopTheNextUpdate(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "module", "update")
 	if entries, err := os.ReadDir(lib); err != nil || len(entries) != 2 {
 		t.Errorf("lib holds %v, %v", entries, err)
+	}
+}
+
+// What stands where an add or an update keeps a copy for a moment is removed only when all of it is
+// known to be aqt-rig's. Everything else stops the command, and stays with the copy as it is.
+func TestModuleCommandsRemoveNothingTheyCannotVerify(t *testing.T) {
+	const mine = "export const mine = 1;\n"
+	write := func(t *testing.T, file, text string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(t *testing.T, to, at string) {
+		t.Helper()
+		if err := os.Symlink(to, at); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
+	}
+	rename := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each gets where the copy goes, the two folders beside it, and a folder of the owner elsewhere.
+	leftovers := map[string]struct {
+		leave func(t *testing.T, at, staged, old, elsewhere string)
+		// name is the folder that the command names, and update says that it needs a copy to update.
+		name   string
+		update bool
+	}{
+		"a file of the owner in the new copy": {func(t *testing.T, _, staged, _, _ string) {
+			t.Helper()
+			write(t, filepath.Join(staged, "mine.ts"), mine)
+		}, "new", false},
+		"an edited file in the new copy": {func(t *testing.T, _, staged, _, _ string) {
+			t.Helper()
+			write(t, filepath.Join(staged, "index.ts"), mine)
+		}, "new", false},
+		"a file named as a temporary one": {func(t *testing.T, _, staged, _, _ string) {
+			t.Helper()
+			write(t, filepath.Join(staged, ".aqt-rig-tmp-abcdef"), mine)
+		}, "new", false},
+		"a link as the new copy": {func(t *testing.T, _, staged, _, elsewhere string) {
+			t.Helper()
+			link(t, elsewhere, staged)
+		}, "new", false},
+		"a link in the new copy": {func(t *testing.T, _, staged, _, elsewhere string) {
+			t.Helper()
+			write(t, filepath.Join(staged, "index.ts"), mine)
+			if err := os.Remove(filepath.Join(staged, "index.ts")); err != nil {
+				t.Fatal(err)
+			}
+			link(t, filepath.Join(elsewhere, "mine.ts"), filepath.Join(staged, "index.ts"))
+		}, "new", false},
+		"a file as the new copy": {func(t *testing.T, _, staged, _, _ string) {
+			t.Helper()
+			write(t, staged, mine)
+		}, "new", false},
+		"a folder of the owner in place of the old copy": {func(t *testing.T, at, _, old, _ string) {
+			t.Helper()
+			rename(t, at, old)
+			write(t, filepath.Join(at, "mine.ts"), mine)
+		}, "old", true},
+		"an edited copy beside the old one": {func(t *testing.T, at, _, old, _ string) {
+			t.Helper()
+			if err := os.CopyFS(old, os.DirFS(at)); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(at, "index.ts"), mine)
+		}, "old", true},
+		"a link as the old copy, and none in its place": {func(t *testing.T, at, _, old, elsewhere string) {
+			t.Helper()
+			rename(t, at, filepath.Join(elsewhere, "moved"))
+			link(t, elsewhere, old)
+		}, "old", true},
+	}
+	for _, module := range []string{"agents", "argus"} {
+		for name, leftover := range leftovers {
+			for _, command := range []string{"add", "update"} {
+				if command == "add" && leftover.update {
+					continue
+				}
+				t.Run(module+" "+command+" with "+name, func(t *testing.T) {
+					f := exampleBeforeAdd(t)
+					lib, elsewhere := filepath.Join(f.repo, "lib"), filepath.Join(f.home, "elsewhere")
+					at := filepath.Join(lib, module)
+					if command == "update" {
+						f.expect(0, "--repo", f.repo, "module", "add", module)
+						f.write(f.repo, "lib/"+module+"/gone.ts", "export const gone = 1;\n")
+						asAnOlderReleaseCopied(t, f, module)
+					}
+					write(t, filepath.Join(elsewhere, "mine.ts"), mine)
+					leftover.leave(t, at, filepath.Join(lib, "."+module+".aqt-rig-new"), filepath.Join(lib, "."+module+".aqt-rig-old"), elsewhere)
+					before := []map[string]string{f.shot(f.repo), f.shot(elsewhere)}
+					f.expect(1, "--repo", f.repo, "module", command, module)
+					if after := []map[string]string{f.shot(f.repo), f.shot(elsewhere)}; !reflect.DeepEqual(after, before) {
+						t.Errorf("the command changed\n%v\nto\n%v", before, after)
+					}
+					named := "lib/." + module + ".aqt-rig-" + leftover.name
+					if !strings.Contains(f.err.String(), named) || !strings.Contains(f.err.String(), "remove") {
+						t.Errorf("it does not say what to do about %s:\n%s", named, f.err.String())
+					}
+				})
+			}
+		}
+	}
+}
+
+// A run that is killed while it writes the new copy leaves some of its files, and the start of one under
+// a temporary name, which differs between the two programs.
+func TestTheNextRunFinishesANewCopyThatWasCutOffWhileItWasWritten(t *testing.T) {
+	for name, temporary := range map[string]string{"Go": ".index.ts.ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Rust": ".aqt-rig-tmp-a1B2c3"} {
+		for _, command := range []string{"add", "update"} {
+			t.Run(command+" after "+name, func(t *testing.T) {
+				f := exampleBeforeAdd(t)
+				f.expect(0, "--repo", f.repo, "module", "add", "agents")
+				lib := filepath.Join(f.repo, "lib")
+				shipped := moduleHash(t, filepath.Join(lib, "agents"))
+				adapter, index := mustRead(t, filepath.Join(lib, "agents", "adapter.ts")), mustRead(t, filepath.Join(lib, "agents", "index.ts"))
+				if command == "update" {
+					f.write(f.repo, "lib/agents/gone.ts", "export const gone = 1;\n")
+					copiedFromAnOlderRelease(t, f)
+				} else if err := os.RemoveAll(filepath.Join(lib, "agents")); err != nil {
+					t.Fatal(err)
+				}
+				f.write(f.repo, "lib/.agents.aqt-rig-new/adapter.ts", adapter)
+				f.write(f.repo, "lib/.agents.aqt-rig-new/"+temporary, index[:len(index)/2])
+				f.expect(0, "--repo", f.repo, "module", command, "agents")
+				if entries, err := os.ReadDir(lib); err != nil || len(entries) != 2 || moduleHash(t, filepath.Join(lib, "agents")) != shipped {
+					t.Errorf("lib holds %v, %v", entries, err)
+				}
+			})
+		}
 	}
 }
 
