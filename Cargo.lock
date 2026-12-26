@@ -59,6 +59,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dialoguer",
+ "fastrand",
  "gethostname",
  "include_dir",
  "mimalloc",
@@ -2218,6 +2219,7 @@ name = "rig-config"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "fastrand",
  "gethostname",
  "icu_casemap",
  "icu_properties",
@@ -2240,6 +2242,7 @@ dependencies = [
 name = "rig-domain"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "trybuild",
 ]
 
@@ -2247,6 +2250,7 @@ dependencies = [
 name = "rig-files"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "rig-config",
  "rig-domain",
  "rig-native",
@@ -2263,6 +2267,7 @@ name = "rig-native"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "fastrand",
  "libc",
  "num-bigint 0.4.8",
  "rig-domain",
@@ -2294,6 +2299,7 @@ dependencies = [
 name = "rig-state"
 version = "0.0.0"
 dependencies = [
+ "fastrand",
  "jiff",
  "rig-config",
  "rig-files",

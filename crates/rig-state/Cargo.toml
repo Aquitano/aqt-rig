@@ -19,6 +19,7 @@ sha2 = "0.11.3"
 thiserror = "2.0.24"
 
 [dev-dependencies]
+fastrand.workspace = true
 tempfile.workspace = true
 
 [lints]

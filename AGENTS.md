@@ -13,6 +13,7 @@ mise run test --since HEAD   # the same, for what is not committed yet
 mise run test-all   # every workspace test, with TypeScript checks
 mise run sim     # sync and apply scenarios in temporary homes
 mise exec -- cargo test --locked -p aqt-rig --test scenarios s11_   # one scenario
+mise exec -- cargo test --locked --workspace --test properties   # generated histories and round trips with fixed seeds, also part of test-all and CI
 mise run lint-rust
 mise run fmt
 mise run release-check   # local release smoke test, with musl-tools and the musl target on Linux
