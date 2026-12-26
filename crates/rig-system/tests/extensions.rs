@@ -66,7 +66,10 @@ fn a_changed_install_is_repaired_even_when_the_commit_is_unchanged() {
     use std::os::unix::fs::symlink;
     const ENTRY: &str = "extensions/a/index.ts";
     const HELPER: &str = "extensions/lib/helper.ts";
-    let drifts: [(&str, bool, Drift); 9] = [
+    let drifts: [(&str, bool, Drift); 10] = [
+        ("extra entry point", false, |install, _| {
+            fs::write(install.join("extensions/lib/index.ts"), "// extra").unwrap();
+        }),
         ("empty", false, |install, _| fs::write(install.join(ENTRY), "").unwrap()),
         ("other text", false, |install, _| fs::write(install.join(HELPER), "// hElper").unwrap()),
         ("gone", false, |install, _| fs::remove_file(install.join(HELPER)).unwrap()),

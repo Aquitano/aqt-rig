@@ -102,8 +102,8 @@ pub struct Flagged {
 /// What the ref of a branch starts with.
 const HEADS: &str = "refs/heads/";
 
-/// The bytes each file had when it was read, or `None` for one that was not there.
-pub type Contents = BTreeMap<RepoPath, Option<Vec<u8>>>;
+/// Keep every read. A file imported by rig.ts can also select a profile or supply a preference.
+pub type Contents = Vec<(RepoPath, Option<Vec<u8>>)>;
 
 #[derive(Default)]
 struct OnDisk {
@@ -250,14 +250,18 @@ impl<M: Mode> Git<M> {
         let on_disk: BTreeSet<_> = disk.regular.iter().chain(&disk.other).collect();
         let gone = committed.keys().filter(|path| !on_disk.contains(path));
         found.extend(gone.map(|path| departed(path, Departure::Differs)));
-        let known: BTreeSet<_> = found.iter().map(|departed| departed.path.clone()).collect();
-        for (path, bytes) in read.iter().filter(|(path, _)| !known.contains(path)) {
+        let mut known: BTreeSet<_> = found.iter().map(|departed| departed.path.clone()).collect();
+        for (path, bytes) in read {
+            if known.contains(path) {
+                continue;
+            }
             let how = match (bytes, committed.get(path)) {
                 (Some(bytes), Some(Some(blob))) if self.is_blob(path, bytes, blob)? => continue,
                 (Some(_), None) => Departure::NotInHead { ignored_by: None },
                 (None, _) if !committed.keys().any(|held| held.is_or_is_in(path)) => continue,
                 (Some(_), Some(_)) | (None, _) => Departure::Differs,
             };
+            known.insert(path.clone());
             found.push(departed(path, how));
         }
         self.name_rules(paths, &mut found);

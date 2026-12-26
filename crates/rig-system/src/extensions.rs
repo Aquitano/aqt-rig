@@ -163,14 +163,32 @@ pub fn install_extensions(
     remove_others(&at, &install)
 }
 
-/// Whether an install still has each entry as the commit has it.
+/// The editor helper can summarize a whole folder, hiding extra entry points.
+fn only_installed_files(install: &Path, entries: &[Entry]) -> io::Result<bool> {
+    let mut want: BTreeSet<_> = entries.iter().map(|e| e.path.local(install)).collect();
+    want.insert(install.join(HELPER));
+    let mut folders = vec![install.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(folder)? {
+            let item = item?;
+            if item.file_type()?.is_dir() {
+                folders.push(item.path());
+            } else if !want.remove(&item.path()) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(want.is_empty())
+}
+
+/// Whether an install still has exactly the entries of the commit and the helper.
 fn holds(install: &Path, entries: &[Entry]) -> bool {
     entries.iter().all(|Entry { kind, object, path }| {
         read_installed(install, path).is_ok_and(|(data, is_script)| {
             is_unfiltered_blob(&data, object)
                 && (cfg!(windows) || is_script == (*kind == Kind::Script))
         })
-    })
+    }) && only_installed_files(install, entries).unwrap_or(false)
 }
 
 /// Reads a file of an install, and whether it is executable. An install has no links, so one on the way is

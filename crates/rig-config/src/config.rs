@@ -176,7 +176,7 @@ impl Config {
         let machines = read_machines(tree.root());
         let mut read = Contents::from([(RIG_FILE.into(), rig_data)]);
         if let Ok(data) = machines.clone().transpose() {
-            read.insert(MACHINES_FILE.into(), data);
+            read.push((MACHINES_FILE.into(), data));
         }
         let mut config = Self {
             has_rig_file,
@@ -434,7 +434,7 @@ impl Config {
         let built_from = self.built_from.iter().flatten().cloned();
         let mut inputs: Vec<_> = std::iter::once(RIG_FILE.to_owned()).chain(built_from).collect();
         for PreferenceFile { name, data } in shared {
-            read.insert(name.as_str().into(), data);
+            read.push((name.as_str().into(), data));
             inputs.push(name);
         }
         for call in &profile.calls {

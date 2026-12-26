@@ -916,6 +916,14 @@ fn what_was_read_departs_from_a_commit_whatever_the_disk_holds_now() {
                 .collect::<Vec<_>>()
         };
         let differs = |file: &str| vec![(file.to_owned(), Departure::Differs)];
+        let reads = Contents::from([
+            ("rig.ts".into(), Some(b"draft\n".to_vec())),
+            ("rig.ts".into(), Some(b"two\n".to_vec())),
+        ]);
+        let source = Git::new(config.clone(), "main".into(), None);
+        let found = source.departures(None, &["rig.ts".into()], &reads).unwrap();
+        assert_eq!(found.len(), 1, "an earlier read used a discarded draft");
+        assert_eq!(found[0].how, Departure::Differs);
         assert_eq!(departs(None, "rig.ts", Some("two\n")), []);
         assert_eq!(departs(None, "rig.ts", Some("two\r\n")), [], "git changes the line ending");
         assert_eq!(departs(None, "rig.ts", Some("one\n")), differs("rig.ts"));
