@@ -1330,6 +1330,15 @@ func (r Repo) Departures(ctx context.Context, files []string, reads ...map[strin
 			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
+	departed, err = r.departedSince(ctx, departed, reads, head)
+	if err != nil {
+		return nil, err
+	}
+	r.nameIgnoreRules(ctx, files, departed)
+	return departed, nil
+}
+
+func (r Repo) departedSince(ctx context.Context, departed []Departed, reads []map[string][]byte, head map[string]string) ([]Departed, error) {
 	for _, read := range reads {
 		for _, file := range slices.Sorted(maps.Keys(read)) {
 			if slices.ContainsFunc(departed, func(d Departed) bool { return d.File == file }) {
@@ -1344,7 +1353,6 @@ func (r Repo) Departures(ctx context.Context, files []string, reads ...map[strin
 			}
 		}
 	}
-	r.nameIgnoreRules(ctx, files, departed)
 	return departed, nil
 }
 

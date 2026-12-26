@@ -214,16 +214,10 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		r.afterRelease = map[string]generated.Restoration{}
 	}
 	var err error
-	if !opts.DryRun {
-		if r.skillsLock, err = lock.Take(r.store.SkillsLock()); err != nil {
-			return Report{Incomplete: []Gap{GapStopped}}, err
-		}
-		defer func() {
-			if r.skillsLock != nil {
-				_ = r.skillsLock.Release()
-			}
-		}()
+	if err := r.lockSkills(); err != nil {
+		return Report{Incomplete: []Gap{GapStopped}}, err
 	}
+	defer r.releaseSkills()
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{Incomplete: []Gap{GapStopped}}, fmt.Errorf("read the state: %w", err)
 	}
@@ -265,6 +259,21 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	reached(engine.Based)
 	r.report.Saved = result
 	return r.report, err
+}
+
+func (r *run) lockSkills() error {
+	if r.opts.DryRun {
+		return nil
+	}
+	var err error
+	r.skillsLock, err = lock.Take(r.store.SkillsLock())
+	return err
+}
+
+func (r *run) releaseSkills() {
+	if r.skillsLock != nil {
+		_ = r.skillsLock.Release()
+	}
 }
 
 // A step can run skill install --global. Keep the run lock and let the child
