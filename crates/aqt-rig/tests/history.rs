@@ -145,8 +145,8 @@ export default rig({{
         (output.status.code(), serde_json::from_slice(&output.stdout).unwrap())
     }
 
-    /// What a sync that the timer started reports to `machine.yaml`'s address, as its event and source.
-    fn sync_reported(&self) -> (Option<i32>, String) {
+    /// What a command reports to `machine.yaml`'s address, including the body seen by the Hub.
+    fn reported(&self, command: &mut Command) -> (Output, String, String) {
         let hub = TcpListener::bind("127.0.0.1:0").unwrap();
         let folder = self.home().join(".config/aqt-rig");
         fs::create_dir_all(&folder).unwrap();
@@ -154,7 +154,8 @@ export default rig({{
         let settings = format!("repo: ~/repo\nreport:\n  url: http://{address}/api/report\n");
         fs::write(folder.join("machine.yaml"), settings).unwrap();
         fs::write(folder.join("report.token"), "t0ken\n").unwrap();
-        let answered = std::thread::spawn(move || {
+        let (send, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let (mut caller, _) = hub.accept().unwrap();
             let mut reader = BufReader::new(caller.try_clone().unwrap());
             let mut headers = Vec::new();
@@ -169,12 +170,15 @@ export default rig({{
                 found.unwrap_or_default().trim().to_owned()
             };
             let length = value("content-length:").parse().unwrap();
-            reader.take(length).read_to_end(&mut Vec::new()).unwrap();
+            let mut body = String::new();
+            reader.take(length).read_to_string(&mut body).unwrap();
             caller.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
-            format!("{} {}", value("x-aqt-rig-event:"), value("x-aqt-rig-source:"))
+            let event = format!("{} {}", value("x-aqt-rig-event:"), value("x-aqt-rig-source:"));
+            send.send((event, body)).unwrap();
         });
-        let output = self.rig(&["sync", "--no-push", "--scheduled"]);
-        (output.status.code(), answered.join().unwrap())
+        let output = command.output().unwrap();
+        let (event, body) = received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        (output, event, body)
     }
 
     fn runs(&self) -> Vec<Value> {
@@ -229,7 +233,9 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     assert_ne!(machine.shot(), before);
     assert_eq!(machine.runs().len(), runs.len() + 1, "rollback is recorded as a run");
 
-    assert_eq!(machine.sync_reported(), (Some(3), "sync scheduled".into()));
+    let (sync, event, _) =
+        machine.reported(&mut machine.start(&["sync", "--no-push", "--scheduled"]));
+    assert_eq!((sync.status.code(), event), (Some(3), "sync scheduled".into()));
     let (code, resumed) = machine.json(&["resume"]);
     assert_eq!(code, Some(0));
     assert_eq!(resumed["result"]["hold_cleared"], true);
@@ -249,6 +255,91 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     let help = machine.rig(&["--help"]);
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("rollback") && help.contains("resume"));
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_uses_current_secrets_and_keeps_both_values_out_of_history_output_and_reports() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let machine = Machine::new();
+    let programs = machine.home().join("programs");
+    fs::create_dir(&programs).unwrap();
+    let fake = |name: &str, body: &str| {
+        let path = programs.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for name in ["systemctl", "launchctl", "mise", "brew"] {
+        fake(name, "exit 3");
+    }
+    fake(
+        "varlock",
+        r#"[ "$1" = --version ] && echo 1.25.0 && exit
+cat "$HOME/answers""#,
+    );
+    let path = std::env::var_os("PATH").unwrap();
+    let path =
+        std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
+    fs::write(machine.repo().join(".env.schema"), "# @sensitive\nACCESS=\n").unwrap();
+
+    let old = "only-in-the-first-secret-4b798";
+    let current = "only-in-the-new-secret-153ac";
+    let private = |text: &str| assert!(!text.contains(old) && !text.contains(current));
+    let state = rig_native::records::StateFolder::of(machine.home());
+    let run = |args: &[&str]| {
+        let mut command = machine.start(args);
+        command.arg("--json").env("PATH", &path);
+        let output = if matches!(args, ["apply"] | ["resume"]) {
+            let (output, event, body) = machine.reported(&mut command);
+            assert_eq!(event, "apply manual");
+            let _: Value = serde_json::from_str(&body).unwrap();
+            private(&body);
+            output
+        } else {
+            command.output().unwrap()
+        };
+        private(&said(&output));
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        for dir in ["runs", "revisions"] {
+            for entry in fs::read_dir(state.path().join(dir)).unwrap() {
+                private(&fs::read_to_string(entry.unwrap().path()).unwrap());
+            }
+        }
+    };
+    let check = |value: &str, greeting: &str| {
+        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), greeting);
+        for name in ["plain", "app.ini", "gitconfig", "app.json", "app.toml"] {
+            let path = machine.home().join(name);
+            assert!(fs::read_to_string(&path).unwrap().contains(value), "{name}");
+            assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0, "{name}");
+        }
+    };
+    for (value, label) in [(old, "first"), (current, "second")] {
+        let answers =
+            serde_json::json!({"config": {"ACCESS": {"value": value, "isSensitive": true}}});
+        fs::write(machine.home().join("answers"), answers.to_string()).unwrap();
+        let calls = r#"
+            m.text("~/plain", env.ACCESS);
+            m.ini("~/app.ini", { account: { token: env.ACCESS } });
+            m.gitconfig("~/gitconfig", { user: { name: env.ACCESS } });
+            m.json("~/app.json", { auth: { key: env.ACCESS } });
+            m.toml("~/app.toml", { auth: { key: env.ACCESS } });"#;
+        machine.commit(&format!(r#"{calls} m.text("~/.greeting", "{label}");"#));
+        run(&["apply"]);
+        check(value, label);
+    }
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    run(&["revision", &rig_config::Os::current().to_string()]);
+    run(&["rollback", &id, "--dry-run"]);
+    run(&["rollback", &id]);
+    private(&fs::read_to_string(marker(&machine)).unwrap());
+    check(current, "first");
+    run(&["history"]);
+    run(&["status"]);
+    run(&["resume"]);
+    check(current, "second");
 }
 
 /// A rollback leaves the checkout on its branch, and a link shows what is there.
