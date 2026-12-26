@@ -29,15 +29,18 @@ const HOME: &str = "RIG_WORKER_TEST_HOME";
 /// A machine with a managed worker.
 struct Machine {
     home: PathBuf,
+    /// Not in the helper, which works in the folder of another process.
+    _folder: Option<TempDir>,
 }
 
 impl Machine {
     fn at(home: &Path) -> Self {
-        Self { home: home.into() }
+        Self { home: home.into(), _folder: None }
     }
 
-    fn new(folder: &TempDir) -> Self {
-        let machine = Self::at(folder.path());
+    fn new() -> Self {
+        let folder = TempDir::new().unwrap();
+        let machine = Self { home: folder.path().into(), _folder: Some(folder) };
         fs::write(machine.home.join("token"), "first\n").unwrap();
         machine.write(&config(&JOBS));
         machine
@@ -151,8 +154,7 @@ fn wait_for_line(child: &mut Child, wanted: &str) {
 
 #[test]
 fn removed_jobs_are_neither_offered_nor_started() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     for (change, left) in [
         (Some(config(&["test", "typecheck"])), Some(2)),
         (Some(monitoring_only()), Some(0)),
@@ -194,8 +196,7 @@ fn removed_jobs_are_neither_offered_nor_started() {
 
 #[test]
 fn the_same_policy_activated_again_refuses_old_offers_and_a_repeat_changes_nothing() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let offers = machine.offers().unwrap();
     let before = fs::read(machine.record()).unwrap();
@@ -214,8 +215,7 @@ fn the_same_policy_activated_again_refuses_old_offers_and_a_repeat_changes_nothi
 
 #[test]
 fn a_job_the_hub_assigns_again_is_refused_and_not_reported() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let gate = machine.gate();
     let offers = || gate.grant().unwrap().offer(|_, _| Some("a".repeat(40)));
@@ -236,8 +236,7 @@ fn a_job_the_hub_assigns_again_is_refused_and_not_reported() {
 
 #[test]
 fn a_replayed_claim_is_refused_after_the_gate_restarts() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let first = machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
     let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -251,8 +250,7 @@ fn a_replayed_claim_is_refused_after_the_gate_restarts() {
 
 #[test]
 fn independent_gates_preserve_each_others_claims() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let first = machine.gate();
     let second = machine.gate();
@@ -271,8 +269,7 @@ fn independent_gates_preserve_each_others_claims() {
 
 #[test]
 fn a_failed_claim_journal_write_does_not_poison_a_retry() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let claims = PathBuf::from(format!("{}.claims", machine.config().display()));
     fs::create_dir(&claims).unwrap();
@@ -288,8 +285,7 @@ fn a_failed_claim_journal_write_does_not_poison_a_retry() {
 
 #[test]
 fn a_corrupt_or_oversized_claim_journal_denies_work() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let claims = PathBuf::from(format!("{}.claims", machine.config().display()));
     let offers = || machine.gate().grant().unwrap().offer(|_, _| Some("a".repeat(40)));
@@ -309,8 +305,7 @@ fn a_corrupt_or_oversized_claim_journal_denies_work() {
 fn a_dangling_activation_marker_still_blocks_a_standalone_worker() {
     use std::os::unix::fs::symlink;
 
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     fs::remove_file(machine.record()).unwrap();
     symlink("missing-activation", machine.record()).unwrap();
@@ -321,8 +316,7 @@ fn a_dangling_activation_marker_still_blocks_a_standalone_worker() {
 
 #[test]
 fn a_standalone_worker_refuses_a_managed_activation() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let authority = Authority::Standalone(Standalone::new(machine.config()));
     let refused = Gate::new(authority, machine.home.clone()).grant().unwrap_err();
@@ -331,8 +325,7 @@ fn a_standalone_worker_refuses_a_managed_activation() {
 
 #[test]
 fn an_offer_says_what_the_config_says() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let projects = json!({
         "fetched": { "repo": "a", "fetch": true, "jobs": { "slow": { "command": ["x"], "timeout": 90 } } },
         "no-commit": { "repo": "b", "jobs": { "t": { "command": ["x"] } } },
@@ -363,28 +356,18 @@ fn an_offer_says_what_the_config_says() {
 
 #[test]
 fn a_claim_cannot_admit_a_project_that_was_not_offered() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&["test"]));
     let offers =
         machine.gate().grant().unwrap().offer(|id, _| (id == "missing").then(|| "a".repeat(40)));
-    let body = json!({
-        "id": uuid::Uuid::new_v4().to_string(),
-        "project": "aqt-rig",
-        "task": "test",
-        "commit": "a".repeat(40),
-        "patch": "",
-    });
-    let assignment = Assignment::decode(body.to_string().as_bytes()).unwrap().unwrap();
-    let refused = offers.claim().assigned(assignment).admit().unwrap_err();
+    let refused = assign(&offers, "test").admit().unwrap_err();
     assert!(matches!(refused.reason, Denied::NotOffered));
 }
 
 /// A power cut can undo renames, so every file that was ever the record has to deny work.
 #[test]
 fn a_withdrawal_suspends_the_file_that_was_active_and_a_torn_one_denies() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let active = fs::read(machine.record()).unwrap();
     let replaced = machine.home.join("replaced");
@@ -407,8 +390,7 @@ fn a_withdrawal_suspends_the_file_that_was_active_and_a_torn_one_denies() {
 #[test]
 fn a_failed_publish_leaves_the_worker_suspended() {
     use std::os::unix::fs::PermissionsExt;
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     for mode in [0o300, 0o500] {
         let withdrawn = machine.worker().withdraw().unwrap();
         fs::set_permissions(&machine.home, fs::Permissions::from_mode(mode)).unwrap();
@@ -420,8 +402,7 @@ fn a_failed_publish_leaves_the_worker_suspended() {
 
 #[test]
 fn suspension_supersedes_a_pending_publish() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let withdrawn = machine.worker().withdraw().unwrap();
     machine.worker().suspend().unwrap();
@@ -434,8 +415,7 @@ fn suspension_supersedes_a_pending_publish() {
 
 #[test]
 fn withdrawal_does_not_overwrite_a_non_regular_activation() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     fs::remove_file(machine.record()).unwrap();
     fs::create_dir(machine.record()).unwrap();
@@ -448,8 +428,7 @@ fn withdrawal_does_not_overwrite_a_non_regular_activation() {
 fn withdrawal_does_not_follow_an_activation_symlink() {
     use std::os::unix::fs::symlink;
 
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     let target = machine.home.join("activation-target");
     let active = fs::read(machine.record()).unwrap();
@@ -462,8 +441,7 @@ fn withdrawal_does_not_follow_an_activation_symlink() {
 
 #[test]
 fn everything_but_a_matching_activation_denies_work_and_says_why() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let reason = || machine.offers().unwrap_err();
     assert!(matches!(reason(), Denied::Inactive(Inactive::Missing)));
     machine.apply(&config(&JOBS));
@@ -512,8 +490,7 @@ fn everything_but_a_matching_activation_denies_work_and_says_why() {
 
 #[test]
 fn only_the_last_withdrawal_can_publish_and_only_the_config_on_disk() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let policy = machine.policy();
     let publish = |withdrawn: rig_worker::Withdrawn| withdrawn.publish(&policy, &Machine::binary());
     let first = machine.worker().withdraw().unwrap();
@@ -530,8 +507,7 @@ fn only_the_last_withdrawal_can_publish_and_only_the_config_on_disk() {
 
 #[test]
 fn a_standalone_worker_follows_its_config_alone() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let gate =
         Gate::new(Authority::Standalone(Standalone::new(machine.config())), machine.home.clone());
     let offers = gate.grant().unwrap().offer(|_, _| Some("a".repeat(40)));
@@ -550,8 +526,7 @@ fn an_apply_that_dies_after_any_step_never_leaves_old_jobs_startable() {
         ("replaced", false, None),
         ("published", false, Some(2)),
     ] {
-        let folder = TempDir::new().unwrap();
-        let machine = Machine::new(&folder);
+        let machine = Machine::new();
         machine.apply(&config(&JOBS));
         let offers = machine.offers().unwrap();
         let died = machine.helper(&format!("die after {step}")).wait_with_output().unwrap();
@@ -565,8 +540,7 @@ fn an_apply_that_dies_after_any_step_never_leaves_old_jobs_startable() {
 
 #[test]
 fn an_apply_killed_at_any_moment_never_leaves_old_jobs_startable_after_its_withdrawal() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     for round in 0..30 {
         machine.apply(&config(&JOBS));
         let offers = machine.offers().unwrap();
@@ -583,8 +557,7 @@ fn an_apply_killed_at_any_moment_never_leaves_old_jobs_startable_after_its_withd
 
 #[test]
 fn a_withdrawal_does_not_wait_for_a_job_that_runs() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     machine.apply(&config(&JOBS));
     // The lock a worker holds while it runs is another one.
     let _lifetime = Lock::take(&machine.home.join("worker.json.lock")).unwrap();
@@ -603,8 +576,7 @@ fn a_withdrawal_does_not_wait_for_a_job_that_runs() {
 fn a_withdrawal_waits_for_a_start() {
     use std::os::unix::fs::OpenOptionsExt;
 
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let program = machine.home.join("program");
     let mut open = fs::OpenOptions::new();
     let _open = open.write(true).create_new(true).mode(0o755).open(&program).unwrap();
@@ -632,8 +604,7 @@ fn a_withdrawal_waits_for_a_start() {
 
 #[test]
 fn nothing_starts_once_a_withdrawal_has_returned() {
-    let folder = TempDir::new().unwrap();
-    let machine = Machine::new(&folder);
+    let machine = Machine::new();
     let starts = AtomicUsize::new(0);
     for _ in 0..20 {
         machine.apply(&config(&JOBS));

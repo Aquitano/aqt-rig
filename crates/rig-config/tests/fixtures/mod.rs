@@ -102,6 +102,10 @@ fn patches() -> Vec<Fixture> {
     fn call(plan: &mut Value, call: Value) {
         plan["profiles"]["dev"]["calls"] = json!([call]);
     }
+    fn doc(plan: &mut Value, doc: Value) {
+        let (id, kind, format, target) = ("file:~/x", "file", "json", "~/x");
+        call(plan, json!({"id": id, "kind": kind, "format": format, "target": target, "doc": doc}));
+    }
     let cases: Vec<(&'static str, Patch)> = vec![
         ("unknown OS", |plan| plan["profiles"]["dev"]["os"] = "bsd".into()),
         ("OS nearly right", |plan| plan["profiles"]["dev"]["os"] = "linx".into()),
@@ -125,34 +129,19 @@ fn patches() -> Vec<Fixture> {
             );
         }),
         ("a value that is none", |plan| {
-            call(
-                plan,
-                json!({"id": "file:~/x", "kind": "file", "format": "json", "target": "~/x", "doc": {"a": {"$rig": {"x": 1}}}}),
-            );
+            doc(plan, json!({"a": {"$rig": {"x": 1}}}));
         }),
         ("a mode that is none", |plan| {
-            call(
-                plan,
-                json!({"id": "file:~/x", "kind": "file", "format": "json", "target": "~/x", "doc": {"$rig": {"mode": "maybe\n", "value": 1}}}),
-            );
+            doc(plan, json!({"$rig": {"mode": "maybe\n", "value": 1}}));
         }),
         ("sync of a number", |plan| {
-            call(
-                plan,
-                json!({"id": "file:~/x", "kind": "file", "format": "json", "target": "~/x", "doc": {"$rig": {"mode": "sync", "value": 1, "choices": []}}}),
-            );
+            doc(plan, json!({"$rig": {"mode": "sync", "value": 1, "choices": []}}));
         }),
         ("sync of a text without choices", |plan| {
-            call(
-                plan,
-                json!({"id": "file:~/x", "kind": "file", "format": "json", "target": "~/x", "doc": {"$rig": {"mode": "sync", "value": "a", "choices": []}}}),
-            );
+            doc(plan, json!({"$rig": {"mode": "sync", "value": "a", "choices": []}}));
         }),
         ("sync with a number as choice", |plan| {
-            call(
-                plan,
-                json!({"id": "file:~/x", "kind": "file", "format": "json", "target": "~/x", "doc": {"$rig": {"mode": "sync", "value": "a", "choices": [1]}}}),
-            );
+            doc(plan, json!({"$rig": {"mode": "sync", "value": "a", "choices": [1]}}));
         }),
         ("default names a missing profile", |plan| plan["default"]["mac"] = "work".into()),
         ("default names a profile for another OS", |plan| {

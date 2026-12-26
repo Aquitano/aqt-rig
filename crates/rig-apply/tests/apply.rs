@@ -114,21 +114,11 @@ impl Home {
         dry_run: bool,
     ) -> (Report, String) {
         let options = Options { attendance, extent: Extent::Everything, dry_run };
-        self.apply_while(source, options, &mut |_| {})
+        self.apply_while(source, options, &mut |_| {}, &Interrupt::default())
     }
 
     /// Applies, and hands `told` the label of each line as it is said.
     fn apply_while(
-        &self,
-        source: &NoCommit,
-        options: Options<'_>,
-        told: &mut dyn FnMut(&str),
-    ) -> (Report, String) {
-        let interrupt = Interrupt::default();
-        self.apply_while_with(source, options, told, &interrupt)
-    }
-
-    fn apply_while_with(
         &self,
         source: &NoCommit,
         options: Options<'_>,
@@ -248,6 +238,10 @@ fn active_worker() -> (Home, rig_worker::Gate) {
     (home, gate)
 }
 
+fn is_suspended(gate: &rig_worker::Gate) -> bool {
+    matches!(gate.grant(), Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended)))
+}
+
 #[test]
 fn removing_the_worker_closes_admission_before_an_unattended_undo() {
     let (mut home, gate) = active_worker();
@@ -264,10 +258,7 @@ fn removing_the_worker_closes_admission_before_an_unattended_undo() {
     assert!(home.path("home/installed").exists());
     assert!(!home.path(WORKER_FILE).exists());
     home.write(WORKER_FILE, WORKER_POLICY);
-    assert!(matches!(
-        gate.grant(),
-        Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
-    ));
+    assert!(is_suspended(&gate));
 }
 
 #[test]
@@ -299,7 +290,7 @@ fn an_interrupt_after_a_successful_undo_does_not_keep_its_record() {
         extent: Extent::Everything,
         dry_run: false,
     };
-    let (report, lines) = home.apply_while_with(&NoCommit::AsHead, options, &mut told, &interrupt);
+    let (report, lines) = home.apply_while(&NoCommit::AsHead, options, &mut told, &interrupt);
     assert_eq!(
         report.stopped.as_ref().map(ToString::to_string).as_deref(),
         Some("interrupted"),
@@ -326,10 +317,7 @@ fn a_bad_or_unresolved_replacement_suspends_even_when_the_file_stays_unchanged()
             "{report:?} {lines}"
         );
         assert_eq!(home.read(WORKER_FILE), WORKER_POLICY);
-        assert!(matches!(
-            gate.grant(),
-            Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
-        ));
+        assert!(is_suspended(&gate));
     }
 }
 
@@ -340,10 +328,7 @@ fn restoring_a_manually_edited_policy_cannot_reactivate_an_old_grant() {
     drop(home.apply_with(None, false));
     assert_eq!(home.read(WORKER_FILE), "my edit");
     home.write(WORKER_FILE, WORKER_POLICY);
-    assert!(matches!(
-        gate.grant(),
-        Err(rig_worker::Denied::Inactive(rig_worker::Inactive::Suspended))
-    ));
+    assert!(is_suspended(&gate));
 }
 
 /// Names of keys beside a secret told what the secret was for.
@@ -534,7 +519,8 @@ fn a_run_of_a_rollback_makes_no_link_to_a_worker_policy_that_went_meanwhile() {
     };
     let attendance = Attendance::Attended(Attended::default());
     let options = Options { attendance, extent: Extent::WithoutSteps, dry_run: false };
-    let (report, said) = home.apply_while(&NoCommit::AsHead, options, &mut withdraw);
+    let (report, said) =
+        home.apply_while(&NoCommit::AsHead, options, &mut withdraw, &Interrupt::default());
     assert!(report.stopped.is_none(), "{said}");
     assert!(at("alpha").symlink_metadata().is_err(), "{said}");
     assert!(at("beta").exists(), "{said}");

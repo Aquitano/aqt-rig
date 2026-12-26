@@ -63,46 +63,55 @@ impl Programs for Scheduler {
     }
 }
 
+const CONFIG: &str = r#"{"url":"https://hub.example","tokenFile":"pending"}"#;
+
+/// A home folder with a config and a worker to install.
+struct Files {
+    folder: tempfile::TempDir,
+    config: PathBuf,
+    binary: PathBuf,
+}
+
+impl Files {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let (config, binary) = (folder.path().join("worker.json"), folder.path().join("worker"));
+        fs::write(&config, CONFIG).unwrap();
+        fs::write(&binary, "worker").unwrap();
+        Self { folder, config, binary }
+    }
+
+    fn managed<'a>(&'a self, programs: &'a dyn Programs) -> Service<'a> {
+        Service {
+            home: self.folder.path(),
+            config: &self.config,
+            binary: &self.binary,
+            is_managed: true,
+            manager: Manager::current().unwrap(),
+            programs,
+            expected_policy: None,
+        }
+    }
+}
+
 #[test]
 fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
     for manager in [Manager::Systemd, Manager::Launchd(501)] {
-        let home = tempfile::tempdir().unwrap();
-        let home = home.path();
-        let (config, scheduler) = (home.join("worker.json"), Scheduler::default());
-        let config_text = json!({ "url": "https://hub.example", "tokenFile": "pending" });
-        fs::write(&config, config_text.to_string()).unwrap();
+        let (files, scheduler) = (Files::new(), Scheduler::default());
+        let service = Service { is_managed: false, manager, ..files.managed(&scheduler) };
         let build = |name: &str| {
-            fs::write(home.join(name), name).unwrap();
-            home.join(name)
+            fs::write(service.home.join(name), name).unwrap();
+            service.home.join(name)
         };
         let manage = |binary: &Path, registration| {
             scheduler.calls.borrow_mut().clear();
-            let programs = &scheduler;
-            let service = Service {
-                home,
-                config: &config,
-                binary,
-                is_managed: false,
-                manager,
-                programs,
-                expected_policy: None,
-            };
-            service.manage(registration)
+            Service { binary, ..service }.manage(registration)
         };
         let restarted = || {
             let calls = scheduler.calls.borrow();
             calls.iter().any(|call| call.contains("start ") || call.contains(" boot"))
         };
         let (first, second) = (build("first"), build("second"));
-        let service = Service {
-            home,
-            config: &config,
-            binary: &first,
-            is_managed: false,
-            manager,
-            programs: &scheduler,
-            expected_policy: None,
-        };
         let (path, definition) = service.definition();
         let read = |path: &Path| fs::read_to_string(path).unwrap();
 
@@ -135,25 +144,11 @@ fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
 
 #[test]
 fn a_managed_service_is_suspended_until_install_succeeds_and_stays_suspended_after_uninstall() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    let config = home.join("worker.json");
-    let binary = home.join("worker");
-    let scheduler = Scheduler::default();
-    fs::write(&config, json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string())
-        .unwrap();
-    fs::write(&binary, "worker").unwrap();
-    let service = Service {
-        home,
-        config: &config,
-        binary: &binary,
-        is_managed: true,
-        manager: Manager::current().unwrap(),
-        programs: &scheduler,
-        expected_policy: None,
-    };
-    let managed = rig_worker::ManagedWorker::new(config.clone());
-    let policy = rig_worker::Policy::parse(&fs::read(&config).unwrap(), &config, home).unwrap();
+    let (files, scheduler) = (Files::new(), Scheduler::default());
+    let service = files.managed(&scheduler);
+    let Service { home, config, .. } = service;
+    let managed = rig_worker::ManagedWorker::new(files.config.clone());
+    let policy = rig_worker::Policy::parse(&fs::read(config).unwrap(), config, home).unwrap();
     let digest = rig_worker::Digest::of(b"worker");
 
     scheduler.is_down.set(true);
@@ -170,23 +165,8 @@ fn a_managed_service_is_suspended_until_install_succeeds_and_stays_suspended_aft
 
 #[test]
 fn managed_status_requires_the_current_activation() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    let config = home.join("worker.json");
-    let binary = home.join("worker");
-    let scheduler = Scheduler::default();
-    fs::write(&config, json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string())
-        .unwrap();
-    fs::write(&binary, "worker").unwrap();
-    let service = Service {
-        home,
-        config: &config,
-        binary: &binary,
-        is_managed: true,
-        manager: Manager::current().unwrap(),
-        programs: &scheduler,
-        expected_policy: None,
-    };
+    let (files, scheduler) = (Files::new(), Scheduler::default());
+    let service = files.managed(&scheduler);
 
     service.manage(Registration::Install).unwrap();
     service.manage(Registration::Status).unwrap();
@@ -197,7 +177,7 @@ fn managed_status_requires_the_current_activation() {
             Err(argus_worker::ServiceError::Inactive(rig_worker::Inactive::Managed))
         ));
     }
-    let _ = rig_worker::ManagedWorker::new(config.clone()).withdraw().unwrap();
+    let _ = rig_worker::ManagedWorker::new(files.config.clone()).withdraw().unwrap();
     assert!(matches!(
         service.manage(Registration::Status),
         Err(argus_worker::ServiceError::Inactive(rig_worker::Inactive::Suspended))
@@ -205,7 +185,7 @@ fn managed_status_requires_the_current_activation() {
 
     service.manage(Registration::Install).unwrap();
     fs::write(
-        &config,
+        &files.config,
         json!({ "url": "https://hub.example", "tokenFile": "pending", "onBattery": true })
             .to_string(),
     )
@@ -218,23 +198,9 @@ fn managed_status_requires_the_current_activation() {
 
 #[test]
 fn service_status_requires_the_exact_profile_policy_when_supplied() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    let config = home.join("worker.json");
-    let binary = home.join("worker");
-    let scheduler = Scheduler::default();
-    let text = json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string();
-    fs::write(&config, &text).unwrap();
-    fs::write(&binary, "worker").unwrap();
-    let service = Service {
-        home,
-        config: &config,
-        binary: &binary,
-        is_managed: false,
-        manager: Manager::current().unwrap(),
-        programs: &scheduler,
-        expected_policy: Some(text.as_bytes()),
-    };
+    let (files, scheduler) = (Files::new(), Scheduler::default());
+    let expected_policy = Some(CONFIG.as_bytes());
+    let service = Service { is_managed: false, expected_policy, ..files.managed(&scheduler) };
     service.manage(Registration::Install).unwrap();
     service.manage(Registration::Status).unwrap();
 
@@ -248,31 +214,20 @@ fn service_status_requires_the_exact_profile_policy_when_supplied() {
 
 #[test]
 fn managed_install_does_not_publish_when_the_installed_worker_changes() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    let config = home.join("worker.json");
-    let binary = home.join("worker");
-    let text = json!({ "url": "https://hub.example", "tokenFile": "pending" }).to_string();
-    fs::write(&config, &text).unwrap();
-    fs::write(&binary, "worker").unwrap();
-    let installed = home.join(".local/share/argus/argus-worker");
-    let tamper = TamperInstalled { path: installed.clone() };
-    let service = Service {
-        home,
-        config: &config,
-        binary: &binary,
-        is_managed: true,
-        manager: Manager::Systemd,
-        programs: &tamper,
-        expected_policy: Some(text.as_bytes()),
-    };
+    let files = Files::new();
+    let tamper =
+        TamperInstalled { path: files.folder.path().join(".local/share/argus/argus-worker") };
+    let expected_policy = Some(CONFIG.as_bytes());
+    let service = Service { manager: Manager::Systemd, expected_policy, ..files.managed(&tamper) };
     assert!(matches!(
         service.manage(Registration::Install),
         Err(argus_worker::ServiceError::OtherWorker { .. })
     ));
-    let policy = rig_worker::Policy::parse(&fs::read(&config).unwrap(), &config, home).unwrap();
+    let Service { home, config, .. } = service;
+    let policy = rig_worker::Policy::parse(&fs::read(config).unwrap(), config, home).unwrap();
     assert!(matches!(
-        rig_worker::ManagedWorker::new(config).active(&policy, &rig_worker::Digest::of(b"worker")),
+        rig_worker::ManagedWorker::new(config.into())
+            .active(&policy, &rig_worker::Digest::of(b"worker")),
         Err(rig_worker::Inactive::Suspended)
     ));
 }

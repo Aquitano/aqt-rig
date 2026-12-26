@@ -71,16 +71,8 @@ fn a_path_that_cannot_be_looked_at_fails_and_keeps_its_record() {
     }
     let record = LinkRecord { path: path.clone(), source: homes.repo.join("b"), moved_to: None };
     let recorded = [record];
-    let input = Input {
-        home: &homes.home,
-        repo: &homes.repo,
-        want: &[],
-        clean: std::slice::from_ref(&closed),
-        recorded: &recorded,
-        skills: false,
-    };
-    let outcomes =
-        [plan_one(&homes, &path, &recorded).execute(true), plan(&input).unwrap().execute(true)];
+    let cleaning = plan_removal(&homes, std::slice::from_ref(&closed), &recorded);
+    let outcomes = [plan_one(&homes, &path, &recorded).execute(true), cleaning.execute(true)];
     let looked =
         [inspect(&path, &homes.repo, true).is_err(), rig_native::links::Seen::at(&path).is_err()];
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
@@ -106,15 +98,7 @@ fn a_link_whose_target_cannot_be_followed_is_the_owners_and_stops_nothing() {
     if fs::symlink_metadata(closed.join("in")).is_ok() {
         return; // root may look anywhere
     }
-    let input = Input {
-        home: &homes.home,
-        repo: &homes.repo,
-        want: &[],
-        clean: std::slice::from_ref(&homes.home),
-        recorded: &[],
-        skills: false,
-    };
-    let cleaned = plan(&input).unwrap().execute(false);
+    let cleaned = plan_removal(&homes, std::slice::from_ref(&homes.home), &[]).execute(false);
     let found = inspect(&foreign, &homes.repo, false);
     let wanted = plan_one(&homes, &foreign, &[]).execute(true);
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
@@ -295,15 +279,7 @@ fn a_folder_link_is_a_junction_that_leads_and_goes_like_a_link() {
     assert_eq!(target(&junction.join("up")).unwrap(), Some(homes.home.join("a")));
 
     let record = LinkRecord { path: junction.clone(), source, moved_to: None };
-    let input = Input {
-        home: &homes.home,
-        repo: &homes.repo,
-        want: &[],
-        clean: &[],
-        recorded: &[record],
-        skills: false,
-    };
-    let outcomes = plan(&input).unwrap().execute(false);
+    let outcomes = plan_removal(&homes, &[], &[record]).execute(false);
     assert!(outcomes[0].removed, "{outcomes:?}");
     assert!(fs::symlink_metadata(&junction).is_err());
     assert!(homes.repo.join("folder").join("file").exists(), "the source went with the junction");

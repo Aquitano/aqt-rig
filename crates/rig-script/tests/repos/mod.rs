@@ -133,7 +133,6 @@ impl Repos {
     }
 }
 
-#[allow(clippy::too_many_lines, reason = "a list")]
 pub fn small_repos() -> Vec<Repo> {
     let mut repos = Repos(Vec::new());
     imports(&mut repos);
@@ -483,12 +482,6 @@ fn data(repos: &mut Repos) {
         "a = 1__0\n",
         "a = tru\n",
         "a = \"x\n\"\n",
-        "a = \"x\nb = 1\n",
-        "a = 'x\nb = 'y'\n",
-        "a = \"\"\"x\nb = 1\n",
-        "[a]\nb = 1\n\n[a.b]\nc = 1\n",
-        "a = [1,\n2\nb = 3\n",
-        "a = 1\nb 2\nc = 3\n",
         "a = \"x\nb = 1\n",
         "a = 'x\nb = 'y'\n",
         "a = \"\"\"x\nb = 1\n",
