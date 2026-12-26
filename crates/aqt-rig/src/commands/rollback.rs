@@ -398,7 +398,7 @@ impl Preview {
             }
         }
         let drift = match &target {
-            Some(target) => Self::drift(&run, &target.declared.plan, session),
+            Some(target) => Self::drift(&run, &target.declared.plan, session, &mut obstacles),
             None => None,
         };
         let policies = WorkerPolicies::of(&session.home);
@@ -464,11 +464,22 @@ impl Preview {
 
     /// Whether the revision still declares what the run wrote down. Each release brings its own
     /// `aqt-rig` module, so a later one can read the same commit in another way.
-    fn drift(run: &Run, plan: &ProfilePlan, session: &Session<'_>) -> Option<String> {
+    fn drift(
+        run: &Run,
+        plan: &ProfilePlan,
+        session: &Session<'_>,
+        obstacles: &mut Vec<String>,
+    ) -> Option<String> {
         let Some(id) = &run.compiled else {
             return Some("that run has no saved plan to compare with this revision".into());
         };
         let kept = CompiledStore::of(&session.state()).read(id);
+        if let Ok(Some(kept)) = &kept
+            && !kept.matches_run(run)
+        {
+            obstacles.push("the saved plan disagrees with the run about the commit, local edits or profile, so the rollback target is uncertain".into());
+            return None;
+        }
         match kept.and_then(|kept| kept.map(|kept| kept.declares(plan)).transpose()) {
             Ok(Some(true)) => None,
             Ok(Some(false)) => Some(format!(

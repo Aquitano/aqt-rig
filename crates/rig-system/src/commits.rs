@@ -19,6 +19,8 @@ pub enum CommitError {
     BrokenRef(String),
     #[error("commit {0} is not in the repo")]
     NoCommit(String),
+    #[error("{0:?} is not a full commit ID")]
+    NotCommitId(String),
     #[error("{path} is {kind}, not a file")]
     NotAFile { path: RepoPath, kind: &'static str },
     #[error("{0:?} is not a path inside the repo")]
@@ -211,7 +213,7 @@ impl Commits {
         self.resolve(commit).map(|found| found.is_some())
     }
 
-    fn resolve(&self, name: &str) -> Result<Option<String>> {
+    pub fn resolve(&self, name: &str) -> Result<Option<String>> {
         let name = format!("{name}^{{commit}}");
         match self.text(&["rev-parse", "-q", "--verify", "--end-of-options", &name]) {
             Ok(commit) => Ok(Some(commit)),

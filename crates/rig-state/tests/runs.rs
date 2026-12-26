@@ -234,6 +234,24 @@ fn only_the_owner_can_read_an_entry() {
 }
 
 #[test]
+fn a_saved_plan_confirms_the_commit_profile_and_presence_of_edits() {
+    let home = Home::new();
+    let mut run = home.begin(1, "a");
+    run.profile = Some("linux".into());
+    let plan = ProfilePlan { profile: "linux".into(), os: Os::Linux, calls: Vec::new() };
+    let saved = Compiled::new(&plan, run.revision.clone(), true, run.aqt_rig.clone()).unwrap();
+    assert!(saved.matches_run(&run));
+    run.revision = Some(Revision::new("b"));
+    assert!(!saved.matches_run(&run));
+    run.revision.clone_from(&saved.revision);
+    run.profile = Some("devbox".into());
+    assert!(!saved.matches_run(&run));
+    run.profile = Some(plan.profile);
+    run.is_exact = false;
+    assert!(!saved.matches_run(&run));
+}
+
+#[test]
 fn a_compiled_revision_goes_with_the_last_run_that_applied_it() {
     let home = Home::new();
     let store = CompiledStore::of(&StateFolder::of(home.folder.path()));

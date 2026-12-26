@@ -10,6 +10,7 @@ Decided 2026-12-25, only in Rust. It adds to the run journal of [decision 0002](
 - Rig saves the plan before writing its ID to the journal entry as `compiled`. After each run it removes plans that no retained entry names. If a journal entry is damaged or from a newer release, Rig keeps the plans until it can tell which ones are still in use.
 - It holds text of the config repo and the names of values, as the plan does. It holds no value of the machine. It is no source for a give-back and decides no write.
 - Git stays the source of a rollback. Rig builds the plan from the commit again and compares it with the saved plan. A newer release might interpret the same `rig.ts` differently. If the plans differ or the saved plan is missing or damaged, both the preview and rollback warn before applying. The JSON result has the reason as `drift`. A separate `unread` field explains why Rig could not compare against the current config.
+- A run must name a full commit ID. A branch, a tag or an abbreviation could lead to another commit later. If an intact saved plan and the journal disagree about the commit, the profile or whether local edits were present, both preview and rollback refuse before switching revisions.
 
 ## What people type
 

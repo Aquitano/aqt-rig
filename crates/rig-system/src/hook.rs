@@ -308,17 +308,19 @@ fn build_commit(
     })
 }
 
-/// Gives what a commit of a repo declares to `read`: a folder with only what the build reads, which
-/// goes away afterwards, and the list of all that the commit holds. The checkout is neither read nor
-/// changed.
+/// Reads a commit by its full ID, since a name recorded in a run could lead elsewhere by now.
+/// Gives `read` a temporary folder with the build inputs and a list of everything the commit holds.
+/// Leaves the checkout alone.
 pub fn read_commit<T>(
     repo: &Path,
     commit: &str,
     read: impl FnOnce(&Path, Vec<CommitFile>) -> T,
 ) -> Result<T, PushError> {
     let commits = Commits::around(repo);
-    if !commits.has(commit)? {
-        return Err(CommitError::NoCommit(commit.into()).into());
+    match commits.resolve(commit)? {
+        None => return Err(CommitError::NoCommit(commit.into()).into()),
+        Some(id) if id != commit => return Err(CommitError::NotCommitId(commit.into()).into()),
+        Some(_) => {}
     }
     with_inputs(&commits, &commits.entries(commit, None)?, read)
 }

@@ -92,6 +92,14 @@ impl Compiled {
         Ok(self.encoded()?.0)
     }
 
+    /// What the run and its saved plan must agree about even if a newer release reads the calls
+    /// differently.
+    pub fn matches_run(&self, run: &crate::Run) -> bool {
+        self.revision == run.revision
+            && self.is_exact == run.is_exact
+            && self.plan["profile"].as_str() == run.profile.as_deref()
+    }
+
     /// Whether it holds the same calls, at the same places of `rig.ts`.
     pub fn declares(&self, plan: &ProfilePlan) -> Result<bool, CompiledError> {
         Ok(self.plan == serde_json::to_value(plan)?)

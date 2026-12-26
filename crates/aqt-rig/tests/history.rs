@@ -1259,6 +1259,34 @@ fn a_repo_that_nobody_chose_is_named_without_git() {
 }
 
 #[test]
+fn rollback_requires_the_full_commit_id_even_without_signers() {
+    let (machine, id) = two_runs();
+    let folder = rig_native::records::StateFolder::of(machine.home());
+    let entry = folder.path().join("runs").join(format!("{id}.json"));
+    let mut run: Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    let first = machine.git(&["rev-parse", "HEAD^"]);
+    for name in ["HEAD", "main", "HEAD^", &first[..12]] {
+        run["revision"] = Value::from(name);
+        fs::write(&entry, run.to_string()).unwrap();
+        refuses(&machine, &id, "full commit ID");
+    }
+}
+
+#[test]
+fn rollback_stops_when_the_journal_and_saved_plan_identify_different_runs() {
+    let (machine, id) = two_runs();
+    let folder = rig_native::records::StateFolder::of(machine.home());
+    let entry = folder.path().join("runs").join(format!("{id}.json"));
+    let runs = machine.runs();
+    for field in ["revision", "compiled"] {
+        let mut run = runs[1].clone();
+        run[field] = runs[0][field].clone();
+        fs::write(&entry, run.to_string()).unwrap();
+        refuses(&machine, &id, "the saved plan disagrees");
+    }
+}
+
+#[test]
 fn rollback_stops_before_checkout_for_a_missing_commit_or_an_incompatible_target_pin() {
     let machine = Machine::new();
     let rig = machine.repo().join("rig.yaml");
