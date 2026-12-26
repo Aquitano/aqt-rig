@@ -13,7 +13,7 @@ use rig_system::Source;
 use crate::applying::{Applied, Applying};
 use crate::checkout::{Checkout, git_of};
 use crate::command::Command;
-use crate::commands::rollback::back_to;
+use crate::commands::rollback::{NOTHING, Whereabouts, back_to, moved};
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::{Session, run_lock};
@@ -53,6 +53,11 @@ impl Command for Resume {
         // Do not report an apply when the release pin rejects the resume before any files change.
         session.afterwards(|session| session.after_run(&[Event::Apply], Source::Manual));
         let config = session.read_config(&repo.path)?;
+        match Whereabouts::of(&source, &hold)? {
+            Whereabouts::Branch => {}
+            Whereabouts::Target => return Err(moved("the target again", &hold, NOTHING)),
+            Whereabouts::Elsewhere(at) => return Err(moved(&at, &hold, NOTHING)),
+        }
         let path = repo.path.clone();
         let place = session.place(repo);
         // The profile is the one of this machine, since the run it went back to may have had another.
@@ -97,18 +102,11 @@ fn unreadable(error: &HoldError) -> Failure {
 /// moved since stays where it is.
 fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     let target = Revision::new(hold.target.clone());
-    let (branch, head) = (git.branch().map_err(Failure::new)?, git.head().map_err(Failure::new)?);
-    let away = match branch {
-        Some(branch) if branch == hold.branch => false,
-        None if hold.is_switching && head.as_ref() == Some(&target) => true,
-        Some(other) => {
-            let text = format!("the checkout is on {other}, and the rollback left {}", hold.branch);
-            return Err(Failure::new(format!("{text}; switch back to it first")));
-        }
-        None => {
-            let text = "the checkout has a detached HEAD, which this rollback did not leave";
-            return Err(Failure::new(format!("{text}; switch back to {} first", hold.branch)));
-        }
+    let away = match Whereabouts::of(git, hold)? {
+        Whereabouts::Branch => false,
+        Whereabouts::Target if hold.is_switching => true,
+        Whereabouts::Target => return Err(moved("the target again", hold, NOTHING)),
+        Whereabouts::Elsewhere(at) => return Err(moved(&at, hold, NOTHING)),
     };
     if !hold.is_switching {
         return Ok(());
@@ -116,7 +114,7 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
     if away {
         let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
         stop_for_leftovers(git, &branch, hold)?;
-        back_to(git, &hold.branch).map_err(Failure::new)
+        back_to(git, hold, NOTHING)
     } else {
         stop_for_leftovers(git, &target, hold)
     }

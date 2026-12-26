@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::path::Path;
 
 use rig_apply::{Extent, Stopped, WorkerPolicies, departures, skill_plan};
 use rig_config::{
     Config, ConfigError, Known, PinCheck, Plan, PlanComparison, PlannedKind, ProfilePlan, RepoLink,
-    Rig, Tree, expand_home, facts, user,
+    Rig, Tree, expand_home, facts, shell_path, user,
 };
 use rig_native::links::{LinkError, located, resolve, same_path, target};
 use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, SkillPlan};
-use rig_sync::{Git, GitError, RepoPath, SyncSource, list};
+use rig_sync::{Git, RepoPath, SyncSource, list};
 use rig_system::read_commit;
 use rig_tools::{Tools, Values, names};
 use serde::Serialize;
@@ -82,18 +83,34 @@ fn apply_historical(
     let branch = git.branch().map_err(Failure::new)?;
     let branch = branch.ok_or_else(|| Failure::new("the checkout is on no branch to return to"))?;
     let target = revision.to_string();
-    let mut hold = Hold::new(repo.path.clone(), branch.clone(), target, profile.clone());
+    let mut hold = Hold::new(repo.path.clone(), branch, target, profile.clone());
     session.save_rollback_hold(&hold)?;
     if let Err(error) = git.checkout_detached(&revision) {
-        if is_whole_on(&git, &branch) {
+        if is_whole_on(&git, &hold.branch) {
             session.clear_rollback_hold()?;
             return Err(Failure::new(error));
         }
+        if let Whereabouts::Elsewhere(at) = Whereabouts::of(&git, &hold)? {
+            return Err(moved(&at, &hold, NOTHING));
+        }
         return Err(Failure::new(format!(
-            "the checkout may have moved before this failed; run aqt-rig resume to bring it back to {branch}: {error}"
+            "the checkout may have moved before this failed; run aqt-rig resume to bring it back to {}: {error}",
+            hold.branch
         )));
     }
-    let applied = session.read_config(&repo.path).and_then(|config| {
+    // A hook of the owner's, or the owner, can move the checkout at any time.
+    let on_target = || match Whereabouts::of(&git, &hold)? {
+        Whereabouts::Target => Ok(()),
+        Whereabouts::Branch => {
+            let text = format!(
+                "something put the checkout back on {} at once, maybe a post-checkout hook, so {NOTHING}",
+                hold.branch
+            );
+            Err(Failure::new(text).ending(Exit::NeedsYou))
+        }
+        Whereabouts::Elsewhere(at) => Err(moved(&at, &hold, NOTHING)),
+    };
+    let applied = on_target().and_then(|()| session.read_config(&repo.path)).and_then(|config| {
         let place = session.place(repo.clone());
         let source = git_of(&repo.path);
         // A checkout keeps an edit that git was told to skip, and it is no part of the revision.
@@ -106,6 +123,7 @@ fn apply_historical(
             );
             return Err(Failure::new(text).ending(Exit::NeedsYou));
         }
+        on_target()?;
         let report = session.apply(Applying {
             profile: Some(profile),
             config: Some(config),
@@ -118,11 +136,16 @@ fn apply_historical(
         }
         Ok(Applied::new(session, &place, report, false))
     });
-    back_to(&git, &branch).map_err(|error| {
-        Failure::new(format!(
-            "the checkout is not back on {branch}, which aqt-rig resume brings it to: {error}"
-        ))
-    })?;
+    let done = match &applied {
+        Ok(Applied { report, .. })
+            if report.stopped.is_none() && report.result.failed.is_empty() =>
+        {
+            "the earlier revision was applied"
+        }
+        Ok(_) => "the earlier revision was applied only in part",
+        Err(_) => NOTHING,
+    };
+    back_to(&git, &hold, done)?;
     if applied.is_err() {
         session.clear_rollback_hold()?;
         return applied;
@@ -132,11 +155,61 @@ fn apply_historical(
     applied
 }
 
-/// Checks out the branch. Git fails for a hook of the owner's too, which runs once the files are there.
-pub fn back_to(git: &Git, branch: &str) -> Result<(), GitError> {
-    match git.checkout_branch(branch) {
-        Err(_) if is_whole_on(git, branch) => Ok(()),
-        done => done,
+/// What the rollback did to this machine before it stopped.
+pub const NOTHING: &str = "nothing was applied";
+
+/// Where the checkout of a rollback is.
+pub enum Whereabouts {
+    Branch,
+    /// Detached at the target.
+    Target,
+    /// Where no rollback puts it.
+    Elsewhere(String),
+}
+
+impl Whereabouts {
+    pub fn of(git: &Git, hold: &Hold) -> Result<Self, Failure> {
+        let (branch, head) = (git.branch(), git.head());
+        Ok(match (branch.map_err(Failure::new)?, head.map_err(Failure::new)?) {
+            (Some(branch), _) if branch == hold.branch => Self::Branch,
+            (Some(branch), _) => Self::Elsewhere(branch),
+            (None, Some(head)) if head.as_str() == hold.target => Self::Target,
+            (None, Some(head)) => Self::Elsewhere(format!("a detached HEAD at {}", head.short())),
+            (None, None) => Self::Elsewhere("a detached HEAD without a commit".into()),
+        })
+    }
+}
+
+/// Someone moved the checkout, which stays where they put it, as the hold does.
+pub fn moved(at: &str, hold: &Hold, done: &str) -> Failure {
+    let folder = shell_path(&hold.repo.to_string_lossy());
+    let branch = shell_path(&hold.branch);
+    let text = format!(
+        "{done}, and the checkout is on {at}, where a post-checkout hook or someone else moved it; look at git status there, bring it back with `git -C {folder} switch {branch}` and run aqt-rig resume"
+    );
+    Failure::new(text).ending(Exit::NeedsYou)
+}
+
+/// Checks out the branch from the target. Git fails for a hook of the owner's too, which runs once the
+/// files are there.
+pub fn back_to(git: &Git, hold: &Hold, done: &str) -> Result<(), Failure> {
+    let returned = match Whereabouts::of(git, hold)? {
+        Whereabouts::Branch => return Ok(()),
+        Whereabouts::Target => git.checkout_branch(&hold.branch),
+        Whereabouts::Elsewhere(at) => return Err(moved(&at, hold, done)),
+    };
+    let failed = |why: &dyn Display| {
+        Failure::new(format!(
+            "{done}, and the checkout is not back on {}, which aqt-rig resume brings it to: {why}",
+            hold.branch
+        ))
+    };
+    match (Whereabouts::of(git, hold)?, returned) {
+        (Whereabouts::Elsewhere(at), _) => Err(moved(&at, hold, done)),
+        (Whereabouts::Branch, Ok(())) => Ok(()),
+        (Whereabouts::Branch, Err(_)) if is_whole_on(git, &hold.branch) => Ok(()),
+        (Whereabouts::Branch | Whereabouts::Target, Err(error)) => Err(failed(&error)),
+        (Whereabouts::Target, Ok(())) => Err(failed(&"something put it back on the target")),
     }
 }
 

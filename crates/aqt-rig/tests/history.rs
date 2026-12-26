@@ -610,6 +610,144 @@ fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
     assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"]);
 }
 
+/// The runs of three commits, `main` on the last one, with a hook that runs `then` once a checkout puts HEAD
+/// on the commit `on`. `$git` there is a git without hooks.
+#[cfg(unix)]
+struct Moved {
+    machine: Machine,
+    commits: [String; 3],
+    id: String,
+}
+
+#[cfg(unix)]
+impl Moved {
+    fn new() -> Self {
+        let machine = Machine::new();
+        let commit = |text: &str| machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
+        let first = commit("first");
+        machine.apply();
+        let (third, second) = (commit("third"), commit("second"));
+        machine.apply();
+        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        Self { machine, commits: [first, third, second], id }
+    }
+
+    /// Once, unless `always`.
+    fn hook(&self, on: &str, then: &str, always: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = self.machine.repo().join(".git/hooks/post-checkout");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let once = if always { "" } else { "rm \"$0\"" };
+        let script = format!(
+            "#!/bin/sh\ngit='git -c core.hooksPath=/dev/null'\nif [ \"$2\" = {on} ]; then {once}\n{then}\nfi\n"
+        );
+        fs::write(&hook, script).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn greeting(&self) -> String {
+        fs::read_to_string(self.machine.home().join(".greeting")).unwrap()
+    }
+
+    /// The checkout stays where the hook put it, the hold stays, and `steps` then bring this machine back to
+    /// `main`.
+    fn is_kept(&self, ran: &Output, on: &str, greeting: &str) {
+        let (machine, why) = (&self.machine, said(ran));
+        assert_eq!(ran.status.code(), Some(3), "{why}");
+        assert_eq!(machine.git(&["rev-parse", "HEAD"]), on, "{why}");
+        assert_eq!(self.greeting(), greeting, "{why}");
+        assert!(marker(machine).exists(), "{why}");
+        // It says where the checkout is, and the command that it names works.
+        assert!(why.contains(&on[..12]) || why.contains("on other"), "{why}");
+        let switch = why.split('`').find(|text| text.starts_with("git -C ")).unwrap();
+        let applied = machine.rig(&["apply"]);
+        assert_eq!(applied.status.code(), Some(3), "{}", said(&applied));
+        let refused = machine.rig(&["resume"]);
+        assert!(!refused.status.success(), "{}", said(&refused));
+        assert_eq!((self.greeting().as_str(), marker(machine).exists()), (greeting, true));
+
+        let switched = machine.clean(Command::new("sh")).args(["-c", switch]).output().unwrap();
+        assert!(switched.status.success(), "{switch}: {}", said(&switched));
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{}", said(&resumed));
+        assert_eq!(machine.git(&["rev-parse", "HEAD"]), self.commits[2]);
+        assert_eq!(machine.git(&["branch", "--show-current"]), "main");
+        assert_eq!((self.greeting().as_str(), marker(machine).exists()), ("second\n", false));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rollback_whose_checkout_is_moved_applies_no_other_revision() {
+    for to in ["checkout -q --detach $THIRD", "checkout -q -b other $THIRD"] {
+        for after in ["", "\nexit 1"] {
+            let moved = Moved::new();
+            let [first, third, _] = &moved.commits;
+            let state = saved_state(&moved.machine);
+            let then = format!("$git {}{after}", to.replace("$THIRD", third));
+            moved.hook(first, &then, false);
+            let ran = moved.machine.rig(&["rollback", &moved.id]);
+            assert!(said(&ran).contains("nothing was applied"), "{}", said(&ran));
+            assert!(saved_state(&moved.machine) == state, "{then}");
+            assert_eq!(moved.machine.runs().len(), 2, "{then}");
+            moved.is_kept(&ran, third, "second\n");
+        }
+    }
+}
+
+/// A hook that puts it back on the branch leaves nothing to resume.
+#[cfg(unix)]
+#[test]
+fn a_rollback_that_is_put_back_on_its_branch_ends_without_a_hold() {
+    let moved = Moved::new();
+    moved.hook(&moved.commits[0], "$git checkout -q main", false);
+    let ran = moved.machine.rig(&["rollback", &moved.id]);
+    assert_eq!(ran.status.code(), Some(3), "{}", said(&ran));
+    assert!(said(&ran).contains("nothing was applied"), "{}", said(&ran));
+    assert_eq!(moved.machine.shot(), [&*moved.commits[2], "* main", "", "second\n"]);
+    assert!(!marker(&moved.machine).exists());
+    assert_eq!(moved.machine.rig(&["apply"]).status.code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rollback_whose_return_is_moved_says_that_it_is_not_back() {
+    for after in ["", "\nexit 1"] {
+        let moved = Moved::new();
+        let [_, third, second] = &moved.commits;
+        moved.hook(second, &format!("$git checkout -q --detach {third}{after}"), false);
+        let ran = moved.machine.rig(&["rollback", &moved.id]);
+        assert!(said(&ran).contains("the earlier revision was applied"), "{}", said(&ran));
+        moved.is_kept(&ran, third, "first\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resume_whose_return_is_moved_applies_no_other_revision() {
+    let moved = Moved::new();
+    let [_, third, second] = &moved.commits;
+    // It is cut off on the target, so resume does the checkout back to the branch.
+    moved.machine.cut_off(&["rollback", &moved.id], "main", ":");
+    moved.hook(second, &format!("$git checkout -q --detach {third}"), false);
+    let ran = moved.machine.rig(&["resume"]);
+    assert!(said(&ran).contains("nothing was applied"), "{}", said(&ran));
+    moved.is_kept(&ran, third, "first\n");
+}
+
+/// A move that comes after the checkout was looked at, by a git that runs while the config is read.
+#[cfg(unix)]
+#[test]
+fn a_checkout_that_is_moved_before_the_apply_is_left_there() {
+    let moved = Moved::new();
+    let third = &moved.commits[1];
+    let checkout = format!("\"$git\" checkout -q --detach {third}");
+    let path = path_that_changes(&moved.machine, &checkout);
+    let ran = moved.machine.start(&["rollback", &moved.id]).env("PATH", path).output().unwrap();
+    assert!(said(&ran).contains("nothing was applied"), "{}", said(&ran));
+    moved.is_kept(&ran, third, "second\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
