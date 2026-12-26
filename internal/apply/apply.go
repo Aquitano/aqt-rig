@@ -269,7 +269,7 @@ func (r *run) runStep(step func()) error {
 	}
 	step()
 	var err error
-	r.skillsLock, err = lock.Wait(r.store.SkillsLock())
+	r.skillsLock, err = lock.WaitContext(r.ctx, r.store.SkillsLock())
 	return err
 }
 

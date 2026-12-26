@@ -118,8 +118,15 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	g.result = selfUpgradeResult{From: running, To: wanted, Changed: true}
 	p.line(apply.OK, "release", "installed "+wanted+" in place of "+release(sys.Version))
 	moveJobTo(ctx, sys, p.line, m, binary, wanted, false, exact)
-	p.line(apply.OK, "done", "the next aqt-rig command runs "+wanted+"; aqt-rig sync takes in and applies the config with it")
+	p.line(apply.OK, "done", upgradeDoneMessage(sys.Home, wanted))
 	return nil
+}
+
+func upgradeDoneMessage(home, wanted string) string {
+	if state.Open(home).EnsureNoRollbackHold() != nil {
+		return "the next aqt-rig command runs " + wanted + "; run aqt-rig resume with the release that made the rollback hold"
+	}
+	return "the next aqt-rig command runs " + wanted + "; aqt-rig sync takes in and applies the config with it"
 }
 
 // heldRelease is why a rollback hold keeps a release from being installed, with the way out for a branch
