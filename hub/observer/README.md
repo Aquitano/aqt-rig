@@ -36,11 +36,12 @@ The hub and gateway share a network namespace. The host publishes the hub on `12
 
 Point the hub's `router.url` at the proxy origin or its `/v1` URL. Use HTTPS between machines. A model API key in `keyFile` lets the hub list models. With no `observerTokenFile`, Router shows **Catalog only**. Never give the hub a gateway management key.
 
-To enable call measurements, compile the plugin on a compatible Linux system with Go 1.26 and a C compiler. Run this from `hub`.
+To enable call measurements, compile the plugin on a compatible Linux system with Rust and a C linker. Run this from `hub`.
 
 ```sh
 mkdir -p data/plugins
-(cd observer && go build -trimpath -buildmode=c-shared -o ../data/plugins/rig-hub.so .)
+cargo build --manifest-path observer/Cargo.toml --release --locked
+cp observer/target/release/librig_hub.so data/plugins/rig-hub.so
 ```
 
 Copy the shared library into the trusted plugin directory of the proxy. Use a writable temporary directory that permits loading native code. A native plugin runs in the proxy process. Use a build you trust and check compatibility before changing proxy versions.

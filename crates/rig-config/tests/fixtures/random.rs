@@ -22,20 +22,6 @@ impl Random {
     }
 }
 
-pub const FILES: [&str; 11] = [
-    "rig.yaml",
-    "base/a",
-    "base/b",
-    "base/nvim/init.lua",
-    "base/nvim/lua/x.lua",
-    "git/config",
-    "steps/run.sh",
-    "skills/review/SKILL.md",
-    "skills/group/lint/SKILL.md",
-    "skills/notes.md",
-    "more/skills/review/SKILL.md",
-];
-
 const TARGETS: [&str; 22] = [
     "~/.a",
     "~/.A",

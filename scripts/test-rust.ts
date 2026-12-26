@@ -3,30 +3,19 @@
 //   node scripts/test-rust.ts                    what differs from origin/main, committed or not
 //   node scripts/test-rust.ts --since HEAD^1     what differs from another commit
 //   node scripts/test-rust.ts --all              everything
-//   node scripts/test-rust.ts --job cli          of these, only the crates of one CI job
-//   node scripts/test-rust.ts --list             prints the CI jobs the change needs, as JSON
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
 import { changedFiles, run } from "./changed.ts";
 
-// The jobs CI splits the crates into. The job "rest" takes every crate that no other one names.
-const JOBS: Record<string, string[]> = {
-  cli: ["aqt-rig"],
-  apply: ["rig-apply", "rig-sync"],
-  rest: [],
-};
-
-// No Rust test reads these. A change to any other file outside crates/ affects everything, since the tests
-// run the Go code and read files from all over the repo.
-const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^hub\/(src|test)\//, /^scripts\/test-go\.ts$/];
+// No Rust test reads these. A change to any other file outside crates/ affects everything, since the
+// tests read files from all over the repo.
+const READ_BY_NO_TEST = [/^docs\/.*\.md$/, /^[^/]+\.md$/, /^hub\/(src|test)\//];
 
 const { values: options } = parseArgs({
   options: {
     since: { type: "string", default: "origin/main" },
     all: { type: "boolean", default: false },
-    job: { type: "string" },
-    list: { type: "boolean", default: false },
   },
 });
 
@@ -67,24 +56,11 @@ function affected(packages: Package[]): Set<string> {
   return found;
 }
 
-function cratesOf(job: string): string[] {
-  const own = JOBS[job];
-  if (own === undefined) throw new Error(`there is no job ${job}`);
-  const named = Object.values(JOBS).flat();
-  return [...crates].filter((name) => (own.length > 0 ? own.includes(name) : !named.includes(name)));
-}
-
-const crates = affected(readPackages());
-if (options.list) {
-  const jobs = Object.keys(JOBS).filter((job) => cratesOf(job).length > 0);
-  console.log(JSON.stringify(jobs.length > 0 ? ["lint", ...jobs] : []));
+const chosen = [...affected(readPackages())];
+if (chosen.length === 0) {
+  console.log("The change affects no Rust test.");
 } else {
-  const chosen = options.job === undefined ? [...crates] : cratesOf(options.job);
-  if (chosen.length === 0) {
-    console.log("The change affects no Rust test.");
-  } else {
-    const args = ["test", "--locked", "--no-fail-fast", ...chosen.flatMap((name) => ["-p", name])];
-    console.log(`cargo ${args.join(" ")}`);
-    process.exitCode = spawnSync("cargo", args, { stdio: "inherit" }).status ?? 1;
-  }
+  const args = ["test", "--locked", "--no-fail-fast", ...chosen.flatMap((name) => ["-p", name])];
+  console.log(`cargo ${args.join(" ")}`);
+  process.exitCode = spawnSync("cargo", args, { stdio: "inherit" }).status ?? 1;
 }

@@ -598,12 +598,10 @@ pub fn shipped(name: &str) -> Option<Files> {
     let mut files = Files::new();
     collect(folder, folder.path(), &mut files);
     if name == "argus" {
-        if let Some(pins) = option_env!("AQT_RIG_ARGUS_PINS") {
-            files.insert("release.ts".into(), pins.as_bytes().to_vec());
-        } else {
-            let missing = || b"export const release = \"path\";\n".to_vec();
-            files.entry("release.ts".into()).or_insert_with(missing);
-        }
+        // A checkout used by an earlier release may still contain its generated worker pins.
+        let pins =
+            option_env!("AQT_RIG_ARGUS_PINS").unwrap_or("export const release = \"path\";\n");
+        files.insert("release.ts".into(), pins.as_bytes().to_vec());
     }
     Some(files)
 }
@@ -640,7 +638,7 @@ fn folder_of_copy(repo: &Path, path: &str) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-fn files_in(folder: &Path) -> io::Result<Files> {
+pub(crate) fn files_in(folder: &Path) -> io::Result<Files> {
     let mut files = Files::new();
     read(folder, "", &mut files)?;
     Ok(files)

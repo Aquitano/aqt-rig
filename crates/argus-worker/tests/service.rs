@@ -277,32 +277,6 @@ fn managed_install_does_not_publish_when_the_installed_worker_changes() {
     ));
 }
 
-/// Another definition would restart the worker of everyone who changes from Go.
-#[test]
-fn the_definition_is_the_one_the_go_worker_writes() {
-    let homes = ["/home/someone", "/home/a b", "/srv/100%/$HOME", "/x/\"quoted\"\\", "/x/<&'>"];
-    let asked = json!(homes);
-    let answer =
-        rig_oracle::ask("./internal/worker", "TestOracleService", asked.to_string().as_bytes());
-    let answer: Vec<[String; 2]> = serde_json::from_slice(&answer).unwrap();
-    for (home, theirs) in homes.into_iter().zip(answer) {
-        let home = Path::new(home);
-        let config = home.join("worker.json");
-        let scheduler = Scheduler::default();
-        let service = Service {
-            home,
-            config: &config,
-            binary: home,
-            is_managed: false,
-            manager: Manager::current().unwrap(),
-            programs: &scheduler,
-            expected_policy: None,
-        };
-        let (path, definition) = service.definition();
-        assert_eq!([path.to_str().unwrap().to_owned(), definition], theirs);
-    }
-}
-
 #[test]
 fn the_program_checks_its_config_and_ends_well_when_it_is_told_to() {
     let machine = Machine::new();

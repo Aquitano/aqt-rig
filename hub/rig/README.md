@@ -21,17 +21,17 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 - A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Its `service install` copies itself to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and the service runs that copy. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
 - The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
 - A successful policy replacement removes omitted jobs and projects. The worker reloads the file between heartbeats. A local edit can prevent replacement. Check the offers on the machine and in the Hub. Choose **Withdraw** in Machines to stop dispatch while a machine is offline or waiting for a fix.
-- The default downloaded worker is Go. Check it with `~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status`. Use `check` in place of `service status` to check the config and token.
+- Check the installed worker with `~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status`. Use `check` in place of `service status` to check the config and token.
 
 ## Managed activation with the Rust worker
 
-Put the Rust `argus-worker` from the verified Rig archive on the tool path for both manual and scheduled runs. On a participating profile use the same options as before and select it explicitly.
+The module pins the Rust worker for each platform. Opt in on a participating profile.
 
 ```ts
-argus(m, { url: "https://hub.example.org", release: "path", managed: true });
+argus(m, { url: "https://hub.example.org", managed: true });
 ```
 
-You can also pass a `WorkerRelease` with URLs and checksums for individual Rust executables. The bundled pins name Go executables. For a managed installation, add `--managed` before `check` or `service status` in the command above.
+You can also pass a `WorkerRelease` with URLs and checksums for individual Rust executables. Set `release: "path"` only when your own worker is on the tool path for both manual and scheduled runs. For a managed installation, add `--managed` before `check` or `service status` in the command above.
 
 Rig suspends new jobs before changing or removing the managed policy, even when sync defers uninstall. The service publishes a new activation only after checking the policy and the installed binary. An unresolved replacement or an outside edit can leave it suspended. Review the file, correct the declaration or the edit and run `aqt-rig apply` again. A plain worker refuses a policy with an activation marker. Keep that marker in place. Jobs already started can finish, and jobs run with the worker account's permissions.
 

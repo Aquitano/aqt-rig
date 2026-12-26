@@ -1,5 +1,4 @@
-//! The rules of sync over a source that is no Git: a history in memory. What Git itself does is
-//! compared with Go in matches_go.rs.
+//! Sync over an in-memory history. Git integration is covered separately.
 
 #![allow(clippy::unwrap_used)]
 

@@ -1,4 +1,4 @@
-//! Config repos that the Go tests check one by one, and what goes wrong in them.
+//! Repos with conflicting declarations, malformed inputs and invalid plans.
 
 pub mod random;
 

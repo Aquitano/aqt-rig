@@ -1539,14 +1539,10 @@ fn said(output: &Output) -> String {
     String::from_utf8_lossy(&[&*output.stdout, &*output.stderr].concat()).into_owned()
 }
 
-/// The Go release of this branch and this program stop at the marker of a real rollback, start no
-/// program of the machine, and work again after `resume`.
+/// A second Rust process stops at the marker of a real rollback and works again after `resume`.
 #[test]
-fn go_and_rust_stop_at_a_real_hold_until_resume() {
+fn two_rust_processes_stop_at_a_real_hold_until_resume() {
     let (machine, id) = two_runs();
-    let go = machine.home().join(format!("bridge{}", std::env::consts::EXE_SUFFIX));
-    let built = rig_oracle::go().args(["build", "-o"]).arg(&go).arg("./cmd/aqt-rig").output();
-    assert!(built.as_ref().unwrap().status.success(), "{built:?}");
     fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: [mise]\n").unwrap();
     machine.git(&["commit", "-qam", "upgrade"]);
     let ran = machine.home().join("ran");
@@ -1568,7 +1564,7 @@ fn go_and_rust_stop_at_a_real_hold_until_resume() {
         let script = r#"#!/bin/sh
 set -eu
 [ "$3" = 1 ] || exit 0
-for program in bridge rust; do
+for program in rust rust; do
   "$HOME/$program" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
 done
 "#;
@@ -1583,13 +1579,11 @@ done
         let timed = fs::read_to_string(machine.home().join("timed")).unwrap();
         assert_eq!(timed.matches("another aqt-rig run is in progress").count(), 4, "{timed}");
     }
-    let with_go = |args: &[&str]| {
-        let mut command = machine.clean(Command::new(&go));
-        let command = command.args(args).arg("--repo").arg(machine.repo());
-        command.current_dir(machine.home()).output().unwrap()
-    };
     let before = (machine.shot(), fs::read(marker(&machine)).unwrap());
-    let commands: [&[&str]; 8] = [
+    let commands: [&[&str]; 11] = [
+        &["skill", "install", "--local"],
+        &["skill", "install", "--global"],
+        &["pin", "0.12.0"],
         &["sync"],
         &["sync", "--scheduled"],
         &["sync", "--dry-run"],
@@ -1600,13 +1594,11 @@ done
         &["env", "add", "NAME"],
     ];
     for args in commands {
-        for (program, output) in [("Go", with_go(args)), ("Rust", machine.rig(args))] {
-            let said = said(&output);
-            assert_eq!(output.status.code(), Some(3), "{program} {args:?}: {said}");
-            assert!(said.contains("aqt-rig resume"), "{program} {args:?}: {said}");
-        }
+        let output = machine.rig(args);
+        let said = said(&output);
+        assert_eq!(output.status.code(), Some(3), "Rust {args:?}: {said}");
+        assert!(said.contains("aqt-rig resume"), "Rust {args:?}: {said}");
     }
-    assert!(with_go(&["status"]).status.success());
     let status = said(&machine.rig(&["status"]));
     assert!(status.contains("aqt-rig resume follows main again"), "{status}");
     assert_eq!((machine.shot(), fs::read(marker(&machine)).unwrap()), before);
@@ -1615,14 +1607,12 @@ done
     assert_eq!(changes.collect::<Vec<_>>(), [""; 0], "status only asks");
 
     fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
-    for done in [with_go(&["upgrade"]), machine.rig(&["upgrade"])] {
-        assert_eq!(done.status.code(), Some(3), "{done:?}");
-        assert!(said(&done).contains("aqt-rig resume"), "{done:?}");
-    }
+    let done = machine.rig(&["upgrade"]);
+    assert_eq!(done.status.code(), Some(3), "{done:?}");
+    assert!(said(&done).contains("aqt-rig resume"), "{done:?}");
     machine.git(&["restore", "rig.yaml"]);
     let resumed = machine.rig(&["resume"]);
     assert!(resumed.status.success(), "{resumed:?}");
-    assert!(with_go(&["apply"]).status.success());
     assert_eq!(machine.shot()[3], "second\n");
 }
 

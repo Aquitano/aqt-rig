@@ -151,15 +151,13 @@ fn held(error: WriterError) -> Failure {
 }
 
 fn install_by_hand(screen: &mut Screen, named: Option<&Release>) {
-    let (page, module, tool) = match named {
-        Some(named) => (format!("{RELEASES}/tag/v{named}"), format!("v{named}"), named.to_string()),
-        None => (format!("{RELEASES}/latest"), "latest".into(), "latest".into()),
+    let (page, tool) = match named {
+        Some(named) => (format!("{RELEASES}/tag/v{named}"), named.to_string()),
+        None => (format!("{RELEASES}/latest"), "latest".into()),
     };
     screen.fail("release", "mise did not install this aqt-rig, so nothing changed. Install the release the way you installed this one:");
-    screen.info(
-        "",
-        format!("from {page}, or with go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@{module}"),
-    );
+    screen
+        .info("", format!("from {page}, or by downloading the aqt-rig archive for your platform"));
     screen.info(
         "",
         format!("To let mise install it: mise use -g --pin github:Aquitano/aqt-rig@{tool}"),

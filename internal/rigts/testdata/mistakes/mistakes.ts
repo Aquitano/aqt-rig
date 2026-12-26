@@ -16,7 +16,6 @@ declare const win: Windows;
 
 argus(win, { url: "https://hub.example", slots: 2 });
 argus(win, { url: "https://hub.example", release: "path", managed: true });
-// @ts-expect-error the bundled Go worker cannot activate a managed policy
 argus(lin, { url: "https://hub.example", managed: true });
 jsonText({ users: [lin.user, { email: env.GIT_EMAIL }] });
 // @ts-expect-error a public JSON string cannot include a sensitive reference

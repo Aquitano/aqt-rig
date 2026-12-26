@@ -140,3 +140,53 @@ impl Agent {
         (schema["type"] == "object" && has(self.key) && has("model")).then_some(schema)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn bundled_agent_schemas() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config-repo");
+        let lib = root.join("lib/agents");
+        let updating = std::env::var_os("AQT_RIG_UPDATE_SCHEMAS").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        let mut updates = BTreeMap::new();
+        for agent in &AGENTS {
+            let path = lib.join(format!("schemas/{}.ts", agent.name));
+            let original = fs::read_to_string(&path).unwrap();
+            let prefix = "export type Schema = ";
+            let (header, body) = original.split_once(prefix).unwrap();
+            let literal = body.trim().strip_suffix(';').unwrap().as_bytes();
+            assert!(agent.checked(literal).is_some(), "{}", agent.name);
+            if updating {
+                let http = Http::new(&rig_tools::Environment::default());
+                let response = http.read(agent.url, LIMIT, LARGEST).unwrap();
+                assert_eq!(response.status.as_u16(), 200);
+                assert!(agent.checked(&response.body).is_some(), "{}", agent.name);
+                let text = std::str::from_utf8(&response.body).unwrap().trim();
+                updates.insert(path, format!("{header}{prefix}{text};\n"));
+            }
+        }
+        let manifest = root.join(library::MANIFEST);
+        let mut document: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        let module = document["modules"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|m| m["name"] == "agents")
+            .unwrap();
+        let hash = || library::hash(&library::files_in(&lib).unwrap());
+        assert_eq!(module["hash"], hash(), "agents module manifest is stale");
+        if updating {
+            for (file, text) in updates {
+                fs::write(file, text).unwrap();
+            }
+            module["hash"] = hash().into();
+            fs::write(manifest, serde_json::to_string_pretty(&document).unwrap() + "\n").unwrap();
+        }
+    }
+}

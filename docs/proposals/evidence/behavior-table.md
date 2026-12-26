@@ -30,16 +30,16 @@ The following rows name deliberate changes. The existing contract already protec
 
 | Code and current behavior | Proposed observable regression test |
 | --- | --- |
-| [Step execution](../../../internal/steps/steps.go) treats any `Lstat` error on `exists` or `isLink` as a failed predicate. The separate public `Runner.Check` already distinguishes errors. | Deny inspection of an existing path. Neither check starts the install command. A genuinely absent path still permits it. |
-| [Skill discovery](../../../internal/config/tree.go) can return no entries after a listing failure. The resulting plan may remove a recorded link. | Deny access to a group containing an installed skill. Preserve the link and its record. Reconcile once inspection succeeds. Prevent a partial listing from proving deletion or authorization. |
-| [Link inspection](../../../internal/links/links.go) can turn errors into `Nothing` or an empty snapshot. | Fail inspection or reading a link at planning and again before execution. No create, cleanup, replacement, stale consent or record deletion. |
-| [Record loading](../../../internal/state/state.go) can treat malformed JSON as no record. | Truncate a known record or mismatch its saved target. Direct lookup and enumeration report the fault. Preserve the live file and all recoverable history. Never adopt the live content as a fresh original. |
+| [Step execution](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/steps/steps.go) treats any `Lstat` error on `exists` or `isLink` as a failed predicate. The separate public `Runner.Check` already distinguishes errors. | Deny inspection of an existing path. Neither check starts the install command. A genuinely absent path still permits it. |
+| [Skill discovery](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/config/tree.go) can return no entries after a listing failure. The resulting plan may remove a recorded link. | Deny access to a group containing an installed skill. Preserve the link and its record. Reconcile once inspection succeeds. Prevent a partial listing from proving deletion or authorization. |
+| [Link inspection](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/links/links.go) can turn errors into `Nothing` or an empty snapshot. | Fail inspection or reading a link at planning and again before execution. No create, cleanup, replacement, stale consent or record deletion. |
+| [Record loading](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/state/state.go) can treat malformed JSON as no record. | Truncate a known record or mismatch its saved target. Direct lookup and enumeration report the fault. Preserve the live file and all recoverable history. Never adopt the live content as a fresh original. |
 
 On uncertainty the affected operation reports a hold or failure. Stop the whole run before mutation when corrupt records prevent establishing ownership or the affected scope. For a known managed worker, keep admission closed while its authority is uncertain. Distinguish the existing `settings-only` sync shortcut from a full apply and exercise both.
 
 ## Interruption and failure
 
-[The current engine](../../../internal/engine/run.go) stages all released addresses before declared ones, saves records around a single store write and settles a pending value on the next run. The proposed executor must preserve the following distinctions.
+[The current engine](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/engine/run.go) stages all released addresses before declared ones, saves records around a single store write and settles a pending value on the next run. The proposed executor must preserve the following distinctions.
 
 | Last known state | Required behavior |
 | --- | --- |

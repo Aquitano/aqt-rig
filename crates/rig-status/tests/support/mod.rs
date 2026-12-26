@@ -197,7 +197,8 @@ pub fn machine(id: Option<&str>, profile: Option<&str>) -> Machine {
 /// Checks a report against the contract with the programs that read it.
 pub fn assert_is_a_report(document: &str) {
     static SCHEMA: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-        let path = rig_oracle::repo_root().join("docs/report.schema.json");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/report.schema.json");
         let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         jsonschema::validator_for(&schema).unwrap()
     });

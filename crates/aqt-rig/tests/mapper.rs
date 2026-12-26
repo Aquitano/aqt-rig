@@ -232,3 +232,60 @@ fn the_schema_for_the_types_is_never_written_through_a_link() {
     repo.command(env!("CARGO_BIN_EXE_aqt-rig")).args(["--repo", ".", "validate"]).output().unwrap();
     assert_eq!(fs::read_to_string(repo.path().join(".env.schema")).unwrap(), "NAME=\n");
 }
+
+#[test]
+fn typescript_checks_module_options_and_the_repo_with_and_without_varlock() {
+    if std::env::var("AQT_RIG_TEST_TSC").as_deref() != Ok("1") {
+        return;
+    }
+    fn copy_files(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_files(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+    for fixture in ["loose", "mistakes"] {
+        let repo = Repo(tempfile::tempdir().unwrap());
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/rigts/testdata");
+        copy_files(&data.join(fixture), &repo.path());
+        if fixture == "mistakes" {
+            repo.write(
+                "rig.ts",
+                r#"import {profile, rig} from "aqt-rig";
+export default rig({ profiles: { lin: profile("linux", () => {}) } });
+"#,
+            );
+        }
+        let rig = || {
+            let mut cmd = repo.command(env!("CARGO_BIN_EXE_aqt-rig"));
+            cmd.arg("--repo").arg(repo.path());
+            cmd
+        };
+        for module in ["agents", "argus", "cliproxy", "git", "t3code"] {
+            let out = rig().args(["module", "add", module]).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        let mut validate = rig();
+        if fixture == "loose" {
+            validate.env("PATH", repo.path());
+        }
+        let validated = validate.arg("validate").output().unwrap();
+        assert_eq!(
+            repo.path().join(".rig/varlock-types.ts").exists(),
+            fixture == "mistakes",
+            "{validated:?}"
+        );
+        let out = repo
+            .command(if cfg!(windows) { "tsc.cmd" } else { "tsc" })
+            .args(["-p", ".", "--pretty", "false"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{fixture}: {out:?}");
+    }
+}

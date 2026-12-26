@@ -27,9 +27,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 object = { version = "0.41.1", default-features = false, features = ["read_core", "elf", "std"] }
 
 [dev-dependencies]
-base64 = "0.23.1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-rig-oracle.workspace = true
 
 [lints]
 workspace = true

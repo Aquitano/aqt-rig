@@ -1,19 +1,14 @@
-// Builds the Rust binaries that are attached to a release and proves that they
-// carry the same release identity that the release workflow is publishing.
-//
-//   mise exec -- node scripts/build-rust-release.ts dist/rust x86_64-unknown-linux-gnu
-//
-// The target is explicit so a release job cannot accidentally publish a binary
-// for the runner's host while naming it as another platform.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { checkManagedWorker } from "./check-rust-release-worker.ts";
 
-const [destination, target, pinsFile] = process.argv.slice(2);
-if (!destination || !target) {
-  console.error("usage: node scripts/build-rust-release.ts <directory> <rust target> [argus-release.ts]");
+import { build, buildWorker, native, pins } from './build-worker.ts';
+
+const [destination, target, assets] = process.argv.slice(2);
+if (!destination || !target || !assets) {
+  console.error("usage: node scripts/build-rust-release.ts <directory> <rust target> <worker directory or --smoke>");
   process.exit(2);
 }
 
@@ -26,56 +21,29 @@ const release = version.replace(/^v/, "");
 const commit = process.env.AQT_RIG_COMMIT?.trim() || "unknown";
 const date = process.env.AQT_RIG_DATE?.trim() || new Date().toISOString();
 const root = resolve(import.meta.dirname, "..");
-const targetDir = process.env.CARGO_TARGET_DIR ?? join(root, "target");
-const rustcInfo = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
-const host = rustcInfo.match(/^host:\s*(\S+)$/m)?.[1];
-if (!host) throw new Error("rustc -vV did not report a host target");
-if (host !== target) {
-  throw new Error(`release target ${target} does not match the native rustc host ${host}`);
-}
-const extension = target.includes("windows") ? ".exe" : "";
-// Local smoke builds use private pins so parallel tests and later dev builds see the normal module.
-function workerPins() {
-  if (pinsFile) return readFileSync(pinsFile, "utf8");
-  const scratch = mkdtempSync(join(tmpdir(), "aqt-rig-pins-"));
-  try {
-    execFileSync("bash", ["scripts/argus-release.sh", `v${release}`, scratch, "--no-embed"], { cwd: root, stdio: "inherit" });
-    return readFileSync(join(scratch, "argus-release.ts"), "utf8");
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+const { platform, extension, worker: asset } = native(target);
+const output = resolve(destination);
+mkdirSync(output, { recursive: true });
+const local = assets === "--smoke";
+const workers = local ? output : resolve(assets);
+if (local) buildWorker(workers, target, "v" + release);
+const worker = join(workers, asset);
+if (!extension) chmodSync(worker, 0o755);
+const modulePins = local ? 'export const release = "path";\n' : pins(workers, "v" + release);
+if (!local && modulePins !== readFileSync(join(workers, "argus-release.ts"), "utf8")) {
+  throw Error("worker pins do not match the release executables");
 }
 const env = {
   ...process.env,
   AQT_RIG_VERSION: release,
   AQT_RIG_COMMIT: commit,
   AQT_RIG_DATE: date,
-  ARGUS_WORKER_VERSION: release,
-  AQT_RIG_ARGUS_PINS: workerPins(),
+  AQT_RIG_ARGUS_PINS: modulePins,
 };
-
-const run = (program: string, args: string[], extraEnv = env): string =>
+const rig = join(output, "aqt-rig" + extension);
+copyFileSync(build("aqt-rig", env, target), rig);
+const run = (program: string, args: string[], extraEnv: NodeJS.ProcessEnv = env) =>
   execFileSync(program, args, { cwd: root, env: extraEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-
-run("cargo", ["build", "--release", "--locked", "--target", target, "-p", "aqt-rig", "-p", "argus-worker"]);
-
-const built = join(targetDir, target, "release");
-const output = resolve(destination);
-mkdirSync(output, { recursive: true });
-
-const names = [`aqt-rig${extension}`, `argus-worker${extension}`];
-for (const name of names) {
-  const source = join(built, name);
-  const destinationPath = join(output, name);
-  // Only remove files this script owns. A caller may use an existing output
-  // directory that contains release notes or other assets.
-  rmSync(destinationPath, { force: true });
-  copyFileSync(source, destinationPath);
-  if (!extension) chmodSync(destinationPath, 0o755);
-}
-
-const rig = join(output, names[0]);
-const worker = join(output, names[1]);
 const rigVersion = run(rig, ["--version"], { ...process.env, HOME: output }).trim().replace(/\r\n/g, "\n");
 const workerVersion = run(worker, ["--version"], { ...process.env, HOME: output }).trim().replace(/\r\n/g, "\n");
 const expectedRigVersion = `aqt-rig version ${release} (commit ${commit}, built ${date})`;
@@ -113,19 +81,18 @@ try {
   execFileSync(rig, ["--repo", repo, "--home", home, "module", "add", "argus"], options);
   const embedded = readFileSync(join(repo, "lib", "argus", "release.ts"), "utf8");
   if (embedded !== env.AQT_RIG_ARGUS_PINS) throw new Error("the embedded Argus pins differ from the release assets");
-  const workers = ["linux_amd64", "linux_arm64", "mac_amd64", "mac_arm64", "windows_amd64", "windows_arm64"];
-  for (const worker of workers) {
-    const executable = worker.startsWith("windows_") ? ".exe" : "";
-    const expected = `/releases/download/v${release}/argus-worker-${worker}${executable}`;
-    if (!embedded.includes(expected)) throw new Error(`embedded Argus pins are missing ${worker}`);
-  }
-  if (embedded.includes('export const release = "path"')) {
-    throw new Error("embedded Argus release unexpectedly uses the development path fallback");
-  }
-  if (process.platform === "linux") checkManagedWorker(rig, worker, repo, home);
+  if (process.platform === "linux") checkManagedWorker(rig, worker, repo, home, !local);
+
+  const archive = join(output, "aqt-rig_" + release + "_" + platform + (extension ? ".zip" : ".tar.gz"));
+  const file = "aqt-rig" + extension;
+  copyFileSync(join(root, "README.md"), join(output, "README.md"));
+  rmSync(archive, { force: true });
+  const pack = extension ? ["7z", "a", "-tzip", archive] : ["tar", "-czf", archive];
+  execFileSync(pack[0], [...pack.slice(1), file, "README.md"], { cwd: output });
+  const unpack = extension ? ["7z", "x", archive] : ["tar", "-xzf", archive];
+  execFileSync(unpack[0], unpack.slice(1), { cwd: smoke });
+  if (run(join(smoke, file), ["--version"]).trim() !== expectedRigVersion) throw Error("bad CLI archive");
+  console.log(archive);
 } finally {
   rmSync(smoke, { recursive: true, force: true });
 }
-
-console.log(`Built Rust release ${release} for ${target}`);
-for (const name of readdirSync(output).sort()) console.log(join(output, name));

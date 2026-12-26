@@ -8,265 +8,80 @@ on:
 permissions:
   contents: read
 
-# A newer run of a pull request stops the older one. On main every run is alone in its group.
 concurrency:
   group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  hub:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        with:
-          working_directory: hub
-          install_args: node bun rust
-      - run: go build -o "$RUNNER_TEMP/argus-worker" ./cmd/argus-worker
-      - run: bun install --frozen-lockfile --ignore-scripts && ARGUS_WORKER="$RUNNER_TEMP/argus-worker" bun run check
-        working-directory: hub
-      - run: cargo build --release --locked -p argus-worker
-      - run: node --test test/native.test.ts
-        working-directory: hub
-        env:
-          ARGUS_WORKER: ${{ github.workspace }}/target/release/argus-worker
-
-  lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
-
   test:
-    name: test (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            upgrade: true
-          # macOS and Windows start processes several times slower, so their tests run as several jobs.
-          - os: macos-latest
-            shard: sync
-            packages: --only internal/sync
-          - os: macos-latest
-            shard: rest
-            packages: --except internal/sync
-            upgrade: true
-          - os: windows-latest
-            shard: sync scenarios
-            packages: --only internal/sync
-            tests: -run '^Test_s'
-          - os: windows-latest
-            shard: sync rest
-            packages: --only internal/sync
-            tests: -skip '^Test_s'
-          - os: windows-latest
-            shard: cli
-            packages: --only internal/cli
-          - os: windows-latest
-            shard: rest
-            packages: --except internal/sync --except internal/cli
-            upgrade: true
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      # This drive is faster there than the one of the home folder.
-      - run: echo "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
-        if: runner.os == 'Windows'
-        shell: bash
-      # Only for the sync tests, which resolve their folder first. The others also test the short name of the
-      # usual one, C:\Users\RUNNER~1, which commands have to quote and programs spell in two ways.
-      - run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-        if: runner.os == 'Windows' && startsWith(matrix.shard, 'sync')
-        shell: bash
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request is checked out merged into its base, so the commit before is the base.
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        with:
-          install_args: github:dmno-dev/varlock node npm:typescript
-      - name: Run the tests that the change affects, or all of them on main
-        shell: bash
-        env:
-          AQT_RIG_TEST_NODE: "1"
-          AQT_RIG_TEST_TSC: "1"
-        run: node scripts/test-go.ts ${{ github.event_name == 'pull_request' && '--since HEAD^1' || '--all' }} ${{ matrix.packages }} -- -count=1 ${{ matrix.tests }}
-      - name: Upgrade a home folder from the last release to this checkout
-        if: matrix.upgrade && !cancelled()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir release
-          system=$(go env GOOS)_$(go env GOARCH)
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern "aqt-rig_*_$system.*" --dir release
-          if [ "$RUNNER_OS" = Windows ]; then 7z x -orelease release/*.zip; else tar -xzf release/*.tar.gz -C release; fi
-          AQT_RIG_TEST_RELEASE="$PWD/release/aqt-rig$(go env GOEXE)" go test -count=1 -v ./test/upgrade
-
-  # Says which systems the Rust tests need and which crates the change affects.
-  rust-plan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      systems: ${{ steps.plan.outputs.systems }}
-      scope: ${{ steps.plan.outputs.scope }}
-      jobs: ${{ steps.plan.outputs.jobs }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        with:
-          install_args: node
-      # macOS and Windows test a stack once, on its top pull request and against everything in it. Main tests all.
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IS_OWN_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          IS_ON_MAIN: ${{ github.base_ref == github.event.repository.default_branch }}
-        run: |
-          systems='["ubuntu-24.04", "macos-latest", "windows-latest"]'
-          scope=--all
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            above=0
-            if [ "$IS_OWN_BRANCH" = true ]; then
-              above=$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$GITHUB_HEAD_REF" --state open --json number --jq length) || above=unknown
-            fi
-            if [[ "$above" =~ ^[1-9][0-9]*$ ]]; then
-              systems='["ubuntu-24.04"]'
-              scope='--since HEAD^1'
-            elif [ "$above" = 0 ] && [ "$IS_ON_MAIN" = true ]; then
-              scope='--since HEAD^1'
-            fi
-          fi
-          jobs=$(node scripts/test-rust.ts $scope --list)
-          printf '%s\n' "systems=$systems" "scope=$scope" "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
-
-  rust:
-    name: rust (${{ matrix.os }}, ${{ matrix.job }})
-    needs: rust-plan
-    if: needs.rust-plan.outputs.jobs != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.rust-plan.outputs.systems) }}
-        job: ${{ fromJSON(needs.rust-plan.outputs.jobs) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    env:
-      # Both only make the cache larger here: no crate is built twice, and nobody debugs these programs.
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      # The folder for temporary files there has a short name, which programs spell in two ways, and a slower drive.
-      - run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" "GOCACHE=$RUNNER_TEMP/go-build" >> "$GITHUB_ENV"
-        if: runner.os == 'Windows'
-        shell: bash
-      # The Rust tests ask the Go code what it does.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          # The lint job runs no Go, so it would save an empty cache for the others.
-          cache: ${{ matrix.job != 'lint' }}
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: rust github:dmno-dev/varlock node npm:typescript
-      # The jobs of a system share the built dependencies. The lint job saves them.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            target
-          key: rust-dependencies-${{ matrix.os }}-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
-      - if: matrix.job == 'lint'
-        run: cargo fmt --check
-      - if: matrix.job == 'lint' && !cancelled()
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - if: matrix.job != 'lint'
-        run: node scripts/test-rust.ts ${{ needs.rust-plan.outputs.scope }} --job ${{ matrix.job }}
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run the Rust tests
+        run: cargo test --workspace --locked --no-fail-fast
         env:
           AQT_RIG_TEST_TSC: "1"
-      - name: Build what the cache keeps
-        if: matrix.job == 'lint' && steps.cache.outputs.cache-hit != 'true'
-        # PowerShell would go on after a failed build.
+      - name: Download both Go releases for the upgrade tests
+        if: ${{ !cancelled() }}
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cargo test --workspace --locked --no-run
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.job == 'lint' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+          bash scripts/previous-release.sh v0.11.0
+          bash scripts/previous-release.sh v0.11.1 bridge
+      - name: Test the published release handing its home to Rust
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          AQT_RIG_TEST_BRIDGE: ${{ github.workspace }}/bridge/aqt-rig${{ runner.os == 'Windows' && '.exe' || '' }}
+          AQT_RIG_TEST_RELEASE: ${{ github.workspace }}/release/aqt-rig${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: cargo test -p aqt-rig --test upgrade --locked -- --ignored --nocapture
 
-  release-config:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: rust node
+      - run: cargo fmt --check
+      - run: node scripts/check-contracts.ts
+
+  hub:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
-          go-version-file: go.mod
-          cache: false
-      # Its own key: the lint and test jobs save the shared setup-go cache first, without the cross-compiled packages.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: release-go-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: release-go-
-      - name: Package the standalone Hub and cross-compile the worker
-        run: |
-          bash scripts/argus-release.sh v0.0.0 bin/argus-release
-          (cd bin/argus-release && sha256sum -c argus-checksums.txt)
-          image=$(docker compose -f bin/argus-release/argus-compose.yaml config --images)
-          test "$image" = "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/argus:v0.0.0"
-          AQT_RIG_TEST_WORKER_PINS=1 go test -count=1 ./internal/cli -run '^TestArgusAddsPinnedStepsOnlyToParticipatingProfiles$'
-      - name: Build the release Hub for both Linux architectures
-        run: |
-          docker buildx create --driver docker-container --use
-          docker buildx build --target hub --platform linux/amd64,linux/arm64 --output type=cacheonly hub
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: v2.20.3
-          args: check
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: v2.20.3
-          args: release --snapshot --clean
+          working_directory: hub
+          install_args: node bun rust
+      - run: cargo build --release --locked -p argus-worker
+      - run: bun install --frozen-lockfile --ignore-scripts && bun run check
+        working-directory: hub
+        env:
+          ARGUS_WORKER: ${{ github.workspace }}/target/release/argus-worker
+      - run: mise run observer
+      - run: docker build --target hub hub
+      - run: docker build --target gateway hub

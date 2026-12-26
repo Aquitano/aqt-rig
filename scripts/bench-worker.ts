@@ -1,8 +1,7 @@
 // Compares worker programs on this machine against a Hub in this process. It takes about a minute.
 //
-//   go build -trimpath -ldflags "-s -w" -o /tmp/argus-worker-go ./cmd/argus-worker
 //   cargo build --release -p argus-worker
-//   node scripts/bench-worker.ts go=/tmp/argus-worker-go rust=target/release/argus-worker
+//   node scripts/bench-worker.ts previous=/path/to/previous current=target/release/argus-worker
 //
 // Memory and CPU time come from /proc, so they are only measured on Linux.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";

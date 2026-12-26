@@ -1,4 +1,3 @@
-//! Reads what Go saved, lets the same runs end on it, and compares the file with Go's, byte for byte.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::fs;
@@ -6,24 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rig_native::records::{StateError, StateFolder};
-use rig_state::{
-    ApplyResult, Moment, Remembered, ReportResult, State, SyncRecord, SyncResult, load, update,
-};
-use serde::Deserialize;
+use rig_state::{Moment, ReportResult, SyncRecord, load, update};
 use serde_json::json;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Run {
-    before: String,
-    after: String,
-    kind: String,
-    at: Option<Moment>,
-    apply: Option<ApplyResult>,
-    sync: Option<SyncResult>,
-    repo: PathBuf,
-    wanted: String,
-}
 
 struct Home(tempfile::TempDir);
 
@@ -45,65 +28,6 @@ impl Home {
 
     fn text(&self) -> String {
         fs::read_to_string(self.file()).unwrap()
-    }
-}
-
-/// Saves every part from its type, so none is copied from the file it was read from.
-fn save_typed(from: State) -> String {
-    let home = Home::holding("{}");
-    update(&home.folder(), |state| {
-        state.links = from.links;
-        state.apply = from.apply;
-        state.sync = from.sync;
-        state.upgrade = from.upgrade;
-        state.self_upgrade = from.self_upgrade;
-        state.skills = from.skills;
-        state.skill_links = from.skill_links;
-        state.report = from.report;
-        state.extensions = from.extensions;
-        state.unchanged = from.unchanged;
-        state.installed = from.installed;
-    })
-    .unwrap();
-    home.text()
-}
-
-fn is_all_read(state: &State) -> bool {
-    let read = |last: &Remembered<SyncResult>| last.read().is_some();
-    state.apply.as_ref().is_none_or(|apply| apply.read().is_some())
-        && state.upgrade.as_ref().is_none_or(|upgrade| upgrade.read().is_some())
-        && state.sync.as_ref().is_none_or(|sync| read(&sync.last))
-        && state.extensions.iter().flat_map(|e| &e.failed).all(|failed| failed.read().is_some())
-}
-
-#[test]
-fn runs_leave_the_file_go_leaves() {
-    let question = json!({"Seed": 7, "Cases": 400}).to_string();
-    let answer = rig_oracle::ask("./internal/state", "TestOracleHistory", question.as_bytes());
-    let runs: Vec<Run> = serde_json::from_slice(&answer).unwrap();
-    assert!(runs.len() >= 1200, "Go answered {} runs", runs.len());
-    for run in runs {
-        let home = Home::holding(&run.before);
-        let state = load(&home.folder()).unwrap();
-        assert!(is_all_read(&state), "a word Go uses is unknown in {}", run.before);
-        assert_eq!(save_typed(state), run.before);
-
-        update(&home.folder(), |state| match run.kind.as_str() {
-            "apply" => state.save_apply(run.apply.clone().unwrap()),
-            "start" => {
-                state.sync = Some(SyncRecord::started(state.sync.take(), run.at.unwrap()));
-            }
-            "record" => {
-                let result = run.sync.clone().unwrap();
-                state.sync = Some(SyncRecord::ended(state.sync.take(), result));
-            }
-            other => panic!("Go let a run of kind {other} end"),
-        })
-        .unwrap();
-        assert_eq!(home.text(), run.after, "after {} on {}", run.kind, run.before);
-        let sync = load(&home.folder()).unwrap().sync;
-        let wanted = sync.and_then(|sync| sync.wanted_for(&run.repo)).unwrap_or_default();
-        assert_eq!(wanted, run.wanted, "for {} in {}", run.repo.display(), run.after);
     }
 }
 

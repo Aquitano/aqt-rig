@@ -1,5 +1,4 @@
-//! What a run promises where the Rust program does more than Go, or where Go has no test. The rest is
-//! compared with Go in matches_go.rs.
+//! Unattended and interrupted apply runs.
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -13,9 +11,8 @@ use std::time::{Duration, Instant};
 
 use rig_native::process::{
     Captured, Containment, Failure, Input, Limits, OUTPUT_WAIT, Output, Sink, Stream, Streams,
-    Terminal, environment, find, run, start, tool_path,
+    Terminal, run, start,
 };
-use serde_json::{Value, json};
 
 const ROLE: &str = "RIG_NATIVE_TEST_ROLE";
 const LATE: Duration = Duration::from_secs(3);
@@ -439,81 +436,4 @@ fn a_failure_carries_its_code_and_the_output_up_to_the_limit() {
     let missing = Command::new(folder.path().join("no such program"));
     let error = run(missing, limits(Some(1), ENDS)).unwrap_err();
     assert!(matches!(error.failure, Failure::Start(_)), "{error}");
-}
-
-#[test]
-fn programs_are_found_and_get_their_variables_as_in_go() {
-    let home = tempfile::tempdir().unwrap();
-    let at = |name: &str| home.path().join(name);
-    let add = |path: &str, runs: bool| {
-        fs::create_dir_all(at(path).parent().unwrap()).unwrap();
-        fs::write(at(path), "").unwrap();
-        #[cfg(unix)]
-        fs::set_permissions(
-            at(path),
-            std::os::unix::fs::PermissionsExt::from_mode(if runs { 0o755 } else { 0o644 }),
-        )
-        .unwrap();
-        #[cfg(windows)]
-        let _ = runs;
-    };
-    for (path, runs) in [
-        (".local/bin/tool", false),
-        (".local/bin/both.exe", true),
-        (".local/share/mise/shims/tool", true),
-        (".local/share/mise/shims/tool.exe", true),
-        ("bin/both", true),
-        ("bin/both.exe", true),
-        ("bin/script.cmd", true),
-        ("local/mise/shims/late.EXE", true),
-    ] {
-        add(path, runs);
-    }
-    let separator = if cfg!(windows) { ";" } else { ":" };
-    let path = [".", "relative/bin", "", at("gone").to_str().unwrap(), at("bin").to_str().unwrap()]
-        .join(separator);
-    let set = [("PATH", "/set"), ("OP_TOKEN", "given"), ("ADDED", "")];
-    let environ = [
-        ("PATH", "/old"),
-        ("Path", "/other case"),
-        ("OP_SERVICE_ACCOUNT_TOKEN", "secret"),
-        ("op_token", "secret"),
-        ("OP_TOKEN_NOT", "kept"),
-        ("KEPT", "a=b"),
-    ];
-    let programs = ["tool", "both", "both.exe", "script", "late", "none"];
-
-    for pathext in [None, Some(".EXE;.CMD")] {
-        let mut env = BTreeMap::from([
-            ("PATH", path.clone()),
-            ("LOCALAPPDATA", at("local").to_str().unwrap().to_owned()),
-        ]);
-        env.extend(pathext.map(|known| ("PATHEXT", known.to_owned())));
-        let question = json!({
-            "home": home.path(), "env": env, "programs": programs,
-            "environ": environ.map(|(name, value)| format!("{name}={value}")),
-            "set": BTreeMap::from(set),
-        });
-        let answer = rig_oracle::ask(
-            "./internal/command",
-            "TestOracleTools",
-            question.to_string().as_bytes(),
-        );
-
-        let env = |name: &str| env.get(name).map(OsString::from);
-        let path = tool_path(home.path(), env);
-        let found =
-            programs.map(|program| find(OsStr::new(program), &path, env).unwrap_or_default());
-        let from = environ.map(|(name, value)| (name.into(), value.into()));
-        let mut ours: Vec<_> =
-            environment(from, &set.map(|(name, value)| (name, OsStr::new(value))))
-                .into_iter()
-                .map(|(name, value)| {
-                    format!("{}={}", name.to_str().unwrap(), value.to_str().unwrap())
-                })
-                .collect();
-        ours.sort();
-        let ours = json!({"path": path.to_str().unwrap(), "found": found, "environ": ours});
-        assert_eq!(serde_json::from_slice::<Value>(&answer).unwrap(), ours);
-    }
 }

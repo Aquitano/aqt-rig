@@ -164,7 +164,7 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
         Task::Service { task: ServiceTask::Uninstall } => (Registration::Uninstall, "uninstall"),
     };
     let manager = Manager::current().ok_or(
-        "the Rust worker has no service manager for this operating system; start it with `run`, or use the released worker",
+        "the Rust worker has no service manager for this operating system; start it with `run`",
     )?;
     let expected_policy = match std::env::var_os("ARGUS_POLICY") {
         None => None,

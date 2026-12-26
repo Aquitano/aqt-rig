@@ -48,12 +48,12 @@ aqt-rig sync --repo "<repo.path>"
 
 ## A rollback hold
 
-The Rust CLI can put this machine at an earlier revision with `aqt-rig rollback`, and holds it there. `sync`, `apply` and most other commands that change the machine then exit 3 until `aqt-rig resume`. A rollback that was cut off can leave a detached HEAD, which `resume` puts right.
+Rig can put this machine at an earlier revision with `aqt-rig rollback`, and holds it there. `sync`, `apply` and most other commands that change the machine then exit 3 until `aqt-rig resume`. A rollback that was cut off can leave a detached HEAD, which `resume` puts right.
 
-1. Before you switch a branch or repair a detached HEAD, check for a hold. The Rust CLI has `rollback` in `status --json`. The Go CLI honors a hold from 0.12 on but does not show it in `status`, so look whether `~/.local/state/aqt-rig/rollback.json` exists.
+1. Before you switch a branch or repair a detached HEAD, check for a hold. Look for `rollback` in `status --json`. Go 0.11.1 honors the hold but cannot display it. Check for `~/.local/state/aqt-rig/rollback.json` there. Older versions ignore the hold.
 2. While there is one, leave the checkout alone and tell the owner. Never edit or remove `rollback.json`, also when a command calls it damaged.
-3. Use the Rust CLI to look: `aqt-rig history` lists the runs, and `aqt-rig rollback <run-id> --dry-run` previews one. Neither changes the machine. The Go CLI has none of these commands.
-4. Run `aqt-rig resume` with the Rust CLI only when the owner wants the current branch again, and `aqt-rig rollback <run-id>` only when they ask for that run. When either refuses, show the owner its lines and do not work around it.
+3. `aqt-rig history` lists the runs, and `aqt-rig rollback <run-id> --dry-run` previews one. Neither changes the machine. These commands require 0.12.0 or later.
+4. Run `aqt-rig resume` only when the owner wants the current branch again, and `aqt-rig rollback <run-id>` only when they ask for that run. When either refuses, show the owner its lines and do not work around it.
 
 ## The pinned release
 

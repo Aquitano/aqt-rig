@@ -156,7 +156,7 @@ impl Run {
         act(files, &TargetFile::of_plan(&plan))
     }
 
-    /// Makes the run in Rust and gives what [`from_go`] makes of Go's answer.
+    /// Runs the declarations and collects the effects.
     pub fn answer(&self) -> Json {
         self.on_files(|files, declared| self.answer_of(files, declared))
     }
@@ -360,149 +360,6 @@ fn outcome(outcome: &Outcome) -> Json {
     })
 }
 
-fn text(json: &Json) -> Json {
-    if json.as_str().is_some_and(str::is_empty) { Json::Null } else { json.clone() }
-}
-
-fn list(json: &Json) -> Json {
-    if json.is_null() { json!([]) } else { json.clone() }
-}
-
-fn go_address(go: &Json) -> Json {
-    json!({
-        "path": list(&go["Path"]), "outcome": go["Outcome"], "reset": go["Reset"],
-        "blocked": go["Blocked"], "why": go["Why"],
-    })
-}
-
-fn items(json: &Json) -> impl Iterator<Item = &Json> {
-    json.as_array().into_iter().flatten()
-}
-
-fn go_comparison(go: &Json) -> Json {
-    let leaf = |go: &Json| {
-        let mut leaf = go_address(go);
-        let is_hidden = go["Hidden"] == true;
-        leaf["recorded"] = json!(go["Recorded"] == true);
-        leaf["hidden"] = json!(is_hidden);
-        if !is_hidden && go["Outcome"] != 4 {
-            (leaf["want"], leaf["holds"]) = (go["Want"].clone(), go["Holds"].clone());
-        }
-        leaf
-    };
-    json!({
-        "target": go["Target"], "difference": go["Difference"], "diff": text(&go["Diff"]),
-        "leaves": items(&go["Leaves"]).map(leaf).collect::<Vec<_>>(), "missing": list(&go["Missing"]),
-        "place": if go["Difference"] == 6 { go["Found"].clone() } else { json!("") },
-        "hidden": go["Hidden"],
-    })
-}
-
-fn go_outcome(go: &Json) -> Json {
-    let changed: Vec<_> = items(&go["Addresses"])
-        .filter(|a| a["Synced"] == true)
-        .map(|a| json!({"path": a["Path"], "holds": a["Holds"], "allowed": a["Allowed"] == true, "conflict": a["Outcome"] == 8}))
-        .collect();
-    let (mut missing, mut if_replaced) = (list(&go["Missing"]), Json::Null);
-    if !go["IfReplaced"].is_null() {
-        if go["IfReplaced"]["State"] == 9 {
-            missing = list(&go["IfReplaced"]["Missing"]);
-        } else {
-            if_replaced = go_outcome(&go["IfReplaced"]);
-        }
-    }
-    json!({
-        "target": go["Target"], "state": go["State"],
-        "addresses": items(&go["Addresses"]).map(go_address).collect::<Vec<_>>(),
-        "app_changed": changed, "written": go["Written"], "removed": go["Removed"],
-        "removes": go["Removes"], "changes": go["Changes"], "missing": missing,
-        "found": go["Found"], "moved": text(&go["Moved"]), "copy": text(&go["Copy"]),
-        "restore": text(&go["Restore"]), "restored": go["Restored"], "gone": go["CopyGone"],
-        "failed": go["Failed"], "if_replaced": if_replaced, "action": text(&go["Action"]),
-    })
-}
-
-/// Go's answer in the form of [`Run::answer`].
-pub fn from_go(go: &Json) -> Json {
-    let question =
-        |q: &Json| json!({"target": q["Target"], "place": q["Place"], "path": list(&q["Path"])});
-    json!({
-        "compared": items(&go["Compared"]).map(go_comparison).collect::<Vec<_>>(),
-        "questions": items(&go["Questions"]).map(question).collect::<Vec<_>>(),
-        "released": list(&go["Released"]), "unread": go["Unread"],
-        "outcomes": items(&go["Outcomes"]).map(go_outcome).collect::<Vec<_>>(), "cut": go["Cut"],
-    })
-}
-
-/// Whether an address of Go says what one of Rust does. Go names only the keys that `rig.ts` wrote once
-/// they are no longer declared, and says so once for all the keys below. Rust names every key of a file
-/// that never held a secret, and none of another.
-fn stands_for(go: &Json, rust: &Json) -> bool {
-    let is_same = |name: &str| match name {
-        "path" if rust["path"].is_null() => true,
-        "path" if go["why"] != 0 => {
-            let keys = |address: &Json| items(&address["path"]).cloned().collect::<Vec<_>>();
-            keys(rust).starts_with(&keys(go))
-        }
-        "recorded" | "hidden" | "want" | "holds" if rust["path"].is_null() => true,
-        _ => go[name] == rust[name],
-    };
-    let names = go.as_object().into_iter().chain(rust.as_object()).flat_map(|of| of.keys());
-    names.into_iter().all(|name| is_same(name))
-}
-
-/// Takes the names of keys out of Go's answer where the Rust answer withholds them, and says how
-/// often it did.
-pub fn withhold(go: &mut Json, rust: &Json) -> usize {
-    let mut withheld = 0;
-    let mut names = |go: &mut Json, rust: &Json| {
-        let (Some(go), Some(rust)) = (go.as_array_mut(), rust.as_array()) else { return };
-        let is_told = rust.iter().all(|rust| go.iter().any(|go| stands_for(go, rust)))
-            && go.iter().all(|go| rust.iter().any(|rust| stands_for(go, rust)));
-        if is_told {
-            withheld += rust.iter().filter(|rust| rust["path"].is_null()).count();
-            go.clone_from(rust);
-        }
-    };
-    // Go also asks about a value of a file whose parts cannot be written into it, where a yes does
-    // nothing.
-    let unwritable: Vec<_> = items(&go["compared"])
-        .filter(|compared| compared["difference"] == 4)
-        .map(|compared| compared["target"].clone())
-        .collect();
-    let questions = go["questions"].as_array_mut().unwrap();
-    questions.retain(|q| !unwritable.contains(&q["target"]) || q["place"] != "");
-    names(&mut go["questions"], &rust["questions"]);
-    for (go, rust) in
-        go["outcomes"].as_array_mut().unwrap().iter_mut().zip(items(&rust["outcomes"]))
-    {
-        names(&mut go["addresses"], &rust["addresses"]);
-        names(&mut go["if_replaced"]["addresses"], &rust["if_replaced"]["addresses"]);
-        if go["if_replaced"].get("target").is_none() {
-            go["if_replaced"] = Json::Null;
-        }
-    }
-    for (go, rust) in
-        go["compared"].as_array_mut().unwrap().iter_mut().zip(items(&rust["compared"]))
-    {
-        let is_secret = items(&rust["leaves"]).any(|leaf| leaf["path"].is_null());
-        // Go drops the values that a file waits for when a link is in its way.
-        if go["place"].as_str().is_some_and(|place| place.starts_with("a link")) {
-            go["missing"] = rust["missing"].clone();
-        }
-        // Go says of a text file only that it is hidden.
-        if go["hidden"] == true && items(&go["leaves"]).next().is_none() && is_secret {
-            go["leaves"] = rust["leaves"].clone();
-        }
-        names(&mut go["leaves"], &rust["leaves"]);
-        assert!(go["hidden"] != true || is_secret, "Go hides what Rust shows: {rust}");
-        go.as_object_mut().unwrap().shift_remove("hidden");
-    }
-    withheld
-}
-
-/// Everything below `root`, by path: what a file holds with its mode, or where a link leads. The
-/// path of `root` itself reads as ROOT.
 #[cfg(unix)]
 pub fn snapshot(root: &Path) -> BTreeMap<String, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -527,12 +384,4 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     walk(root, root, &mut out);
     out
-}
-
-pub fn ask_go(runs: &[Run]) -> Vec<Json> {
-    let question = serde_json::to_vec(runs).unwrap();
-    let answer = rig_oracle::ask("./internal/generated", "TestOracleGenerated", &question);
-    let answers: Vec<Json> = serde_json::from_slice(&answer).unwrap();
-    assert_eq!(answers.len(), runs.len());
-    answers.iter().map(from_go).collect()
 }

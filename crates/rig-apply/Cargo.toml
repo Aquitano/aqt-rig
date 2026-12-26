@@ -20,14 +20,9 @@ serde.workspace = true
 thiserror = "2.0.24"
 
 [dev-dependencies]
-rig-oracle.workspace = true
 rig-script = { path = "../rig-script" }
 serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]
 workspace = true
-
-[[test]]
-name = "matches_go"
-harness = false

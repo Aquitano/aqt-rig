@@ -46,6 +46,7 @@ impl Command for Install {
             (false, true) => Scope::Local,
             (false, false) => ask_scope(session)?,
         };
+        let _held = session.lock_run()?;
         let release = session.release();
         let version = version_tag(release.as_ref());
         let mut done =

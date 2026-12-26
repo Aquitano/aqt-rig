@@ -17,7 +17,6 @@ thiserror = "2.0.24"
 uuid = { version = "1.30.0", features = ["v4"] }
 
 [dev-dependencies]
-rig-oracle.workspace = true
 tempfile.workspace = true
 trybuild.workspace = true
 

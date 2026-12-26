@@ -85,15 +85,15 @@ The hold names the full commit ID and the original local branch. A tag of the sa
 
 Both preview and rollback check Rig's saved sync job, even if it is disabled. Missing definitions are allowed. A partial set of files, a link, an unreadable or changed definition, a different executable path or an unexpected systemd command blocks rollback with `old-writer`. Run `aqt-rig timer off` or register the current binary with `aqt-rig timer on` first. The check never runs the executable named by a different job. It cannot find jobs under other names, a scheduler registration whose files have all disappeared, or older processes already running.
 
-The current Rust build and the Go source on this branch stop the same commands when `rollback.json` exists. Go has no `resume`, does not read what the marker holds and does not show it in `status`, so its message names the release that rolled back. The comparison of both programs covers all else. A release made before this handshake does not know the marker and can still run during a hold. The release cutover must stop old timers and services before enabling rollback unattended. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
+Rust and Go 0.11.1 stop the same commands when `rollback.json` exists. Go has no `resume`, does not read what the marker holds and does not show it in `status`, so its message names the release that rolled back. A release made before this handshake does not know the marker and can still run during a hold. The release cutover must stop old timers and services before enabling rollback unattended. `resume` still compares the live files with the records, so it finds what an unsupported writer changed.
 
 A later format gets a new version. An aqt-rig that meets a version it does not know treats the machine as held and changes nothing.
 
 ## What the tests cover
 
-- [History](../../crates/aqt-rig/tests/history.rs) checks that a missing commit and an incompatible target pin stop both preview and rollback before the checkout moves. On Unix it interrupts both Git switches and runs scheduled sync with both CLIs while each checkout is in progress.
+- [History](../../crates/aqt-rig/tests/history.rs) checks that a missing commit and an incompatible target pin stop both preview and rollback before the checkout moves. On Unix it interrupts both Git switches and runs a second scheduled sync while each checkout is in progress.
 - The same suite rotates a synthetic secret used in text, INI, Git config, JSON and TOML on Unix. It checks the live files, permissions, history, compiled plans, hold, command output and report bodies. The private ownership records must still hold the values needed for recovery.
-- [Crossover](../../crates/aqt-rig/tests/crossover.rs) edits a managed file during the hold and checks it after both Go commands and Rust resume. It also checks that Go can give back the original of another file.
+- [Upgrade](../../crates/aqt-rig/tests/upgrade.rs) runs Go and Rust on the same home, checks what happens to owner edits and verifies that Go 0.11.1 respects a hold until Rust resumes.
 - [Journal](../../crates/rig-state/tests/runs.rs) checks retention, damaged entries, interrupted runs and IDs after the clock moves back.
 
 ## Remaining hardening before switching the default

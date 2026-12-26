@@ -19,7 +19,7 @@ Blood has no usable Windows support for links, which are the core of aqt-rig, so
 
 ## Decision
 
-- Rust takes over the native code of aqt-rig and of the worker. Go remains the default and the reference until the Rust program passes the gates below. The [transition release](../releases/v0.12.0.md) packages Rust separately so an owner can test a machine and switch back. The final switch removes Go, as [the end state](#the-end-state) says.
+- [0.11.1](../releases/v0.11.1.md) is the last Go release. [0.12.0](../releases/v0.12.0.md) replaces the CLI, worker and observer together in #223. A separate archive would leave existing installs and timers on Go. The normal archive names let the installed updater make the switch.
 - `rig.ts` and its modules stay TypeScript and keep their API. No other configuration language, and no dependency for `rig.ts`.
 - Both programs read and write the same state folder in the same format, so a machine can go back.
 - Git stays the way machines exchange changes. Sync talks to it through a trait, so another transport can take its place.
@@ -49,9 +49,9 @@ This is a replacement. During the migration Go is only what the Rust code is com
 | Commands | `cli`, `cmd/aqt-rig` | `aqt-rig` | #212 |
 | History and rollback | None | `rig-state`, `aqt-rig` | #214, with what is left in [decision 0002](0002-history-and-rollback.md). What each run applied: [decision 0003](0003-compiled-revisions.md) |
 
-`rig-worker` decides and speaks the protocol, and the program `argus-worker` runs on it. The Go worker stays the default in the module's release pins. Both CLIs can install an explicitly selected Rust worker with managed activation.
+`rig-worker` decides and speaks the protocol, and the program `argus-worker` runs on it. The Argus module downloads the Rust worker by its release digest. Managed activation remains opt-in.
 
-Most scenarios are still Go tests that run the Rust program beside the Go one. They move to Rust before the Go code goes, or its removal would take the proof with it. `rig-oracle` goes in the same release.
+The [numbered scenarios](../../crates/aqt-rig/tests/scenarios.rs) run the Rust CLI. The [upgrade suite](../../crates/aqt-rig/tests/upgrade.rs) uses released Go binaries. The comparison harness remains in [the earlier revision](https://github.com/Aquitano/aqt-rig/tree/b69126428e1d8c9c724a17e579af086ef4a3e319/crates/rig-oracle).
 
 ## Crates
 
@@ -65,7 +65,6 @@ Most scenarios are still Go tests that run the Rust program beside the Go one. T
 | `argus-worker` | The worker program: its loop, jobs, readings and service | `rig-worker` and the crates for HTTP and programs |
 | `rig-sync` | What may be committed, taken in and pushed, over a `SyncSource` | `rig-native` for Git |
 | `aqt-rig` | Commands and output | All of them |
-| `rig-oracle` | Asks the Go code what it does. Tests only | Go |
 
 ## Blood's lessons, as requirements
 
@@ -85,7 +84,7 @@ Each needs a test in the crate that could break it.
 
 ## Intended differences from Go
 
-Tests compare every other case with the Go code while they run, not with a saved table.
+During the transition the comparison tests ran Go directly. Keep these differences in mind when returning to 0.11.1.
 
 - A key that the shape of a file keeps out is left alone, and so is its record. Go settled the record and forgot that the key was enforced.
 - A key aqt-rig created is removed to make room for a declared one only when the declared one can then be written. Go removed it also while an app's key next to it still kept the declared one out.
@@ -105,7 +104,7 @@ The early pull requests record the order of the port. [#223](https://github.com/
 6. The worker program.
 7. `rig-sync`, the crates on top of it and the `aqt-rig` program.
 8. History, compiled revisions, rollback and performance measurements.
-9. A Go release that respects the rollback hold, plus separate Rust archives.
+9. A final Go release that respects the rollback hold and can install the standard Rust archive.
 10. The remaining scenarios as independent Rust tests, performance checks on release binaries, the switch and Go removal.
 
 ## Going back
@@ -168,14 +167,12 @@ of them and about equal with 500 keys. Three limits remain:
 - Rust uses more processor time than Blood in `status`, both `sync` workloads and an `apply` inside a
   git repository, about 10 to 100 percent, though each ends sooner.
 - The Rust program is 12.8 MiB and Blood's is 6.4 MiB.
-- The other commands, Windows, macOS and arm64 were not measured. The release workflow builds native
-  targets, including GNU Linux. Repeat the benchmark with those archives before changing the default.
+- The other commands, Windows, macOS and arm64 were not measured. The new Linux archives use musl. Repeat the benchmark with the release archives before changing the default.
 
-To repeat the eight CLI workloads on Linux with release binaries, run the following from the repo root. It needs Python 3, Git and a C compiler. Each program gets a disposable home, stand-ins for the scheduler and package managers, five warmups and 30 measured runs per workload. The programs take turns. The changed apply runs outside Git. Both no-op applies use Git. Use a scratch folder on disk outside a checkout.
+Repeat the eight workloads on Linux with Git and a C compiler. The [benchmark](../../scripts/bench-cli.ts) uses disposable homes, stand-ins for the scheduler and package managers, five warmups and 30 interleaved runs per workload. Use a scratch directory on disk outside a checkout.
 
 ```sh
-python3 blood/compare/bench.py --scratch /var/tmp --json timings.json \
-  go=/path/to/go/aqt-rig blood=/path/to/blood/aqt-rig rust=/path/to/rust/aqt-rig
+mise exec -- node scripts/bench-cli.ts --scratch /var/tmp --json timings.json previous=/path/to/old/aqt-rig current=/path/to/new/aqt-rig
 ```
 
 `rig-native`:
@@ -199,7 +196,7 @@ python3 blood/compare/bench.py --scratch /var/tmp --json timings.json \
 
 `argus-worker`:
 
-- The [Argus module](../../hub/rig/README.md) passes `--managed` for `managed: true` with an explicit Rust worker. A managed worker that aqt-rig suspended offers no work. Its `service install` publishes the policy after verifying the file and installed program. A standalone worker refuses a file with an activation marker.
+- The [Argus module](../../hub/rig/README.md) passes `--managed` for `managed: true` with the pinned Rust worker or one selected explicitly. A managed worker that aqt-rig suspended offers no work. Its `service install` publishes the policy after verifying the file and installed program. A standalone worker refuses a file with an activation marker.
 - After a job was refused, the worker claims nothing until its next heartbeat, so a changed policy does not use up the queue.
 - A job stays with the Hub and the token that offered it, also while the config names another one.
 - An error text of the Hub leaves out the token.
@@ -207,7 +204,7 @@ python3 blood/compare/bench.py --scratch /var/tmp --json timings.json \
 
 `aqt-rig`:
 
-- Rust keeps recent runs in `runs/`, their compiled plans in `revisions/` and a hold in `rollback.json` during rollback. Both CLIs stop writers at a hold. Only Rust creates the hold, shows it in status and resumes. [Decision 0002](0002-history-and-rollback.md) covers recovery.
+- Rust keeps recent runs in `runs/`, their compiled plans in `revisions/` and a hold in `rollback.json` during rollback. Go 0.11.1 and Rust stop writers at a hold. Only Rust creates the hold, shows it in status and resumes. [Decision 0002](0002-history-and-rollback.md) covers recovery.
 
 `rig-files`:
 

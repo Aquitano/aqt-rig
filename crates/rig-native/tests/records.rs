@@ -57,9 +57,9 @@ fn files(home: &Path) -> BTreeMap<String, String> {
 }
 
 #[test]
-fn go_and_rust_write_the_same_record_files_and_read_each_others_state() {
+fn rust_writes_record_files_and_reads_its_state() {
     let homes = [(); 3].map(|()| tempfile::tempdir().unwrap());
-    let [ours, theirs, back] = homes.each_ref().map(|home| StateFolder::of(home.path()));
+    let [ours, _, back] = homes.each_ref().map(|home| StateFolder::of(home.path()));
     for store in stores() {
         ours.save_records(&store).unwrap();
     }
@@ -77,12 +77,11 @@ fn go_and_rust_write_the_same_record_files_and_read_each_others_state() {
     })
     .unwrap();
 
-    let question = json!({"from": homes[0].path(), "to": homes[1].path()}).to_string();
-    rig_oracle::ask("./internal/state", "TestOracleState", question.as_bytes());
-
-    assert_eq!(files(homes[0].path()), files(homes[1].path()));
-    assert_eq!(ours.load().unwrap(), theirs.load().unwrap());
-    let listing = theirs.all_records().unwrap();
+    let state = ours.load().unwrap();
+    assert_eq!(state.links.len(), 2);
+    assert_eq!(state.skill_links.len(), 1);
+    assert_eq!(state.other["unchanged"]["step"], "abc");
+    let listing = ours.all_records().unwrap();
     assert!(listing.failed.is_empty() && listing.read.len() == 3);
     for store in &listing.read {
         back.save_records(store).unwrap();
@@ -91,7 +90,7 @@ fn go_and_rust_write_the_same_record_files_and_read_each_others_state() {
         assert!(back.records(&store.target).unwrap().is_none(), "an empty store kept its file");
         back.save_records(store).unwrap();
     }
-    assert_eq!(files(homes[1].path()), files(homes[2].path()));
+    assert_eq!(files(homes[0].path()), files(homes[2].path()));
 
     #[cfg(unix)]
     for entry in fs::read_dir(ours.path().join("records")).unwrap() {

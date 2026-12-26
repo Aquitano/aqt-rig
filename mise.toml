@@ -1,7 +1,4 @@
 [tools]
-go = "1.27"
-golangci-lint = "2.15.0"
-goreleaser = "2.20.3"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "github:dmno-dev/varlock" = "1.25.0"
 # The Node the extension tests run with, 22.18 or later, and the TypeScript the tsc tests use,
@@ -10,62 +7,55 @@ node = "26.14.0"
 "npm:typescript" = "7.1.2"
 
 [tasks.test]
-description = "Run the Go and Rust tests of the packages and crates that differ from origin/main and of those that depend on them"
-run = ["node scripts/test-go.ts", "node scripts/test-rust.ts"]
+description = "Run the Rust tests of the crates that differ from origin/main and of those that depend on them"
+run = "node scripts/test-rust.ts"
 
 [tasks.test-all]
-description = "Run every Go and Rust test, also those that passed before, with the Node and tsc tests on"
-env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
-run = ["node scripts/test-go.ts --all -- -count=1", "node scripts/test-rust.ts --all"]
+description = "Run every Rust test, also those that passed before"
+env = { AQT_RIG_TEST_TSC = "1" }
+run = "node scripts/test-rust.ts --all"
 
 [tasks.sim]
-description = "Run the numbered sync and apply scenarios in fresh temporary folders"
-run = 'go test -count=1 -v -run "^Test_s[0-9]+_" ./internal/sync ./internal/apply'
-
-[tasks.lint]
-description = "Run golangci-lint with the repository's rules"
-run = "golangci-lint run"
+description = "Run the native integration tests in fresh temporary folders"
+run = "cargo test -p aqt-rig --test scenarios --locked"
 
 [tasks.lint-rust]
 description = "Check the format of the Rust code and run Clippy with warnings as errors"
 run = ["cargo fmt --check", "cargo clippy --workspace --all-targets --locked -- -D warnings"]
 
 [tasks.test-rust]
-description = "Run the Rust tests of the crates that differ from origin/main and of those that depend on them, with the Go code as the reference where one compares"
+description = "Run the Rust tests of the crates that differ from origin/main and of those that depend on them"
 run = "node scripts/test-rust.ts"
 
 [tasks.fmt]
 description = "Format the code the way the linters expect"
-run = ["golangci-lint fmt", "cargo fmt"]
-
-[tasks.update-agent-schemas]
-description = "Refresh the bundled Claude Code and Codex schemas and the example module manifest"
-run = "go test -count=1 ./internal/rigts -run ^TestBundledAgentSchemas$ -update-agent-schemas"
+run = "cargo fmt"
 
 [tasks.release-check]
-description = "Check the GoReleaser config and build every archive into dist/ without publishing"
-run = ["goreleaser check", "goreleaser release --snapshot --clean"]
+description = "Build and smoke-test the native Rust release for this host"
+run = ["node scripts/check-rust-release-targets.ts", "AQT_RIG_VERSION=0.0.0 node scripts/build-rust-release.ts dist/rust $(rustc --print host-tuple | sed 's/linux-gnu/linux-musl/') --smoke"]
 
 [tasks.release-rust]
 description = "Build and smoke-test Rust release binaries; requires AQT_RIG_VERSION and accepts RUST_TARGET"
-run = "test -n \"$AQT_RIG_VERSION\" || { echo 'set AQT_RIG_VERSION to a release such as 0.12.0' >&2; exit 2; }; node scripts/build-rust-release.ts dist/rust ${RUST_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+run = "test -n \"$AQT_RIG_VERSION\" || { echo 'set AQT_RIG_VERSION to a release such as 0.12.0' >&2; exit 2; }; node scripts/build-rust-release.ts dist/rust ${RUST_TARGET:-$(rustc --print host-tuple | sed 's/linux-gnu/linux-musl/')} \"${ARGUS_ASSETS:?set ARGUS_ASSETS to the six workers and argus-release.ts}\""
 
 [tasks.release-rust-policy]
 description = "Verify the explicit Rust release target matrix"
 run = "node scripts/check-rust-release-targets.ts"
 
-[tasks.vet-windows]
-description = "Compile and vet the code and the tests for Windows"
-env = { GOOS = "windows" }
-run = "go vet ./..."
-
-[tasks.vet-macos]
-description = "Compile and vet the code and the tests for macOS"
-env = { GOOS = "darwin" }
-run = "go vet ./..."
-
 [tasks.check]
-description = "What CI runs: lint, the affected Go tests with the Node and tsc tests on, the affected Rust tests, and go vet for Windows and macOS"
-depends = ["lint", "vet-windows", "vet-macos", "lint-rust", "test-rust"]
-env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
-run = "node scripts/test-go.ts"
+description = "Lint and run all Rust tests"
+run = ["node scripts/check-contracts.ts", "mise run lint-rust", "mise run test-all", "mise run observer"]
+
+[tasks.observer]
+description = "Lint and test the standalone gateway plugin"
+run = [
+  "cargo fmt --manifest-path hub/observer/Cargo.toml --check",
+  "cargo clippy --manifest-path hub/observer/Cargo.toml --all-targets --locked -- -D warnings",
+  "cargo test --manifest-path hub/observer/Cargo.toml --locked",
+]
+
+[tasks.update-agent-schemas]
+description = "Refresh the bundled Claude and Codex schemas and the example manifest"
+env = { AQT_RIG_UPDATE_SCHEMAS = "1" }
+run = "cargo test --locked -p aqt-rig --lib bundled_agent_schemas"

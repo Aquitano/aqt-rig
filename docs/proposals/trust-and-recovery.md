@@ -22,7 +22,7 @@ There is no reliable per-machine blocklist for unsigned contributions. To recove
 
 ## Keep skills out of configuration
 
-An independent review reproduced a signed configuration reading JSON from an unsigned skill. The existing guide forbids that dependency, but [the import resolver](../../internal/rigts/engine.go) accepts ordinary in-repo JSON. A pre-push check alone cannot protect the receiver.
+An independent review reproduced a signed configuration reading JSON from an unsigned skill. The existing guide forbids that dependency, but [the import resolver](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/rigts/engine.go) accepts ordinary in-repo JSON. A pre-push check alone cannot protect the receiver.
 
 ```ts
 // Before, a skill writer can change the setting
@@ -40,7 +40,7 @@ These are alternative imports. This example replaces a demonstrated dependency o
 **Proposed guard rollout**
 
 1. Add an audit to `validate` that names the consumer, source line and overlapping path. Inventory existing public examples and opt-in owner repos before the breaking release. No private config is needed for the published test. Move real configuration inputs outside skill roots, split parent links and update module copies as required.
-2. On enrollment, take the normalized set of permitted skill roots from a reviewed local policy. For already-enrolled machines, obtain it from a reviewed prior configuration. Require local approval of a new root or a change that would reclassify trusted inputs. This avoids relying on unverified code to declare which files may execute. Keep [today's marker and group checks](../../internal/sync/verify.go) for deciding which changes may be unsigned. Reserve whole skill roots for dependency checks, even where individual files inside still require configuration signatures.
+2. On enrollment, take the normalized set of permitted skill roots from a reviewed local policy. For already-enrolled machines, obtain it from a reviewed prior configuration. Require local approval of a new root or a change that would reclassify trusted inputs. This avoids relying on unverified code to declare which files may execute. Keep [today's marker and group checks](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/internal/sync/verify.go) for deciding which changes may be unsigned. Reserve whole skill roots for dependency checks, even where individual files inside still require configuration signatures.
 3. For each candidate use the union of previous and candidate roots during transitions. Reject config overlap in either direction at a path-component boundary. Check normalized repo paths, platform case aliases, link chains, junctions and ancestors. On ambiguity or inspection failure, hold. A newly added `SKILL.md` cannot exempt existing config. Reject escaping or unprovable skill links before automatic consumption.
 4. Enforce at the resolver before evaluating imported code or parsing data. Cover static, computed, caught and missing imports, build and editor inputs, `script()`, `unchanged()`, linked sources and marked links, extension entry points and statically resolved dependencies, and schema files and declared includes. A caught forbidden import must still fail validation. Supply a skill-free view where a loader has implicit searches. Inspect every profile, including conditional paths. Apply at pre-push, enrollment, update, manual activation and rollback. Recheck the exact candidate before moving the live checkout.
 5. The guard blocks known dependencies. Arbitrary shell, Varlock commands, plugins and Node extensions can read files dynamically with the current user's rights. No static scanner can prove independence. Trusted owners must review opaque programs. A deployment needing enforced separation must isolate or disable such programs. Do not promise that accepting a skill is safe for an unrestricted same-user agent.
@@ -65,7 +65,7 @@ Current `init` trusts the first clone, a manual `git pull` bypasses sync verific
 
 | Case | Evidence today | Required result |
 | --- | --- | --- |
-| Untrusted config and skills in one update, later signed repair and unsigned tail | [Probe](evidence/testdata/sync_test.go), s65–s66 | Keep the whole old checkout, then accept the repaired tree including skills. |
+| Untrusted config and skills in one update, later signed repair and unsigned tail | [Probe](https://github.com/Aquitano/aqt-rig/blob/b69126428e1d8c9c724a17e579af086ef4a3e319/docs/proposals/evidence/testdata/sync_test.go), s65–s66 | Keep the whole old checkout, then accept the repaired tree including skills. |
 | Older signed contents reintroduced, newest signed trees disagree, or merge invents content | s67, s69 | Hold changed config until a trusted tree agrees. |
 | Unreadable signer file or withdrawn configuration key | s68 and probe | No incoming activation. |
 | Newly created skill, existing config reclassified as a skill, case rename and grouped marker | s70, s71, s74 | Allow genuine skills. Hold reclassification and ambiguous aliases. |

@@ -7,8 +7,6 @@
 mod ask;
 mod git;
 mod http;
-#[cfg(test)]
-mod matches_go;
 mod pins;
 mod place;
 mod steps;

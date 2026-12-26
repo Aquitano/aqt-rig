@@ -56,7 +56,6 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 name = "aqt-rig"
 version = "0.0.0"
 dependencies = [
- "base64",
  "clap",
  "ctrlc",
  "dialoguer",
@@ -69,7 +68,6 @@ dependencies = [
  "rig-domain",
  "rig-files",
  "rig-native",
- "rig-oracle",
  "rig-script",
  "rig-state",
  "rig-status",
@@ -98,7 +96,6 @@ dependencies = [
  "fs4",
  "rig-config",
  "rig-native",
- "rig-oracle",
  "rig-sync",
  "rig-system",
  "rig-tools",
@@ -2205,7 +2202,6 @@ dependencies = [
  "rig-domain",
  "rig-files",
  "rig-native",
- "rig-oracle",
  "rig-script",
  "rig-state",
  "rig-sync",
@@ -2227,7 +2223,6 @@ dependencies = [
  "icu_properties",
  "libyaml-safer",
  "rig-native",
- "rig-oracle",
  "rig-script",
  "rig-sync",
  "rig-yaml",
@@ -2245,9 +2240,6 @@ dependencies = [
 name = "rig-domain"
 version = "0.0.0"
 dependencies = [
- "rig-oracle",
- "serde",
- "serde_json",
  "trybuild",
 ]
 
@@ -2258,7 +2250,6 @@ dependencies = [
  "rig-config",
  "rig-domain",
  "rig-native",
- "rig-oracle",
  "serde",
  "serde_json",
  "sha2",
@@ -2275,7 +2266,6 @@ dependencies = [
  "libc",
  "num-bigint 0.4.8",
  "rig-domain",
- "rig-oracle",
  "rustix",
  "serde",
  "serde_json",
@@ -2287,22 +2277,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "rig-oracle"
-version = "0.0.0"
-dependencies = [
- "tempfile",
-]
-
-[[package]]
 name = "rig-script"
 version = "0.0.0"
 dependencies = [
  "icu_collator",
  "oxc",
- "rig-oracle",
  "rig-yaml",
  "rquickjs",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -2317,7 +2298,6 @@ dependencies = [
  "rig-config",
  "rig-files",
  "rig-native",
- "rig-oracle",
  "rig-sync",
  "serde",
  "serde_json",
@@ -2335,7 +2315,6 @@ dependencies = [
  "rig-config",
  "rig-files",
  "rig-native",
- "rig-oracle",
  "rig-script",
  "rig-state",
  "rig-sync",
@@ -2351,7 +2330,6 @@ name = "rig-sync"
 version = "0.0.0"
 dependencies = [
  "rig-native",
- "rig-oracle",
  "serde",
  "serde_json",
  "sha1",
@@ -2370,7 +2348,6 @@ dependencies = [
  "jiff",
  "rig-config",
  "rig-native",
- "rig-oracle",
  "rig-script",
  "rig-state",
  "rig-sync",
@@ -2386,14 +2363,12 @@ dependencies = [
 name = "rig-tools"
 version = "0.0.0"
 dependencies = [
- "base64",
  "flate2",
  "object",
  "percent-encoding",
  "rcgen",
  "rig-config",
  "rig-native",
- "rig-oracle",
  "rig-sync",
  "rustls",
  "serde",
@@ -2412,7 +2387,6 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "rig-native",
- "rig-oracle",
  "serde",
  "serde_json",
  "sha2",
@@ -2426,11 +2400,7 @@ dependencies = [
 name = "rig-yaml"
 version = "0.0.0"
 dependencies = [
- "base64",
  "granit-parser",
- "rig-oracle",
- "serde",
- "serde_json",
  "thiserror",
 ]
 

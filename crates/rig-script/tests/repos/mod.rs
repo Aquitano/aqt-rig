@@ -1,4 +1,4 @@
-//! The repos that both engines evaluate.
+//! Sample repos used to check plan and diagnostic stability.
 
 use std::path::Path;
 
@@ -24,7 +24,7 @@ pub fn copy(from: &Path, to: &Path) {
 
 /// The example repo with every module of the library and of Argus in its profiles.
 pub fn module_repo(root: &Path) {
-    let source = rig_oracle::repo_root();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../");
     copy(&source.join("examples/config-repo"), root);
     copy(&source.join("internal/rigts/lib"), &root.join("lib"));
     copy(&source.join("hub/rig/modules"), &root.join("modules"));

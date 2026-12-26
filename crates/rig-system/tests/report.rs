@@ -1,4 +1,3 @@
-//! Reports to a server on this machine: what arrives, compared with Go, and what never may.
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 mod support;
@@ -101,7 +100,7 @@ fn send(sent: &Value) -> String {
 }
 
 #[test]
-fn a_report_arrives_as_the_one_of_go() {
+fn reports_keep_their_body_event_and_source() {
     let server = Server::start();
     let folder = tempfile::tempdir().unwrap();
     let mut dice = Dice(3);
@@ -124,46 +123,18 @@ fn a_report_arrives_as_the_one_of_go() {
         })
     });
     let sent: Vec<_> = sent.collect();
-    let why = ["no", "a \"b\" <c> & d\n\u{2028}\u{1}\u{7f}ü"];
-    let uncollected = why.map(|why| json!({ "ID": "box", "Version": "0.10.0", "Why": why }));
-    let asked = json!({ "Sent": sent, "Uncollected": uncollected }).to_string();
-    let go = rig_oracle::ask("./internal/report", "TestOracleReports", asked.as_bytes());
-    let go: Value = serde_json::from_slice(&go).unwrap();
-    let from_go = std::mem::take(&mut *server.heard.lock().unwrap());
-    let errors: Vec<_> = sent.iter().map(send).collect();
-    let from_rust = std::mem::take(&mut *server.heard.lock().unwrap());
-    assert_eq!((from_go.len(), from_rust.len()), (REPORTS, REPORTS));
-    for (go, rust) in from_go.iter().zip(&from_rust) {
-        assert_eq!((&go.0, &go.2), (&rust.0, &rust.2));
-        for name in [
-            "content-type",
-            "content-length",
-            "user-agent",
-            "authorization",
-            "x-aqt-rig-event",
-            "x-aqt-rig-source",
-        ] {
-            assert_eq!(go.1.get(name), rust.1.get(name), "{name} of {}", go.0);
-        }
-    }
-    let mut refused = 0;
-    for (go, rust) in go["Errors"].as_array().unwrap().iter().zip(&errors) {
-        // Go shows the query, which can hold a password.
-        let go = go.as_str().unwrap();
-        let (before, after) = go.split_once('?').unwrap_or((go, ""));
-        let after = after.split_once(' ').map(|(_, after)| format!(" {after}"));
-        assert_eq!(&format!("{before}{}", after.unwrap_or_default()), rust);
-        refused += usize::from(!rust.is_empty());
-    }
-    assert!(refused > 50 && refused < REPORTS - 50, "{refused}");
-    let machine = Sender { schema_version: 8, id: "box", aqt_rig_version: "0.10.0" };
-    for (go, why) in go["Uncollected"].as_array().unwrap().iter().zip(why) {
-        let body = report_body(Err(why.into()), machine).unwrap();
-        assert_eq!(go.as_str().unwrap(), String::from_utf8(body).unwrap());
-    }
-}
 
-/// Go sends these as they are, which makes a request line that not every server reads.
+    let errors: Vec<_> = sent.iter().map(send).collect();
+    let heard = server.heard.lock().unwrap();
+    assert_eq!(heard.len(), REPORTS);
+    for ((_, headers, body), request) in heard.iter().zip(sent) {
+        assert_eq!(headers["x-aqt-rig-event"], request["Event"]);
+        assert_eq!(headers["x-aqt-rig-source"], request["Source"]);
+        assert_eq!(body.as_bytes(), request["Body"].as_str().unwrap().as_bytes());
+    }
+    let refused = errors.iter().filter(|e| !e.is_empty()).count();
+    assert!(refused > 50 && refused < REPORTS - 50, "{refused}");
+}
 #[test]
 fn the_query_of_a_report_url_is_escaped() {
     let server = Server::start();

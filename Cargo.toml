@@ -11,7 +11,6 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-rig-oracle = { path = "crates/rig-oracle" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "preserve_order"] }
 tempfile = "3.27.0"

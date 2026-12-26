@@ -1,5 +1,4 @@
-//! Ends a run at each point where a process may die, by either program, and has either program go
-//! on from there.
+//! Interrupt each change, retry it, and verify what the owner gets back.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -9,7 +8,7 @@ use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 
-use common::{Run, ask_go, snapshot};
+use common::{Run, snapshot};
 use rig_files::Point;
 use serde_json::{Value as Json, json};
 
@@ -98,12 +97,9 @@ const SCENES: [Scene; 8] = [
     },
 ];
 
-/// Makes each run with the program it is for, Go's all at once.
-fn make(runs: &[(Run, bool)]) -> Vec<Json> {
-    let for_go: Vec<_> = runs.iter().filter(|(_, go)| *go).map(|(run, _)| run.clone()).collect();
-    let answers = if for_go.is_empty() { Vec::new() } else { ask_go(&for_go) };
-    let mut from_go = answers.into_iter();
-    runs.iter().map(|(run, go)| if *go { from_go.next().unwrap() } else { run.answer() }).collect()
+/// Makes each run with the Rust implementation.
+fn make(runs: &[Run]) -> Vec<Json> {
+    runs.iter().map(Run::answer).collect()
 }
 
 #[test]
@@ -118,13 +114,13 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
         Run { calls: Vec::new(), ..whole.clone() }.answer();
         let released = snapshot(whole.home.parent().unwrap());
         for point in 1..=3 {
-            for (cut_by_go, resumed_by_go) in [(true, false), (false, true), (false, false)] {
-                let what = format!("{number}-{point}-{cut_by_go}-{resumed_by_go}");
+            {
+                let what = format!("{number}-{point}");
                 let start = Run::at(&folder.path().join(what));
                 let run = (scene.prepare)(&start);
-                cut.push((Run { cut: point, ..run.clone() }, cut_by_go));
-                again.push((run.clone(), resumed_by_go));
-                release.push((Run { calls: Vec::new(), ..start }, resumed_by_go));
+                cut.push(Run { cut: point, ..run.clone() });
+                again.push(run.clone());
+                release.push(Run { calls: Vec::new(), ..start });
                 expected.push((scene.name, point, after.clone(), released.clone()));
             }
         }
@@ -132,7 +128,7 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
     let was_cut = make(&cut).iter().filter(|answer| answer["cut"] == true).count();
     make(&again);
     let check = |released: bool| {
-        for ((run, _), (name, point, after, at_the_end)) in again.iter().zip(&expected) {
+        for (run, (name, point, after, at_the_end)) in again.iter().zip(&expected) {
             let root = run.home.parent().unwrap();
             let wanted = if released { at_the_end } else { after };
             assert_eq!(&snapshot(root), wanted, "{name}, cut at {point}: {}", root.display());
@@ -142,22 +138,22 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
     make(&release);
     check(true);
     println!("{was_cut} of {} runs were cut off", cut.len());
-    assert!(was_cut >= 60, "only {was_cut} runs were cut off");
+    assert!(was_cut >= 20, "only {was_cut} runs were cut off");
 }
 
 #[test]
-fn either_program_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
+fn the_run_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
     let folder = tempfile::tempdir().unwrap();
     let mut cut = Vec::new();
     let mut again = Vec::new();
     for point in 1..=3 {
-        for (writer, reader) in [(true, true), (true, false), (false, true), (false, false)] {
-            let name = format!("cut-{point}-go-{writer}-to-go-{reader}");
+        {
+            let name = format!("cut-{point}");
             let run = Run::at(&folder.path().join(name));
             put(&settings(&run), r#"{"keep":1}"#);
             let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
-            cut.push((Run { cut: point, ..run.clone() }, writer));
-            again.push((run, reader));
+            cut.push(Run { cut: point, ..run.clone() });
+            again.push(run);
         }
     }
     assert!(make(&cut).iter().all(|answer| answer["cut"] == true));
@@ -165,7 +161,7 @@ fn either_program_keeps_an_apps_edit_until_the_first_enforced_write_is_settled()
     let data =
         |run: &Run| serde_json::from_slice::<Json>(&fs::read(settings(run)).unwrap()).unwrap();
     let managed = json!({"keep":1, "model":"managed"});
-    for (run, _) in &cut {
+    for run in &cut {
         if run.cut == 1 {
             assert_eq!(data(run), json!({"keep":1}));
         } else {
@@ -175,7 +171,7 @@ fn either_program_keeps_an_apps_edit_until_the_first_enforced_write_is_settled()
     }
     for _ in 0..2 {
         make(&again);
-        for (run, _) in &cut {
+        for run in &cut {
             if run.cut == 3 {
                 assert_eq!(data(run), managed, "{}", run.home.display());
             } else {
@@ -191,21 +187,21 @@ fn what_an_app_writes_after_a_cut_stays() {
     let folder = tempfile::tempdir().unwrap();
     let mut runs = Vec::new();
     for point in 1..=3 {
-        for by_go in [false, true] {
-            let start = Run::at(&folder.path().join(format!("{point}-{by_go}")));
+        {
+            let start = Run::at(&folder.path().join(format!("{point}")));
             put(&start.home.join(".note"), "mine\n");
             let run = start.declaring("text", NOTE, json!("ours\n"));
             Run { overwrite: vec![NOTE.into()], cut: point, ..run.clone() }.answer();
             put(&start.home.join(".note"), "the app's\n");
-            runs.push((run, by_go));
-            runs.push((start, by_go));
+            runs.push(run);
+            runs.push(start);
         }
     }
     let (declared, released): (Vec<_>, Vec<_>) =
-        runs.into_iter().partition(|(run, _)| !run.calls.is_empty());
+        runs.into_iter().partition(|run| !run.calls.is_empty());
     for step in [declared, released] {
         make(&step);
-        for (run, _) in &step {
+        for run in &step {
             let note = fs::read_to_string(run.home.join(".note")).unwrap();
             assert_eq!(note, "the app's\n", "{}", run.home.display());
         }
@@ -214,7 +210,7 @@ fn what_an_app_writes_after_a_cut_stays() {
 
 #[test]
 fn a_folder_moved_aside_by_a_run_that_died_before_it_wrote_comes_back() {
-    for resumed_by_go in [false, true] {
+    {
         let folder = tempfile::tempdir().unwrap();
         let start = Run::at(folder.path());
         let (path, aside) = (start.home.join(".note"), start.home.join(".note.pre-aqt-rig"));
@@ -232,9 +228,9 @@ fn a_folder_moved_aside_by_a_run_that_died_before_it_wrote_comes_back() {
             }))
         });
         assert!(died.is_err());
-        make(&[(run, resumed_by_go)]);
+        run.answer();
         assert!(path.is_file() && aside.join("kept").is_file());
-        make(&[(start, resumed_by_go)]);
+        start.answer();
         assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "the owner's");
         assert!(!aside.exists());
     }

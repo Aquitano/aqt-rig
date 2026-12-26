@@ -2,13 +2,13 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The standalone `argus-worker-<os>_<arch>` downloads contain the Go worker. Rig releases from 0.12.0 also package the Rust worker in the `aqt-rig-rust_<version>_<target>` archives listed in `checksums.txt`. Both speak the same [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, queues, follows and cancels jobs.
+The standalone `argus-worker-<os>_<arch>` downloads contain the Rust worker. It uses the existing [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, queues, follows and cancels jobs.
 
 ## Try it locally
 
-Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
+Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions and Docker build context. CI checks that the files in `src/contract/` match Rig's report schema and TypeScript definitions.
 
-The trial runs the Go worker. Build it from the repository root with `go build -o <path> ./cmd/argus-worker`, or download the release asset for your machine as described in [Without Rig](#without-rig). Set `ARGUS_WORKER` to its path, or put it on your PATH as `argus-worker`.
+The trial runs the Rust worker. Build `target/release/argus-worker` from the repository root with `mise exec -- cargo build --release --locked -p argus-worker`, or download the release asset for your machine as described in [Without Rig](#without-rig). Set `ARGUS_WORKER` to its path, or put it on your PATH as `argus-worker`.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
@@ -136,7 +136,7 @@ A submitter token belongs to a CLI or an agent and not to a machine. It can list
 
 ### Worker settings
 
-A fresh worker sends telemetry only. The worker reloads its JSON. For a managed worker, edit the module call and apply it. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. To queue a job behind other work on the machine, put the queue program first, for example `["q", "go", "test", "./..."]`. Use native executables on Windows or put the interpreter first. Relative paths resolve from the worker JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
+A fresh worker sends telemetry only. The worker reloads its JSON. For a managed worker, edit the module call and apply it. [The worker example](worker.example.json) shows Cargo tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. To queue a job behind other work on the machine, put the queue program first, for example `["q", "cargo", "test", "--workspace", "--locked"]`. Use native executables on Windows or put the interpreter first. Relative paths resolve from the worker JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
 
 | Setting | Meaning |
 | --- | --- |

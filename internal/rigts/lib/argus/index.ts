@@ -24,17 +24,15 @@ export type ArgusOptions = {
   agents?: Record<string, { instructions: string; skills: string }>;
   /** Only the named commands here can be offered. Leave empty for monitoring alone. */
   projects?: Record<string, Project>;
-} & (
-  | { release?: WorkerRelease | "path"; managed?: false }
-  /** Managed activation requires an explicitly selected Rust worker during the transition. */
-  | { release: WorkerRelease | "path"; managed: true }
-);
+  release?: WorkerRelease | "path";
+  managed?: boolean;
+};
 
 /** Configure a machine and run Argus as a service of the current user. */
 export function argus(m: Machine, options: ArgusOptions) {
   const { release = bundled, managed = false, tokenFile = "../aqt-rig/report.token", ...config } = options;
-  if (typeof managed !== "boolean" || (managed && !options.release)) {
-    throw new Error("argus(): managed activation needs an explicit Rust worker release or 'path'");
+  if (typeof managed !== "boolean") {
+    throw new Error("argus(): managed must be a boolean");
   }
   const policy = jsonText({ tokenFile, ...config });
   m.text(`~/${policyPath}`, policy);

@@ -33,6 +33,7 @@ impl Command for Pin {
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let named = operands.first().map(|version| version.to_string_lossy());
         let (pin, release) = self.wanted(named.as_deref(), session.release())?;
+        let _held = (!self.dry_run).then(|| session.lock_run()).transpose()?;
         let repo = session.repo_to_read()?.repo.path;
         let path = repo.join(RIG_FILE);
         let data = fs::read(&path)

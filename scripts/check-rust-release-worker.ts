@@ -1,10 +1,11 @@
 // Exercise the two release executables together. Only the service manager is a test double.
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function checkManagedWorker(rig: string, worker: string, repo: string, home: string) {
+export function checkManagedWorker(rig: string, worker: string, repo: string, home: string, pinned: boolean) {
   const bin = join(home, ".local/bin");
   const installed = join(home, ".local/share/argus/argus-worker");
   const config = join(home, ".config/argus/rig-worker.json");
@@ -13,8 +14,11 @@ export function checkManagedWorker(rig: string, worker: string, repo: string, ho
   for (const dir of [bin, join(home, ".config/argus"), join(home, ".config/aqt-rig")]) mkdirSync(dir, { recursive: true });
   writeFileSync(legacy, "manual");
   writeFileSync(join(home, ".config/aqt-rig/report.token"), "fixture");
-  copyFileSync(worker, join(bin, "argus-worker"));
-  for (const name of ["bash", "sh", "cmp", "git"]) {
+  const digest = createHash("sha256").update(readFileSync(worker)).digest("hex");
+  const folder = pinned ? join(home, ".local/share/argus/workers", digest) : bin;
+  mkdirSync(folder, { recursive: true });
+  copyFileSync(worker, join(folder, "argus-worker"));
+  for (const name of ["bash", "sh", "cmp", "git", "sha256sum"]) {
     const path = execFileSync("/bin/sh", ["-c", 'command -v "$1"', "sh", name], { encoding: "utf8" }).trim();
     symlinkSync(path, join(bin, name));
   }
@@ -54,7 +58,7 @@ export default rig({ profiles: { trial: profile("linux", (m) => { ${call} }) }, 
   for (const names of [["build", "test"], ["test"], []]) {
     const jobs = Object.fromEntries(names.map(name => [name, { command: ["git", "--version"] }]));
     const projects = names.length ? { demo: { repo: "~/demo", jobs } } : {};
-    declare(`argus(m, { url: "https://hub.example.org", release: "path", managed: true, projects: ${JSON.stringify(projects)} });`);
+    declare(`argus(m, { url: "https://hub.example.org", managed: true, projects: ${JSON.stringify(projects)} });`);
     if (names.length === 2) {
       run("git", ["add", "-A"]);
       run("git", ["-c", "user.name=Rig", "-c", "user.email=rig@example.org", "commit", "-qm", "Allow both jobs"]);
