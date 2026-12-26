@@ -62,7 +62,7 @@ func skillCommand(sys *System, g *globals) *cobra.Command {
 
 func takeSkillLock(sys *System) (*lock.Lock, error) {
 	store := state.Open(sys.Home)
-	return store.LockToWrite(store.SkillsLock())
+	return takeWriterLock(store, store.SkillsLock())
 }
 
 func skillInstallCommand(sys *System, g *globals) *cobra.Command {

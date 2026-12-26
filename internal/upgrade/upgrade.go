@@ -81,8 +81,8 @@ const UnattendedLimit = time.Hour
 // ErrBusy is another upgrade holding the lock.
 var ErrBusy = lock.ErrHeld
 
-// lockFile is where a home folder's upgrade lock lives, which an install of aqt-rig takes too.
-func lockFile(store state.Store) string {
+// LockFile is where a home folder's upgrade lock lives, which an install of aqt-rig takes too.
+func LockFile(store state.Store) string {
 	return filepath.Join(store.Dir(), "upgrade.lock")
 }
 
@@ -99,7 +99,7 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		}
 		return result, nil
 	}
-	held, err := env.Store.LockToWrite(lockFile(env.Store))
+	held, err := env.Store.LockToWrite(LockFile(env.Store))
 	if err != nil {
 		return result, err
 	}

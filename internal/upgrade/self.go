@@ -138,9 +138,9 @@ func (s Self) isNewer(release string) bool {
 
 func (s Self) lock(release string, pin config.Pin) (*lock.Lock, error) {
 	if pin == "" && s.isNewer(release) {
-		return lock.Take(lockFile(s.Store))
+		return lock.Take(LockFile(s.Store))
 	}
-	return s.Store.LockToWrite(lockFile(s.Store))
+	return s.Store.LockToWrite(LockFile(s.Store))
 }
 
 func (s Self) install(ctx context.Context, release string, pin config.Pin) (path, chosen string, err error) {

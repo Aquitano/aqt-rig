@@ -293,7 +293,11 @@ var errRunning = errors.New("another aqt-rig run is in progress; run this again 
 // change the same files at once. It fails while a rollback holds the machine.
 func takeRunLock(sys *System) (*lock.Lock, error) {
 	store := state.Open(sys.Home)
-	held, err := store.LockToWrite(sync.LockFile(store))
+	return takeWriterLock(store, sync.LockFile(store))
+}
+
+func takeWriterLock(store state.Store, path string) (*lock.Lock, error) {
+	held, err := store.LockToWrite(path)
 	if errors.Is(err, lock.ErrHeld) {
 		return nil, errRunning
 	}
@@ -427,7 +431,7 @@ func timerUsable(sys *System, system config.OS) error {
 // launchd can start sync during registration, so the timer needs its own lock.
 func takeTimerLock(sys *System) (*lock.Lock, error) {
 	store := state.Open(sys.Home)
-	return store.LockToWrite(filepath.Join(store.Dir(), "timer.lock"))
+	return takeWriterLock(store, filepath.Join(store.Dir(), "timer.lock"))
 }
 
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {

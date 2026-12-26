@@ -364,6 +364,34 @@ func TestTheTimersSyncKeepsANewerReleaseTheOwnerChose(t *testing.T) {
 	}
 }
 
+func TestAHoldBeforeSavingTheFailureDoesNotDelayTheNextUpgrade(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.pinned(f.withRemote(), "0.10.0")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "self_upgrade: on\n")
+	handed := f.handOvers(0)
+	f.machine.refuse = true
+	configure := f.configure
+	f.configure = func(sys *cli.System) {
+		configure(sys)
+		sys.Now = func() time.Time {
+			if len(f.machine.ranOfRig()) != 0 {
+				f.hold()
+			}
+			return time.Now()
+		}
+	}
+	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
+	if err := os.Remove(f.holdMarker()); err != nil {
+		t.Fatal(err)
+	}
+	f.configure, f.machine.refuse = configure, false
+	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
+	if len(*handed) != 1 {
+		t.Error("the retry after resume did not run the new release")
+	}
+}
+
 func TestAFailedInstallShowsInStatusAndWaitsADay(t *testing.T) {
 	t.Parallel()
 	f := withRig(t)

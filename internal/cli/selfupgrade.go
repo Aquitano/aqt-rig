@@ -267,7 +267,7 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 		return ""
 	}
 	save := func(failure *state.SelfUpgradeFailure) {
-		if err := store.Update(func(st *state.State) { st.SelfUpgrade = failure }); err != nil {
+		if err := saveResult(store, upgrade.LockFile(store), func(st *state.State) { st.SelfUpgrade = failure }); err != nil {
 			say(apply.Fail, "release", "could not save how it went: "+err.Error())
 		}
 	}
