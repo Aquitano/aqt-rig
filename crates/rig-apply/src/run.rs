@@ -645,8 +645,12 @@ impl Run<'_> {
         result.at = at;
         result.error = stopped.as_ref().map(ToString::to_string);
         self.out.report.stopped = stopped;
-        let is_unknown = matches!(self.out.report.stopped, Some(Stopped::UnknownFile(_)));
-        if self.extent == Extent::Settings || self.is_preview || is_unknown {
+        // It refused before its first change, so the last apply still says how the machine stands.
+        let has_refused = matches!(
+            self.out.report.stopped,
+            Some(Stopped::UnknownFile(_) | Stopped::WorkerPolicy(_))
+        );
+        if self.extent == Extent::Settings || self.is_preview || has_refused {
             return self.out.report;
         }
         self.out.report.result.undo_waiting = std::mem::take(&mut self.steps.undo_waiting);

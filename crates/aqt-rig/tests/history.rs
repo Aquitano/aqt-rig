@@ -1174,6 +1174,14 @@ fn two_runs() -> (Machine, String) {
     (machine, id)
 }
 
+/// What status and the next sync go by. A rollback that refused leaves it, since a failed apply there makes
+/// sync apply again.
+#[cfg(unix)]
+fn saved_state(machine: &Machine) -> Vec<u8> {
+    let folder = rig_native::records::StateFolder::of(machine.home());
+    fs::read(folder.path().join("state.json")).unwrap()
+}
+
 fn marker(machine: &Machine) -> PathBuf {
     rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json")
 }
@@ -1770,13 +1778,15 @@ fn a_rollback_looks_at_the_skill_of_a_worker_policy_again_before_its_first_chang
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\nrm -f \"$HOME/.agents/skills/argus\"\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let before = machine.shot();
+    let (before, state) = (machine.shot(), saved_state(&machine));
     let refused = machine.rig(&["rollback", &id]);
     let why = said(&refused);
     assert_eq!(refused.status.code(), Some(3), "{why}");
     assert!(why.contains("change the Argus worker policy in"), "{why}");
     assert!(link.symlink_metadata().is_err());
     assert_eq!((machine.shot(), marker(&machine).exists()), (before, false));
+    assert!(saved_state(&machine) == state, "the refused run was saved as the last apply");
+    assert_eq!(machine.runs()[0]["ended"]["end"], "failed");
 }
 
 /// A skill beside the one with the policy goes and comes, and the one with the policy stays.
@@ -1887,13 +1897,15 @@ echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
     assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     assert!(rig(&["rollback", &id, "--dry-run"]).status.success());
-    let before = machine.shot();
+    let (before, state) = (machine.shot(), saved_state(&machine));
     let refused = rig(&["rollback", &id]);
     let why = said(&refused);
     assert_eq!(refused.status.code(), Some(3), "{why}");
     assert!(why.contains(&format!("change the Argus worker policy in {MANAGED_POLICY}")), "{why}");
     assert_eq!((machine.shot(), marker(&machine).exists()), (before, false));
     assert_eq!(fs::read_to_string(&policy).unwrap(), "none");
+    assert!(saved_state(&machine) == state, "the refused run was saved as the last apply");
+    assert_eq!(machine.runs()[0]["ended"]["end"], "failed");
 
     // Nothing is looked up for a rollback that is blocked anyway, or for a file that is no policy.
     let asked = machine.home().join("asked");

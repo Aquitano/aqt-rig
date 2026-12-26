@@ -26,8 +26,8 @@ pub type Printer<'a> = dyn FnMut(Level, &'static str, &str) + 'a;
 pub struct Report {
     /// What the state keeps of the run.
     pub result: ApplyResult,
-    /// Whether the state holds `result`. A dry run, a run of settings and one that was asked for a
-    /// file it does not know save none.
+    /// Whether the state holds `result`. A dry run, a run of settings, one that was asked for a file it
+    /// does not know and one that would change a worker policy save none.
     pub saved: bool,
     /// The profile the run applied, once it chose one.
     pub profile: Option<String>,
