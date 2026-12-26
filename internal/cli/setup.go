@@ -424,12 +424,18 @@ func timerUsable(sys *System, system config.OS) error {
 	return nil
 }
 
-// turnOn schedules sync. It takes no lock, since launchd starts a sync as soon as it has the job, and
-// that sync looks for a rollback hold under its own.
+// launchd can start sync during registration, so the timer needs its own lock.
+func takeTimerLock(sys *System) (*lock.Lock, error) {
+	store := state.Open(sys.Home)
+	return store.LockToWrite(filepath.Join(store.Dir(), "timer.lock"))
+}
+
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
-	if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+	held, err := takeTimerLock(sys)
+	if err != nil {
 		return err
 	}
+	defer func() { _ = held.Release() }()
 	spec, rig, err := jobSpec(sys, m)
 	if err != nil {
 		return err
@@ -467,7 +473,7 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 		return
 	}
 	if s, err := scheduler(sys, m); err == nil {
-		moveJob(ctx, sys.Runner(sys.Home), s, spec, running, say, dryRun, false)
+		moveJob(ctx, sys, s, spec, running, say, dryRun, false)
 	}
 }
 
@@ -475,7 +481,7 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 // release of aqt-rig or a binary that is gone, and nothing else in it differs from what timer on
 // would schedule now. With back it also moves a job that runs a newer release. A dry run only says
 // what it would move. It says false when the job stays.
-func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec timer.Spec, running string, say apply.Printer, dryRun, back bool) bool {
+func moveJob(ctx context.Context, sys *System, s *timer.Scheduler, spec timer.Spec, running string, say apply.Printer, dryRun, back bool) bool {
 	old, err := s.OtherBinary(ctx, spec)
 	if err != nil || old == "" {
 		return false
@@ -484,7 +490,7 @@ func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec t
 	if _, err := os.Stat(old); !errors.Is(err, fs.ErrNotExist) {
 		asked, cancel := context.WithTimeout(ctx, versionWait)
 		defer cancel()
-		release, err := upgrade.ReleaseOf(asked, run, old)
+		release, err := upgrade.ReleaseOf(asked, sys.Runner(sys.Home), old)
 		if err != nil || release == "" || release == running || !back && config.CompareReleases(running, release) < 0 {
 			return false
 		}
@@ -495,6 +501,12 @@ func moveJob(ctx context.Context, run command.Runner, s *timer.Scheduler, spec t
 		say(apply.Info, "timer", "would move "+moved)
 		return true
 	}
+	held, err := takeTimerLock(sys)
+	if err != nil {
+		say(apply.Warn, "timer", "the job stays as it is: "+err.Error())
+		return true
+	}
+	defer func() { _ = held.Release() }()
 	// Asked again, since the owner may have turned the job off or changed it meanwhile.
 	if now, err := s.OtherBinary(ctx, spec); err != nil || now != old {
 		return false

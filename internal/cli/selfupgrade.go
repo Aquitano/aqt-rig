@@ -221,7 +221,7 @@ func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, b
 			return
 		}
 	}
-	if err == nil && moveJob(ctx, sys.Runner(sys.Home), s, spec, wanted, say, dryRun, back) {
+	if err == nil && moveJob(ctx, sys, s, spec, wanted, say, dryRun, back) {
 		return
 	}
 	switch {

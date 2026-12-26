@@ -68,7 +68,17 @@ func reportOn(ctx context.Context, sys *System, machine config.Machine, event re
 		result.Error = strings.Join(strings.Fields(err.Error()), " ")
 		say(apply.Fail, "report", "failed: "+result.Error)
 	}
-	if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Report = result }); saveErr != nil {
+	store := state.Open(sys.Home)
+	held, err := store.LockToWrite(filepath.Join(store.Dir(), "report.lock"))
+	if errors.Is(err, state.ErrRollbackHold) {
+		return
+	}
+	if err != nil {
+		say(apply.Fail, "report", "could not save how it went: "+err.Error())
+		return
+	}
+	defer func() { _ = held.Release() }()
+	if saveErr := store.Update(func(st *state.State) { st.Report = result }); saveErr != nil {
 		say(apply.Fail, "report", "could not save how it went: "+saveErr.Error())
 	}
 }

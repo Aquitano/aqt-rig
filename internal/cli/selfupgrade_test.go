@@ -210,6 +210,21 @@ func TestSelfUpgradeLeavesAJobThatIsOffOrChangedAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestAHoldDuringTheVersionCheckStopsTheTimerMove(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.machine.asked = func() {
+		if len(f.machine.ranOfRig()) == 2 {
+			f.hold()
+		}
+	}
+	out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.10.0")
+	if !strings.Contains(out, "the job stays as it is: a rollback hold") {
+		t.Errorf("self-upgrade missed the hold:\n%s", out)
+	}
+}
+
 func TestAJobTurnedOffDuringTheUpgradeStaysOff(t *testing.T) {
 	t.Parallel()
 	f := withRig(t)

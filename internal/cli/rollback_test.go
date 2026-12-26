@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -101,11 +102,36 @@ func TestAMarkerNobodyCanReadIsAHold(t *testing.T) {
 	stop("a link that leads nowhere")
 }
 
+func TestAHeldRunReportsWithoutSavingOverTheRollback(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	h := newHub(t)
+	f.reportingTo(h)
+	f.hold()
+	f.stops("sync")
+	f.stops("upgrade")
+	h.last(t, 2)
+	if exists(state.Open(f.home).Dir(), "state.json") {
+		t.Error("a report wrote state during a hold")
+	}
+}
+
 // The scheduler gets no job during a hold, and an owner can still take one away.
 func TestTimerOnStopsAtARollbackHold(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
+	held, err := lock.Take(filepath.Join(state.Open(f.home).Dir(), "timer.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.expect(1, "--repo", f.repo, "timer", "on")
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.machine.ran) != 0 {
+		t.Errorf("timer ran during rollback: %v", f.machine.ran)
+	}
 	f.expect(0, "--repo", f.repo, "timer", "on")
 	f.hold()
 	ran := len(f.machine.ran)
