@@ -1058,6 +1058,13 @@ fn each_run_keeps_what_it_applied_and_a_rollback_compares_with_it() {
     let id = runs[1]["id"].as_str().unwrap();
     let drift = || machine.json(&["rollback", id, "--dry-run"]).1["result"]["drift"].clone();
     assert_eq!(drift(), Value::Null);
+    let entry = state.path().join("runs").join(format!("{id}.json"));
+    let saved = fs::read(&entry).unwrap();
+    let mut before_revisions: Value = serde_json::from_slice(&saved).unwrap();
+    before_revisions.as_object_mut().unwrap().remove("compiled");
+    fs::write(&entry, before_revisions.to_string()).unwrap();
+    assert!(drift().as_str().is_some_and(|warning| warning.contains("no saved plan")));
+    fs::write(&entry, saved).unwrap();
     let kept =
         state.path().join("revisions").join(format!("{}.json", told["id"].as_str().unwrap()));
     let text = fs::read_to_string(&kept).unwrap();
@@ -1202,6 +1209,42 @@ fn a_file_that_resume_cannot_write_keeps_the_hold() {
     assert_eq!(machine.rig(&["apply"]).status.code(), Some(3));
     assert!(machine.rig(&["resume"]).status.success());
     assert_eq!(fs::read_to_string(folder.join("greeting")).unwrap(), "second\n");
+}
+
+#[test]
+fn a_sync_that_applied_no_plan_can_never_be_a_rollback_target() {
+    let machine = Machine::new();
+    fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "first");"#);
+    machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
+    machine.declare(r#"m.text("~/.greeting", "a draft");"#);
+    let sync = machine.rig(&["sync", "--scheduled", "--no-push"]);
+    assert!(sync.status.success() && said(&sync).contains("held"), "{sync:?}");
+    assert!(!machine.home().join(".greeting").exists());
+    machine.git(&["update-index", "--no-skip-worktree", "rig.ts"]);
+    machine.git(&["restore", "rig.ts"]);
+    let run = machine.runs().remove(0);
+    assert_eq!(run["is_exact"], false, "{run}");
+    assert_eq!(run["ended"]["end"], "partial");
+    assert!(run.get("compiled").is_none());
+    let id = run["id"].as_str().unwrap();
+    let folder = rig_native::records::StateFolder::of(machine.home());
+    let path = folder.path().join("runs").join(format!("{id}.json"));
+    for older in [false, true] {
+        // The first journal implementation could mark a held-back sync as exact.
+        if older {
+            let mut entry = run.clone();
+            entry["is_exact"] = Value::Bool(true);
+            fs::write(&path, entry.to_string()).unwrap();
+        }
+        for args in [vec!["rollback", id, "--dry-run"], vec!["rollback", id]] {
+            let refused = machine.rig(&args);
+            assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+            assert!(said(&refused).contains("no saved plan"), "{refused:?}");
+            assert!(!marker(&machine).exists());
+            assert!(!machine.home().join(".greeting").exists());
+        }
+    }
 }
 
 /// Git calls the checkout clean in both cases.

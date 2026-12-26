@@ -28,6 +28,8 @@ aqt-rig resume                       # reapply the current branch and leave the 
 
 An entry has an id, its start and end, the revision, the profile, the [compiled revision](0003-compiled-revisions.md), the aqt-rig version, why the revision was trusted, how many things changed, waited or were refused, and its end: complete, partial, failed or interrupted. It is written before the first change and finished after the last one, so an entry without an end is a run that was cut off. An entry says whether the checkout held just that revision. That compares the bytes of every file the plan was read from, since git lists no ignored file and no edit in one it was told to skip. A rollback refuses a run that is not exact, and stops before it applies when the checkout keeps such an edit.
 
+An unattended sync that held back the whole plan cannot be a rollback target, even when Git calls the checkout clean. Earlier builds could mark such a run exact. Rig refuses a partial run without a compiled plan ID because it cannot distinguish that case from a run that applied some changes. For a complete run without an ID, Rig warns and uses Git.
+
 A run ID starts with a UTC second, such as `20261223T231841Z`. More runs in that second get `-02`, `-03` and so on. The next ID follows the newest one even when the clock goes back. The `started` field keeps the actual time. Combining or expiring runs never frees an ID for a different revision. A file whose ID disagrees with its name is reported as damaged. Pruning leaves damaged entries, entries from a newer version and unrelated files alone.
 
 The ownership records stay the only source for giving a value back. The journal never decides a write.

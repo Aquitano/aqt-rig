@@ -140,7 +140,8 @@ impl Session<'_> {
     }
 
     fn end_run(&mut self, mut run: Run, report: &Report) {
-        run.is_exact &= !report.has_drafts;
+        // A held-back sync can look clean to Git without ever applying the plan.
+        run.is_exact &= report.plan.is_some() && !report.has_drafts;
         let mut ended = Ended::of(&report.result);
         if report.stopped.is_some() {
             ended.end = RunEnd::Failed;

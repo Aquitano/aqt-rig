@@ -286,6 +286,9 @@ impl Preview {
         let mut obstacles = Vec::new();
         obstacles.extend(session.rollback_timer_obstacle(repo)?);
         match run.ended.map(|ended| ended.end) {
+            Some(RunEnd::Partial) if run.compiled.is_none() => {
+                obstacles.push("that run was partial and has no saved plan, so it may have held back the whole configuration".into());
+            }
             Some(RunEnd::Complete | RunEnd::Partial) => {}
             Some(RunEnd::Failed) => obstacles.push("that run failed".into()),
             None => obstacles.push("that run was cut off, or is still at work".into()),
@@ -389,7 +392,9 @@ impl Preview {
     /// Whether the revision still declares what the run wrote down. Each release brings its own
     /// `aqt-rig` module, so a later one can read the same commit in another way.
     fn drift(run: &Run, plan: &ProfilePlan, session: &Session<'_>) -> Option<String> {
-        let id = run.compiled.as_ref()?;
+        let Some(id) = &run.compiled else {
+            return Some("that run has no saved plan to compare with this revision".into());
+        };
         let kept = CompiledStore::of(&session.state()).read(id);
         match kept.and_then(|kept| kept.map(|kept| kept.declares(plan)).transpose()) {
             Ok(Some(true)) => None,
