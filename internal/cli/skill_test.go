@@ -126,3 +126,21 @@ func TestSkillPrintWritesEmbeddedSkill(t *testing.T) {
 		t.Errorf("unknown file error:\n%s", f.err.String())
 	}
 }
+
+func TestApplyCanInstallTheGlobalSkillFromAStep(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setModule(rigtest.Module{Dir: "base", Install: []rigtest.Step{{
+		Name: "skill", Check: "false",
+		Run: asBinary + `=1 "$RIG_BINARY" --home "$HOME" skill install --global`,
+		Env: map[string]any{"RIG_BINARY": filepath.ToSlash(exe)},
+	}}})
+	f.expect(0, "--repo", f.repo, "apply")
+	if !exists(f.home, ".agents/skills/aqt-rig/SKILL.md") {
+		t.Fatal("apply did not install the global skill")
+	}
+}
