@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use rig_config::{Pin, RELEASES, Release, Rig, quote};
+use rig_native::lock::LockError;
 use rig_state::{WriterError, load};
 use rig_status::pin_check;
 use rig_system::{SelfUpgradeError, latest_release};
@@ -83,20 +84,23 @@ impl Command for SelfUpgrade {
             }
         } else {
             session.screen.info("release", format!("installing {wanted} through mise"));
-            let installed = upgrade.install(&wanted);
-            session.go_on()?;
-            match installed {
+            match upgrade.install(&wanted) {
                 Ok(binary) => End::Installed(binary),
-                Err(SelfUpgradeError::Writer(WriterError::Lock(error))) => {
-                    End::Failed(error.into())
-                }
+                Err(_) if interrupt.is_raised() => End::Failed(Failure::interrupted()),
                 // A rollback began since the check above.
-                Err(SelfUpgradeError::Writer(error)) => End::Failed(held(error)),
+                Err(SelfUpgradeError::Writer(
+                    error @ (WriterError::Held { .. } | WriterError::Unreadable(_)),
+                )) => End::Failed(held(error)),
                 Err(error) => {
                     let current = session.release_name();
-                    End::Failed(Failure::new(format!(
+                    let why = Failure::new(format!(
                         "could not install {wanted}, and {current} stays in use: {error}"
-                    )))
+                    ));
+                    let busy = matches!(
+                        error,
+                        SelfUpgradeError::Writer(WriterError::Lock(LockError::Held(_)))
+                    );
+                    End::Failed(if busy { why.coded(ErrorCode::LockHeld) } else { why })
                 }
             }
         };
