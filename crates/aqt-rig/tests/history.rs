@@ -85,6 +85,24 @@ export default rig({{
         self.start(args).output().unwrap()
     }
 
+    /// The test CLI is a development build, which every pin accepts.
+    fn release(&self, version: &str, args: &[&str], scheduler: &Scheduler) -> (u8, String) {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let mut release = aqt_rig::Machine::of_this_process();
+        let binary = self.home().join(version);
+        fs::write(&binary, "").unwrap();
+        (release.version, release.home) = (version.into(), self.home().into());
+        (release.executable, release.terminal) = (Some(binary), None);
+        let scheduler = scheduler.clone();
+        release.programs = Some(Box::new(move |_, _, _| Box::new(scheduler.clone())));
+        release.streams = aqt_rig::Streams { out: out.clone(), err: out.clone(), are_own: false };
+        let repo = self.repo().into_os_string();
+        let args = args.iter().map(Into::into).chain(["--repo".into(), repo]).collect();
+        let code = aqt_rig::run(args, &mut release);
+        let said = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        (code, said)
+    }
+
     fn start(&self, args: &[&str]) -> Command {
         let mut command = self.clean(Command::new(env!("CARGO_BIN_EXE_aqt-rig")));
         command
@@ -1102,6 +1120,35 @@ fn a_repo_that_nobody_chose_is_named_without_git() {
     assert_eq!(answer["result"]["is_exact"], false);
 }
 
+#[test]
+fn rollback_stops_before_checkout_for_a_missing_commit_or_an_incompatible_target_pin() {
+    let machine = Machine::new();
+    let rig = machine.repo().join("rig.yaml");
+    fs::write(&rig, "rig: \"99.0.0\"\n").unwrap();
+    let first = machine.commit(r#"m.text("~/.greeting", "first");"#);
+    machine.apply();
+    fs::write(&rig, "").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "second");"#);
+    machine.apply();
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let before = machine.shot();
+    let scheduler = Scheduler::default();
+    for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
+        let (code, said) = machine.release("0.12.0", args, &scheduler);
+        assert!(code == 3 && said.contains("99.0.0"), "{code}: {said}");
+        assert_eq!(machine.shot(), before);
+        assert!(!marker(&machine).exists());
+    }
+    assert!(scheduler.0.lock().unwrap().is_empty());
+
+    let state = rig_native::records::StateFolder::of(machine.home());
+    let entry = state.path().join("runs").join(format!("{id}.json"));
+    let gone = "0123456789012345678901234567890123456789";
+    let text = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, text.replace(&first, gone)).unwrap();
+    refuses(&machine, &id, &format!("commit {gone} is not in the repo"));
+}
+
 /// Going back to the branch is an apply, so the release that `rig.yaml` pins has to do it.
 #[test]
 fn resume_keeps_the_hold_on_a_release_that_the_branch_does_not_allow() {
@@ -1115,17 +1162,8 @@ fn resume_keeps_the_hold_on_a_release_that_the_branch_does_not_allow() {
     fs::write(machine.repo().join("rig.yaml"), "rig: \"99.0.0\"\n").unwrap();
     machine.git(&["commit", "-qam", "pin"]);
 
-    // The program itself is a development build, which every pin lets through.
     for _ in 0..2 {
-        let said = Arc::new(Mutex::new(Vec::new()));
-        let mut release = aqt_rig::Machine::of_this_process();
-        release.version = "0.12.0".into();
-        release.home = machine.home().into();
-        (release.terminal, release.programs) = (None, None);
-        release.streams = aqt_rig::Streams { out: said.clone(), err: said.clone(), are_own: false };
-        let repo = machine.repo().into_os_string();
-        let code = aqt_rig::run(vec!["resume".into(), "--repo".into(), repo], &mut release);
-        let said = String::from_utf8(said.lock().unwrap().clone()).unwrap();
+        let (code, said) = machine.release("0.12.0", &["resume"], &Scheduler::default());
         assert!(code == 3 && said.contains("99.0.0"), "{code}: {said}");
         assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "first\n");
     }
@@ -1476,10 +1514,9 @@ fn a_marker_nobody_can_read_holds_until_a_person_looks() {
 }
 
 /// The scheduler of a test, which says yes to all and is asked for the version of an older job.
-#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
 struct Scheduler(Arc<Mutex<Vec<String>>>);
 
-#[cfg(target_os = "linux")]
 impl rig_system::Programs for Scheduler {
     fn find(&self, _: &str) -> Option<PathBuf> {
         None
@@ -1497,23 +1534,9 @@ impl rig_system::Programs for Scheduler {
 #[test]
 fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
     let (machine, id) = two_runs();
-    let ran = Arc::new(Mutex::new(Vec::new()));
-    let run = |version: &str, args: &[&str]| {
-        let out = Arc::new(Mutex::new(Vec::new()));
-        let mut release = aqt_rig::Machine::of_this_process();
-        let binary = machine.home().join(version);
-        fs::write(&binary, "").unwrap();
-        (release.version, release.home) = (version.into(), machine.home().into());
-        (release.executable, release.terminal) = (Some(binary), None);
-        let ran = ran.clone();
-        release.programs = Some(Box::new(move |_, _, _| Box::new(Scheduler(ran.clone()))));
-        release.streams = aqt_rig::Streams { out: out.clone(), err: out.clone(), are_own: false };
-        let repo = machine.repo().into_os_string();
-        let args = args.iter().map(Into::into).chain(["--repo".into(), repo]).collect();
-        let code = aqt_rig::run(args, &mut release);
-        let said = String::from_utf8(out.lock().unwrap().clone()).unwrap();
-        (code, said)
-    };
+    let scheduler = Scheduler::default();
+    let ran = &scheduler.0;
+    let run = |version: &str, args: &[&str]| machine.release(version, args, &scheduler);
     let job = || {
         let units = machine.home().join(".config/systemd/user");
         fs::read_to_string(units.join("aqt-rig-sync.service")).unwrap()

@@ -88,15 +88,18 @@ export default rig({{
     rig(rust, &["rollback", id], 0);
     let hold = home.join(".local/state/aqt-rig/rollback.json");
     let marker = fs::read(&hold).unwrap();
+    assert_eq!(fs::read(&edited).unwrap(), b"alpha");
+    fs::write(&edited, b"owner edit during hold").unwrap();
     for args in [&["apply"][..], &["sync", "--no-push"]] {
         rig(&go, args, 3);
         assert_eq!(fs::read(&original).unwrap(), b"one");
+        assert_eq!(fs::read(&edited).unwrap(), b"owner edit during hold");
         assert_eq!(fs::read(&hold).unwrap(), marker);
     }
     rig(rust, &["resume"], 0);
     assert!(!hold.exists());
     assert_eq!(fs::read(&original).unwrap(), b"two");
-    assert_eq!(fs::read(&edited).unwrap(), b"beta");
+    assert_eq!(fs::read(&edited).unwrap(), b"owner edit during hold");
 
     fs::write(&edited, b"owner edit").unwrap();
     rig(&go, &["apply"], 0);

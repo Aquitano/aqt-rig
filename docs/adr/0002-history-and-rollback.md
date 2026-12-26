@@ -83,13 +83,15 @@ The current Rust build and the Go source on this branch stop the same commands w
 
 A later format gets a new version. An aqt-rig that meets a version it does not know treats the machine as held and changes nothing.
 
-## Remaining hardening before release cutover
+## What the tests cover
 
-- A rollback and a resume that are killed after each step of aqt-rig, and then finished, end like ones that were not. Killed inside git's own checkout, they keep the hold until the owner has put the named files back.
-- The timer fires during each phase, and nothing is synced, upgraded, shared or offered.
-- Verify the live scheduler registration on each system in addition to the saved definition. Identify worker versions by the process still running. Replacing the binary can leave an older worker finishing a job.
-- The Go binary from this handshake runs `sync` in each phase of a hold: it stops and moves nothing. A binary from before this change does not know `rollback.json`, so the cutover must remove it from scheduled paths before a hold can be created.
-- The target's pin does not fit, or its commit is gone: refused before any change.
-- A machine with a secret in every kind of file goes back and forth, and no byte of it is in the journal, the hold, the output or the report.
-- An edit made during the hold survives the resume.
-- The journal stays at its limit, and a damaged entry hides no other.
+- [History](../../crates/aqt-rig/tests/history.rs) checks that a missing commit and an incompatible target pin stop both preview and rollback before the checkout moves. On Unix it interrupts both Git switches and runs scheduled sync with both CLIs while each checkout is in progress.
+- The same suite rotates a synthetic secret used in text, INI, Git config, JSON and TOML on Unix. It checks the live files, permissions, history, compiled plans, hold, command output and report bodies. The private ownership records must still hold the values needed for recovery.
+- [Crossover](../../crates/aqt-rig/tests/crossover.rs) edits a managed file during the hold and checks it after both Go commands and Rust resume. It also checks that Go can give back the original of another file.
+- [Journal](../../crates/rig-state/tests/runs.rs) checks retention, damaged entries, interrupted runs and IDs after the clock moves back.
+
+## Remaining hardening before switching the default
+
+- Interrupt rollback and resume at each remaining write boundary. An interruption inside Git can still need the owner to restore named files before continuing.
+- Exercise the timer, upgrades and worker admission at every phase on each operating system. Verify the live scheduler registration as well as the saved job. Stop older scheduled copies before allowing a hold.
+- Identify the version of a worker that is already running. A replaced executable can leave the older process finishing a job.
