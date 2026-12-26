@@ -1,4 +1,4 @@
-//! What Git makes of a checkout that no scenario of the Go package has.
+//! Git checkout, signature and process behavior beyond the numbered sync scenarios.
 
 #![allow(clippy::unwrap_used)]
 #![cfg(target_os = "linux")]
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use rig_native::process::{self, Limits, Terminal};
 use rig_sync::{
     Attendance, Basis, Checkout, Code, Contents, Departure, Git, GitError, History, Host,
     NotVouched, Options, Published, Report, Revision, RevisionView, Scope, ShareCommit,
@@ -37,9 +38,10 @@ fn command(folder: &Path, args: &[&str]) -> Command {
 }
 
 fn git(folder: &Path, args: &[&str]) -> String {
-    let output = command(folder, args).output().unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-    String::from_utf8_lossy(&output.stdout).trim_end().to_owned()
+    // Another fork can briefly hold a writer to the freshly created Git wrapper.
+    let limits = Limits { deadline: None, terminal: Terminal::Shared, output: usize::MAX };
+    let output = process::run(command(folder, args), limits).unwrap();
+    String::from_utf8_lossy(&output.stdout.kept).trim_end().to_owned()
 }
 
 fn write(path: &Path, content: impl AsRef<[u8]>) {
