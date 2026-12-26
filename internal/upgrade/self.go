@@ -36,7 +36,9 @@ type Self struct {
 	Run command.Runner
 	// Executable is the running binary, with links resolved.
 	Executable string
-	Store      state.Store
+	// Running is the running release, "" for a development build.
+	Running string
+	Store   state.Store
 	// Limit is how long each mise call may take; zero is no limit.
 	Limit time.Duration
 }
@@ -121,11 +123,31 @@ func (s Self) Follow(ctx context.Context, release string, pin config.Pin) (path,
 	return s.install(ctx, release, pin)
 }
 
+// RefuseHeld fails while a rollback holds the machine, except for someone who moves to a newer release:
+// the hold ends only on a release that the branch pins. An older one may not know of holds.
+func (s Self) RefuseHeld(release string) error {
+	if s.isNewer(release) {
+		return nil
+	}
+	return s.Store.EnsureNoRollbackHold()
+}
+
+func (s Self) isNewer(release string) bool {
+	return s.Running != "" && config.CompareReleases(release, s.Running) > 0
+}
+
+func (s Self) lock(release string, pin config.Pin) (*lock.Lock, error) {
+	if pin == "" && s.isNewer(release) {
+		return lock.Take(LockFile(s.Store))
+	}
+	return s.Store.LockToWrite(LockFile(s.Store))
+}
+
 func (s Self) install(ctx context.Context, release string, pin config.Pin) (path, chosen string, err error) {
 	if release == "" || config.ReleaseVersion(release) != release {
 		return "", "", fmt.Errorf("%q is not a release such as 0.6.1", release)
 	}
-	held, err := lock.Take(lockFile(s.Store))
+	held, err := s.lock(release, pin)
 	if err != nil {
 		return "", "", err
 	}

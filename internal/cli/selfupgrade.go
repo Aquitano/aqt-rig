@@ -85,6 +85,9 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	if err := refuseRelease(p, pin, running, wanted); err != nil {
 		return err
 	}
+	if err := self.RefuseHeld(wanted); err != nil {
+		return heldRelease(err)
+	}
 	// A job on another release than the one the pin names could never sync, so it moves back too.
 	exact := string(pin) == wanted
 	g.result = selfUpgradeResult{DryRun: dryRun, From: running, To: wanted}
@@ -105,18 +108,35 @@ func (g *globals) selfUpgrade(ctx context.Context, sys *System, m machine, named
 	}
 	p.line(apply.Info, "release", "installing "+wanted+" through mise")
 	binary, err := self.Install(ctx, wanted)
-	if err != nil {
+	switch {
+	case errors.Is(err, state.ErrRollbackHold):
+		// A rollback began since the check above.
+		return heldRelease(err)
+	case err != nil:
 		return fail(ExitFailed, fmt.Errorf("could not install %s, and %s stays in use: %w", wanted, release(sys.Version), err))
 	}
 	g.result = selfUpgradeResult{From: running, To: wanted, Changed: true}
 	p.line(apply.OK, "release", "installed "+wanted+" in place of "+release(sys.Version))
 	moveJobTo(ctx, sys, p.line, m, binary, wanted, false, exact)
-	p.line(apply.OK, "done", "the next aqt-rig command runs "+wanted+"; aqt-rig sync takes in and applies the config with it")
+	p.line(apply.OK, "done", upgradeDoneMessage(sys.Home, wanted))
 	return nil
 }
 
+func upgradeDoneMessage(home, wanted string) string {
+	if state.Open(home).EnsureNoRollbackHold() != nil {
+		return "the next aqt-rig command runs " + wanted + "; run resume with the Rust aqt-rig from the separate Rust archive at a release the repo pin allows"
+	}
+	return "the next aqt-rig command runs " + wanted + "; aqt-rig sync takes in and applies the config with it"
+}
+
+// heldRelease is why a rollback hold keeps a release from being installed, with the way out for a branch
+// that pins an older one.
+func heldRelease(err error) error {
+	return fail(ExitFailed, fmt.Errorf("%w. Until then self-upgrade only goes to a newer release, since an older one may not know of the rollback; if resume needs another release, let rig: in rig.yaml allow this one", err))
+}
+
 func selfInstall(sys *System) upgrade.Self {
-	self := upgrade.Self{Run: sys.Runner(sys.Home), Executable: sys.Executable, Store: state.Open(sys.Home)}
+	self := upgrade.Self{Run: sys.Runner(sys.Home), Executable: sys.Executable, Running: config.ReleaseVersion(sys.Version), Store: state.Open(sys.Home)}
 	if !sys.Terminal {
 		self.Limit = upgrade.SelfLimit
 	}
@@ -176,7 +196,7 @@ func installByHand(p printer, named string) {
 		page, version = config.Releases+"/tag/v"+named, named
 	}
 	p.line(apply.Fail, "release", "mise did not install this aqt-rig, so nothing changed. Install the release the way you installed this one:")
-	p.line(apply.Info, "", "from "+page+", or with go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@"+pick(named == "", version, "v"+version))
+	p.line(apply.Info, "", "Download and verify the archive for this machine from "+page)
 	p.line(apply.Info, "", "To let mise install it: mise use -g --pin github:Aquitano/aqt-rig@"+version)
 	p.line(apply.Info, "", "Then run aqt-rig sync, which can move the timer to it, and aqt-rig timer on if status still says the timer is outdated.")
 }
@@ -184,6 +204,10 @@ func installByHand(p printer, named string) {
 // moveJobTo moves the job to binary, which is release wanted, by the rules of moveJob, also from a
 // newer release with back, and says why a job it leaves alone stays as it is.
 func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, binary, wanted string, dryRun, back bool) {
+	if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+		say(apply.Warn, "timer", "the job stays as it is: "+err.Error())
+		return
+	}
 	next := *sys
 	next.Executable = binary
 	spec, _, err := jobSpec(&next, m)
@@ -204,7 +228,7 @@ func moveJobTo(ctx context.Context, sys *System, say apply.Printer, m machine, b
 			return
 		}
 	}
-	if err == nil && moveJob(ctx, sys.Runner(sys.Home), s, spec, wanted, say, dryRun, back) {
+	if err == nil && moveJob(ctx, sys, s, spec, wanted, say, dryRun, back) {
 		return
 	}
 	switch {
@@ -250,7 +274,7 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 		return ""
 	}
 	save := func(failure *state.SelfUpgradeFailure) {
-		if err := store.Update(func(st *state.State) { st.SelfUpgrade = failure }); err != nil {
+		if err := saveResult(store, upgrade.LockFile(store), func(st *state.State) { st.SelfUpgrade = failure }); err != nil {
 			say(apply.Fail, "release", "could not save how it went: "+err.Error())
 		}
 	}
@@ -269,6 +293,10 @@ func installPinned(ctx context.Context, sys *System, say apply.Printer, m machin
 		return ""
 	case errors.Is(err, upgrade.ErrBusy):
 		say(apply.Info, "release", "another upgrade is running; the next sync tries again")
+		return ""
+	case errors.Is(err, state.ErrRollbackHold):
+		// A rollback began after the sync, which is no failure of the release.
+		say(apply.Info, "release", "nothing is installed: "+err.Error())
 		return ""
 	case err != nil:
 		failed(err)

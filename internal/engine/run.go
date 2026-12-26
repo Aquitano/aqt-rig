@@ -90,7 +90,7 @@ type cut func(Point) bool
 func run[V any](stop cut, store Store[V], addresses []Address[V], opts Options, save Saver[V]) Result[V] {
 	decided := decideAll(store, addresses, opts)
 	held, settled := heldRecords(Kind[V](store), decided)
-	records, claimed := claims(held, decided)
+	records, claimed := claims(Kind[V](store), held, decided, opts)
 	claimed = claimed || settled
 	if claimed {
 		if err := saveRecords(save, records); err != nil {
@@ -151,7 +151,7 @@ func saveRecords[V any](save Saver[V], records Records[V]) error {
 // and the value each declared write is about to put there. They are saved also when they hold
 // nothing new but the store writes, so a store whose records cannot be saved changes nothing and
 // its base never falls behind what it holds.
-func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
+func claims[V any](kind Kind[V], held Records[V], decided []Decided[V], opts Options) (Records[V], bool) {
 	records, claimed := maps.Clone(held), false
 	for _, d := range decided {
 		claimed = claimed || d.Writes
@@ -160,11 +160,22 @@ func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
 		}
 		if d.Want.declared && d.Writes {
 			record := records[d.Key]
-			record.Pending, record.Enforced = &d.Write, d.Enforce
+			before, known := held[d.Key]
+			record.Pending = &d.Write
+			record.Enforced = d.Enforce && (before.Enforced || !opts.Gone && !d.unasked(kind, before, known))
 			records[d.Key] = record
 		}
 	}
 	return records, claimed
+}
+
+// unasked says the write replaces nothing that only the owner could agree to: the address held
+// nothing and had no record, or it held the base of its record.
+func (d Decided[V]) unasked(kind Kind[V], record Record[V], known bool) bool {
+	if !known {
+		return kind.Equal(d.Live, kind.Nothing())
+	}
+	return kind.Equal(d.Live, record.Base)
 }
 
 // based sets base and drops the records the decisions drop, after the write, and says whether

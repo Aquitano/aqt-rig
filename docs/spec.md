@@ -43,7 +43,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | A key the profile does not declare | Never writes, removes or reports it |
 
 - In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()`, `local()` or `sync()` says otherwise. The nearest wrapper wins.
-- A key that an app changed before aqt-rig first enforced it is in the way once.
+- If an app sets a key before aqt-rig first enforces it, the app's value stays until you agree to replace it. This also applies if the first automatic write was interrupted before Rig recorded its success. A key already enforced or explicitly adopted stays enforced.
 - A value that a yes replaces becomes `before`. A real file or folder that a link replaces moves to `<path>.pre-aqt-rig`. The first write into a file you already had copies it there too. A yes removes a link in the way without touching what it points to.
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.
 - An app's object where the profile wants a single value stays, also with a yes or `--overwrite`. You clear it by hand.
@@ -100,13 +100,15 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
-An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
+An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit as Git stored it, whatever `git replace` shows, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 
 ### The pinned release
 
 `rig: "0.9.0"` in `rig.yaml` names the one release that may apply the repo, and `rig: ">=0.9.0"` the lowest. On any other release `init`, `apply` and `diff` change nothing and exit 3. `sync` still commits own skills, but pushes, takes in and applies nothing, and exits 3 too. It reads the pin of the incoming commit before it takes the commit in. A dev build applies anyway and warns.
 
 `aqt-rig self-upgrade` installs the latest release, or the one you name, through mise. It exits 3 and changes nothing for a release the pin does not allow, for an older one unless the pin names exactly it, and when mise did not install the running aqt-rig. mise makes the new release the global one only after its binary says it is that release.
+
+A rollback by a newer release leaves a hold in the state folder. Even an unreadable hold stops sync and other writers with exit code 3. You can still run `apply --dry-run`, turn the timer off and install a newer release with `self-upgrade`. The timer stays where it is. Use the newer release to resume.
 
 No release installs itself, except on a machine whose own `machine.yaml` says so:
 
@@ -133,6 +135,7 @@ signers: ~/.config/aqt-rig/allowed_signers
 ```
 
 - Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
+- A signed commit counts only when it descends from a commit the checkout has, since the key may sign in other repositories too. A merge that brings in the history of another repository, even for a skill, needs a signed commit that contains it. Once the checkout has that history, later signed commits of that repository count here too.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync. A pin that stops there installs no release.
 - The setting is not in the repo, so no commit can turn it off.
 - A value that `sync()` shares is config. Sync signs its commit when git config sets `commit.gpgSign`, with the key and format git config names, and leaves it unsigned when it is unset or false. A signature that fails holds the value, and it is never committed unsigned instead. The timer signs only with SSH through git's own `ssh-keygen` on Linux and macOS, with neither `gpg.ssh.program` nor `gpg.ssh.defaultKeyCommand` set, and gives it no terminal, askpass or SSH agent, so only a key file without a passphrase signs. Otherwise, or when that signature fails, it holds the value as `sign-by-hand`, and a sync you start at a terminal signs it with the agent or a passphrase as usual. A machine with `signers` takes it only when a key in its file made an SSH signature. An unsigned commit, an OpenPGP signature or another SSH key stops that machine as `blocked` until you sign a commit that holds the value.
@@ -190,7 +193,7 @@ if (event === "sync" && status.sync.state === "conflict") console.log("a sync ne
 
 - It can observe a run and never change one: its exit code only shows in `status`.
 - It runs from the committed version, never from the working tree, and also after a run that failed or was blocked.
-- It has 2 minutes. None runs after a dry run, after a run that found another one at work, or on a release the pin does not allow.
+- It has 2 minutes. None runs after a dry run, after a run that found another one at work, on a release the pin does not allow, or while the installed copy cannot be checked against the commit or repaired from it.
 - `extensions: off` in `machine.yaml` turns them off on that machine.
 
 ## Report

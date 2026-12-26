@@ -17,6 +17,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -133,11 +134,12 @@ var ErrUnknownFile = errors.New("no generated file is at this path; name the fil
 var ErrKindChanged = errors.New("a JSON or TOML target holds a record of another kind")
 
 type run struct {
-	ctx    context.Context
-	env    Env
-	opts   Options
-	store  state.Store
-	before state.State
+	ctx        context.Context
+	env        Env
+	opts       Options
+	store      state.Store
+	skillsLock *lock.Lock
+	before     state.State
 	// head is the commit the checkout was on before the plan was read, which is what this run
 	// applies even if the checkout moves while it runs.
 	head    string
@@ -255,10 +257,36 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	return r.report, err
 }
 
+// A step can run skill install --global. Keep the run lock and let the child
+// take the skills lock until it has finished both folders.
+func (r *run) runStep(step func()) error {
+	if r.skillsLock == nil {
+		step()
+		return nil
+	}
+	if err := r.skillsLock.Release(); err != nil {
+		return fmt.Errorf("release the skills lock: %w", err)
+	}
+	step()
+	var err error
+	r.skillsLock, err = lock.WaitContext(r.ctx, r.store.SkillsLock())
+	return err
+}
+
 func (r *run) run() error {
 	phases, err := r.prepare()
 	if err != nil {
 		return err
+	}
+	if !r.opts.DryRun {
+		if r.skillsLock, err = lock.Take(r.store.SkillsLock()); err != nil {
+			return err
+		}
+		defer func() {
+			if r.skillsLock != nil {
+				_ = r.skillsLock.Release()
+			}
+		}()
 	}
 	for _, phase := range phases {
 		if err := r.interrupted(); err != nil {
@@ -282,9 +310,9 @@ func (r *run) prepare() ([]func() error, error) {
 	}
 	var plan config.Plan
 	var loadErr error
+	var choice config.Choice
 	if r.env.Profile == "" {
 		// Sync leaves the profile to apply, which chooses it only after rig.ts ran.
-		var choice config.Choice
 		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.Repo, r.env.OS)
 		r.env.Profile = choice.Profile
 	}
@@ -292,7 +320,7 @@ func (r *run) prepare() ([]func() error, error) {
 	if loadErr == nil {
 		plan, loadErr = config.Load(r.env.Repo, r.env.Profile, r.env.OS)
 	}
-	held, err := r.heldBack(plan, loadErr)
+	held, err := r.heldBack(plan, choice.Read, loadErr)
 	switch {
 	case err != nil:
 		return nil, err
@@ -447,9 +475,9 @@ func (r *run) interrupted() error {
 }
 
 // heldBack decides whether an unattended run holds back: a file it reads, the schema included, or
-// the config file that did not load, is not what HEAD holds at its path. It returns each such file
-// once with how it departs.
-func (r *run) heldBack(plan config.Plan, loadErr error) ([]git.Departed, error) {
+// the config file that did not load, is not what HEAD holds at its path, on disk or when the plan was
+// read from it. machines is that of machines.yaml. It returns each such file once with how it departs.
+func (r *run) heldBack(plan config.Plan, machines map[string][]byte, loadErr error) ([]git.Departed, error) {
 	if !r.opts.Unattended {
 		return nil, nil
 	}
@@ -458,7 +486,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]git.Departed, error) 
 	if errors.As(loadErr, &configErr) {
 		inputs = append(inputs, configErr.Path)
 	}
-	departed, err := git.Repo{Dir: r.env.Repo}.Departures(r.ctx, inputs)
+	departed, err := git.Repo{Dir: r.env.Repo}.Departures(r.ctx, inputs, machines, plan.Read, plan.Imports)
 	if err != nil {
 		return nil, err
 	}

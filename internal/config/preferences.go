@@ -56,22 +56,31 @@ func (p Preference) Encode() ([]byte, error) {
 // withPreferences is calls with each key that sync() wraps set to the value its file in the repo
 // holds, where there is one, and the files of those keys, there or not. It copies what it
 // changes, so the calls it was given stay as they were.
-func withPreferences(files tree, calls []Call) ([]Call, []string, Errors) {
+func withPreferences(files tree, calls []Call) ([]Call, []preferenceFile, Errors) {
 	out := slices.Clone(calls)
-	var read []string
+	var read []preferenceFile
 	var list Errors
+	captures := map[string][]byte{}
 	for i, c := range out {
 		if _, keyWise := c.Format.KeyWise(); c.Kind != FileCall || !keyWise {
 			continue
 		}
 		var problem *Error
 		out[i].Doc = c.Doc.withPreferences(nil, func(key []string, v Value) Value {
-			shared, name, err := files.preference(c.Target, key, v)
+			shared, file, err := files.preference(c.Target, key, v)
 			switch {
 			case err != nil && problem == nil:
-				problem = &Error{Path: filepath.Join(files.repo, filepath.FromSlash(name)), Message: fmt.Sprintf("is the shared value of %s in %s at %s, and %v", doc.Path(key), c.What(), c.At.Short(), err)}
-			case name != "" && err == nil:
-				read = append(read, name)
+				problem = &Error{Path: filepath.Join(files.repo, filepath.FromSlash(file.name)), Message: fmt.Sprintf("is the shared value of %s in %s at %s, and %v", doc.Path(key), c.What(), c.At.Short(), err)}
+			case err == nil:
+				if err := capturePreference(captures, file); err != nil {
+					if problem == nil {
+						problem = &Error{
+							Path:    filepath.Join(files.repo, filepath.FromSlash(file.name)),
+							Message: err.Error(),
+						}
+					}
+				}
+				read = append(read, file)
 			}
 			return shared
 		})
@@ -80,6 +89,14 @@ func withPreferences(files tree, calls []Call) ([]Call, []string, Errors) {
 		}
 	}
 	return out, read, list
+}
+
+func capturePreference(captures map[string][]byte, file preferenceFile) error {
+	if previous, seen := captures[file.name]; seen && !bytes.Equal(previous, file.data) {
+		return errors.New("was read with two different contents while rig.ts was being read")
+	}
+	captures[file.name] = slices.Clone(file.data)
+	return nil
 }
 
 // withPreferences is v with each leaf that sync() wraps set by shared, copied where it changes.
@@ -98,35 +115,42 @@ func (v Value) withPreferences(key []string, shared func(key []string, v Value) 
 	return v
 }
 
-// preference is v set to the value the file of key holds, where there is one, and the file's name.
+// preferenceFile is the file of a shared value and what it held, nil when it was not there.
+type preferenceFile struct {
+	name string
+	data []byte
+}
+
+// preference is v set to the value the file of key holds, where there is one, and that file.
 // The file has to be a regular file that names this target and key, and holds a value v allows.
-func (t tree) preference(target string, key []string, v Value) (Value, string, error) {
-	name := PreferenceFile(target, key)
-	path := filepath.Join(t.repo, filepath.FromSlash(name))
+func (t tree) preference(target string, key []string, v Value) (Value, preferenceFile, error) {
+	file := preferenceFile{name: PreferenceFile(target, key)}
+	path := filepath.Join(t.repo, filepath.FromSlash(file.name))
 	there, regular := t.regular(path)
 	switch {
 	case !there:
-		return v, name, nil
+		return v, file, nil
 	case !regular:
-		return v, name, errors.New("is no file")
+		return v, file, errors.New("is no file")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return v, name, err
+		return v, file, err
 	}
+	file.data = data
 	var p Preference
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var rest jsontext.Value
 	if len(data) > maxPreference || decoder.Decode(&p) != nil || !errors.Is(decoder.Decode(&rest), io.EOF) || p.Target != target || !slices.Equal(p.Key, key) {
-		return v, name, errors.New("does not name that file and key")
+		return v, file, errors.New("does not name that file and key")
 	}
 	value, err := doc.FromJSON(p.Value)
 	if err != nil || !v.Allows(value) {
-		return v, name, fmt.Errorf("holds %s, which sync() there does not allow", p.Value)
+		return v, file, fmt.Errorf("holds %s, which sync() there does not allow", p.Value)
 	}
 	v.Raw = slices.Clone(p.Value)
-	return v, name, nil
+	return v, file, nil
 }
 
 // regular says whether p is there, and whether it is a regular file, not a link or a folder.

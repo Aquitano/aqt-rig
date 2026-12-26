@@ -113,6 +113,11 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			done, err := rigts.Add(cmd.Context(), repo.Path, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range done.Files {
@@ -144,6 +149,11 @@ func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			return updateModules(cmd.Context(), sys, g, repo, args)
 		},
 	}

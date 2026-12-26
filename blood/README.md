@@ -19,7 +19,7 @@ blood build aqt_rig.main -o aqt-rig
 
 ### Against the Go program
 
-The scripts in `compare/` hold the two programs against each other. `blood.yml` runs them on every system for each pull request that touches this folder.
+The scripts in `compare/` hold the two programs against each other. The comparison workflow stopped at the Go freeze. Use the 0.11.0 sources to reproduce it.
 
 - `stories.py` runs both on twin homes, with a stand-in for the scheduler, and compares all they leave.
 - `terminal.py` answers the questions of the Blood program at a terminal.

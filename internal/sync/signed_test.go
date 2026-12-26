@@ -266,3 +266,119 @@ func Test_s82_unsigned_pin_asks_for_no_release(t *testing.T) {
 		t.Errorf("with a signers file that cannot be read, the pin asks for %q", release)
 	}
 }
+
+// commitTree writes a commit of tree with parents, signed with key unless it is empty.
+func (m *machine) commitTree(key, tree, message string, parents ...string) string {
+	m.w.t.Helper()
+	args := []string{"-c", "gpg.format=ssh", "-c", "user.signingkey=" + key, "-c", "gpg.ssh.program=ssh-keygen", "commit-tree", "-m", message}
+	if key != "" {
+		args = append(args, "-S")
+	}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
+	return m.git(append(args, tree)...)
+}
+
+func Test_s83_signature_from_another_repository_approves_nothing(t *testing.T) {
+	t.Parallel()
+	for name, earlier := range map[string]bool{"in one sync": false, "after a sync that saw its history": true} {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			k := newKeys(t)
+			w.mac.signers = k.signers
+			base := w.pc.head()
+			w.pc.declare(fable, gitconfig)
+			w.pc.git("add", "-A")
+			tree := w.pc.git("write-tree")
+			w.pc.git("reset", "-q", "--hard")
+			foreign := w.pc.commitTree(k.trusted, tree, "feat: another project")
+			tip := base
+			if earlier {
+				tip = w.pc.commitTree("", base+"^{tree}", "chore: merge its history", base, foreign)
+				w.pc.git("push", "-q", "origin", tip+":main")
+				w.mac.sync()
+				foreign = w.pc.commitTree(k.trusted, tree, "feat: more of another project", foreign)
+			}
+			merge := w.pc.commitTree("", tree, "chore: merge another project", tip, foreign)
+			w.pc.git("push", "-q", "origin", merge+":main")
+			result := w.mac.sync()
+			if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused {
+				t.Errorf("an unsigned merge of a commit signed in another repository: %s %s", result.State, reason(result))
+			}
+			if w.mac.head() != base || w.mac.setting("model") != "opus" {
+				t.Error("mac took in the config of another repository")
+			}
+			signed := w.pc.commitTree(k.trusted, tree, "chore: sign off the merge", merge)
+			w.pc.git("push", "-q", "origin", signed+":main")
+			if result := w.mac.sync(); result.State != state.SyncOK || w.mac.setting("model") != "fable" {
+				t.Errorf("after a trusted signed commit on top: %s %s", result.State, reason(result))
+			}
+		})
+	}
+}
+
+func Test_s84_signed_history_comes_in(t *testing.T) {
+	t.Parallel()
+	const signing = "gpg.ssh.program=ssh-keygen"
+	cases := map[string]func(w *world, k keys){
+		"two signed commits": func(w *world, k keys) {
+			w.pc.write("zshrc", "alias v2\n")
+			w.pc.commitSigned(k.trusted, "feat: v2")
+			w.pc.write("zshrc", "alias v3\n")
+			w.pc.commitSigned(k.trusted, "feat: v3")
+		},
+		"an unsigned commit between two signed ones": func(w *world, k keys) {
+			w.pc.write("zshrc", "alias v2\n")
+			w.pc.commitSigned(k.trusted, "feat: v2")
+			w.pc.write("zshrc", "alias unsigned\n")
+			w.pc.commitAll("feat: unsigned")
+			w.pc.write("zshrc", "alias v3\n")
+			w.pc.commitSigned(k.trusted, "feat: v3")
+		},
+		"a signed merge": func(w *world, k keys) {
+			base := w.pc.head()
+			w.pc.write("zshrc", "alias v3\n")
+			w.pc.commitSigned(k.trusted, "feat: v3")
+			w.pc.git("checkout", "-q", "-b", "side", base)
+			w.pc.write("bashrc", "alias side\n")
+			w.pc.commitSigned(k.trusted, "feat: side")
+			w.pc.git("checkout", "-q", "main")
+			w.pc.git("-c", "gpg.format=ssh", "-c", "user.signingkey="+k.trusted, "-c", signing, "merge", "-q", "-S", "--no-ff", "-m", "merge side", "side")
+		},
+		"a signed merge of another repository": func(w *world, k keys) {
+			w.pc.write("zshrc", "alias v3\n")
+			w.pc.git("add", "-A")
+			tree := w.pc.git("write-tree")
+			foreign := w.pc.commitTree("", tree, "feat: another project")
+			w.pc.git("reset", "-q", "--hard", w.pc.commitTree(k.trusted, tree, "merge it", w.pc.head(), foreign))
+		},
+		"rebased clones": func(w *world, k keys) {
+			rebase := func(m *machine) {
+				m.git("fetch", "-q")
+				m.git("-c", "gpg.format=ssh", "-c", "user.signingkey="+k.trusted, "-c", signing, "rebase", "-q", "-S", "origin/main")
+			}
+			w.mac.write(ownA, "own-a mac\n")
+			w.mac.commitSigned(k.trusted, "feat: a skill of mac's own")
+			w.pc.write("zshrc", "alias v3\n")
+			w.pc.commitSigned(k.trusted, "feat: v3")
+			w.devbox.write("bashrc", "alias devbox\n")
+			w.devbox.commitSigned(k.trusted, "feat: devbox")
+			w.devbox.git("push", "-q", "origin", "main")
+			rebase(w.mac)
+			rebase(w.pc)
+		},
+	}
+	for name, commit := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			k := newKeys(t)
+			w.mac.signers = k.signers
+			commit(w, k)
+			w.pc.git("push", "-q", "origin", "main")
+			if result := w.mac.sync(); result.State != state.SyncOK || w.mac.read("zshrc") != "alias v3\n" {
+				t.Errorf("%s %s, zshrc %q", result.State, reason(result), w.mac.read("zshrc"))
+			}
+		})
+	}
+}

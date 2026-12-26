@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +17,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/report"
 )
+
+// ErrRollbackHold stops a run that would undo a rollback of a later release, which leaves a marker until
+// its resume command ends it. This release has neither command.
+var ErrRollbackHold = errors.New("a rollback hold stops this run; end it with resume from the Rust aqt-rig in the separate Rust archive at a release the repo pin allows")
 
 // State is the remembered result of earlier runs.
 type State struct {
@@ -74,7 +79,9 @@ type Extensions struct {
 	Commit string `json:"commit"`
 	// Folder is the install's folder under the extensions folder. Each install gets a new one, so
 	// the live install is never removed before the next one is in place.
-	Folder string             `json:"folder"`
+	Folder string `json:"folder"`
+	// Files names the content of the installed files, so a commit that changes none keeps the install.
+	Files  string             `json:"files,omitempty"`
 	Failed []ExtensionFailure `json:"failed,omitempty"`
 }
 
@@ -526,7 +533,34 @@ func Open(home string) Store {
 
 func (s Store) Dir() string { return s.dir }
 
+func (s Store) SkillsLock() string { return filepath.Join(s.dir, "skills.lock") }
+
 func (s Store) file() string { return filepath.Join(s.dir, "state.json") }
+
+// EnsureNoRollbackHold fails with ErrRollbackHold while the marker of a rollback is there. A damaged one,
+// one of a later version, a link that leads nowhere and one nobody can look at count too.
+func (s Store) EnsureNoRollbackHold() error {
+	switch _, err := os.Lstat(filepath.Join(s.dir, "rollback.json")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrRollbackHold, err)
+	}
+	return ErrRollbackHold
+}
+
+// LockToWrite takes a lock for a run that changes this machine, while no rollback holds it. A rollback
+// has every such lock when it writes its marker, so a run sees the marker or is done before it.
+func (s Store) LockToWrite(path string) (*lock.Lock, error) {
+	held, err := lock.Take(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.EnsureNoRollbackHold(); err != nil {
+		return nil, errors.Join(err, held.Release())
+	}
+	return held, nil
+}
 
 // Load reads the state. A machine where aqt-rig never ran has an empty one.
 func (s Store) Load() (State, error) {

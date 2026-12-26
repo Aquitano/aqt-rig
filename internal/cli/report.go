@@ -68,9 +68,23 @@ func reportOn(ctx context.Context, sys *System, machine config.Machine, event re
 		result.Error = strings.Join(strings.Fields(err.Error()), " ")
 		say(apply.Fail, "report", "failed: "+result.Error)
 	}
-	if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Report = result }); saveErr != nil {
-		say(apply.Fail, "report", "could not save how it went: "+saveErr.Error())
+	store := state.Open(sys.Home)
+	path := filepath.Join(store.Dir(), "report.lock")
+	if err := saveResult(store, path, func(st *state.State) { st.Report = result }); err != nil {
+		say(apply.Fail, "report", "could not save how it went: "+err.Error())
 	}
+}
+
+func saveResult(store state.Store, path string, change func(*state.State)) error {
+	held, err := store.LockToWrite(path)
+	if errors.Is(err, state.ErrRollbackHold) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = held.Release() }()
+	return store.Update(change)
 }
 
 // postStatus sends the status collect returns, or, when it cannot be collected, a body that says

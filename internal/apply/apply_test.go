@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -938,6 +939,26 @@ func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
 	}
 }
 
+func TestAnUnattendedRunChecksTheImportEvenWhenItReadsThePreferenceAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	const target = "~/.config/app/settings.json"
+	m.setFile(rigtest.File{Target: target, JSON: map[string]any{"dark": rigtest.Sync(true)}})
+	name := config.PreferenceFile(target, []string{"dark"})
+	m.write(name, `{"target":"~/.config/app/settings.json","key":["dark"],"value":true}`)
+	m.commitAll()
+	_, built, err := rigtest.Files(m.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built.Files[name] = []byte(`{"target":"~/.config/app/settings.json","key":["dark"],"value":false}`)
+	t.Cleanup(config.UsePlan(m.repo, built))
+	report := m.apply(apply.Options{Unattended: true})
+	if !slices.Equal(report.HeldBack, []string{name}) || m.read(".tool.conf") != "" {
+		t.Errorf("held back %v, link %q", report.HeldBack, m.read(".tool.conf"))
+	}
+}
+
 func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -964,6 +985,22 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			m.git("update-index", "--assume-unchanged", file)
 			m.write(file, "export const x = 1;\n")
 		}},
+		{"what git replace shows for the commit", "common/local.ts", "common/local.ts differs from HEAD", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("replace", "stored", "shown")
+			m.git("reset", "-q", "--hard", "stored")
+		}},
+		{"what git replace shows, hidden by the index", "common/local.ts", "common/local.ts differs from HEAD", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("reset", "-q", "--hard", "stored")
+			m.git("replace", "stored", "shown")
+			m.git("update-index", "--skip-worktree", file)
+			m.write(file, "export const x = 1;\n")
+		}},
+		{"replaced by a commit with other parents", "common/local.ts", "", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("replace", "--graft", "shown")
+		}},
 		{"in a nested repo", "common/nested/local.ts", "common/nested/local.ts is not in HEAD", func(m *machine, file string) {
 			m.commitAll()
 			m.write(file, "export {};\n")
@@ -989,9 +1026,9 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			built.Files = append(built.Files, c.file)
 			t.Cleanup(config.UsePlan(m.repo, built))
 			c.prepare(m, c.file)
+			maps.Copy(built.Files, rigtest.Read(t, m.repo, c.file))
 			report := m.apply(apply.Options{Unattended: true})
 			if c.held == "" {
 				if len(report.HeldBack) > 0 || m.read(".tool.conf") != "tool\n" {
@@ -1004,6 +1041,17 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// commitTwice commits file twice, each time with other content, as the tags stored and shown.
+func commitTwice(m *machine, file string) {
+	m.t.Helper()
+	m.write(file, "export {};\n")
+	m.commitAll()
+	m.git("tag", "stored")
+	m.write(file, "export const x = 1;\n")
+	m.commitAll()
+	m.git("tag", "shown")
 }
 
 func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {

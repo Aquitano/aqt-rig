@@ -109,12 +109,22 @@ func TestSelfUpgradeInstallsTheLatestReleaseThroughMiseAndMovesTheTimer(t *testi
 	}
 }
 
+func TestSelfUpgradeUnderRollbackHoldTellsTheOwnerToResume(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.hold()
+	out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.11.0")
+	if !strings.Contains(out, "run resume with the Rust aqt-rig from the separate Rust archive at a release the repo pin allows") {
+		t.Errorf("self-upgrade under a rollback hold:\n%s", out)
+	}
+}
+
 func TestSelfUpgradeOfABinaryMiseDidNotInstallPrintsTheStepsAndExits3(t *testing.T) {
 	t.Parallel()
 	f := withRig(t)
 	f.executable = binary
 	out := f.expect(3, "--repo", f.repo, "self-upgrade", "0.10.0")
-	if len(f.machine.ranOfRig()) > 0 || !strings.Contains(out, "releases/tag/v0.10.0") || !strings.Contains(out, "cmd/aqt-rig@v0.10.0") || !strings.Contains(out, "mise use -g --pin "+rigTool+"@0.10.0") {
+	if len(f.machine.ranOfRig()) > 0 || !strings.Contains(out, "releases/tag/v0.10.0") || !strings.Contains(out, "verify the archive") || !strings.Contains(out, "mise use -g --pin "+rigTool+"@0.10.0") {
 		t.Errorf("ran %v:\n%s", f.machine.ranOfRig(), out)
 	}
 }
@@ -207,6 +217,21 @@ func TestSelfUpgradeLeavesAJobThatIsOffOrChangedAndSaysSo(t *testing.T) {
 		if old, ok := before[path]; ok && old != text {
 			t.Errorf("self-upgrade changed %s", path)
 		}
+	}
+}
+
+func TestAHoldDuringTheVersionCheckStopsTheTimerMove(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.machine.asked = func() {
+		if len(f.machine.ranOfRig()) == 2 {
+			f.hold()
+		}
+	}
+	out := f.expect(0, "--repo", f.repo, "self-upgrade", "0.10.0")
+	if !strings.Contains(out, "the job stays as it is: a rollback hold") {
+		t.Errorf("self-upgrade missed the hold:\n%s", out)
 	}
 }
 
@@ -346,6 +371,34 @@ func TestTheTimersSyncKeepsANewerReleaseTheOwnerChose(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
 	if len(f.machine.ranOfRig()) > 0 || len(*handed) != 1 || !strings.HasPrefix((*handed)[0], f.machine.rig("0.11.0")+" ") {
 		t.Errorf("ran %q and handed over %q", f.machine.ranOfRig(), *handed)
+	}
+}
+
+func TestAHoldBeforeSavingTheFailureDoesNotDelayTheNextUpgrade(t *testing.T) {
+	t.Parallel()
+	f := withRig(t)
+	f.pinned(f.withRemote(), "0.10.0")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "self_upgrade: on\n")
+	handed := f.handOvers(0)
+	f.machine.refuse = true
+	configure := f.configure
+	f.configure = func(sys *cli.System) {
+		configure(sys)
+		sys.Now = func() time.Time {
+			if len(f.machine.ranOfRig()) != 0 {
+				f.hold()
+			}
+			return time.Now()
+		}
+	}
+	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
+	if err := os.Remove(f.holdMarker()); err != nil {
+		t.Fatal(err)
+	}
+	f.configure, f.machine.refuse = configure, false
+	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
+	if len(*handed) != 1 {
+		t.Error("the retry after resume did not run the new release")
 	}
 }
 

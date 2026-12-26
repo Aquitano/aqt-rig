@@ -56,7 +56,10 @@ func checkedBuild(sys *System) hook.Build {
 			return nil, err
 		}
 		defer config.UsePlan(dir, built)()
-		skillNames := changed == nil || slices.ContainsFunc(changed, func(file string) bool { return file == "rig.yaml" || slices.Contains(built.Files, file) })
+		skillNames := changed == nil || slices.ContainsFunc(changed, func(file string) bool {
+			_, loaded := built.Files[file]
+			return loaded || file == "rig.yaml"
+		})
 		var problems []string
 		for _, problem := range validate.CheckCommit(dir, files, skillNames).Problems {
 			problems = append(problems, problem.String())

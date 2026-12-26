@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -617,5 +621,108 @@ func TestARunCutOffBeforeThePinKeepsTheReleaseTheLastOneHeldFor(t *testing.T) {
 	}
 	if during == nil || during.Last.Reason.Code != state.ReasonUnfinished || during.Last.WantedRelease != "0.7.0" {
 		t.Errorf("while a run is under way, the saved state is %+v", during)
+	}
+}
+
+// A draft that git status hides counts by what was read, also when it is gone before git compares.
+func TestADraftDiscardedWhileGitComparesIsNotAppliedUnattended(t *testing.T) { //nolint:paralleltest // It puts a git of its own on PATH.
+	if runtime.GOOS == "windows" {
+		t.Skip("the git of this test is a shell script")
+	}
+	pc := newWorld(t).pc
+	system, err := config.CurrentOS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := doc.Path{"theme"}
+	preference, err := config.Preference{Target: "~/theme.json", Key: key, Value: []byte(`"stable"`)}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := config.PreferenceFile("~/theme.json", key)
+	for file, text := range map[string]string{
+		"rig.ts": fmt.Sprintf(`import { profile, rig, sync } from "aqt-rig";
+import "./empty.ts";
+import word from "./word.ts";
+import data from "./data.toml";
+const extra = await import("./extra.ts").then((found) => found.default, () => "none");
+const main = (name) => profile(%q, (m) => {
+  m.text("~/greeting", ["stable", word, data.word, extra, globalThis.draft ?? "stable", name].join(" "));
+  m.json("~/theme.json", { theme: sync("default", ["default", "editing", "stable"]) });
+});
+export default rig({ profiles: { stable: main("stable"), editing: main("editing") }, default: { %s: "editing" } });
+`, system, system),
+		"empty.ts": "", "word.ts": "export default \"stable\";\n", "extra.ts": "export default \"stable\";\n",
+		"data.toml": "word = \"stable\"\n", "machines.yaml": "pc: stable\n", shared: string(preference),
+	} {
+		pc.write(file, text)
+	}
+	const greeting = "stable stable stable stable stable stable"
+	run := func(message string) *apply.Report {
+		t.Helper()
+		pc.lines = nil
+		env := pc.applyEnv()
+		env.Profile, env.Machine.ID = "", "pc"
+		result, err := sync.Run(t.Context(), sync.Env{Apply: env, Machine: pc.name}, sync.Options{Scheduled: true, NoPush: true})
+		if err != nil || result.Report == nil {
+			t.Fatalf("%s: %+v, %v\n%s", message, result.Reason, err, strings.Join(pc.lines, "\n"))
+		}
+		if got, theme := pc.readHome("greeting"), pc.homeJSON("theme.json")["theme"]; got != greeting || theme != "stable" {
+			t.Errorf("%s: greeting %q, theme %q", message, got, theme)
+		}
+		return result.Report
+	}
+	pc.commitAll("stable")
+	run("the stable config")
+
+	installed, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	programs, path := t.TempDir(), os.Getenv("PATH")
+	kept, restored := filepath.Join(programs, "kept"), filepath.Join(programs, "restored")
+	for _, c := range []struct{ file, draft string }{
+		{"rig.ts", ""},
+		{"word.ts", ""},
+		{"data.toml", ""},
+		{"empty.ts", "globalThis.draft = \"editing\";\n"},
+		{"extra.ts", "gone"},
+		{"rig.yaml", rigYAML + "# editing\n"},
+		{"machines.yaml", ""},
+		{shared, ""},
+	} {
+		pc.write("note", c.file)
+		pc.commitAll("so that the next sync applies")
+		committed := pc.read(c.file)
+		if err := os.WriteFile(kept, []byte(committed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *' ls-tree '*) if mkdir '%s' 2>/dev/null; then cp '%s' '%s' || exit 1; fi;; esac\nexec '%s' \"$@\"\n",
+			restored, kept, filepath.Join(pc.repo, filepath.FromSlash(c.file)), installed)
+		if err := os.WriteFile(filepath.Join(programs, "git"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		pc.git("update-index", "--skip-worktree", c.file)
+		switch c.draft {
+		case "":
+			pc.write(c.file, strings.Replace(committed, "stable", "editing", 1))
+		case "gone":
+			pc.remove(c.file)
+		default:
+			pc.write(c.file, c.draft)
+		}
+		t.Setenv("PATH", programs+string(os.PathListSeparator)+path)
+		report := run("the draft of " + c.file)
+		t.Setenv("PATH", path)
+		if pc.read(c.file) != committed || !slices.Equal(report.HeldBack, []string{c.file}) || !pc.printed(c.file+" differs from HEAD") {
+			t.Errorf("%s: held back %v\n%s", c.file, report.HeldBack, strings.Join(pc.lines, "\n"))
+		}
+		if err := os.Remove(restored); err != nil {
+			t.Fatal(err)
+		}
+		pc.git("update-index", "--no-skip-worktree", c.file)
+		if report := run(c.file + " without the draft"); len(report.HeldBack) > 0 {
+			t.Errorf("%s: still held back %v", c.file, report.HeldBack)
+		}
 	}
 }

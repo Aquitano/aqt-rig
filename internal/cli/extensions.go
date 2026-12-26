@@ -51,8 +51,11 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 		return nil
 	}
 	store := state.Open(sys.Home)
-	held, err := lock.Take(extensions.LockFile(store))
+	held, err := store.LockToWrite(extensions.LockFile(store))
 	switch {
+	case errors.Is(err, state.ErrRollbackHold):
+		say(apply.Info, "extension", "none run while a rollback holds this machine")
+		return nil
 	case errors.Is(err, lock.ErrHeld):
 		say(apply.Info, "extension", "another aqt-rig run is running the extensions; this run skips them")
 		return nil
@@ -66,7 +69,8 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 
 // installAndRun installs the extensions of the commit repo is on, when they are not installed
 // yet, and runs what is installed with the status as status collects it, so they run whatever
-// state the config and the working tree are in. With none installed it collects no status.
+// state the working tree is in. It runs none that the commit cannot vouch for. With none installed it
+// collects no status.
 func (g *globals) installAndRun(ctx context.Context, sys *System, store state.Store, repo string, remembered config.Machine, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
 	st, err := store.Load()
@@ -79,9 +83,13 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		say(apply.Info, "extension", "none run until this machine runs the release the repo pins")
 		return
 	}
-	if config.HasRig(repo) {
-		if err := extensions.Install(ctx, store, repo); err != nil {
-			failed(err)
+	if err := extensions.Install(ctx, store, repo); err != nil {
+		failed(err)
+		if notRemoved := (extensions.NotRemovedError{}); !errors.As(err, &notRemoved) {
+			if st.Extensions != nil {
+				say(apply.Info, "extension", "none run until the extensions of the commit are installed")
+			}
+			return
 		}
 	}
 	switch st, err = store.Load(); {

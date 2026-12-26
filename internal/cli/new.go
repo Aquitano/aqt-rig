@@ -108,6 +108,13 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
+			if o.skill == skillGlobal {
+				held, err := takeSkillLock(sys)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
+				defer func() { _ = held.Release() }()
+			}
 			branch, err := writeExample(cmd.Context(), dir, o, runtimeFor(sys))
 			if err != nil {
 				return fail(ExitFailed, err)

@@ -92,7 +92,7 @@ func (p problems) at(line int, format string, args ...any) {
 
 // readPlain reads a YAML file as it is written. It is nil for an empty file, or one that cannot
 // be read or parsed, which it adds to the problems.
-func readPlain(path string, list *Errors) (*yaml.Node, problems) {
+func readPlain(path string, list *Errors) (*yaml.Node, []byte, problems) {
 	p := problems{path: path, list: list}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -101,19 +101,20 @@ func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 			err = pathErr.Err
 		}
 		p.add(nil, "cannot be read: %v", err)
-		return nil, p
+		return nil, nil, p
 	}
-	return parsePlain(path, data, list)
+	top, p := parsePlain(path, data, list)
+	return top, data, p
 }
 
 // readOneDocument is readPlain of a file that takes one YAML document, with a second one added to
 // the problems.
-func readOneDocument(path string, list *Errors) (*yaml.Node, problems) {
-	top, p := readPlain(path, list)
-	if data, err := os.ReadFile(path); err == nil {
+func readOneDocument(path string, list *Errors) (*yaml.Node, []byte, problems) {
+	top, data, p := readPlain(path, list)
+	if data != nil {
 		p.oneDocument(data)
 	}
-	return top, p
+	return top, data, p
 }
 
 func parsePlain(path string, data []byte, list *Errors) (*yaml.Node, problems) {

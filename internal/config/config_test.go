@@ -281,7 +281,7 @@ func TestChooseProfile(t *testing.T) {
 	root := repo(t)
 	choose := func(machine config.Machine, want config.Choice) {
 		t.Helper()
-		if got, err := config.ChooseProfile(machine, root, config.Linux); err != nil || got != want {
+		if got, err := config.ChooseProfile(machine, root, config.Linux); err != nil || got.Profile != want.Profile || got.Source != want.Source {
 			t.Errorf("%+v chose %+v, %v; want %+v", machine, got, err, want)
 		}
 	}

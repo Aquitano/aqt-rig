@@ -55,6 +55,13 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
+			if !dryRun {
+				held, err := takeRunLock(sys)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
+				defer func() { _ = held.Release() }()
+			}
 			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)

@@ -66,9 +66,11 @@ type Profiles struct {
 	Default map[OS]string
 	// skillProblems are the problems of the m.skills calls alone.
 	skillProblems Errors
-	// files are the files of the repo rig.ts loaded, as slash paths, and built says it built.
-	files []string
-	built bool
+	// Keep imports separate since rig.ts can read the same files as the config loader.
+	files   []string
+	imports map[string][]byte
+	rigData []byte
+	built   bool
 }
 
 // LoadProfiles reads the profiles and the defaults rig.ts built. A repo without rig.yaml has none.
@@ -104,9 +106,10 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		return profiles
 	}
 	before := len(*list)
-	readRig(repo, list)
+	_, data := readRig(repo, list)
 	built := readPlan(repo, list, len(*list) > before)
-	profiles.files, profiles.built = built.Files, built.Plan != nil
+	profiles.files, profiles.built = slices.Sorted(maps.Keys(built.Files)), built.Plan != nil
+	profiles.rigData, profiles.imports = data, built.Files
 	entry := filepath.Join(repo, EntryFile)
 	p := problems{path: entry, list: list}
 	var raw rawPlan
@@ -205,7 +208,11 @@ type Plan struct {
 	// Inputs are the files the plan was read from, and the scripts and unchanged() paths its steps
 	// name, as slash paths relative to the repo.
 	Inputs []string
-	repo   string
+	// Read is what the inputs held that the plan was read from, nil for one that was not there. The
+	// disk may not hold it any more.
+	Read    map[string][]byte
+	Imports map[string][]byte
+	repo    string
 }
 
 // Of lists the calls of one kind, in order.
@@ -237,7 +244,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 		return Plan{}, err
 	}
 	var list Errors
-	plan := planOf(tree{repo: repo}, profile, spec, profiles.files, &list)
+	plan := planOf(tree{repo: repo}, profile, spec, profiles, &list)
 	if len(list) > 0 {
 		return Plan{}, list.InRepo(repo)
 	}
@@ -269,14 +276,19 @@ func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
 }
 
 // planOf is the plan of a profile, with the values the repo holds for the keys sync() wraps.
-func planOf(files tree, name string, profile Profile, loaded []string, list *Errors) Plan {
+func planOf(files tree, name string, profile Profile, from Profiles, list *Errors) Plan {
 	calls, shared, problems := withPreferences(files, profile.Calls)
 	for _, problem := range problems {
 		if !slices.ContainsFunc(*list, func(e *Error) bool { return *e == *problem }) {
 			*list = append(*list, problem)
 		}
 	}
-	inputs := slices.Concat([]string{rigFile}, loaded, shared)
+	read := map[string][]byte{rigFile: from.rigData}
+	inputs := slices.Concat([]string{rigFile}, from.files)
+	for _, preference := range shared {
+		inputs = append(inputs, preference.name)
+		read[preference.name] = preference.data
+	}
 	for _, c := range profile.Calls {
 		for _, action := range []Action{c.Check, c.Run} {
 			if (action.Kind == Script || action.Kind == Unchanged) && !slices.Contains(inputs, action.Arg) {
@@ -284,7 +296,7 @@ func planOf(files tree, name string, profile Profile, loaded []string, list *Err
 			}
 		}
 	}
-	return Plan{Profile: name, OS: profile.OS, Calls: calls, Inputs: inputs, repo: files.repo}
+	return Plan{Profile: name, OS: profile.OS, Calls: calls, Inputs: inputs, Read: read, Imports: from.imports, repo: files.repo}
 }
 
 // checkSources finds the files of the repo a profile's calls name that do not exist. Apply

@@ -12,7 +12,9 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
 )
 
@@ -58,6 +60,11 @@ func skillCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
+func takeSkillLock(sys *System) (*lock.Lock, error) {
+	store := state.Open(sys.Home)
+	return takeWriterLock(store, store.SkillsLock())
+}
+
 func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 	var global, local bool
 	cmd := &cobra.Command{
@@ -69,6 +76,15 @@ func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			take := takeSkillLock
+			if scope == scopeLocal {
+				take = takeRunLock
+			}
+			held, err := take(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			return runSkillInstall(cmd.Context(), sys, g, scope)
 		},
 	}

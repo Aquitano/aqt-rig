@@ -51,7 +51,7 @@ func LoadMachine(home string) (Machine, error) {
 		return Machine{}, nil
 	}
 	var list Errors
-	top, p := readOneDocument(path, &list)
+	top, _, p := readOneDocument(path, &list)
 	p.writtenOnce(top)
 	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"})
 	repo, _ := p.in("repo").text(m["repo"])

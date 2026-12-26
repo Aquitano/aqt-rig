@@ -63,7 +63,10 @@ func (r *run) undoReleased() error {
 			r.keepWaiting(before, r.installed[:i+1])
 			return err
 		}
-		r.undoAt(i, why, before)
+		if err := r.runStep(func() { r.undoAt(i, why, before) }); err != nil {
+			r.keepWaiting(before, r.installed[:i])
+			return err
+		}
 	}
 	return nil
 }

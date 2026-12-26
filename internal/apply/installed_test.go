@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/engine"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -473,6 +475,34 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 	})
 	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
+
+// An apply interrupted while reacquiring the skills lock keeps naming undos it did not reach.
+func TestAnUndoThatWaitsStaysNamedAfterItsLockWaitIsInterrupted(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"; printf finished`}
+	m.leaveUndoWaiting(func() { m.setSteps("common") }, tool, second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	var held *lock.Lock
+	env.Stdout = writerFunc(func(p []byte) (int, error) {
+		var err error
+		held, err = lock.Take(state.Open(m.home).SkillsLock())
+		if err != nil {
+			return 0, err
+		}
+		time.AfterFunc(250*time.Millisecond, cancel)
+		return len(p), nil
+	})
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if held != nil {
+		_ = held.Release()
+	}
+	if err == nil || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("error %v, saved %+v", err, report.Saved)
 	}
 }
 
