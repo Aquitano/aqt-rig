@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 
@@ -881,6 +882,30 @@ func TestModuleCommandsRemoveNothingTheyCannotVerify(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A link at lib leads into a folder of someone else, whose temporary files are not of a run in this repo.
+func TestModuleCommandsCleanNothingBehindALinkedLib(t *testing.T) {
+	for _, command := range []string{"add", "update"} {
+		t.Run(command, func(t *testing.T) {
+			f := exampleBeforeAdd(t)
+			elsewhere := filepath.Join(f.home, "elsewhere")
+			left := filepath.Join(elsewhere, ".aqt-rig-tmp-abcdef")
+			f.write(elsewhere, ".aqt-rig-tmp-abcdef", "mine")
+			if err := os.Symlink(elsewhere, filepath.Join(f.repo, "lib")); err != nil {
+				t.Skipf("no links here: %v", err)
+			}
+			old := time.Now().Add(-15 * time.Minute)
+			if err := os.Chtimes(left, old, old); err != nil {
+				t.Fatal(err)
+			}
+			before := f.shot(elsewhere)
+			f.expect(1, "--repo", f.repo, "module", command, "argus")
+			if after := f.shot(elsewhere); !reflect.DeepEqual(after, before) {
+				t.Errorf("behind the link is\n%v\nand before\n%v", after, before)
+			}
+		})
 	}
 }
 

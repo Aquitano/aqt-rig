@@ -347,12 +347,16 @@ fn place_copy(
 /// at them: an old copy goes back when none is in its place, and goes when both are as they were copied.
 /// What may be someone's own stops it and stays. The caller holds the run lock.
 pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
-    sweep(&repo.join(FOLDER), Whose::Owners, SystemTime::now())?;
+    // Behind a link, what looks like a leftover is of someone else.
+    if let Ok(folder) = folder_of_copy(repo, FOLDER) {
+        sweep(&folder, Whose::Owners, SystemTime::now())?;
+    }
     for copied in Manifest::read(repo)?.modules {
         let path = &copied.path;
-        let Some(folder) = path.rfind('/').map_or(Some(""), |at| path.get(..at)) else { continue };
-        let is_reached = folder.is_empty() || folder_of_copy(repo, folder).is_ok();
-        if !is_reached || link_on_the_way(repo, path).is_some() {
+        let is_inside = path.split('/').all(|part| is_one_folder(part, cfg!(windows)));
+        let is_reached =
+            path.rsplit_once('/').is_none_or(|(folder, _)| folder_of_copy(repo, folder).is_ok());
+        if !is_inside || !is_reached || link_on_the_way(repo, path).is_some() {
             continue;
         }
         let (staged, old) = (beside(repo, path, NEW), beside(repo, path, OLD));
@@ -616,12 +620,19 @@ fn read_copy(repo: &Path, path: &str) -> io::Result<Files> {
     files_in(&folder_of_copy(repo, path)?)
 }
 
+/// Whether a part of a slash path names one folder, and not the way to another. Windows also reads a
+/// drive, a stream and a backslash in it, and leaves out a dot or a space at its end.
+fn is_one_folder(part: &str, on_windows: bool) -> bool {
+    !matches!(part, "" | "." | "..")
+        && !(on_windows && (part.contains(['\\', ':']) || part.ends_with(['.', ' '])))
+}
+
 /// A folder of the repo. One that lies behind a link, or outside the repo, is none.
 fn folder_of_copy(repo: &Path, path: &str) -> io::Result<PathBuf> {
     let mut folder = repo.to_path_buf();
     for part in path.split('/') {
         folder.push(part);
-        if matches!(part, "" | "." | "..") || !folder.symlink_metadata()?.is_dir() {
+        if !is_one_folder(part, cfg!(windows)) || !folder.symlink_metadata()?.is_dir() {
             return Err(ErrorKind::NotADirectory.into());
         }
     }
@@ -676,7 +687,9 @@ mod tests {
 
     use std::fs;
 
-    use super::{CopyError, Standing, add, standing, update};
+    use super::{
+        Copied, CopyError, Standing, add, finish_cut_off, is_one_folder, standing, update,
+    };
 
     #[cfg(unix)]
     #[test]
@@ -694,6 +707,44 @@ mod tests {
         assert!(matches!(added, Err(CopyError::Change(_))), "{added:?}");
         assert_eq!(fs::read_to_string(modules.join("git.ts")).unwrap(), code);
         assert!(!repo.path().join("lib").exists());
+    }
+
+    /// Only Windows reads the last two as ways out of the repo, and finds the folders there.
+    #[test]
+    fn nothing_outside_the_repo_is_put_right() {
+        let folder = tempfile::tempdir().unwrap();
+        let (repo, outside) = (folder.path().join("repo"), folder.path().join("outside"));
+        fs::create_dir_all(repo.join("lib")).unwrap();
+        let old = outside.join(".git.aqt-rig-old");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("mine.ts"), "mine").unwrap();
+        let absolute = format!("{}/git", outside.display());
+        for path in [
+            "../outside/git",
+            "lib/../../outside/git",
+            &absolute,
+            r"..\outside/git",
+            r"lib\..\..\outside/git",
+        ] {
+            let copied = Copied { name: "git".into(), path: path.into(), ..Copied::default() };
+            let manifest = serde_json::json!({ "modules": [copied] }).to_string();
+            fs::write(repo.join("lib/modules.json"), manifest).unwrap();
+            finish_cut_off(&repo).unwrap();
+            assert!(old.join("mine.ts").exists() && !outside.join("git").exists(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_path_is_one_folder_below_the_one_before_it() {
+        for part in ["lib", "argus", ".hidden", "with space"] {
+            assert!(is_one_folder(part, true) && is_one_folder(part, false), "{part}");
+        }
+        for part in ["", ".", ".."] {
+            assert!(!is_one_folder(part, true) && !is_one_folder(part, false), "{part}");
+        }
+        for part in ["C:", "C:argus", r"..\argus", r"\\host", r"lib\argus", ".. ", "argus."] {
+            assert!(!is_one_folder(part, true) && is_one_folder(part, false), "{part}");
+        }
     }
 
     #[test]
