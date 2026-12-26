@@ -482,34 +482,25 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 func TestAnUndoThatWaitsStaysNamedAfterItsLockWaitIsInterrupted(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `touch "$HOME/undo-ready"; while [ ! -e "$HOME/lock-held" ]; do sleep 0.01; done; rm "$HOME/second"; touch "$HOME/undo-finished"`}
+	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"; printf finished`}
 	m.leaveUndoWaiting(func() { m.setSteps("common") }, tool, second)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env := m.env("main")
-	heldCh := make(chan *lock.Lock, 1)
-	go func() {
-		for !fileExists(filepath.Join(m.home, "undo-ready")) {
-			time.Sleep(time.Millisecond)
-		}
-		held, err := lock.Take(state.Open(m.home).SkillsLock())
+	var held *lock.Lock
+	env.Stdout = writerFunc(func(p []byte) (int, error) {
+		var err error
+		held, err = lock.Take(state.Open(m.home).SkillsLock())
 		if err != nil {
-			cancel()
-			return
+			return 0, err
 		}
-		heldCh <- held
-		if err := os.WriteFile(filepath.Join(m.home, "lock-held"), nil, 0o600); err != nil {
-			cancel()
-			return
-		}
-		for !fileExists(filepath.Join(m.home, "undo-finished")) {
-			time.Sleep(time.Millisecond)
-		}
-		cancel()
-	}()
+		time.AfterFunc(250*time.Millisecond, cancel)
+		return len(p), nil
+	})
 	report, err := apply.Run(ctx, env, apply.Options{})
-	held := <-heldCh
-	_ = held.Release()
+	if held != nil {
+		_ = held.Release()
+	}
 	if err == nil || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Errorf("error %v, saved %+v", err, report.Saved)
 	}
