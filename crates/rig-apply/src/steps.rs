@@ -101,12 +101,9 @@ struct Plan<'c> {
 impl<'c> Plan<'c> {
     fn new(calls: &'c Calls<'_>) -> Self {
         let steps = calls.plan.calls.iter().zip(&calls.verdicts);
-        let steps = steps.filter_map(|(call, verdict)| match &call.kind {
-            CallKind::Step(step) => {
-                let may_hold = !matches!(verdict, Decision::DoesNotHold(_));
-                Some(Declared { step, may_hold })
-            }
-            CallKind::Link(_) | CallKind::File(_) | CallKind::Clean(_) => None,
+        let steps = steps.filter_map(|(call, verdict)| {
+            let CallKind::Step(step) = &call.kind else { return None };
+            Some(Declared { step, may_hold: !matches!(verdict, Decision::DoesNotHold(_)) })
         });
         let steps = steps.collect();
         Self { profile: &calls.plan.profile, known: &calls.values.known, steps }

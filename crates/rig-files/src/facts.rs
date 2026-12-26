@@ -79,10 +79,7 @@ impl Facts {
                 | Decision::Abandon
                 | Decision::Nothing => return None,
             };
-            let choices = match self.rendering.mode(&answer.key)? {
-                Mode::Sync(choices) => choices,
-                Mode::Enforce | Mode::Local => return None,
-            };
+            let Mode::Sync(choices) = self.rendering.mode(&answer.key)? else { return None };
             let Held::Key(value) = answer.seen.live()? else { return None };
             Some(AppChanged {
                 target: target.into(),

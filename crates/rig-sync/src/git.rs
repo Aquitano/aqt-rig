@@ -65,35 +65,14 @@ impl GitError {
     /// What the status command shows for a Git refusal, keeping the operation name while omitting
     /// implementation details such as flags and the exit status.
     pub fn status_message(&self) -> String {
-        match self {
-            Self::Failed { command, message, .. } => {
-                let operation = command.split_ascii_whitespace().next().unwrap_or(command);
-                format!("git {operation}: {message}")
-            }
-            Self::NotRun(_)
-            | Self::TimedOut { .. }
-            | Self::Killed { .. }
-            | Self::LeftStaged { .. }
-            | Self::Unreadable { .. }
-            | Self::File { .. }
-            | Self::NotACheckout(_)
-            | Self::Busy(_) => self.to_string(),
-        }
+        let Self::Failed { command, message, .. } = self else { return self.to_string() };
+        let operation = command.split_ascii_whitespace().next().unwrap_or(command);
+        format!("git {operation}: {message}")
     }
 
     /// What git said, for a git that ran and refused.
     fn refusal(&self) -> Option<&str> {
-        match self {
-            Self::Failed { message, .. } => Some(message),
-            Self::NotRun(_)
-            | Self::TimedOut { .. }
-            | Self::Killed { .. }
-            | Self::LeftStaged { .. }
-            | Self::Unreadable { .. }
-            | Self::File { .. }
-            | Self::NotACheckout(_)
-            | Self::Busy(_) => None,
-        }
+        if let Self::Failed { message, .. } = self { Some(message) } else { None }
     }
 }
 

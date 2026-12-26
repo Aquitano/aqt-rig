@@ -24,10 +24,7 @@ pub enum Remembered<T> {
 
 impl<T> Remembered<T> {
     pub fn read(&self) -> Option<&T> {
-        match self {
-            Self::Read(value) => Some(value),
-            Self::Later(_) => None,
-        }
+        if let Self::Read(value) = self { Some(value) } else { None }
     }
 }
 

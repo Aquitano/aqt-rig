@@ -179,10 +179,7 @@ impl<'a> Timer<'a> {
 
     /// The scheduler's name for the job. Another home's job that was never on has none.
     pub fn name(&self) -> Option<&str> {
-        match &self.name {
-            Name::Known(name) => Some(name),
-            Name::Unnamed(_) | Name::Never => None,
-        }
+        if let Name::Known(name) = &self.name { Some(name) } else { None }
     }
 
     /// Writes the job's definition and registers it in place of a loaded version, so the scheduler

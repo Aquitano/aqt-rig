@@ -82,8 +82,5 @@ impl Files<'_> {
 }
 
 fn wanted(known: &Known, file: &TargetFile<'_>) -> Option<Vec<u8>> {
-    match render(known, file).ok()?.wants {
-        Wants::Whole(text) => Some(text),
-        Wants::Nothing | Wants::Keys(_) => None,
-    }
+    if let Wants::Whole(text) = render(known, file).ok()?.wants { Some(text) } else { None }
 }

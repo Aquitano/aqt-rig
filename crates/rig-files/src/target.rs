@@ -27,10 +27,7 @@ impl<'p> TargetFile<'p> {
     pub fn of_plan(plan: &'p Plan) -> Vec<Self> {
         let mut files: Vec<Self> = Vec::new();
         for Call { when, kind, .. } in &plan.calls {
-            let file = match kind {
-                CallKind::File(file) => file,
-                CallKind::Link(_) | CallKind::Step(_) | CallKind::Clean(_) => continue,
-            };
+            let CallKind::File(file) = kind else { continue };
             let part = Part { when, content: &file.content };
             match files.iter_mut().find(|known| known.target == file.target) {
                 Some(known) => known.parts.push(part),

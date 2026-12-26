@@ -66,18 +66,7 @@ pub fn is_real(found: &Found) -> bool {
 
 /// What of the owner is where the link goes.
 pub fn in_the_way(action: &Action) -> Option<&Found> {
-    match action {
-        Action::InTheWay(found) => Some(found),
-        Action::Create
-        | Action::InPlace
-        | Action::Relink
-        | Action::SourceMissing
-        | Action::RemoveDead
-        | Action::RemoveStale
-        | Action::Forget
-        | Action::MoveBack
-        | Action::Unreadable(_) => None,
-    }
+    if let Action::InTheWay(found) = action { Some(found) } else { None }
 }
 
 /// What a link that failed says: some errors have words of their own, and any other follows `text`.

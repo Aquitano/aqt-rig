@@ -106,10 +106,7 @@ fn fold(format: Format, leaves: &mut Vec<Leaf>, next: Leaf) {
 impl TargetFile<'_> {
     /// The secrets that a condition of the file reads, which stop every write of it.
     pub(crate) fn exposes(&self, known: &Known) -> Option<Exposed> {
-        match render(known, self) {
-            Err(NotRendered::Exposes(names)) => Some(names),
-            Err(NotRendered::Waits(_) | NotRendered::Broken { .. }) | Ok(_) => None,
-        }
+        if let Err(NotRendered::Exposes(names)) = render(known, self) { Some(names) } else { None }
     }
 }
 
