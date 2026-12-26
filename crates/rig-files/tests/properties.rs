@@ -197,7 +197,6 @@ fn a_history_with_runs_cut_off_ends_as_one_without() {
                 let call = |(format, target): (&str, &str)| Declared {
                     target: target.into(),
                     format: format.into(),
-                    when: Vec::new(),
                     doc: declared(&mut rng, format),
                 };
                 calls = declares.into_iter().map(call).collect();
