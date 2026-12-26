@@ -60,6 +60,7 @@ func withPreferences(files tree, calls []Call) ([]Call, []preferenceFile, Errors
 	out := slices.Clone(calls)
 	var read []preferenceFile
 	var list Errors
+	captures := map[string][]byte{}
 	for i, c := range out {
 		if _, keyWise := c.Format.KeyWise(); c.Kind != FileCall || !keyWise {
 			continue
@@ -71,6 +72,14 @@ func withPreferences(files tree, calls []Call) ([]Call, []preferenceFile, Errors
 			case err != nil && problem == nil:
 				problem = &Error{Path: filepath.Join(files.repo, filepath.FromSlash(file.name)), Message: fmt.Sprintf("is the shared value of %s in %s at %s, and %v", doc.Path(key), c.What(), c.At.Short(), err)}
 			case err == nil:
+				if err := capturePreference(captures, file); err != nil {
+					if problem == nil {
+						problem = &Error{
+							Path:    filepath.Join(files.repo, filepath.FromSlash(file.name)),
+							Message: err.Error(),
+						}
+					}
+				}
 				read = append(read, file)
 			}
 			return shared
@@ -80,6 +89,14 @@ func withPreferences(files tree, calls []Call) ([]Call, []preferenceFile, Errors
 		}
 	}
 	return out, read, list
+}
+
+func capturePreference(captures map[string][]byte, file preferenceFile) error {
+	if previous, seen := captures[file.name]; seen && !bytes.Equal(previous, file.data) {
+		return errors.New("was read with two different contents while rig.ts was being read")
+	}
+	captures[file.name] = slices.Clone(file.data)
+	return nil
 }
 
 // withPreferences is v with each leaf that sync() wraps set by shared, copied where it changes.
