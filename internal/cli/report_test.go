@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -301,10 +302,21 @@ func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
 		"through links in other folders": func(f *fixture, file, name string) string {
 			folder(f, filepath.Join(f.home, "vault"))
 			link(f, "../vault", filepath.Join(f.home, "store", "deep"))
-			// The folder above store/deep is the one above vault.
-			link(f, "../../store/deep/../first/"+name, file)
-			link(f, vault(f, name), filepath.Join(f.home, "first", name))
+			link(f, "../../first/"+name, file)
+			link(f, filepath.Join(f.home, "store", "deep", name), filepath.Join(f.home, "first", name))
 			return vault(f, name)
+		},
+		"to the folder above a link": func(f *fixture, file, name string) string {
+			folder(f, filepath.Join(f.home, "vault"))
+			folder(f, filepath.Join(f.home, "first"))
+			folder(f, filepath.Join(f.home, "store", "first"))
+			link(f, "../vault", filepath.Join(f.home, "store", "deep"))
+			link(f, "../../store/deep/../first/"+name, file)
+			if runtime.GOOS == "windows" {
+				return filepath.Join(f.home, "store", "first", name)
+			}
+			// The folder above store/deep is the one above vault.
+			return filepath.Join(f.home, "first", name)
 		},
 		"into a folder that is not there": func(f *fixture, file, name string) string {
 			link(f, "../../vault/"+name, file)
@@ -377,6 +389,9 @@ func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
 				data, err := os.ReadFile(to)
 				if code != 0 || err != nil || !strings.Contains(string(data), want) {
 					t.Errorf("exit %d, and %s holds %q, %v:\n%s", code, to, data, err, f.err.String())
+				}
+				if through, err := os.ReadFile(file); err != nil || !bytes.Equal(through, data) {
+					t.Errorf("the link shows %q, %v, and %s holds %q", through, err, to, data)
 				}
 				if info, err := os.Stat(to); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o600) {
 					t.Errorf("%s has %v, %v, want 0600", to, info, err)

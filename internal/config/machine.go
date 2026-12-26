@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"go.yaml.in/yaml/v4"
 
@@ -264,12 +265,17 @@ func settingsTarget(path string) (string, error) {
 			return "", err
 		}
 		if !filepath.IsAbs(to) {
-			// Joined as it is written, since a .. after a link leads elsewhere than the cleaned path says.
+			// Joined as it is written: outside of Windows a .. after a link leads elsewhere than the
+			// cleaned path says.
 			to = filepath.Dir(at) + string(filepath.Separator) + to
 		}
 		folder, name := filepath.Split(to)
 		if name == "" || name == "." || name == ".." {
 			return "", errors.New("it is a link to something that is no file")
+		}
+		if runtime.GOOS == "windows" {
+			// Windows drops the name before a .. without a look at it, and EvalSymlinks follows it first.
+			folder = filepath.Clean(folder)
 		}
 		folder, err = filepath.EvalSymlinks(folder)
 		if errors.Is(err, fs.ErrNotExist) {
