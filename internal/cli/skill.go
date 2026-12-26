@@ -69,6 +69,11 @@ func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			return runSkillInstall(cmd.Context(), sys, g, scope)
 		},
 	}
