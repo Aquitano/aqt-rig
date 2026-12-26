@@ -62,7 +62,7 @@ Sync admits more: an unsigned commit that only changes a skill, or one whose con
 
 A rollback that the timer undoes an hour later is none. So the machine is held first, and the hold is on disk before anything else changes.
 
-1. Take the run lock, and the locks of upgrades and of extensions, which run beside it. Refuse while one is at work. Check that the checkout is clean, the revision is there and still trusted, and its pin accepts this aqt-rig.
+1. Take the run lock and the locks for upgrades, extensions, global skill installs, timer changes and saving report results. Refuse if another writer holds any of them. Check that the checkout is clean, the revision is there and still trusted, and its pin accepts this aqt-rig.
 2. Save the hold: the branch, target revision and profile.
 3. Switch to a detached checkout at the target and apply files and links through the normal Rust engine.
 4. Restore the original branch. The hold remains until `resume` succeeds.
@@ -73,7 +73,9 @@ While the hold is there, sync stops before fetch, upgrades or extensions, and st
 
 The hold says that the checkout is switching from before the first checkout until the branch is back. When a rollback was killed in between, git may have written some files of the other commit. Nothing tells those files from an edit someone made since. So `resume` changes and removes none of them. While git reports a change in a file that differs between the two commits, it names the file, keeps the hold, and prints the steps that put exactly the named files back. They touch no other file and make no commit. Sync would publish the change otherwise. Files that neither commit holds, and submodules, do not count.
 
-In the code, `lock_to_write` takes the lock and then looks for the hold. The rollback has all three locks when it writes the hold, so a run is done before the hold or sees it. `upgrade` also checks for a hold before reading the manager list. This covers `upgrade: { managers: [] }`, which exits before taking a lock. A real upgrade checks again under the lock. `timer on` looks without a lock, since launchd starts a sync as soon as it has the job, and that sync looks for itself. The Go code has the same function, `LockToWrite`.
+Rust's `lock_to_write` and Go's `LockToWrite` take the writer's lock before checking the hold. Rollback holds all six locks while saving the marker. An upgrade also checks before reading the manager list, since `upgrade: { managers: [] }` exits before taking a lock.
+
+The timer has its own lock because launchd can start sync during registration. Apply keeps the run lock while a step or its undo runs, but releases the skills lock so the step can run `skill install --global`. It waits for the installer to finish both folders before continuing. During a hold, Rig still sends configured reports and leaves the saved result unchanged.
 
 Two things go on during a hold, so that it can end. `timer off` works. `self-upgrade` by hand goes to a newer release that the pin allows, since `resume` runs only on a release that the branch pins. It refuses an older one, which may not know of holds, and leaves the job, which `resume` moves once the hold is gone. The timer's sync installs no release. A hold that begins between its sync and its install is no failed install, so the next sync tries again.
 
