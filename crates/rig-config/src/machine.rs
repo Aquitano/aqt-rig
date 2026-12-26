@@ -80,12 +80,13 @@ impl Machine {
         let mut found = Problems::default();
         let path = file.to_string_lossy();
         let mut reader = Reader::new(&path, &mut found);
+        let data = reader.read(&file);
         // aqt-rig never writes an empty one, so a write that was cut off left it, and the settings it held
         // are gone.
-        if fs::read(&file).is_ok_and(|data| data.trim_ascii().is_empty()) {
+        if data.as_ref().is_some_and(|data| data.trim_ascii().is_empty()) {
             reader.add(0, "is empty, so the settings of this machine are lost; write them again, signers and id included, or remove the file and run aqt-rig init");
         }
-        let documents = reader.read(&file);
+        let documents = data.and_then(|data| reader.parse(&data));
         let top = reader.settings(documents);
         let keys = ["repo", "profile", "id", "report", "extensions", "signers", "self_upgrade"];
         let fields = reader.mapping(top.as_ref(), &keys);

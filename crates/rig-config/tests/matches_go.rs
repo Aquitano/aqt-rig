@@ -794,6 +794,24 @@ fn every_machine_yaml_reads_as_go_reads_it() {
     compare_all("Machines", &answer, &names, &rust);
 }
 
+/// A second read could find other text, so an empty file would pass for one without `signers`. A pipe
+/// gives its text once, and whoever opens it again waits.
+#[cfg(unix)]
+#[test]
+fn machine_yaml_is_read_once() {
+    let home = tempfile::tempdir().unwrap();
+    let file = rig_config::machine_file(home.path());
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&file).status().unwrap();
+    assert!(made.success());
+    let (send, loaded) = std::sync::mpsc::channel();
+    let at = home.path().to_owned();
+    std::thread::spawn(move || send.send(Machine::load(&at)));
+    fs::write(&file, "signers: /allowed\n").unwrap();
+    let machine = loaded.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!(machine.signers, Some("/allowed".into()));
+}
+
 #[test]
 fn a_saved_machine_yaml_has_the_bytes_go_writes_and_reads_back() {
     let words = "plain|a b|#: x|a: b|a #b|- a|-|?|~|null|true|Yes|yEs|off|y|N|<<|1|1.0|1e3|0x1f|0o7|0b1|1_000|+1|-|-1|.5|.|.inf|-.INF|.nan|+.nan|1.2.3|12:30|1:2:3|1:99|2026-12-01|2026-1-2|2026-13-01|2026-02-30|2026-12-01T10:00:00Z|2026-12-01 10:00:00|001|0x|1e|'a'|\"a\"|a'b|{a}|[a]|a,b|&a|*a|!a|%a|@a|`a|a:|:a|a\\b|C:\\Users\\a b|é|\u{a0}|\u{200b}x|\u{feff}|a\tb|\ta| a|a |a\nb|\n|\n\n|a\n|\n a|\u{85}|\u{7f}|\u{1}|=|a=b|https://x.example/r?a=b#c|...|---|--- a|a\r\nb";

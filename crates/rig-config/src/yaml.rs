@@ -329,9 +329,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn read(&mut self, file: &Path) -> Option<Documents> {
+    pub fn read(&mut self, file: &Path) -> Option<Vec<u8>> {
         match fs::read(file) {
-            Ok(data) => self.parse(&data),
+            Ok(data) => Some(data),
             Err(error) => {
                 self.add(0, format_args!("cannot be read: {}", reason(&error)));
                 None

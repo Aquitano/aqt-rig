@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -364,6 +366,42 @@ func TestLoadMachine(t *testing.T) {
 		if machine, err := config.LoadMachine(home); err == nil || !strings.Contains(err.Error(), problem) || machine != (config.Machine{}) {
 			t.Errorf("%q: %+v, %v; want no machine and %s", text, machine, err, problem)
 		}
+	}
+}
+
+// A second read could find other text, so an empty file would pass for one without signers. A pipe
+// gives its text once, and whoever opens it again waits.
+func TestLoadMachineReadsTheFileOnce(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no mkfifo")
+	}
+	home := t.TempDir()
+	file := config.MachineFile(home)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfifo", file).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	loaded := make(chan error, 1)
+	go func() {
+		machine, err := config.LoadMachine(home)
+		if err == nil && machine.Signers != "/allowed" {
+			err = fmt.Errorf("signers are %q", machine.Signers)
+		}
+		loaded <- err
+	}()
+	if err := os.WriteFile(file, []byte("signers: /allowed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-loaded:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the file was opened again")
 	}
 }
 
