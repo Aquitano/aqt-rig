@@ -971,9 +971,20 @@ fn each_run_keeps_what_it_applied_and_a_rollback_compares_with_it() {
         state.path().join("revisions").join(format!("{}.json", told["id"].as_str().unwrap()));
     let text = fs::read_to_string(&kept).unwrap();
     fs::write(&kept, text.replace("first", "other")).unwrap();
-    assert!(drift().as_str().unwrap().contains("does not hold what its name says"));
+    let damaged = drift();
+    assert!(damaged.as_str().unwrap().contains("does not hold what its name says"));
+    let (code, done) = machine.json(&["rollback", id]);
+    assert_eq!(code, Some(0), "{done}");
+    assert_eq!(done["result"]["drift"], damaged);
+    assert!(machine.rig(&["resume"]).status.success());
     fs::remove_file(&kept).unwrap();
-    assert!(drift().as_str().unwrap().contains("no longer written down"));
+    let missing = drift();
+    assert!(missing.as_str().unwrap().contains("no longer written down"));
+    let done = machine.rig(&["rollback", id]);
+    let lines = said(&done);
+    assert!(done.status.success(), "{lines}");
+    let warning = lines.find(missing.as_str().unwrap()).unwrap();
+    assert!(warning < lines.find(".greeting").unwrap(), "{lines}");
 }
 
 /// aqt-rig starts no program a repo names while only the current folder chose it, and git is one.
@@ -1425,8 +1436,12 @@ fn a_rollback_brings_no_other_worker_policy_back() {
         refuses(&machine, &ids[1], unread);
         fs::remove_file(machine.home().join(".config/argus").join(name)).unwrap();
         refuses(&machine, &ids[2], unread);
-        let went = machine.rig(&["rollback", &ids[1]]);
-        assert!(went.status.success(), "{went:?}");
+        let (code, went) = machine.json(&["rollback", &ids[1]]);
+        assert_eq!(code, Some(0), "{went}");
+        assert!(went["result"]["unread"].is_string(), "{went}");
+        assert!(went["lines"].as_array().unwrap().iter().any(|line| {
+            line["text"].as_str().is_some_and(|text| text.contains("current config cannot be read"))
+        }));
     }
 }
 

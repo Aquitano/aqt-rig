@@ -56,11 +56,13 @@ impl Command for Rollback {
         if self.dry_run || !preview.obstacles.is_empty() {
             return Ok(Box::new(preview));
         }
+        let warnings = preview.warnings;
+        warnings.tell(&mut session.screen);
         let repo = found.repo.path.clone();
         let applied = apply_historical(run, found, session)?;
         let linked = preview.linked.into_iter();
         let linked = linked.filter_map(|linked| linked.present(&session.home, &repo)).collect();
-        Ok(Box::new(RolledBack { applied, linked }))
+        Ok(Box::new(RolledBack { applied, linked, warnings }))
     }
 }
 
@@ -201,6 +203,7 @@ impl Linked {
 struct RolledBack {
     applied: Applied,
     linked: Vec<Linked>,
+    warnings: Warnings,
 }
 
 impl Outcome for RolledBack {
@@ -222,12 +225,40 @@ impl Outcome for RolledBack {
             applied: ApplyJson<'a>,
             rollback: bool,
             linked: &'a [Linked],
+            #[serde(flatten)]
+            warnings: &'a Warnings,
         }
-        Json::result(&Done { applied: self.applied.json(), rollback: true, linked: &self.linked })
+        Json::result(&Done {
+            applied: self.applied.json(),
+            rollback: true,
+            linked: &self.linked,
+            warnings: &self.warnings,
+        })
     }
 
     fn end(&self) -> Result<Exit, Failure> {
         self.applied.end()
+    }
+}
+
+/// What Rig could not verify, even when it can proceed with the rollback.
+#[derive(Serialize)]
+struct Warnings {
+    /// Why the current config says nothing. Going back is the way out of one that does not build.
+    unread: Option<String>,
+    /// Why going back may not give just what that run applied.
+    drift: Option<String>,
+}
+
+impl Warnings {
+    fn tell(&self, screen: &mut Screen) {
+        if let Some(why) = &self.unread {
+            let text = "what would change, and which install steps differ, is not known, since the current config cannot be read";
+            screen.warn("plan", format!("{text}: {why}"));
+        }
+        if let Some(why) = &self.drift {
+            screen.warn("revision", why);
+        }
     }
 }
 
@@ -240,10 +271,8 @@ struct Preview {
     obstacles: Vec<String>,
     /// `None` when the revision or the current config cannot be read.
     comparison: Option<PlanComparison>,
-    /// Why the current config says nothing. Going back is the way out of one that does not build.
-    unread: Option<String>,
-    /// Why going back may not give just what that run applied.
-    drift: Option<String>,
+    #[serde(flatten)]
+    warnings: Warnings,
     /// The steps that differ. A rollback neither runs nor undoes one.
     steps: BTreeSet<String>,
     /// What links show that stays as the branch has it.
@@ -350,8 +379,7 @@ impl Preview {
             run,
             obstacles,
             comparison,
-            unread,
-            drift,
+            warnings: Warnings { unread, drift },
             steps,
             linked,
             is_supported,
@@ -532,13 +560,7 @@ impl Outcome for Preview {
             ),
         }
         self.linked.iter().for_each(|linked| linked.tell(screen));
-        if let Some(why) = &self.unread {
-            let text = "what would change, and which install steps differ, is not known, since the current config cannot be read";
-            screen.warn("plan", format!("{text}: {why}"));
-        }
-        if let Some(why) = &self.drift {
-            screen.warn("revision", why);
-        }
+        self.warnings.tell(screen);
         for step in &self.steps {
             screen.warn(
                 "step",
