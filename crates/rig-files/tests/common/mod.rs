@@ -108,7 +108,13 @@ impl Run {
             }
         });
         let calls = calls.collect();
-        Plan { profile: self.profile.clone(), os: Os::current(), calls, inputs: Vec::new() }
+        Plan {
+            profile: self.profile.clone(),
+            os: Os::current(),
+            calls,
+            inputs: Vec::new(),
+            read: Default::default(),
+        }
     }
 
     pub fn known(&self) -> Known {

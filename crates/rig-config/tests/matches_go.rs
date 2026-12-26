@@ -3,6 +3,7 @@
 
 mod fixtures;
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 /// What `rig.ts` of a repo gives.
 enum Build {
     Runs(Result<Built, BuildError>),
-    Gives(Value, Vec<String>),
+    Gives(Value, BTreeMap<String, Option<Vec<u8>>>),
 }
 
 struct Case {
@@ -83,9 +84,9 @@ impl Case {
             Build::Runs(Ok(_)) | Build::Gives(..) => Value::Null,
         };
         let files = match &self.build {
-            Build::Runs(Ok(built)) => built.files.clone(),
+            Build::Runs(Ok(built)) => built.files.keys().collect(),
             Build::Runs(Err(_)) => Vec::new(),
-            Build::Gives(_, files) => files.clone(),
+            Build::Gives(_, files) => files.keys().collect(),
         };
         let commit = self.commit.iter().map(|file| {
             let (mode, target) = match &file.kind {
@@ -394,7 +395,7 @@ fn every_repo_gives_what_go_gives() {
         let mut case = Case::new(
             format!("random {n}"),
             root.clone(),
-            Build::Gives(plan(&mut random), vec!["rig.ts".into()]),
+            Build::Gives(plan(&mut random), BTreeMap::from([("rig.ts".into(), None)])),
         );
         case.machines.truncate(3);
         case.commit.retain(|_| !random.chance(9));
@@ -470,7 +471,7 @@ fn a_folder_of_skills_that_cannot_be_listed_is_an_error() {
         {"at": "rig.ts:2:1", "dir": "~/.claude/skills", "from": "skills", "options": {"only": ["lint"]}},
     ]}}});
     let config = Config::read(Tree::on_disk(folder.path()), || {
-        Ok(Built { plan: raw(&plan), files: Vec::new() })
+        Ok(Built { plan: raw(&plan), files: Default::default() })
     });
     let checked = config.check(SkillNames::Check);
     let listed = Tree::on_disk(folder.path()).skills("skills");
@@ -501,7 +502,8 @@ fn what_sync_commits_stays_known_when_a_folder_above_it_cannot_be_read() {
         "os": "linux", "at": "rig.ts:1:1", "calls": [link("agents/notes"), link("inside"), link("outside")],
         "skills": [{"at": "rig.ts:2:1", "dir": "~/.claude/skills", "from": "agents/skills"}],
     }}});
-    let case = Case::new("locked", root, Build::Gives(plan, vec!["rig.ts".into()]));
+    let case =
+        Case::new("locked", root, Build::Gives(plan, BTreeMap::from([("rig.ts".into(), None)])));
     let allow = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
     allow(0o000);
     if fs::read_dir(&agents).is_ok() {
@@ -535,7 +537,7 @@ fn settings_that_cannot_be_read_are_a_problem_and_link_no_skill() {
             ]}}}}}}"#
         );
         Config::read(Tree::on_disk(folder.path()), || {
-            Ok(Built { plan: RawValue::from_string(plan).unwrap(), files: Vec::new() })
+            Ok(Built { plan: RawValue::from_string(plan).unwrap(), files: Default::default() })
         })
     };
     let config = read(r#"{"exclude": ["a\ud800", "private"]}"#, "{}");

@@ -5,15 +5,17 @@ use std::fmt::{self, Display, Formatter};
 
 use rig_native::doc;
 use rig_script::{BuildError, Built};
-use rig_sync::RepoPath;
+use rig_sync::{Contents, RepoPath};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use crate::call::{Call, CallKind, Os, RawCall, Site};
 use crate::check::{at, check_calls, check_marks, check_sources, mark_of, nested};
 use crate::describe::ProfilePlan;
-use crate::machine::{Assignment, MACHINES_FILE, Machine, read_assignments};
-use crate::preference::with_preferences;
+use crate::machine::{
+    Assignment, MACHINES_FILE, Machine, MachinesData, read_assignments, read_machines,
+};
+use crate::preference::{PreferenceFile, with_preferences};
 use crate::problem::{ConfigError, Problem, Problems};
 use crate::rig_file::{RIG_FILE, Rig, has_rig_file};
 use crate::skills::{
@@ -38,6 +40,9 @@ pub struct Config {
     defaults: BTreeMap<Os, String>,
     /// The files of the repo `rig.ts` was built from, or `None` when it did not build.
     built_from: Option<Vec<String>>,
+    machines: MachinesData,
+    /// What every plan was read from.
+    read: Contents,
     has_rig_file: bool,
     rig_problems: Problems,
     plan_problems: Problems,
@@ -94,6 +99,9 @@ pub struct Plan {
     pub calls: Vec<Call>,
     /// The files of the repo the plan was read from, and those its steps name, as slash paths.
     pub inputs: Vec<String>,
+    /// What the inputs held that the plan was read from, which the disk may not hold any more. The files
+    /// of steps are not among them.
+    pub read: Contents,
 }
 
 /// Every plan that could be read, by profile, and every problem of the repo.
@@ -163,8 +171,13 @@ impl Config {
     /// `rig.yaml` has no problem. A folder without `rig.yaml` declares nothing.
     pub fn read(tree: Tree, build: impl FnOnce() -> Result<Built, BuildError>) -> Self {
         let has_rig_file = has_rig_file(tree.root());
-        let (rig, rig_problems) =
-            if has_rig_file { Rig::load(tree.root()) } else { Default::default() };
+        let (rig, rig_problems, rig_data) =
+            if has_rig_file { Rig::read(tree.root()) } else { Default::default() };
+        let machines = read_machines(tree.root());
+        let mut read = Contents::from([(RIG_FILE.into(), rig_data)]);
+        if let Ok(data) = machines.clone().transpose() {
+            read.insert(MACHINES_FILE.into(), data);
+        }
         let mut config = Self {
             has_rig_file,
             tree,
@@ -172,6 +185,8 @@ impl Config {
             profiles: BTreeMap::new(),
             defaults: BTreeMap::new(),
             built_from: None,
+            machines,
+            read,
             rig_problems,
             plan_problems: Problems::default(),
             skill_problems: Problems::default(),
@@ -186,7 +201,10 @@ impl Config {
         }
         match build() {
             Ok(Built { plan, files }) => {
-                config.built_from = Some(files);
+                config.built_from = Some(files.keys().cloned().collect());
+                config
+                    .read
+                    .extend(files.into_iter().map(|(file, ran)| (file.as_str().into(), ran)));
                 config.read_plan(&plan);
             }
             Err(error) => config.plan_problems.0.push(build_problem(&error)),
@@ -412,9 +430,13 @@ impl Config {
 
     fn plan_of(&self, name: &str, os: Os, profile: &Profile, found: &mut Problems) -> Plan {
         let (calls, shared) = with_preferences(&self.tree, &profile.calls, found);
+        let mut read = self.read.clone();
         let built_from = self.built_from.iter().flatten().cloned();
-        let mut inputs: Vec<_> =
-            std::iter::once(RIG_FILE.to_owned()).chain(built_from).chain(shared).collect();
+        let mut inputs: Vec<_> = std::iter::once(RIG_FILE.to_owned()).chain(built_from).collect();
+        for PreferenceFile { name, data } in shared {
+            read.insert(name.as_str().into(), data);
+            inputs.push(name);
+        }
         for call in &profile.calls {
             let CallKind::Step(step) = &call.kind else { continue };
             for path in step.actions().into_iter().filter_map(|action| action.repo_file()) {
@@ -423,7 +445,7 @@ impl Config {
                 }
             }
         }
-        Plan { profile: name.into(), os, calls, inputs }
+        Plan { profile: name.into(), os, calls, inputs, read }
     }
 
     /// The folders a profile links skills into. A problem of another part of the config does not
@@ -482,7 +504,7 @@ impl Config {
 
     fn check_assignments(&self, found: &mut Problems) {
         let mut machines = Vec::new();
-        for mut assignment in read_assignments(self.tree.root(), found) {
+        for mut assignment in read_assignments(&self.machines, found) {
             if assignment.problems.is_empty() {
                 machines.push(assignment);
             } else {
@@ -510,7 +532,7 @@ impl Config {
         let chosen = |profile: &str, by| Ok(Some(Choice { profile: profile.into(), by }));
         if let Some(id) = &machine.id {
             let mut problems = Problems::default();
-            let assignments = read_assignments(self.tree.root(), &mut problems);
+            let assignments = read_assignments(&self.machines, &mut problems);
             problems.or(())?;
             if let Some(own) = assignments.into_iter().find(|assignment| assignment.id == *id) {
                 own.problems.clone().or(())?;

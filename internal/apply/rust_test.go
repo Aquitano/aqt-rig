@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -308,7 +309,7 @@ func rustInput(env apply.Env, opts apply.Options, built *config.Built) rustRun {
 		in.Env[name] = env.Getenv(name)
 	}
 	if built != nil {
-		in.Built = &rustPlan{built.Plan, built.Files}
+		in.Built = &rustPlan{built.Plan, slices.Sorted(maps.Keys(built.Files))}
 	}
 	return in
 }

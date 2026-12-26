@@ -229,7 +229,9 @@ fn any_way_to_write_the_folder_of_the_repo_works() {
     for spelling in spellings {
         let repo = home.path().join(spelling);
         let built = evaluate(&repo, Some(home.path()), &Limits::default(), &mut |_| {});
-        let files = built.map(|built| built.files).map_err(|error| error.to_string());
+        let files = built
+            .map(|built| built.files.into_keys().collect::<Vec<_>>())
+            .map_err(|error| error.to_string());
         assert_eq!(files, Ok(vec!["lib/a.ts".into(), "rig.ts".into()]), "{spelling}");
     }
 }

@@ -71,13 +71,20 @@ impl Preference {
     }
 }
 
+/// The file of a shared value.
+pub(crate) struct PreferenceFile {
+    pub name: String,
+    /// What it held, or `None` for one that is not there.
+    pub data: Option<Vec<u8>>,
+}
+
 /// Gives the calls with each value that sync shares set to the one its file in the repo holds, and
-/// the names of those files, there or not.
+/// those files.
 pub(crate) fn with_preferences(
     tree: &Tree,
     calls: &[Call],
     found: &mut Problems,
-) -> (Vec<Call>, Vec<String>) {
+) -> (Vec<Call>, Vec<PreferenceFile>) {
     let mut files = Vec::new();
     let mut calls = calls.to_vec();
     for call in &mut calls {
@@ -91,8 +98,9 @@ pub(crate) fn with_preferences(
             let name = preference_file(&file.target, key);
             match read(tree, &name, &file.target, key, choices) {
                 Ok(shared) => {
-                    *literal = shared.unwrap_or_else(|| literal.clone());
-                    files.push(name);
+                    let (value, data) = shared.unzip();
+                    *literal = value.unwrap_or_else(|| literal.clone());
+                    files.push(PreferenceFile { name, data });
                 }
                 Err(error) => {
                     problem.get_or_insert_with(|| {
@@ -129,14 +137,14 @@ fn share_leaves(
 }
 
 /// Reads the shared value of a key, which has to be in a regular file that names the key and holds
-/// what `sync()` there allows.
+/// what `sync()` there allows, and the bytes of the file.
 fn read(
     tree: &Tree,
     name: &str,
     target: &str,
     key: &doc::Path,
     choices: &Choices,
-) -> Result<Option<Literal>, String> {
+) -> Result<Option<(Literal, Vec<u8>)>, String> {
     match tree.presence(name) {
         Presence::Absent => return Ok(None),
         Presence::Other => return Err("is no file".into()),
@@ -151,7 +159,9 @@ fn read(
         .ok_or("does not name that file and key")?;
     let not_allowed = || format!("holds {}, which sync() there does not allow", named.value);
     match Value::from_plan(named.value.get()).map(|value| value.data) {
-        Ok(Data::Literal(literal)) if choices.allow(&(&literal).into()) => Ok(Some(literal)),
+        Ok(Data::Literal(literal)) if choices.allow(&(&literal).into()) => {
+            Ok(Some((literal, data)))
+        }
         Ok(Data::Literal(_) | Data::List(_) | Data::Object(_) | Data::Reference(_)) | Err(_) => {
             Err(not_allowed())
         }

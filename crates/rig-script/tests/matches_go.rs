@@ -156,8 +156,8 @@ fn compare(
                 differs("plan", &go_plan, &plan);
             }
             let files: BTreeSet<_> = go.files.iter().chain(&go.missing).flatten().collect();
-            if !files.iter().copied().eq(&built.files) {
-                differs("files", &files, &built.files);
+            if !files.iter().copied().eq(built.files.keys()) {
+                differs("files", &files, &built.files.keys());
             }
             tally.columns += go_columns.len();
             tally.same_columns +=

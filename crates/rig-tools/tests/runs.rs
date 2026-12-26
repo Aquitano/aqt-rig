@@ -231,6 +231,7 @@ fn values(scratch: &Scratch, json: &str) -> Values {
         os: rig_config::Os::Linux,
         calls: vec![call],
         inputs: Vec::new(),
+        read: Default::default(),
     };
     Values::load(&Tools::new(&place), &plan, BTreeMap::new()).unwrap()
 }

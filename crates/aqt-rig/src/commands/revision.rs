@@ -30,7 +30,7 @@ impl Command for Revision {
         let basis = if found.repo.is_chosen() {
             let git = git_of(&found.repo.path);
             let Basis { head, is_exact } = git.basis();
-            let drafts = departures(&git, &config.plan(&plan.profile, plan.os));
+            let drafts = departures(&git, head.as_ref(), &config.plan(&plan.profile, plan.os));
             Basis { head, is_exact: is_exact && drafts.is_ok_and(|drafts| drafts.is_empty()) }
         } else {
             Basis::default()

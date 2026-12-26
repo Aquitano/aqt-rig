@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -402,6 +401,11 @@ func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
 	}
 }
 
+func loaded(built config.Built, file string) bool {
+	_, ok := built.Files[file]
+	return ok
+}
+
 // A file rig.ts reads only through a computed import, or tried to import and did not find, is an
 // input, so an unattended run holds back while it differs from HEAD.
 func TestTheFilesLoadedHoldEveryFileAnImportTried(t *testing.T) {
@@ -417,7 +421,7 @@ func TestTheFilesLoadedHoldEveryFileAnImportTried(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, _, built, err := build(t, c.body, "", c.extra...); err != nil || !slices.Contains(built.Files, c.want) {
+			if _, _, built, err := build(t, c.body, "", c.extra...); err != nil || !loaded(built, c.want) {
 				t.Errorf("files = %v, %v; want %s among them", built.Files, err, c.want)
 			}
 		})
@@ -560,7 +564,7 @@ const model = models[prefs.model];
 		t.Fatal(err)
 	}
 	for _, name := range []string{"base/user.toml", "base/models.yaml", "base/flags.json", "base/labels.yml"} {
-		if !slices.Contains(built.Files, name) {
+		if !loaded(built, name) {
 			t.Errorf("missing build input %s in %v", name, built.Files)
 		}
 	}

@@ -13,7 +13,7 @@ use std::panic::resume_unwind;
 use std::thread;
 
 use rig_config::{Config, MACHINES_FILE, RIG_FILE, SkillNames};
-use rig_sync::{Departed, Departure, Git, GitError, IgnoreRule, RepoPath};
+use rig_sync::{Contents, Departed, Departure, Git, GitError, IgnoreRule, RepoPath};
 use rig_tools::{
     CodegenError, GuardError, SCHEMA, Tools, Unguarded, Unread, find_unguarded, in_work_tree,
 };
@@ -119,10 +119,11 @@ pub fn run(
     let inputs: Vec<_> = inputs.into_iter().map(RepoPath::new).collect();
     let (values, unshared) = thread::scope(|threads| {
         let unshared = place.repo.is_chosen().then(|| {
-            let ignored = threads.spawn(|| match checkout.departures(&inputs) {
-                Err(_) if !in_work_tree(place) => Ok(Vec::new()),
-                departed => departed.map_err(CheckError::Inputs),
-            });
+            let ignored =
+                threads.spawn(|| match checkout.departures(None, &inputs, &Contents::new()) {
+                    Err(_) if !in_work_tree(place) => Ok(Vec::new()),
+                    departed => departed.map_err(CheckError::Inputs),
+                });
             let unguarded = threads.spawn(|| find_unguarded(place));
             (ignored, unguarded)
         });

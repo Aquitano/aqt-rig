@@ -11,12 +11,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -97,9 +95,10 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) (config.Built, erro
 	if err := evaluatedFiles(repo, result.Files, result.Missing); err != nil {
 		return config.Built{}, err
 	}
-	files := slices.AppendSeq(result.Missing, maps.Keys(result.Files))
-	slices.Sort(files)
-	return config.Built{Plan: result.Config, Files: slices.Compact(files)}, nil
+	for _, file := range result.Missing {
+		result.Files[file] = nil
+	}
+	return config.Built{Plan: result.Config, Files: result.Files}, nil
 }
 
 // relative shortens the paths and file URLs of the repo in text to slash paths relative to it,

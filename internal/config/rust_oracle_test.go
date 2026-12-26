@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 type oracleBuildError struct {
@@ -162,7 +163,7 @@ func (r oracleRepo) answer(t *testing.T) oracleRepoAnswer {
 	t.Helper()
 	// A command runs rig.ts only when rig.yaml has no problem.
 	if _, err := config.LoadRig(r.Root); err == nil {
-		built := config.Built{Plan: r.Plan, Files: r.Files}
+		built := config.Built{Plan: r.Plan, Files: rigtest.Read(t, r.Root, r.Files...)}
 		if e := r.BuildError; e != nil {
 			built = config.Built{Err: errors.New(e.Text)}
 			if e.Path != "" {

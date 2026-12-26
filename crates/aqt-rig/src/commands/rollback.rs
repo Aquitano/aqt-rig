@@ -97,7 +97,7 @@ fn apply_historical(
         let place = session.place(repo.clone());
         let source = git_of(&repo.path);
         // A checkout keeps an edit that git was told to skip, and it is no part of the revision.
-        let drafts = departures(&source, &config.plan(&profile, session.os()));
+        let drafts = departures(&source, Some(&revision), &config.plan(&profile, session.os()));
         let drafts = drafts.map_err(Failure::new)?;
         if !drafts.is_empty() {
             let text = format!(

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -43,7 +44,7 @@ func (r oracleRepo) check(t *testing.T) oracleReport {
 	t.Helper()
 	// A command runs rig.ts only when rig.yaml has no problem.
 	if _, err := config.LoadRig(r.Repo); err == nil {
-		built := config.Built{Plan: r.Plan, Files: r.Files}
+		built := config.Built{Plan: r.Plan, Files: rigtest.Read(t, r.Repo, r.Files...)}
 		switch {
 		case r.File != "":
 			built = config.Built{Err: &oracleRefusedError{r.Failed, &config.Error{Path: r.File, Line: r.Line, Message: r.Reason}}}

@@ -7,7 +7,7 @@ use rig_native::atomic::write_private;
 
 use crate::problem::{ConfigError, Problem, Problems};
 use crate::repo::expand_home;
-use crate::text::quote;
+use crate::text::{quote, reason};
 use crate::url::check_report_url;
 use crate::yaml::{self, Entry, Fields, Node, Reader, SyntaxError, write};
 
@@ -225,15 +225,27 @@ pub struct Assignment {
     pub problems: Problems,
 }
 
+/// What machines.yaml holds, or why it cannot be read. `None` is no such file.
+pub(crate) type MachinesData = Option<Result<Vec<u8>, String>>;
+
+pub(crate) fn read_machines(repo: &Path) -> MachinesData {
+    let file = repo.join(MACHINES_FILE);
+    file.is_file().then(|| fs::read(&file).map_err(|error| reason(&error)))
+}
+
 /// Reads machines.yaml entry by entry. A file that does not parse is a problem in `found`, which
 /// stops every machine.
-pub(crate) fn read_assignments(repo: &Path, found: &mut Problems) -> Vec<Assignment> {
-    let file = repo.join(MACHINES_FILE);
-    if !file.is_file() {
-        return Vec::new();
-    }
-    let top = Reader::new(MACHINES_FILE, found).read(&file).and_then(|documents| documents.first);
-    assignments(top.as_ref(), found)
+pub(crate) fn read_assignments(data: &MachinesData, found: &mut Problems) -> Vec<Assignment> {
+    let mut reader = Reader::new(MACHINES_FILE, found);
+    let documents = match data {
+        None => return Vec::new(),
+        Some(Ok(data)) => reader.parse(data),
+        Some(Err(why)) => {
+            reader.add(0, format_args!("cannot be read: {why}"));
+            None
+        }
+    };
+    assignments(documents.and_then(|documents| documents.first).as_ref(), found)
 }
 
 /// The line and the profile of every entry without a problem in what machines.yaml holds. `None` is a

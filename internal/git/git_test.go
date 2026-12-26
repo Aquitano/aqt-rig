@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -425,7 +426,7 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 		}
 	}
 	commitAll(t, repo.Dir, "odd names")
-	if departed, err := repo.Departures(context.Background(), names); err != nil || len(departed) != 0 {
+	if departed, err := repo.Departures(context.Background(), names, nil); err != nil || len(departed) != 0 {
 		t.Fatalf("a clean checkout: %v, %v", departed, err)
 	}
 	for _, name := range names[1:] {
@@ -433,13 +434,62 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 		if err := os.WriteFile(path, []byte("changed\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		departed, err := repo.Departures(context.Background(), names)
+		departed, err := repo.Departures(context.Background(), names, nil)
 		if err != nil || len(departed) != 1 || departed[0].File != name {
 			t.Errorf("with %q changed: %v, %v", name, departed, err)
 		}
 		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestWhatWasReadDepartsFromHeadWhateverTheDiskHoldsNow(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			gitIn(t, root, "init", "-q", "--object-format="+format)
+			// The config is a folder of the repository, and a file of that name is above it too.
+			for file, contents := range map[string]string{
+				".gitattributes": "config/*.ts text eol=lf\n", "rig.ts": "above\n",
+				"config/rig.ts": "two\n", "config/empty": "", "config/lib/a.ts": "a\n",
+			} {
+				path := filepath.Join(root, filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commitAll(t, root, "config")
+			for _, c := range []struct {
+				file string
+				read []byte
+				how  git.Departure
+			}{
+				{"rig.ts", []byte("two\n"), ""},
+				{"rig.ts", []byte("two\r\n"), ""},
+				{"rig.ts", []byte("one\n"), git.NotAsHead},
+				{"rig.ts", nil, git.NotAsHead},
+				{"empty", []byte{}, ""},
+				{"empty", nil, git.NotAsHead},
+				{"lib", nil, git.NotAsHead},
+				{"gone.ts", nil, ""},
+				{"gone.ts", []byte("draft"), git.NotInHead},
+			} {
+				var want []git.Departed
+				if c.how != "" {
+					want = []git.Departed{{File: c.file, How: c.how}}
+				}
+				got, err := git.Repo{Dir: filepath.Join(root, "config")}.Departures(t.Context(), []string{c.file}, map[string][]byte{c.file: c.read})
+				if err != nil || !slices.Equal(got, want) {
+					t.Errorf("%s read as %q departs as %v, %v; want %v", c.file, c.read, got, err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -458,13 +508,13 @@ func TestDeparturesReadsTheConfigFolderInsideACheckout(t *testing.T) {
 	}
 	commitAll(t, repo.Dir, "nested config")
 	config := git.Repo{Dir: dir}
-	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}); err != nil || len(departed) != 0 {
+	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}, nil); err != nil || len(departed) != 0 {
 		t.Fatalf("clean config: %v, %v", departed, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "rig.ts"), []byte("edited\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}); err != nil || len(departed) != 1 || departed[0].How != git.NotAsHead {
+	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}, nil); err != nil || len(departed) != 1 || departed[0].How != git.NotAsHead {
 		t.Errorf("edited config: %v, %v", departed, err)
 	}
 }
@@ -485,7 +535,7 @@ func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo.Dir, "opt"), []byte("a file now\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	departed, err := repo.Departures(context.Background(), []string{"opt/optional.ts"})
+	departed, err := repo.Departures(context.Background(), []string{"opt/optional.ts"}, nil)
 	if err != nil || len(departed) != 1 || departed[0].File != "opt/optional.ts" || departed[0].How != git.NotAsHead {
 		t.Errorf("departed = %v, %v; want opt/optional.ts as not as HEAD", departed, err)
 	}
@@ -508,7 +558,7 @@ func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 		}
 	}
 	commitAll(t, repo.Dir, "many files")
-	departed, err := repo.Departures(context.Background(), []string{"conf"})
+	departed, err := repo.Departures(context.Background(), []string{"conf"}, nil)
 	if err != nil || len(departed) != 0 {
 		t.Fatalf("a clean folder of 9,000 files: %d departed, %v", len(departed), err)
 	}
@@ -531,7 +581,7 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(repo.Dir, "vendor", "build.log"), []byte("built\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	departed, err := repo.Departures(context.Background(), []string{"vendor"})
+	departed, err := repo.Departures(context.Background(), []string{"vendor"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

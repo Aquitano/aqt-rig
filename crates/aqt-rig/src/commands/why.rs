@@ -41,7 +41,8 @@ impl Command for Why {
             )));
         }
 
-        let plan = Plan { profile, os, calls: declared, inputs: Vec::new() };
+        let plan =
+            Plan { profile, os, calls: declared, inputs: Vec::new(), read: Default::default() };
         let facts = facts(&session.home, user(|name| session.machine.variable(name)), os);
         let known = if names(&plan).is_empty() {
             Known { facts, ..Known::default() }

@@ -2167,7 +2167,7 @@ fn asked_by_apply(machine: &Machine) -> (String, String) {
 #[cfg(unix)]
 #[test]
 fn an_apply_asks_git_for_drafts_only_when_the_answer_counts() {
-    let drafts = "ls-tree -z -r --end-of-options HEAD";
+    let drafts = "ls-tree -z -r --end-of-options";
     let machine = Machine::new();
     machine.declare(r#"m.text("~/.greeting", "first\n");"#);
     let (asked, _) = asked_by_apply(&machine);
@@ -2226,4 +2226,142 @@ fn an_apply_asks_git_about_the_values_file_only_when_one_is_there() {
     let (asked, _) = asked_by_apply(&machine);
     mode(0o755).unwrap();
     assert!(can_list || asked.contains(question), "{asked}");
+}
+
+/// A PATH whose git runs `then` in the checkout once, just before it looks up what a commit holds.
+#[cfg(unix)]
+fn path_that_changes(machine: &Machine, then: &str) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
+    let git = git.into_iter().find(|git| git.is_file()).unwrap();
+    let programs = tempfile::tempdir_in(machine.home()).unwrap().keep();
+    let script = format!(
+        r#"#!/bin/sh
+git='{}'
+case " $* " in *" ls-tree -z -r --end-of-options "*)
+  if mkdir '{}/changed' 2>/dev/null; then (cd '{}' && {{ {then}; }}) >&2 || exit 1; fi;;
+esac
+exec "$git" "$@"
+"#,
+        git.display(),
+        programs.display(),
+        machine.repo().display(),
+    );
+    fs::write(programs.join("git"), script).unwrap();
+    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&path))).unwrap()
+}
+
+/// A draft that `git status` hides counts by what ran, also when it is gone before git compares.
+#[cfg(unix)]
+#[test]
+fn a_draft_discarded_while_git_compares_is_neither_applied_unattended_nor_exact() {
+    const CALLS: &str = r#"m.text("~/.greeting", [word, data.word, extra, m.name].join(" "));"#;
+    let start = |file: &str, draft: Option<&str>| {
+        let machine = Machine::new();
+        let write = |file: &str, text: &str| fs::write(machine.repo().join(file), text).unwrap();
+        machine.declare(CALLS);
+        let imports = r#"import word from "./word.ts";
+import data from "./data.toml";
+const extra = await import("./extra.ts").then((found) => found.default, () => "none");
+"#;
+        let rig = fs::read_to_string(machine.repo().join("rig.ts")).unwrap();
+        write("rig.ts", &format!("{imports}{}", rig.replace("m.name", "\"stable\"")));
+        write("word.ts", "export default \"stable\";\n");
+        write("extra.ts", "export default \"stable\";\n");
+        write("data.toml", "word = \"stable\"\n");
+        write("machines.yaml", "other: linux\n");
+        machine.git(&["add", "-A"]);
+        machine.git(&["commit", "-qm", "stable"]);
+        let committed = machine.repo().join(file);
+        let kept = machine.home().join("committed");
+        fs::copy(&committed, &kept).unwrap();
+        machine.git(&["update-index", "--skip-worktree", file]);
+        match draft {
+            Some(draft) => {
+                let text = fs::read_to_string(&committed).unwrap();
+                fs::write(&committed, text.replace("stable", draft) + "\n").unwrap();
+            }
+            None => fs::remove_file(&committed).unwrap(),
+        }
+        let path = path_that_changes(&machine, &format!("cp '{}' '{file}'", kept.display()));
+        (machine, path)
+    };
+    let drafts = [
+        ("rig.ts", Some("editing")),
+        ("word.ts", Some("editing")),
+        ("data.toml", Some("editing")),
+        ("rig.yaml", Some("")),
+        ("machines.yaml", Some("")),
+        ("extra.ts", None),
+    ];
+    for (file, draft) in drafts {
+        let run = |args: &[&str]| {
+            let (machine, path) = start(file, draft);
+            let ran = machine.start(args).env("PATH", path).output().unwrap();
+            assert_eq!(machine.git(&["diff", "HEAD"]), "", "{file} was not restored");
+            (machine, ran)
+        };
+        let (machine, synced) = run(&["sync", "--scheduled", "--no-push"]);
+        let why = said(&synced);
+        assert!(!machine.home().join(".greeting").exists(), "{file}: {why}");
+        assert!(why.contains(&format!("{file} differs from HEAD")), "{file}: {why}");
+        assert_eq!(machine.runs()[0]["is_exact"], false, "{file}");
+        // Now that the draft is gone, the next one applies.
+        let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
+        assert!(synced.status.success(), "{file}: {}", said(&synced));
+        let greeting = fs::read_to_string(machine.home().join(".greeting")).unwrap();
+        assert_eq!(greeting, "stable stable stable stable", "{file}");
+        assert_eq!(machine.runs()[0]["is_exact"], true, "{file}");
+
+        let (machine, applied) = run(&["apply"]);
+        assert!(applied.status.success(), "{file}: {}", said(&applied));
+        assert_eq!(machine.runs()[0]["is_exact"], false, "{file}");
+
+        let profile = rig_config::Os::current().name();
+        let (_, named) = run(&["revision", profile, "--json"]);
+        let named: Value = serde_json::from_slice(&named.stdout).unwrap();
+        assert_eq!(named["result"]["is_exact"], false, "{file}: {named}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_draft_committed_while_git_compares_is_not_exactly_the_commit_before_it() {
+    let machine = Machine::new();
+    let before = machine.commit(r#"m.text("~/.greeting", "stable");"#);
+    machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
+    machine.declare(r#"m.text("~/.greeting", "editing");"#);
+    let commit = r#""$git" update-index --no-skip-worktree rig.ts && "$git" -c user.name=s -c user.email=s@example.org -c commit.gpgSign=false commit -qam draft"#;
+    let path = path_that_changes(&machine, commit);
+    let applied = machine.start(&["apply"]).env("PATH", path).output().unwrap();
+    assert!(applied.status.success(), "{}", said(&applied));
+    let run = &machine.runs()[0];
+    assert_ne!(machine.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!((&run["revision"], &run["is_exact"]), (&before.into(), &false.into()));
+}
+
+/// Git compares what ran as it would store it, so line endings and a filter make no draft.
+#[cfg(unix)]
+#[test]
+fn a_checkout_that_git_filters_is_exact() {
+    let machine = Machine::new();
+    let attributes = "*.ts text eol=crlf\n*.toml filter=shout\n";
+    fs::write(machine.repo().join(".gitattributes"), attributes).unwrap();
+    machine.git(&["config", "filter.shout.clean", "tr a-z A-Z"]);
+    machine.git(&["config", "filter.shout.smudge", "tr A-Z a-z"]);
+    machine.declare(r#"m.text("~/.greeting", data.word);"#);
+    let rig = fs::read_to_string(machine.repo().join("rig.ts")).unwrap();
+    let rig = format!("import data from \"./data.toml\";\n{rig}").replace('\n', "\r\n");
+    fs::write(machine.repo().join("rig.ts"), rig).unwrap();
+    fs::write(machine.repo().join("data.toml"), "word = \"stable\"\n").unwrap();
+    machine.git(&["add", "-A"]);
+    machine.git(&["commit", "-qm", "stable"]);
+    assert!(machine.git(&["cat-file", "-p", "HEAD:data.toml"]).contains("STABLE"));
+    assert!(!machine.git(&["cat-file", "-p", "HEAD:rig.ts"]).contains('\r'));
+    let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
+    assert!(synced.status.success(), "{}", said(&synced));
+    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "stable");
+    assert_eq!(machine.runs()[0]["is_exact"], true);
 }

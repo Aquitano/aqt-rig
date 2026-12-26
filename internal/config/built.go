@@ -12,12 +12,12 @@ import (
 // EntryFile is the TypeScript a repo writes its profiles in.
 const EntryFile = "rig.ts"
 
-// Built is what running rig.ts gave: the plan as JSON and the files of the repo it loaded, as
-// slash paths, or Err when it did not build. An Err that holds an *Error is a problem on the line
+// Built is what running rig.ts gave: the plan as JSON and the files of the repo it loaded, by slash
+// path with the bytes that ran, nil for one an import did not find, or Err when it did not build. An Err that holds an *Error is a problem on the line
 // of a file, with the file as a slash path relative to the repo.
 type Built struct {
 	Plan  []byte
-	Files []string
+	Files map[string][]byte
 	Err   error
 	// Untyped says why the helper the build wrote types every value of .env.schema as public
 	// text: Varlock wrote no types for it.

@@ -56,7 +56,7 @@ func check(files tree, skillNames bool) (map[string]Plan, Errors) {
 		checkCalls(files, profile, &list)
 		checkSources(files, profile, &list)
 		if profile.OS != "" {
-			plans[name] = planOf(files, name, profile, profiles.files, &list)
+			plans[name] = planOf(files, name, profile, profiles, &list)
 		}
 	}
 	checkMarks(repo, profiles, &list)

@@ -209,7 +209,7 @@ fn plan(calls: &Json) -> Plan {
         Call { id: "x".into(), at: Site::default(), via: Vec::new(), when: when.collect(), kind }
     };
     let calls = calls.as_array().unwrap().iter().map(call).collect();
-    Plan { profile: "p".into(), os: Os::Linux, calls, inputs: Vec::new() }
+    Plan { profile: "p".into(), os: Os::Linux, calls, inputs: Vec::new(), read: Default::default() }
 }
 
 struct Answers {

@@ -142,7 +142,13 @@ fn apply_once() {
     let built = RefCell::new(input.built.take());
     let mut config = || {
         Config::read(Tree::on_disk(&input.repo), || match built.take() {
-            Some(Plan { plan, files }) => Ok(Built { plan, files }),
+            Some(Plan { plan, files }) => {
+                let read = |file: String| {
+                    let data = std::fs::read(input.repo.join(&file)).ok();
+                    (file, data)
+                };
+                Ok(Built { plan, files: files.into_iter().map(read).collect() })
+            }
             None => evaluate(&input.repo, Some(&input.home), &Limits::default(), &mut |_| {}),
         })
     };

@@ -18,9 +18,9 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use rig_sync::{
-    Attendance, Basis, Checkout, Code, Git, GitError, History, Host, NotVouched, Options,
-    Published, Report, Revision, Scope, ShareCommit, SharedChange, State, Stopped, Surveyed,
-    SyncSource, Update, Why, may_have_history, plan, run,
+    Attendance, Basis, Checkout, Code, Contents, Departure, Git, GitError, History, Host,
+    NotVouched, Options, Published, Report, Revision, Scope, ShareCommit, SharedChange, State,
+    Stopped, Surveyed, SyncSource, Update, Why, may_have_history, plan, run,
 };
 use tempfile::TempDir;
 
@@ -821,6 +821,51 @@ fn a_run_starts_from_a_commit_and_whether_the_checkout_holds_just_that() {
     assert_eq!(source().basis(), Basis::default());
     git(empty.path(), &["init", "-q"]);
     assert_eq!(source().basis(), Basis { head: None, is_exact: true });
+}
+
+#[test]
+fn what_was_read_departs_from_a_commit_whatever_the_disk_holds_now() {
+    for format in ["sha1", "sha256"] {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q", &format!("--object-format={format}")]);
+        write(&root.path().join(".gitattributes"), "config/*.ts text eol=lf\n");
+        // The config is a folder of the repository, and a file of that name is above it too.
+        write(&root.path().join("rig.ts"), "above\n");
+        let config = root.path().join("config");
+        write(&config.join("rig.ts"), "one\n");
+        write(&config.join("empty"), "");
+        write(&config.join("lib/a.ts"), "a\n");
+        let commit = |message| {
+            git(root.path(), &["add", "-A"]);
+            git(root.path(), &["commit", "-q", "--no-gpg-sign", "-m", message]);
+            Revision::new(git(root.path(), &["rev-parse", "HEAD"]))
+        };
+        let first = commit("one");
+        write(&config.join("rig.ts"), "two\n");
+        commit("two");
+        let departs = |at: Option<&Revision>, file: &str, read: Option<&str>| {
+            let source = Git::new(config.clone(), "main".into(), None);
+            let read = Contents::from([(file.into(), read.map(|text| text.as_bytes().to_vec()))]);
+            let found = source.departures(at, &[file.into()], &read).unwrap();
+            found
+                .into_iter()
+                .map(|departed| (departed.path.to_string(), departed.how))
+                .collect::<Vec<_>>()
+        };
+        let differs = |file: &str| vec![(file.to_owned(), Departure::Differs)];
+        assert_eq!(departs(None, "rig.ts", Some("two\n")), []);
+        assert_eq!(departs(None, "rig.ts", Some("two\r\n")), [], "git changes the line ending");
+        assert_eq!(departs(None, "rig.ts", Some("one\n")), differs("rig.ts"));
+        assert_eq!(departs(Some(&first), "rig.ts", Some("two\n")), differs("rig.ts"));
+        assert_eq!(departs(None, "rig.ts", None), differs("rig.ts"));
+        assert_eq!(departs(None, "empty", Some("")), []);
+        assert_eq!(departs(None, "empty", None), differs("empty"));
+        // An import found no folder, and one is back.
+        assert_eq!(departs(None, "lib", None), differs("lib"));
+        assert_eq!(departs(None, "gone.ts", None), []);
+        let gone = vec![("gone.ts".to_owned(), Departure::NotInHead { ignored_by: None })];
+        assert_eq!(departs(None, "gone.ts", Some("draft")), gone);
+    }
 }
 
 #[test]

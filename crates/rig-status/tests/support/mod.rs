@@ -150,7 +150,7 @@ impl Build {
         match &self.0 {
             Ok(built) => {
                 let plan: Value = serde_json::from_str(built.plan.get()).unwrap();
-                json!({"Plan": plan, "Files": built.files})
+                json!({"Plan": plan, "Files": built.files.keys().collect::<Vec<_>>()})
             }
             Err(error) => {
                 let problem = error.problem.clone();

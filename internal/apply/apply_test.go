@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -991,10 +992,10 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			built.Files = append(built.Files, c.file)
 			t.Cleanup(config.UsePlan(m.repo, built))
 			m.built = &built
 			c.prepare(m, c.file)
+			maps.Copy(built.Files, rigtest.Read(t, m.repo, c.file))
 			report := m.apply(apply.Options{Unattended: true})
 			if c.held == "" {
 				if len(report.HeldBack) > 0 || m.read(".tool.conf") != "tool\n" {

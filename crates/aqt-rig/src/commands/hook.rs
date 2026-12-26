@@ -45,7 +45,7 @@ fn problems_of(session: &Session<'_>, commit: PushedCommit<'_>) -> Result<Vec<St
         .map_err(|error| error.to_string())?;
     let is_config = |path: &RepoPath| {
         let is_at = |file: &str| path.as_bytes() == file.as_bytes();
-        is_at(RIG_FILE) || built.files.iter().any(|file| is_at(file))
+        is_at(RIG_FILE) || built.files.keys().any(|file| is_at(file))
     };
     let names = if changed.is_none_or(|changed| changed.iter().any(is_config)) {
         SkillNames::Check

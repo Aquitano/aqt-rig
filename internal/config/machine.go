@@ -53,7 +53,7 @@ func LoadMachine(home string) (Machine, error) {
 		return Machine{}, nil
 	}
 	var list Errors
-	top, p := readOneDocument(path, &list)
+	top, _, p := readOneDocument(path, &list)
 	// aqt-rig never writes an empty one, so a write that was cut off left it, and the settings it
 	// held, such as signers, are gone. A run that took it for no settings would check no signature.
 	if data, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(data)) == 0 {

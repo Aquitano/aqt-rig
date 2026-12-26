@@ -259,7 +259,13 @@ fn every_value_and_condition_comes_out_as_in_go() {
         for (call, go) in calls.iter().zip(go["Decisions"].as_array().unwrap()) {
             *seen.entry(check_decision(&known, call, go)).or_default() += 1;
         }
-        let plan = Plan { profile: "p".into(), os: Os::Linux, calls, inputs: Vec::new() };
+        let plan = Plan {
+            profile: "p".into(),
+            os: Os::Linux,
+            calls,
+            inputs: Vec::new(),
+            read: Default::default(),
+        };
         assert_eq!(
             json!(plan.values()),
             if go["Names"].is_null() { json!([]) } else { go["Names"].clone() }

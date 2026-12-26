@@ -13,6 +13,7 @@ mod specifiers;
 mod typescript;
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -67,8 +68,9 @@ impl Default for Limits {
 pub struct Built {
     /// The plan of every profile, as JSON.
     pub plan: Box<RawValue>,
-    /// The files of the repo it was built from, sorted, with those an import tried and did not find.
-    pub files: Vec<String>,
+    /// The files of the repo it was built from with the bytes that ran, and `None` for each that an
+    /// import tried and did not find.
+    pub files: BTreeMap<String, Option<Vec<u8>>>,
 }
 
 /// A line of the repo that is wrong.
@@ -182,7 +184,6 @@ pub fn evaluate(
             ),
         ));
     }
-    let mut files = graph.missing.clone();
     for (file, ran) in graph.files() {
         let disk = std::fs::read(machine.repo.join(file)).map_err(|error| {
             BuildError::new(Reason::Changed, format!("read {file} again after rig.ts ran: {error}"))
@@ -190,7 +191,6 @@ pub fn evaluate(
         if !without_cr(ran).eq(without_cr(&disk)) {
             return Err(changed(file));
         }
-        files.push(file.into());
     }
     if let Some(file) = graph
         .missing
@@ -199,8 +199,8 @@ pub fn evaluate(
     {
         return Err(changed(file));
     }
-    files.sort();
-    files.dedup();
+    let mut files: BTreeMap<_, _> = graph.missing.iter().map(|file| (file.clone(), None)).collect();
+    files.extend(graph.files().iter().map(|(file, ran)| (file.clone(), Some(ran.clone()))));
     let plan = RawValue::from_string(plan).map_err(BuildError::engine)?;
     Ok(Built { plan, files })
 }

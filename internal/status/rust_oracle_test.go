@@ -12,6 +12,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
@@ -31,10 +32,11 @@ type oracleBuildError struct {
 func (e *oracleBuildError) Error() string { return e.text }
 func (e *oracleBuildError) Unwrap() error { return e.cause }
 
-func (b oracleBuild) built() config.Built {
+func (b oracleBuild) built(t *testing.T, repo string) config.Built {
+	t.Helper()
 	switch {
 	case b.Failed == "":
-		return config.Built{Plan: b.Plan, Files: b.Files}
+		return config.Built{Plan: b.Plan, Files: rigtest.Read(t, repo, b.Files...)}
 	case b.Path == "":
 		return config.Built{Err: errors.New(b.Failed)}
 	}
@@ -79,7 +81,7 @@ func (c oracleCase) answer(t *testing.T) oracleAnswer {
 	t.Helper()
 	// A command runs rig.ts only when rig.yaml has no problem.
 	if _, err := config.LoadRig(c.Repo); err == nil {
-		defer config.UsePlan(c.Repo, c.Build.built())()
+		defer config.UsePlan(c.Repo, c.Build.built(t, c.Repo))()
 	}
 	environ := []string{"PATH=" + c.Path, "HOME=" + c.Home, "USER=me", "LOGNAME=me"}
 	env := status.Env{

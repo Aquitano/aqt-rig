@@ -175,6 +175,20 @@ func write(tb testing.TB, repo, name string, data []byte) {
 	}
 }
 
+// Read is what files of repo hold, nil for one that is not there, as a build that loaded them has it.
+func Read(tb testing.TB, repo string, files ...string) map[string][]byte {
+	tb.Helper()
+	read := map[string][]byte{}
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		if err != nil && !os.IsNotExist(err) {
+			tb.Fatal(err)
+		}
+		read[file] = data
+	}
+	return read
+}
+
 // Files are the TypeScript files of c by slash path, and what a build of them gives.
 func Files(c Config) (map[string][]byte, config.Built, error) {
 	b, err := newBuilder(c)
@@ -189,7 +203,7 @@ func Files(c Config) (map[string][]byte, config.Built, error) {
 	if err != nil {
 		return nil, config.Built{}, err
 	}
-	return files, config.Built{Plan: plan, Files: slices.Sorted(maps.Keys(files))}, nil
+	return files, config.Built{Plan: plan, Files: files}, nil
 }
 
 func file(dir string) string { return dir + "/" + config.EntryFile }

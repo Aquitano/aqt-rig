@@ -16,7 +16,7 @@ use rig_apply::{
 use rig_config::{Config, Machine, NamedBy, Os, Pin, PinCheck, Release, Repo, Secret, Tree};
 use rig_script::Built;
 use rig_state::Moment;
-use rig_sync::{Departed, Departure, RepoPath, Revision, TreeFile};
+use rig_sync::{Contents, Departed, Departure, RepoPath, Revision, TreeFile};
 use rig_tools::{Environment, Http, Interrupt, Place, Prompter, Writers};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -42,7 +42,12 @@ impl Source for NoCommit {
         None
     }
 
-    fn departures(&self, _: &[RepoPath]) -> Result<Vec<Departed>, SourceError> {
+    fn departures(
+        &self,
+        _: Option<&Revision>,
+        _: &[RepoPath],
+        _: &Contents,
+    ) -> Result<Vec<Departed>, SourceError> {
         match self {
             Self::AsHead => Ok(Vec::new()),
             Self::Departed => Ok(vec![Departed { path: "rig.ts".into(), how: Departure::Differs }]),
@@ -139,7 +144,7 @@ impl Home {
         let mut config = || {
             Config::read(Tree::on_disk(&place.repo.path), || {
                 let plan = RawValue::from_string(plan.to_string()).unwrap();
-                Ok(Built { plan, files: Vec::new() })
+                Ok(Built { plan, files: Default::default() })
             })
         };
         let mut lines = String::new();

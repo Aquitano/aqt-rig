@@ -9,7 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rig_native::process::Input;
-use rig_native::{is_missing, os_bytes};
+use rig_native::{hex, is_missing, os_bytes};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 
 use super::mode::Mode;
 use super::{Git, GitError, Result, With, fields, line, literal, os_name};
@@ -75,6 +77,9 @@ impl fmt::Display for Departed {
     }
 }
 
+/// The bytes each file had when it was read, or `None` for one that was not there.
+pub type Contents = BTreeMap<RepoPath, Option<Vec<u8>>>;
+
 #[derive(Default)]
 struct OnDisk {
     regular: Vec<RepoPath>,
@@ -137,14 +142,20 @@ impl<M: Mode> Git<M> {
         Ok(lock.symlink_metadata().is_ok().then_some(lock))
     }
 
-    /// The files at or under `paths` that differ between the disk and the last commit. A path that
-    /// neither holds is not among them.
-    pub fn departures(&self, paths: &[RepoPath]) -> Result<Vec<Departed>> {
+    /// The files at or under `paths` that differ between the disk and the commit `at`, or the last one.
+    /// A path that neither holds is not among them. A file of `read`, each one of `paths`, also differs
+    /// when the commit does not hold what was read, since the disk may have changed since.
+    pub fn departures(
+        &self,
+        at: Option<&Revision>,
+        paths: &[RepoPath],
+        read: &Contents,
+    ) -> Result<Vec<Departed>> {
         let mut disk = OnDisk::default();
         for path in paths {
             self.walk(path, true, &mut disk)?;
         }
-        let committed = self.committed("HEAD", paths)?;
+        let committed = self.committed(at.map_or("HEAD", Revision::as_str), paths)?;
         let blobs = self.blobs(&disk.regular)?;
         let departed = |path: &RepoPath, how| Departed { path: path.clone(), how };
         let mut found: Vec<_> =
@@ -161,6 +172,16 @@ impl<M: Mode> Git<M> {
         let on_disk: BTreeSet<_> = disk.regular.iter().chain(&disk.other).collect();
         let gone = committed.keys().filter(|path| !on_disk.contains(path));
         found.extend(gone.map(|path| departed(path, Departure::Differs)));
+        let known: BTreeSet<_> = found.iter().map(|departed| departed.path.clone()).collect();
+        for (path, bytes) in read.iter().filter(|(path, _)| !known.contains(path)) {
+            let how = match (bytes, committed.get(path)) {
+                (Some(bytes), Some(Some(blob))) if self.is_blob(path, bytes, blob)? => continue,
+                (Some(_), None) => Departure::NotInHead { ignored_by: None },
+                (None, _) if !committed.keys().any(|held| held.is_or_is_in(path)) => continue,
+                (Some(_), Some(_)) | (None, _) => Departure::Differs,
+            };
+            found.push(departed(path, how));
+        }
         self.name_rules(paths, &mut found);
         Ok(found)
     }
@@ -216,6 +237,24 @@ impl<M: Mode> Git<M> {
                 Some((RepoPath::new(path.get(1..)?), blob))
             })
             .collect())
+    }
+
+    /// Whether git stores these bytes of a file as `blob`, as they are or by its filters.
+    fn is_blob(&self, path: &RepoPath, bytes: &[u8], blob: &str) -> Result<bool> {
+        let header = format!("blob {}\0", bytes.len());
+        let unfiltered = if blob.len() == 64 {
+            hex(&Sha256::new().chain_update(header).chain_update(bytes).finalize())
+        } else {
+            hex(&Sha1::new().chain_update(header).chain_update(bytes).finalize())
+        };
+        if unfiltered == blob {
+            return Ok(true);
+        }
+        let mut named = OsString::from("--path=");
+        named.push(os_name(path.as_bytes()));
+        let with = With { input: Input::Bytes(bytes.into()), ..With::default() };
+        let stored = self.run_with(["hash-object".into(), "--stdin".into(), named], &with)?;
+        Ok(line(&stored) == blob.as_bytes())
     }
 
     /// The blobs git would make of files on disk, filters included.

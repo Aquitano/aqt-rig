@@ -17,7 +17,7 @@ use rig_native::atomic::{Whose, sweep};
 use rig_native::links::{self, LinkError};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, update};
-use rig_sync::{Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
+use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
 use rig_tools::{
     AskError, Audience, GuardError, Http, LoadError, Place, Runner, SCHEMA, StepLimits, Tools,
     Unguarded, Values, Writers, find_unguarded, is_local_ignored, may_have_local, names,
@@ -63,8 +63,14 @@ pub struct Env<'a> {
 pub trait Source {
     /// The commit the checkout is on, or `None` when there is none or it cannot be told.
     fn head(&self) -> Option<Revision>;
-    /// The files at or under `paths` that are not what that commit holds.
-    fn departures(&self, paths: &[RepoPath]) -> Result<Vec<Departed>, SourceError>;
+    /// The files at or under `paths` that are not what the commit `at` holds, or the current one, on disk
+    /// or when they were `read`.
+    fn departures(
+        &self,
+        at: Option<&Revision>,
+        paths: &[RepoPath],
+        read: &Contents,
+    ) -> Result<Vec<Departed>, SourceError>;
     /// Every path that differs from that commit.
     fn changed(&self) -> Result<Vec<RepoPath>, SourceError>;
     fn files(&self, at: &Revision, folders: &[RepoPath]) -> Result<Vec<TreeFile>, SourceError>;
@@ -77,8 +83,13 @@ impl Source for Git {
         Git::head(self).ok().flatten()
     }
 
-    fn departures(&self, paths: &[RepoPath]) -> Result<Vec<Departed>, SourceError> {
-        Ok(Git::departures(self, paths)?)
+    fn departures(
+        &self,
+        at: Option<&Revision>,
+        paths: &[RepoPath],
+        read: &Contents,
+    ) -> Result<Vec<Departed>, SourceError> {
+        Ok(Git::departures(self, at, paths, read)?)
     }
 
     fn changed(&self) -> Result<Vec<RepoPath>, SourceError> {
@@ -381,14 +392,17 @@ impl Run<'_> {
         };
         self.out.report.profile = profile.as_ref().ok().cloned();
         let plan = profile.and_then(|profile| config.plan(&profile, os));
+        // The history says that this commit was applied, and HEAD may have moved since.
+        let head = self.out.report.result.head.clone();
         if self.is_unattended() {
-            let held = departures(self.source, &plan).map_err(Stopped::Source)?;
+            let held = departures(self.source, head.as_ref(), &plan).map_err(Stopped::Source)?;
             if !held.is_empty() {
                 return self.hold_back(&held);
             }
         }
-        let has_drafts =
-            |plan| !departures(self.source, plan).is_ok_and(|drafts| drafts.is_empty());
+        let has_drafts = |plan| {
+            !departures(self.source, head.as_ref(), plan).is_ok_and(|drafts| drafts.is_empty())
+        };
         let is_kept = self.extent != Extent::Settings && !self.is_preview;
         // An unattended run is here only without one.
         let has_drafts = is_kept && self.is_exact && !self.is_unattended() && has_drafts(&plan);
@@ -681,10 +695,11 @@ impl Run<'_> {
     }
 }
 
-/// The files a plan is read from that are not what HEAD holds, the config file that did not load among
-/// them.
+/// The files a plan is read from that are not what the commit `at` holds, or HEAD, on disk or when they
+/// were read. The config file that did not load is among them.
 pub fn departures(
     source: &dyn Source,
+    at: Option<&Revision>,
     plan: &Result<Plan, ConfigError>,
 ) -> Result<Vec<Departed>, SourceError> {
     let mut inputs: Vec<RepoPath> = match plan {
@@ -700,8 +715,10 @@ pub fn departures(
         ) => Vec::new(),
     };
     inputs.extend([SCHEMA, MACHINES_FILE].map(RepoPath::from));
+    let nothing = Contents::new();
+    let read = plan.as_ref().map_or(&nothing, |plan| &plan.read);
     let mut held: Vec<Departed> = Vec::new();
-    for departed in source.departures(&inputs)? {
+    for departed in source.departures(at, &inputs, read)? {
         if held.iter().all(|other| other.path != departed.path) {
             held.push(departed);
         }

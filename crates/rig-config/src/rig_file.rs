@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::pin::{Pin, read_pin};
-use crate::problem::{ConfigError, Problems};
-use crate::text::suggest;
+use crate::problem::{ConfigError, Problem, Problems};
+use crate::text::{reason, suggest};
 use crate::yaml::{Node, Reader, parse};
 
 /// The file every config repo has at its root.
@@ -138,15 +138,22 @@ impl Rig {
     /// Reads the settings of a repo, with the default for each missing or wrong one, and what is
     /// wrong. A repo without the file has the defaults.
     pub fn load(repo: &Path) -> (Self, Problems) {
-        let mut found = Problems::default();
-        let file = repo.join(RIG_FILE);
-        if fs::metadata(&file).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            return (Self::default(), found);
-        }
-        let mut reader = Reader::new(RIG_FILE, &mut found);
-        let documents = reader.read(&file);
-        let top = reader.settings(documents);
-        (Self::from_node(top.as_ref(), &mut reader), found)
+        let (rig, found, _) = Self::read(repo);
+        (rig, found)
+    }
+
+    /// Also gives the bytes the settings came from.
+    pub(crate) fn read(repo: &Path) -> (Self, Problems, Option<Vec<u8>>) {
+        let data = match fs::read(repo.join(RIG_FILE)) {
+            Ok(data) => data,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Default::default(),
+            Err(error) => {
+                let message = format!("cannot be read: {}", reason(&error));
+                return (Self::default(), Problems(vec![Problem::new(RIG_FILE, 0, message)]), None);
+            }
+        };
+        let (rig, found) = Self::parse(&data);
+        (rig, found, Some(data))
     }
 
     /// Reads the settings from the bytes of the file, such as a commit holds it.
