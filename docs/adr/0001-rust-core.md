@@ -169,6 +169,8 @@ of them and about equal with 500 keys. Three limits remain:
 - The Rust program is 12.8 MiB and Blood's is 6.4 MiB.
 - The other commands, Windows, macOS and arm64 were not measured. The new Linux archives use musl. Repeat the benchmark with the release archives before changing the default.
 
+On 2026-12-26 the Linux x86-64 Go 0.11.1 and static Rust 0.12.0 candidates ran these eight workloads alongside the local Blood prototype. Rust had the lowest median time in each, with less than 0.2 ms between Rust and Blood for no-op apply, 500 keys and diff. Median peak memory ranged from 9.22 to 12.72 MiB for Rust. These local runs used test worker pins. The other platforms still need their native release checks.
+
 Repeat the eight workloads on Linux with Git and a C compiler. The [benchmark](../../scripts/bench-cli.ts) uses disposable homes, stand-ins for the scheduler and package managers, five warmups and 30 interleaved runs per workload. Use a scratch directory on disk outside a checkout.
 
 ```sh
