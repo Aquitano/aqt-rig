@@ -108,15 +108,58 @@ fn a_run_that_repeats_the_last_one_and_changes_nothing_takes_its_place() {
 }
 
 #[test]
+fn a_coalesced_id_never_points_at_another_revision_in_the_same_second() {
+    let home = Home::new();
+    let first = home.run(0, "a", 0);
+    let second = home.run(0, "a", 0);
+    assert_eq!(home.journal.run(&first).unwrap(), None);
+    let changed = home.run(0, "b", 1);
+    assert_eq!(home.journal.run(&first).unwrap(), None);
+    assert_eq!(home.ids(), [changed.to_string(), second.to_string()]);
+}
+
+#[test]
+fn history_stays_ordered_after_pruning_and_when_the_clock_moves_back() {
+    let home = Home::new();
+    let mut ids = Vec::new();
+    for n in 1..=102 {
+        let minute = if n > 100 { 0 } else { 1 };
+        let id = home.run(minute, &n.to_string(), 1);
+        assert!(ids.last().is_none_or(|last| last < &id), "run {n}: {id}");
+        ids.push(id);
+    }
+    let expected: Vec<_> = ids.iter().rev().take(KEPT_RUNS).map(ToString::to_string).collect();
+    assert_eq!(home.ids(), expected);
+    let latest = home.journal.runs().unwrap().runs.remove(0);
+    assert_eq!(latest.started, at(0));
+    assert_eq!(latest.revision, Some(Revision::new("102")));
+}
+
+#[test]
+fn a_run_file_cannot_name_another_entry() {
+    let home = Home::new();
+    let id = home.run(0, "a", 1);
+    let other = home.run(1, "b", 1);
+    let file = |id: &RunId| home.entries().join(format!("{id}.json"));
+    fs::copy(file(&other), file(&id)).unwrap();
+    assert!(home.journal.run(&id).is_err());
+    let runs = home.journal.runs().unwrap();
+    assert_eq!(runs.damaged.len(), 1);
+    assert_eq!(home.ids(), [other.to_string()]);
+}
+
+#[test]
 fn a_damaged_entry_hides_no_other_and_a_foreign_file_stays() {
     let home = Home::new();
     let good = home.run(1, "a", 1);
     let damaged = home.entries().join("20270101T000000Z.json");
     let later = home.entries().join("20270101T000001Z.json");
     let foreign = home.entries().join("notes.json");
+    let numbered = home.entries().join("2026.json");
     fs::write(&damaged, "{").unwrap();
     fs::write(&later, r#"{"version":2,"anything":1}"#).unwrap();
     fs::write(&foreign, "mine").unwrap();
+    fs::write(&numbered, "mine").unwrap();
     let runs = home.journal.runs().unwrap();
     assert_eq!(runs.runs.iter().map(|run| &run.id).collect::<Vec<_>>(), [&good]);
     let errors: Vec<_> = runs.damaged.iter().map(ToString::to_string).collect();
@@ -125,17 +168,39 @@ fn a_damaged_entry_hides_no_other_and_a_foreign_file_stays() {
     for minute in 2..=2 * KEPT_RUNS as u64 {
         home.run(minute, "b", 1);
     }
+    assert_eq!(home.ids().len(), KEPT_RUNS);
+    assert!(damaged.exists());
+    assert!(later.exists());
     assert!(foreign.exists());
+    assert_eq!(fs::read_to_string(numbered).unwrap(), "mine");
 }
 
 #[test]
 fn a_run_id_leads_out_of_no_folder() {
-    for text in
-        ["", "..", "../state", "a/b", "20261223T231841Z/..", "-1", "C:", "20261223T231841Z.json"]
-    {
+    for text in [
+        "",
+        "..",
+        "../state",
+        "a/b",
+        "20261223T231841Z/..",
+        "-1",
+        "C:",
+        "20261223T231841Z.json",
+        "2026",
+        "20261301T000000Z",
+        "20261223T231841Z-1",
+        "20261223T231841Z-01",
+        "20261223T231841Z-002",
+        "20261223T231841Z-00",
+        "20261223T231841Z-+2",
+    ] {
         assert!(RunId::try_from(text.to_owned()).is_err(), "{text}");
     }
-    assert!(RunId::try_from("20261223T231841Z-02".to_owned()).is_ok());
+    for name in ["20261223T231841Z", "20261223T231841Z-02", "20261223T231841Z-100"] {
+        let id = RunId::try_from(name.to_owned()).unwrap();
+        assert_eq!(serde_json::to_value(&id).unwrap(), name);
+        assert_eq!(id.to_string(), name);
+    }
 }
 
 #[test]

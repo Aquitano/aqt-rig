@@ -49,9 +49,12 @@ impl Moment {
         self.at.duration_since(earlier.at).try_into().unwrap_or_default()
     }
 
-    /// The second in UTC without separators, such as `20261223T231841Z`, whose order is that of time.
-    pub(crate) fn compact(self) -> String {
-        self.at.strftime("%Y%m%dT%H%M%SZ").to_string()
+    fn whole_second(self) -> Timestamp {
+        Timestamp::from_second(self.at.as_second()).unwrap_or(self.at)
+    }
+
+    pub(crate) fn utc_second(self) -> jiff::civil::DateTime {
+        TimeZone::UTC.to_datetime(self.whole_second())
     }
 
     pub fn in_utc(self) -> Self {
@@ -60,8 +63,7 @@ impl Moment {
 
     /// The text without the parts of a second.
     pub fn to_the_second(self) -> String {
-        let at = Timestamp::from_second(self.at.as_second());
-        Self { at: at.unwrap_or(self.at), ..self }.to_string()
+        Self { at: self.whole_second(), ..self }.to_string()
     }
 }
 

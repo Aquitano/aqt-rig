@@ -9,8 +9,10 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
+use jiff::civil::DateTime;
 use rig_native::atomic::{remove_private, write_private};
 use rig_native::if_there;
 use rig_native::records::{StateFolder, path_text};
@@ -26,11 +28,15 @@ use crate::state::Event;
 pub const KEPT_RUNS: usize = 30;
 const VERSION: u32 = 1;
 const ENDING: &str = "json";
+const SECOND: &str = "%Y%m%dT%H%M%SZ";
 
 /// Names a run, such as `20261223T231841Z`. It holds nothing that could lead out of the folder.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
-pub struct RunId(String);
+pub struct RunId {
+    second: DateTime,
+    number: NonZeroU32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a run is named by its time, as 20261223T231841Z")]
@@ -39,19 +45,44 @@ pub struct NoRunId;
 impl TryFrom<String> for RunId {
     type Error = NoRunId;
     fn try_from(text: String) -> Result<Self, NoRunId> {
-        let is_known = |b: u8| b.is_ascii_digit() || matches!(b, b'T' | b'Z' | b'-');
-        let starts_well = text.starts_with(|c: char| c.is_ascii_digit());
-        if starts_well && text.len() <= 32 && text.bytes().all(is_known) {
-            Ok(Self(text))
-        } else {
-            Err(NoRunId)
-        }
+        let (second, number) = match text.split_once('-') {
+            Some((second, n)) => (second, n.parse().map_err(|_| NoRunId)?),
+            None => (text.as_str(), NonZeroU32::MIN),
+        };
+        let second = DateTime::strptime(SECOND, second).map_err(|_| NoRunId)?;
+        let id = Self { second, number };
+        (id.to_string() == text).then_some(id).ok_or(NoRunId)
     }
 }
 
 impl Display for RunId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{}", self.second.strftime(SECOND))?;
+        if self.number.get() > 1 {
+            write!(f, "-{:02}", self.number)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for RunId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl RunId {
+    /// Never reuse a gap left by combining runs or pruning history. The start time stays on the
+    /// entry even when the clock goes back and the id has to follow a later second.
+    fn next(at: Moment, last: Option<&Self>) -> Result<Self, JournalError> {
+        let second = at.utc_second();
+        if let Some(last) = last.filter(|last| last.second >= second) {
+            let number =
+                last.number.checked_add(1).ok_or_else(|| JournalError::Full(last.clone()))?;
+            Ok(Self { second: last.second, number })
+        } else {
+            Ok(Self { second, number: NonZeroU32::MIN })
+        }
     }
 }
 
@@ -144,6 +175,8 @@ pub struct Start {
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
+    #[error("no further run can be numbered after {0} in that second")]
+    Full(RunId),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
     #[error("{path}: {reason}")]
@@ -171,12 +204,7 @@ impl Journal {
     /// Writes the entry of a run that is about to start.
     pub fn begin(&self, start: Start) -> Result<Run, JournalError> {
         let Start { command, at, aqt_rig, repo, revision, is_exact, trust } = start;
-        let taken = self.ids()?;
-        let name = at.compact();
-        // Runs of one second follow each other.
-        let names = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name}-{n:02}")));
-        let id = names.map(RunId).find(|id| !taken.contains(id));
-        let id = id.unwrap_or(RunId(name));
+        let id = RunId::next(at, self.ids()?.last())?;
         let run = Run {
             version: VERSION,
             id,
@@ -207,27 +235,23 @@ impl Journal {
     ) -> Result<(), JournalError> {
         let run = Run { profile, compiled, ended: Some(ended), ..run };
         self.write(&run)?;
-        let mut ids = self.ids()?;
-        ids.retain(|id| *id != run.id);
-        if let Some(last) = ids.last() {
-            let repeats = self.read(last).is_ok_and(|last| run.repeats(&last));
-            if repeats {
-                self.remove(last)?;
-                ids.pop();
-            }
+        let Runs { mut runs, damaged } = self.runs()?;
+        if let [new, last, ..] = runs.as_slice()
+            && new.id == run.id
+            && new.repeats(last)
+        {
+            self.remove(&last.id)?;
+            runs.remove(1);
         }
-        let excess = (ids.len() + 1).saturating_sub(KEPT_RUNS);
-        ids.iter().take(excess).try_for_each(|id| self.remove(id))?;
-        self.forget_compiled()
-    }
-
-    /// Removes what no run applied any more. An entry that cannot be read may name one, so then all stay.
-    fn forget_compiled(&self) -> Result<(), JournalError> {
-        let Runs { runs, damaged } = self.runs()?;
+        for expired in runs.iter().skip(KEPT_RUNS).rev() {
+            self.remove(&expired.id)?;
+        }
+        // A damaged or newer entry stays. It may name any compiled revision.
         if !damaged.is_empty() {
             return Ok(());
         }
-        let named: BTreeSet<_> = runs.into_iter().filter_map(|run| run.compiled).collect();
+        let named: BTreeSet<_> =
+            runs.into_iter().take(KEPT_RUNS).filter_map(|run| run.compiled).collect();
         self.compiled
             .retain(|id| named.contains(id))
             .map_err(|(path, source)| JournalError::Io { path, source })
@@ -291,7 +315,11 @@ impl Journal {
         if version != VERSION {
             return Err(damaged(format!("a later aqt-rig wrote it, in version {version}")));
         }
-        serde_json::from_slice(&data).map_err(|error| damaged(error.to_string()))
+        let run: Run = serde_json::from_slice(&data).map_err(|error| damaged(error.to_string()))?;
+        if run.id != *id {
+            return Err(damaged(format!("it holds run {} instead of {id}", run.id)));
+        }
+        Ok(run)
     }
 
     fn write(&self, run: &Run) -> Result<(), JournalError> {
