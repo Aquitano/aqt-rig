@@ -37,12 +37,17 @@ async function startHub(): Promise<Hub> {
       answer({ cancel: [], reserved: false, queued: false, claimWait: 20, inventoryDigest });
     } else if (route === "claim") {
       const { wait = 0 } = JSON.parse(Buffer.concat(chunks).toString());
-      const timer = setTimeout(() => hub.assign?.(null), wait * 1000);
-      hub.assign = (job) => {
+      const assign = (job: unknown) => {
         clearTimeout(timer);
-        hub.assign = undefined;
+        if (hub.assign === assign) hub.assign = undefined;
         answer(job);
       };
+      const timer = setTimeout(assign, wait * 1000, null);
+      hub.assign = assign;
+      response.once("close", () => {
+        clearTimeout(timer);
+        if (hub.assign === assign) hub.assign = undefined;
+      });
     } else if (route === "finish") {
       answer({});
       hub.onFinish(JSON.parse(Buffer.concat(chunks).toString()));
@@ -56,7 +61,9 @@ async function startHub(): Promise<Hub> {
 }
 
 function median(values: Array<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 async function stop(worker: ChildProcess): Promise<void> {
@@ -114,26 +121,24 @@ class Bench {
     }
     this.hub.assign = undefined;
     const worker = this.start();
-    await this.runJobs(JOBS);
+    for (let n = 0; n < JOBS; n++) this.jobs.push(await this.runJob());
     await stop(worker);
   }
 
-  private async runJobs(count: number): Promise<void> {
-    for (let n = 0; n < count; n++) {
-      while (!this.hub.assign) await sleep(1);
-      const finished = new Promise<Finish>((done) => (this.hub.onFinish = done));
-      const began = performance.now();
-      this.hub.assign({ id: crypto.randomUUID(), project: "bench", task: "nothing", commit: this.commit, patch: "" });
-      const { state, error } = await finished;
-      if (state !== "succeeded") throw new Error(`${this.name}: a job ${state}: ${error}`);
-      this.jobs.push(performance.now() - began);
-    }
+  private async runJob(): Promise<number> {
+    while (!this.hub.assign) await sleep(1);
+    const finished = new Promise<Finish>((done) => (this.hub.onFinish = done));
+    const began = performance.now();
+    this.hub.assign({ id: crypto.randomUUID(), project: "bench", task: "nothing", commit: this.commit, patch: "" });
+    const { state, error } = await finished;
+    if (state !== "succeeded") throw new Error(`${this.name}: a job ${state}: ${error}`);
+    return performance.now() - began;
   }
 
   async idle(): Promise<Result> {
     this.hub.assign = undefined;
     const worker = this.start();
-    await this.runJobs(1);
+    await this.runJob();
     const before = usage(worker.pid!);
     await sleep(IDLE_SECONDS * 1000);
     const after = usage(worker.pid!);
