@@ -154,10 +154,14 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             above=0
             if [ "$IS_OWN_BRANCH" = true ]; then
-              above=$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$GITHUB_HEAD_REF" --state open --json number --jq length) || above=0
+              above=$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$GITHUB_HEAD_REF" --state open --json number --jq length) || above=unknown
             fi
-            if [ "$above" -gt 0 ]; then systems='["ubuntu-24.04"]'; fi
-            if [ "$above" -gt 0 ] || [ "$IS_ON_MAIN" = true ]; then scope='--since HEAD^1'; fi
+            if [[ "$above" =~ ^[1-9][0-9]*$ ]]; then
+              systems='["ubuntu-24.04"]'
+              scope='--since HEAD^1'
+            elif [ "$above" = 0 ] && [ "$IS_ON_MAIN" = true ]; then
+              scope='--since HEAD^1'
+            fi
           fi
           jobs=$(node scripts/test-rust.ts $scope --list)
           printf '%s\n' "systems=$systems" "scope=$scope" "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
