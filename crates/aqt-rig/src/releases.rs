@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use rig_config::{Os, Pin, RELEASES, Release};
 use rig_native::lock::LockError;
 use rig_native::records::StateFolder;
-use rig_state::{SelfUpgradeFailure, WantedRelease, WriterError, load, update};
-use rig_system::{Installed, Programs, SELF_LIMIT, SELF_RETRY, SelfUpgrade, SelfUpgradeError};
+use rig_state::{SelfUpgradeFailure, WantedRelease, WriterError, load};
+use rig_system::{
+    Installed, Programs, SELF_LIMIT, SELF_RETRY, SelfUpgrade, SelfUpgradeError, upgrade_lock,
+};
 
 use crate::session::Session;
 
@@ -136,9 +138,7 @@ impl Session<'_> {
     }
 
     fn keep_failure(&mut self, folder: &StateFolder, failure: Option<SelfUpgradeFailure>) {
-        if let Err(error) = update(folder, |state| state.self_upgrade = failure) {
-            self.screen.fail("release", format!("could not save how it went: {error}"));
-        }
+        self.save_result("release", &upgrade_lock(folder), |state| state.self_upgrade = failure);
     }
 }
 

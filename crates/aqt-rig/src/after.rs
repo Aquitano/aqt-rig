@@ -186,18 +186,27 @@ impl Session<'_> {
         if let Some(error) = &error {
             self.screen.fail("report", format!("failed: {error}"));
         }
+        let report = Some(ReportResult { at: self.now(), error });
+        self.save_result("report", &self.state().report_lock(), |state| state.report = report);
+    }
+
+    pub(crate) fn save_result(
+        &mut self,
+        label: &'static str,
+        lock: &Path,
+        change: impl FnOnce(&mut rig_state::State),
+    ) {
         let state = self.state();
-        let _held = match lock_to_write(&state.report_lock(), &state) {
+        let _held = match lock_to_write(lock, &state) {
             Ok(held) => held,
             Err(WriterError::Held { .. } | WriterError::Unreadable(_)) => return,
             Err(WriterError::Lock(error)) => {
-                self.screen.fail("report", format!("could not save how it went: {error}"));
+                self.screen.fail(label, format!("could not save how it went: {error}"));
                 return;
             }
         };
-        let report = Some(ReportResult { at: self.now(), error });
-        if let Err(error) = update(&state, |state| state.report = report) {
-            self.screen.fail("report", format!("could not save how it went: {error}"));
+        if let Err(error) = update(&state, change) {
+            self.screen.fail(label, format!("could not save how it went: {error}"));
         }
     }
 
