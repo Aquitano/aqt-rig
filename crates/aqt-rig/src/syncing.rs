@@ -13,8 +13,9 @@ use rig_native::doc::Value;
 use rig_state::{Remembered as Saved, WantedRelease, load};
 use rig_status::held_text;
 use rig_sync::{
-    Checkout, Code, Git, Host, Outgoing, RepoPath, Revision, Scope, Setting, SettingState,
-    SharedChange, State, Step, Stopped, SyncSource, Update, Waiting, Why, list, one_line,
+    Checkout, Code, Git, Host, Outgoing, RepoPath, Revision, RevisionView, Scope, Setting,
+    SettingState, SharedChange, State, Step, Stopped, SyncSource, Update, Waiting, Why, list,
+    one_line,
 };
 use rig_tools::{Interrupt, Place};
 
@@ -258,8 +259,8 @@ impl Host for Syncing<'_, '_> {
         stopped.map_or(Ok(Vec::new()), Err)
     }
 
-    fn preview(&mut self, revision: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
-        self.bring_in_step(revision)
+    fn preview(&mut self, at: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped> {
+        self.bring_in_step(at.map(|at| at.revision()))
     }
 
     fn passed(&mut self, step: Step<'_>) {

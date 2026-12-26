@@ -19,8 +19,8 @@ use std::time::{Duration, SystemTime};
 
 use rig_sync::{
     Attendance, Basis, Checkout, Code, Contents, Departure, Git, GitError, History, Host,
-    NotVouched, Options, Published, Report, Revision, Scope, ShareCommit, SharedChange, State,
-    Stopped, Surveyed, SyncSource, Update, Why, may_have_history, plan, run,
+    NotVouched, Options, Published, Report, Revision, RevisionView, Scope, ShareCommit,
+    SharedChange, State, Stopped, Surveyed, SyncSource, Update, Why, may_have_history, plan, run,
 };
 use tempfile::TempDir;
 
@@ -163,11 +163,14 @@ struct Skills<'a> {
     root: &'a Path,
     activated: usize,
     changes: Vec<SharedChange>,
+    /// What a dry run asks the planned revision for, and what it has there.
+    wanted: &'a [&'a str],
+    previewed: Option<(Revision, Vec<Option<Vec<u8>>>)>,
 }
 
 impl<'a> Skills<'a> {
     fn of(root: &'a Path) -> Self {
-        Self { root, activated: 0, changes: Vec::new() }
+        Self { root, activated: 0, changes: Vec::new(), wanted: &[], previewed: None }
     }
 }
 
@@ -180,12 +183,15 @@ impl Host for Skills<'_> {
         Ok(())
     }
 
-    fn activate(&mut self, at: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+    fn activate(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
         self.activated += 1;
-        self.preview(at)
+        Ok(std::mem::take(&mut self.changes))
     }
 
-    fn preview(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+    fn preview(&mut self, at: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped> {
+        let at = at.unwrap();
+        let files = self.wanted.iter().map(|path| at.read(&(*path).into()));
+        self.previewed = Some((at.revision().clone(), files.collect::<Result<_, _>>()?));
         Ok(std::mem::take(&mut self.changes))
     }
 }
@@ -531,6 +537,35 @@ fn a_dry_run_says_what_a_run_does_and_changes_nothing() {
     done.committed[0].hash = None;
     planned.settings.clear();
     assert_eq!(planned, done);
+}
+
+/// The merge that a dry run plans is in no store of the clone, so its Git cannot show it.
+#[test]
+fn a_dry_run_shows_its_host_the_files_of_a_merge_that_only_the_plan_has() {
+    let world = World::new();
+    world.incoming("rig.ts", "incoming");
+    git(&world.root, &["fetch", "-q"]);
+    write(&world.root.join(SKILL), "local");
+    let state = || {
+        let mut files = files(world.folder.path());
+        files.remove(&world.root.join(".git/FETCH_HEAD"));
+        files
+    };
+    let before = state();
+    let wanted = ["rig.ts", SKILL, "rig.yaml", "missing"];
+    let mut host = Skills { wanted: &wanted, ..Skills::of(&world.root) };
+    let planned = world.plan(&mut host);
+    assert_eq!((planned.state, planned.update), (State::Ok, Some(Update::Merge)), "{planned:?}");
+    let (merged, seen) = host.previewed.unwrap();
+    let file = |text: &str| Some(text.as_bytes().to_vec());
+    assert_eq!(seen, [file("incoming"), file("local"), file(""), None]);
+
+    assert!(!world.root.join("rig.ts").exists());
+    for path in wanted {
+        assert_eq!(world.source().read(&merged, &path.into()).unwrap(), None, "{path}");
+    }
+    assert_eq!(host.activated, 0);
+    assert!(before == state(), "the dry run changed a file");
 }
 
 #[test]

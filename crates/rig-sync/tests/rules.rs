@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 
 use rig_sync::{
     Admitted, Advanced, Attendance, Checkout, Code, Combined, Distance, Held, History, Host,
-    Incoming, LocalChange, Options, Published, RepoPath, Report, Revision, Scope, SettingState,
-    ShareCommit, SharedChange, State, Stopped, SyncSource, TreeFile, Update, run,
+    Incoming, LocalChange, Options, Published, RepoPath, Report, Revision, RevisionView, Scope,
+    SettingState, ShareCommit, SharedChange, State, Stopped, SyncSource, TreeFile, Update, run,
 };
 
 type Tree = BTreeMap<RepoPath, Vec<u8>>;
@@ -302,7 +302,7 @@ impl Host for Machine {
         Ok(std::mem::take(&mut self.changes))
     }
 
-    fn preview(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+    fn preview(&mut self, _: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped> {
         unreachable!("no test here plans")
     }
 }

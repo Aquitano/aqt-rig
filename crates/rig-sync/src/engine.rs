@@ -79,10 +79,43 @@ pub trait Host {
     /// values apps changed.
     fn activate(&mut self, revision: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped>;
     /// The shared values [`Host::activate`] would find, for a dry run. It changes nothing.
-    /// `revision` may be one that only the plan has.
-    fn preview(&mut self, revision: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped>;
+    fn preview(&mut self, at: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped>;
     /// Learns of each step when it is done. A dry run tells the ones it plans.
     fn passed(&mut self, _: Step<'_>) {}
+}
+
+/// A revision that a dry run would bring the checkout to, and its files. Only the plan may have it, so
+/// the checkout and its Git cannot be asked for it.
+#[derive(Clone, Copy)]
+pub struct RevisionView<'a> {
+    revision: &'a Revision,
+    source: &'a dyn Files,
+}
+
+impl<'a> RevisionView<'a> {
+    fn new(source: &'a impl SyncSource, revision: &'a Revision) -> Self {
+        Self { revision, source }
+    }
+
+    pub fn revision(&self) -> &'a Revision {
+        self.revision
+    }
+
+    /// `None` when the revision has no such file. Nothing is read before this asks for it.
+    pub fn read(&self, path: &RepoPath) -> Result<Option<Vec<u8>>, Stopped> {
+        self.source.file(self.revision, path)
+    }
+}
+
+/// All of a source that a view reaches, whatever its types are.
+trait Files {
+    fn file(&self, at: &Revision, path: &RepoPath) -> Result<Option<Vec<u8>>, Stopped>;
+}
+
+impl<S: SyncSource> Files for S {
+    fn file(&self, at: &Revision, path: &RepoPath) -> Result<Option<Vec<u8>>, Stopped> {
+        self.read(at, path).map_err(Stopped::unexpected)
+    }
 }
 
 /// What a run got done, in the order it happens. What stopped it is in its [`Report`].
@@ -145,7 +178,7 @@ pub fn plan<S: PlansSync>(source: &S, host: &mut impl Host, options: &Options<'_
             return Report { state: stopped.state, reason: Some(stopped), ..Report::default() };
         }
     };
-    let mut report = run(&planned, &mut Previewed(host), options);
+    let mut report = run(&planned, &mut Previewed { host, source: &planned }, options);
     for commit in &mut report.committed {
         commit.hash = None;
     }
@@ -153,27 +186,30 @@ pub fn plan<S: PlansSync>(source: &S, host: &mut impl Host, options: &Options<'_
 }
 
 /// A host whose machine stays as it is.
-struct Previewed<'a, H>(&'a mut H);
+struct Previewed<'a, H, S> {
+    host: &'a mut H,
+    source: &'a S,
+}
 
-impl<H: Host> Host for Previewed<'_, H> {
+impl<H: Host, S: SyncSource> Host for Previewed<'_, H, S> {
     fn scope(&mut self) -> Result<Scope, Stopped> {
-        self.0.scope()
+        self.host.scope()
     }
 
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped> {
-        self.0.accepts(rig_yaml)
+        self.host.accepts(rig_yaml)
     }
 
     fn activate(&mut self, revision: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
-        self.preview(revision)
+        self.preview(revision.map(|revision| RevisionView::new(self.source, revision)))
     }
 
-    fn preview(&mut self, revision: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
-        self.0.preview(revision)
+    fn preview(&mut self, at: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped> {
+        self.host.preview(at)
     }
 
     fn passed(&mut self, step: Step<'_>) {
-        self.0.passed(step);
+        self.host.passed(step);
     }
 }
 

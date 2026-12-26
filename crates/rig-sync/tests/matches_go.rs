@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use rig_sync::{
-    Attendance, Code, Git, Host, Options, RepoPath, Revision, Scope, SharedChange, State, Stopped,
-    plan, run,
+    Attendance, Code, Git, Host, Options, RepoPath, Revision, RevisionView, Scope, SharedChange,
+    State, Stopped, plan, run,
 };
 use serde::Deserialize;
 
@@ -79,11 +79,11 @@ impl Host for Input {
         if accepted { Ok(()) } else { Err(Stopped::new(State::Blocked, Code::RigVersion, pin)) }
     }
 
-    fn activate(&mut self, at: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
-        self.preview(at)
+    fn activate(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+        self.preview(None)
     }
 
-    fn preview(&mut self, _: Option<&Revision>) -> Result<Vec<SharedChange>, Stopped> {
+    fn preview(&mut self, _: Option<RevisionView<'_>>) -> Result<Vec<SharedChange>, Stopped> {
         let change = |change: Change| {
             let Change { file, key, path, content, conflict, allowed } = change;
             match (conflict, allowed) {
