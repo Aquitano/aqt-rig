@@ -127,6 +127,18 @@ impl StateFolder {
         &self.0
     }
 
+    pub fn skills_lock(&self) -> PathBuf {
+        self.path().join("skills.lock")
+    }
+
+    pub fn timer_lock(&self) -> PathBuf {
+        self.path().join("timer.lock")
+    }
+
+    pub fn report_lock(&self) -> PathBuf {
+        self.path().join("report.lock")
+    }
+
     /// The records of the store at `target`, or `None` when it has no record file.
     pub fn records(&self, target: &str) -> Result<Option<StoreRecords>, StateError> {
         let path = self.records_path(target);

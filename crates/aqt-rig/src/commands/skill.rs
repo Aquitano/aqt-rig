@@ -52,8 +52,7 @@ impl Command for Install {
             SkillInstall { scope, version, repo: None, installed: Vec::new(), stop: None };
         match scope {
             Scope::Global => {
-                // A profile step can install globally while its parent holds the run lock.
-                rig_state::Hold::refuse(&session.state())?;
+                let _held = session.lock_skills()?;
                 for folder in global_folders() {
                     match install_global(&session.home, &folder, release.as_ref()) {
                         Ok(installed) => done.installed.push(installed),

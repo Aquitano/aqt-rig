@@ -251,9 +251,16 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     assert_ne!(machine.shot(), before);
     assert_eq!(machine.runs().len(), runs.len() + 1, "rollback is recorded as a run");
 
+    let state_file = rig_native::records::StateFolder::of(machine.home()).path().join("state.json");
+    let before = fs::read(&state_file).unwrap();
     let (sync, event, _) =
         machine.reported(&mut machine.start(&["sync", "--no-push", "--scheduled"]));
     assert_eq!((sync.status.code(), event), (Some(3), "sync scheduled".into()));
+    assert_eq!(
+        fs::read(state_file).unwrap(),
+        before,
+        "a held sync still reports but saves nothing"
+    );
     let (code, resumed) = machine.json(&["resume"]);
     assert_eq!(code, Some(0));
     assert_eq!(resumed["result"]["hold_cleared"], true);
@@ -1580,9 +1587,10 @@ done
         assert_eq!(timed.matches("another aqt-rig run is in progress").count(), 4, "{timed}");
     }
     let before = (machine.shot(), fs::read(marker(&machine)).unwrap());
-    let commands: [&[&str]; 11] = [
+    let commands: [&[&str]; 12] = [
         &["skill", "install", "--local"],
         &["skill", "install", "--global"],
+        &["new", "another", "--yes", "--skill", "global"],
         &["pin", "0.12.0"],
         &["sync"],
         &["sync", "--scheduled"],
@@ -1616,13 +1624,11 @@ done
     assert_eq!(machine.shot()[3], "second\n");
 }
 
-/// An upgrade and the extensions run beside the run lock, so a rollback waits for the owner to try again
-/// until none is at work.
 #[test]
-fn a_rollback_starts_beside_no_upgrade_and_no_extension() {
+fn rollback_stops_while_another_writer_is_at_work() {
     let (machine, id) = two_runs();
     let state = rig_native::records::StateFolder::of(machine.home());
-    for lock in ["upgrade.lock", "extensions.lock"] {
+    for lock in ["upgrade.lock", "extensions.lock", "skills.lock", "timer.lock", "report.lock"] {
         let _held = rig_native::lock::Lock::take(&state.path().join(lock)).unwrap();
         let refused = machine.rig(&["rollback", &id]);
         assert_eq!(refused.status.code(), Some(1), "{lock}: {refused:?}");
@@ -1631,6 +1637,26 @@ fn a_rollback_starts_beside_no_upgrade_and_no_extension() {
         assert_eq!(machine.shot()[3], "second\n", "{lock}");
     }
     assert!(machine.rig(&["rollback", &id]).status.success());
+}
+
+#[test]
+fn global_writers_leave_an_install_in_progress_alone() {
+    let machine = Machine::new();
+    machine.commit(r#"m.text("~/.greeting", "hello");"#);
+    let state = rig_native::records::StateFolder::of(machine.home());
+    let _held = rig_native::lock::Lock::take(&state.path().join("skills.lock")).unwrap();
+    for args in [
+        &["skill", "install", "--global"][..],
+        &["new", "another", "--yes", "--skill", "global"],
+        &["apply"],
+    ] {
+        let (exit, result) = machine.json(args);
+        assert_eq!(exit, Some(1), "{args:?}: {result}");
+        assert_eq!(result["error_code"], "lock-held", "{args:?}: {result}");
+    }
+    for path in ["another", ".greeting", ".agents/skills/aqt-rig", ".claude/skills/aqt-rig"] {
+        assert!(!machine.home().join(path).exists(), "{path}");
+    }
 }
 
 /// Such a marker says that there was a rollback and no more, so nothing runs and `resume` says what a

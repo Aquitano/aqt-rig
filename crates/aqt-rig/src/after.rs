@@ -186,8 +186,17 @@ impl Session<'_> {
         if let Some(error) = &error {
             self.screen.fail("report", format!("failed: {error}"));
         }
+        let state = self.state();
+        let _held = match lock_to_write(&state.report_lock(), &state) {
+            Ok(held) => held,
+            Err(WriterError::Held { .. } | WriterError::Unreadable(_)) => return,
+            Err(WriterError::Lock(error)) => {
+                self.screen.fail("report", format!("could not save how it went: {error}"));
+                return;
+            }
+        };
         let report = Some(ReportResult { at: self.now(), error });
-        if let Err(error) = update(&self.state(), |state| state.report = report) {
+        if let Err(error) = update(&state, |state| state.report = report) {
             self.screen.fail("report", format!("could not save how it went: {error}"));
         }
     }

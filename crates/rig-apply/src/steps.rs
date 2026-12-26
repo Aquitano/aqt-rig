@@ -244,7 +244,7 @@ impl Run<'_> {
                 self.steps.keep_waiting(&before, 0..at + 1);
                 return Err(stopped);
             }
-            if self.undo(&step, why) {
+            if self.run_step(|run| run.undo(&step, why))? {
                 self.steps.installed.remove(at);
             } else if self.go_on().is_err() {
                 self.steps.keep_waiting(&before, at..at + 1);

@@ -169,7 +169,7 @@ impl<'m> Session<'m> {
 
     /// Takes the lock of every run that changes this machine, for a rollback that is about to hold it.
     /// What starts later finds the hold.
-    pub fn lock_all(&self) -> Result<[Lock; 3], Failure> {
+    pub fn lock_all(&self) -> Result<[Lock; 6], Failure> {
         let (state, run) = (self.state(), self.lock_run()?);
         let take = |path: &Path, what: &str| {
             Lock::take(path).map_err(|error| match error {
@@ -180,8 +180,19 @@ impl<'m> Session<'m> {
                 LockError::Io { .. } => error.into(),
             })
         };
-        let upgrade = take(&upgrade_lock(&state), "an upgrade")?;
-        Ok([run, upgrade, take(&extensions_lock(&state), "an extension or a report")?])
+        Ok([
+            run,
+            take(&upgrade_lock(&state), "an upgrade")?,
+            take(&extensions_lock(&state), "an extension or a report")?,
+            take(&state.skills_lock(), "a skill install")?,
+            take(&state.timer_lock(), "a timer change")?,
+            take(&state.report_lock(), "a report")?,
+        ])
+    }
+
+    pub fn lock_skills(&self) -> Result<Lock, Failure> {
+        let state = self.state();
+        Ok(lock_to_write(&state.skills_lock(), &state)?)
     }
 
     pub fn save_rollback_hold(&self, hold: &Hold) -> Result<(), Failure> {

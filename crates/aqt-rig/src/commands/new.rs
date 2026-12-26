@@ -75,6 +75,8 @@ impl Command for New {
             self.ask(session, &mut choices)?;
         }
 
+        let _held =
+            (choices.skill == SkillPlace::Global).then(|| session.lock_skills()).transpose()?;
         let building = Building::start(&folder, &choices).map_err(Failure::new)?;
         let (branch, config) = build(session, &building)?;
         building.finish().map_err(Failure::new)?;

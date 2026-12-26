@@ -204,6 +204,9 @@ impl From<&Stopped> for Failure {
             Stopped::Save { stopped: Some(why), .. } => {
                 Self { message: failure.message, ..Self::from(&**why) }
             }
+            Stopped::State(rig_native::records::StateError::Lock(LockError::Held(_))) => {
+                failure.coded(ErrorCode::LockHeld)
+            }
             Stopped::State(_)
             | Stopped::Source(_)
             | Stopped::Settings(_)

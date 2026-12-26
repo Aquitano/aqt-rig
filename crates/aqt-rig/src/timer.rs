@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rig_config::{Manager, Os, PinCheck, Release, Rig, shell_path, user};
-use rig_state::Hold;
+use rig_state::{Hold, lock_to_write};
 use rig_status::{Scheduler, SchedulerError, linger_hint};
 use rig_system::{
     CallError, DEFAULT_TIMER_NAME, Host, Job, Programs, Timer, TimerError, TimerState, Why,
@@ -118,10 +118,10 @@ impl Session<'_> {
         )))
     }
 
-    /// Schedules sync for a repo, in place of a job that is there. It takes no lock, since launchd starts
-    /// a sync as soon as it has the job, and that sync looks for a hold under its own.
+    /// Use a separate lock because launchd can start sync during registration.
     pub fn turn_timer_on(&mut self, repo: &Path) -> Result<(), Failure> {
-        Hold::refuse(&self.state())?;
+        let state = self.state();
+        let _held = lock_to_write(&state.timer_lock(), &state)?;
         let (rig, problems) = Rig::load(repo);
         problems.or(())?;
         let interrupt = self.machine.interrupt.clone();
@@ -299,6 +299,14 @@ impl Session<'_> {
             self.screen.info("timer", format!("would move {moved}"));
             return true;
         }
+        let state = self.state();
+        let _held = match lock_to_write(&state.timer_lock(), &state) {
+            Ok(held) => held,
+            Err(error) => {
+                self.screen.warn("timer", format!("the job stays as it is: {error}"));
+                return true;
+            }
+        };
         // Asked again, since the owner may have turned the job off or changed it meanwhile.
         let is_same = |now: Option<PathBuf>| now.as_ref() == Some(&old);
         if !timer.other_binary(job).is_ok_and(is_same) {

@@ -15,6 +15,7 @@ use rig_config::{
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
 use rig_native::atomic::{Whose, sweep};
 use rig_native::links::{self, LinkError};
+use rig_native::lock::Lock;
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, update};
 use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
@@ -241,6 +242,7 @@ pub struct Run<'a> {
     pub links: Links,
     pub steps: Steps,
     pub skills: Skills,
+    skills_lock: Option<Lock>,
     pub is_exact: bool,
     /// The worker policies that this run may not touch.
     pub policies: Option<WorkerPolicies>,
@@ -313,9 +315,21 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         after: AfterRelease::default(),
         links: Links::default(),
         skills: Skills::default(),
+        skills_lock: None,
         is_exact,
         policies: (extent == Extent::WithoutSteps).then(|| WorkerPolicies::of(&place.home)),
     };
+    // Rollback already owns this lock for the entire historical apply.
+    if !dry_run && extent != Extent::WithoutSteps {
+        match Lock::take(&state.skills_lock()) {
+            Ok(held) => run.skills_lock = Some(held),
+            Err(error) => {
+                run.out.report.incomplete.push(Gap::Stopped);
+                run.out.report.stopped = Some(Stopped::State(error.into()));
+                return run.out.report;
+            }
+        }
+    }
     if !dry_run {
         run.sweep(now());
     }
@@ -327,6 +341,18 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
 const NO_LIMITS: StepLimits = StepLimits { check: None, command: None };
 
 impl Run<'_> {
+    // A step can run skill install --global. Keep the run lock and let the child
+    // take the skills lock until it has finished both folders.
+    pub fn run_step<T>(&mut self, step: impl FnOnce(&mut Self) -> T) -> Result<T, Stopped> {
+        if self.skills_lock.take().is_none() {
+            return Ok(step(self));
+        }
+        let result = step(self);
+        let held = Lock::wait(&self.state.skills_lock()).map_err(|e| Stopped::State(e.into()))?;
+        self.skills_lock = Some(held);
+        Ok(result)
+    }
+
     /// Whether this run leaves what is at `path` alone. It found before that nothing changes there, and
     /// someone may have removed a policy since, as while a question was open.
     pub fn leaves(&self, path: &Path) -> bool {
@@ -508,7 +534,9 @@ impl Run<'_> {
                 CallKind::Step(step) if self.extent == Extent::WithoutSteps => {
                     self.out.say(Level::Info, "step", format!("{}: not looked at", step.name));
                 }
-                CallKind::Step(step) => self.step_call(calls, call, step, verdict),
+                CallKind::Step(step) => {
+                    self.run_step(|run| run.step_call(calls, call, step, verdict))?
+                }
                 CallKind::Clean(clean) => self.clean_call(calls, call, clean, verdict)?,
             }
         }
