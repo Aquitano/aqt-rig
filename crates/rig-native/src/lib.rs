@@ -43,11 +43,16 @@ pub fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
 
 /// JSON as the Go release writes it. The characters are nowhere in JSON but in its strings.
 pub fn escape_html(json: &str) -> String {
-    json.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
+    let mut out = String::with_capacity(json.len());
+    for letter in json.chars() {
+        match letter {
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                out.push_str(&format!("\\u{:04x}", u32::from(letter)));
+            }
+            _ => out.push(letter),
+        }
+    }
+    out
 }
 
 /// Why a Windows call failed that gives zero when it does.
