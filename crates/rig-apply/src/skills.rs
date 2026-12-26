@@ -122,6 +122,8 @@ impl Run<'_> {
                 Some(_) | None => others.push(entry),
             }
         }
+        let is_settled =
+            asked.is_empty() && others.iter().all(|entry| matches!(entry.action, Action::InPlace));
         if !self.is_preview {
             self.claim_skill_links(&plan, &mut asked, &mut others);
         }
@@ -131,8 +133,13 @@ impl Run<'_> {
             (self.passed)(Point::LinksMade);
             let mut records = records_after(true, &outcomes, &decided);
             records.extend(held);
+            // No claim was saved and no record changes, so the state holds these already.
+            let is_saved =
+                is_settled && self.before.skills.is_none() && self.before.skill_links == records;
             self.skills.decided = Some(records);
-            match update(self.state, |state| self.skills.put(state)) {
+            let saved =
+                if is_saved { Ok(()) } else { update(self.state, |state| self.skills.put(state)) };
+            match saved {
                 Ok(()) => (self.passed)(Point::SkillsSaved),
                 Err(error) => {
                     let what = "the records of the skill links wait for the end of the run";
