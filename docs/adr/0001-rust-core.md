@@ -171,6 +171,13 @@ of them and about equal with 500 keys. Three limits remain:
 - The other commands, Windows, macOS and arm64 were not measured. The release workflow builds native
   targets, including GNU Linux. Repeat the benchmark with those archives before changing the default.
 
+To repeat the eight CLI workloads on Linux with release binaries, run the following from the repo root. It needs Python 3, Git and a C compiler. Each program gets a disposable home, stand-ins for the scheduler and package managers, five warmups and 30 measured runs per workload. The programs take turns. The changed apply runs outside Git. Both no-op applies use Git. Use a scratch folder on disk outside a checkout.
+
+```sh
+python3 blood/compare/bench.py --scratch /var/tmp --json timings.json \
+  go=/path/to/go/aqt-rig blood=/path/to/blood/aqt-rig rust=/path/to/rust/aqt-rig
+```
+
 `rig-native`:
 
 - Nesting is limited, because the stack is: 128 levels in JSON and 80 in TOML, where a dotted key counts one level for each part. Go allows 10,000. A deeper file is an error and stays as it is.
