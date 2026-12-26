@@ -8,6 +8,7 @@ use rig_native::atomic::{remove_private, write_private};
 use rig_native::if_there;
 use rig_native::lock::{Lock, LockError};
 use rig_native::records::{StateFolder, path_text};
+use rig_sync::Revision;
 use serde::{Deserialize, Serialize};
 
 const VERSION: u32 = 1;
@@ -103,13 +104,19 @@ impl Hold {
                 reason: format!("no aqt-rig wrote version {}", hold.version),
             });
         }
-        if hold.repo.as_os_str().is_empty() || hold.branch.is_empty() || hold.target.is_empty() {
-            return Err(HoldError::Damaged {
-                path,
-                reason: "it names no checkout or revision".into(),
-            });
-        }
+        hold.check(path)?;
         Ok(Some(hold))
+    }
+
+    fn check(&self, path: PathBuf) -> Result<(), HoldError> {
+        let reason = if self.repo.as_os_str().is_empty() || self.branch.is_empty() {
+            "it names no checkout or branch".into()
+        } else if !Revision::new(self.target.as_str()).is_full_id() {
+            format!("its target {:?} is not the whole id of a commit", self.target)
+        } else {
+            return Ok(());
+        };
+        Err(HoldError::Damaged { path, reason })
     }
 
     /// Fails while a rollback holds this home, or when nobody can tell.
@@ -123,6 +130,7 @@ impl Hold {
 
     pub fn save(&self, state: &StateFolder) -> Result<(), HoldError> {
         let path = Self::path(state);
+        self.check(path.clone())?;
         let data = serde_json::to_vec_pretty(self).map_err(|error| HoldError::Damaged {
             path: path.clone(),
             reason: error.to_string(),

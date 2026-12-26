@@ -211,7 +211,7 @@ fn a_hold_is_atomic_and_a_missing_one_is_not_a_hold() {
     let hold = Hold::new(
         home.folder.path().join("repo"),
         "main".into(),
-        "0123456789abcdef".into(),
+        "0123456789abcdef0123456789abcdef01234567".into(),
         "linux".into(),
     );
     hold.save(&state).unwrap();
@@ -219,8 +219,25 @@ fn a_hold_is_atomic_and_a_missing_one_is_not_a_hold() {
     Hold::clear(&state).unwrap();
     assert_eq!(Hold::read(&state).unwrap(), None);
     fs::create_dir_all(state.path()).unwrap();
-    fs::write(state.path().join("rollback.json"), b"{}").unwrap();
+    let marker = state.path().join("rollback.json");
+    fs::write(&marker, b"{}").unwrap();
     assert!(Hold::read(&state).is_err());
+
+    // Git reads each of these as some commit, and none of them says which one the rollback went to.
+    for target in
+        ["HEAD", "main", "0123456", &hold.target.to_uppercase(), &format!("{}^", hold.target)]
+    {
+        let mut damaged = hold.clone();
+        damaged.target = target.into();
+        fs::write(&marker, serde_json::to_vec(&damaged).unwrap()).unwrap();
+        assert!(Hold::read(&state).is_err() && Hold::refuse(&state).is_err(), "{target}");
+        Hold::clear(&state).unwrap();
+        assert!(damaged.save(&state).is_err() && !marker.exists(), "{target}");
+    }
+    let mut sha256 = hold;
+    sha256.target = "0123456789abcdef".repeat(4);
+    sha256.save(&state).unwrap();
+    assert_eq!(Hold::read(&state).unwrap(), Some(sha256));
 }
 
 #[cfg(unix)]

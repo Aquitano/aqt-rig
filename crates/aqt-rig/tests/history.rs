@@ -2572,9 +2572,9 @@ fn a_rollback_applies_nothing_when_a_commit_is_replaced_on_the_way() {
         let Moved { machine, commits: [first, third, second], id } = Moved::new();
         let mut then = format!("\"$git\" replace {first} {third}");
         if is_gone_again {
-            // Only the checkout itself sees it.
+            // Another program checks it out, without the variables that aqt-rig gives its own git.
             then += &format!(
-                " && \"$git\" checkout --quiet --detach {first} && \"$git\" replace -d {first}"
+                " && env -u GIT_NO_REPLACE_OBJECTS \"$git\" checkout --quiet --detach {first} && \"$git\" replace -d {first}"
             );
         }
         let path = path_that_runs(&machine, "checkout --quiet --no-overwrite-ignore", &then);
@@ -2677,4 +2677,103 @@ fn a_run_of_a_commit_with_other_parents_is_exact() {
     machine.git(&["replace", "--graft", &head]);
     machine.apply();
     assert_eq!(machine.runs()[0]["is_exact"], true);
+}
+
+/// Rewrites one field of the hold, as damage or a hand does.
+#[cfg(unix)]
+fn rewrite_hold(machine: &Machine, field: &str, value: &str) {
+    let mut hold: Value = serde_json::from_slice(&fs::read(marker(machine)).unwrap()).unwrap();
+    hold[field] = value.into();
+    fs::write(marker(machine), hold.to_string()).unwrap();
+}
+
+/// A hold that names no commit or branch for sure, and a commit that git shows as another, would make the
+/// files of a checkout that was cut off look like edits of the owner.
+#[cfg(unix)]
+#[test]
+fn a_hold_that_cannot_be_trusted_keeps_what_a_cut_off_checkout_left() {
+    let half = r#"echo half > skills/one/SKILL.md"#;
+    for checkout in ["--detach", "main"] {
+        let (machine, id, first) = two_revisions_of_a_skill();
+        machine.cut_off(&["rollback", &id], checkout, half);
+        let second = machine.git(&["rev-parse", "main"]);
+        let saved = fs::read(marker(&machine)).unwrap();
+        let left = machine.git(&["status", "--porcelain", "-uall"]);
+        assert_ne!(left, "", "{checkout}");
+        let refuses = |what: &str| {
+            for args in [&["resume"][..], &["apply"], &["sync"]] {
+                let refused = machine.rig(args);
+                let why = said(&refused);
+                assert_eq!(refused.status.code(), Some(3), "{checkout}, {what}: {args:?}: {why}");
+            }
+            assert!(marker(&machine).exists(), "{checkout}, {what}");
+            let status = ["--no-replace-objects", "status", "--porcelain", "-uall"];
+            assert_eq!(machine.git(&status), left, "{checkout}, {what}");
+            assert_eq!(machine.shot()[3], if checkout == "main" { "first\n" } else { "second\n" });
+        };
+        let (tree, unknown) = (machine.git(&["rev-parse", "main^{tree}"]), "0".repeat(40));
+        for (field, value) in [
+            ("target", "HEAD"),
+            ("target", "main"),
+            ("target", &first[..9]),
+            ("target", &tree),
+            ("target", &unknown),
+            ("branch", "HEAD"),
+            ("branch", "gone"),
+            ("branch", "main~0"),
+            ("branch", "mai*"),
+        ] {
+            rewrite_hold(&machine, field, value);
+            refuses(&format!("{field} {value}"));
+            fs::write(marker(&machine), &saved).unwrap();
+        }
+        for (what, shown) in [(&first, &second), (&second, &first)] {
+            for part in ["", "^{tree}", ":skills/one/SKILL.md"] {
+                machine.git(&["replace", &format!("{what}{part}"), &format!("{shown}{part}")]);
+                refuses(&format!("{what}{part} replaced"));
+                machine.git(&["replace", "-d", &machine.git(&["replace", "-l"])]);
+            }
+        }
+        machine.follow_resume();
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {}", said(&resumed));
+        assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"], "{checkout}");
+        assert!(!marker(&machine).exists());
+    }
+}
+
+/// The checkouts of a rollback write what git stored, so what one leaves is of the two commits that the
+/// hold names.
+#[cfg(unix)]
+#[test]
+fn a_replacement_during_a_checkout_puts_no_other_file_into_it() {
+    for checkout in ["--detach", "main"] {
+        let Moved { machine, commits: [first, third, second], id } = Moved::new();
+        let replaced = if checkout == "main" { &second } else { &first };
+        let how = format!("\"$git\" replace {replaced} {third} && \"$git\" \"$@\"");
+        machine.cut_off(&["rollback", &id], checkout, &how);
+        assert_eq!(machine.rig(&["resume"]).status.code(), Some(3), "{checkout}");
+        machine.git(&["replace", "-d", replaced]);
+        assert_eq!(machine.git(&["status", "--porcelain"]), "", "{checkout}");
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{checkout}: {}", said(&resumed));
+        assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"], "{checkout}");
+    }
+}
+
+/// Git shortens such a branch to `heads/main`, which it checks out as a commit and not as the branch.
+#[cfg(unix)]
+#[test]
+fn a_rollback_returns_to_a_branch_that_has_the_name_of_a_tag() {
+    let Moved { machine, commits: [first, _, second], id } = Moved::new();
+    machine.git(&["update-ref", "refs/tags/main", &first]);
+    let rolled_back = machine.rig(&["rollback", &id]);
+    assert!(rolled_back.status.success(), "{}", said(&rolled_back));
+    assert_eq!(machine.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{}", said(&resumed));
+    assert_eq!(
+        (&*machine.git(&["rev-parse", "HEAD"]), &*machine.shot()[3]),
+        (&*second, "second\n")
+    );
 }

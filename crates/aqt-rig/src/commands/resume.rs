@@ -42,7 +42,7 @@ impl Command for Resume {
             )));
         }
         let source = git_of(&repo.path);
-        go_back(&source, &hold)?;
+        go_back(&source, &hold, &session.shown(&Hold::path(&state)))?;
         // What differs from the branch from here on is the owner's work.
         if hold.is_switching {
             hold.is_switching = false;
@@ -90,18 +90,36 @@ impl Command for Resume {
 fn unreadable(error: &HoldError) -> Failure {
     let how = match error {
         HoldError::Later { .. } => "run aqt-rig resume with that release",
-        HoldError::Io { .. } | HoldError::Damaged { .. } => {
-            "switch the checkout back to its branch and look at git status, then remove that file and run aqt-rig apply"
-        }
+        HoldError::Io { .. } | HoldError::Damaged { .. } => BY_HAND,
     };
     let text = format!("the rollback hold cannot be read, so it stays: {error}; {how}");
     Failure::new(text).ending(Exit::NeedsYou)
 }
 
+const BY_HAND: &str = "switch the checkout back to its branch and look at git status, then remove that file and run aqt-rig apply";
+
 /// Brings the checkout back to its branch when the rollback was cut off before it did. One that someone
 /// moved since stays where it is.
-fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
+fn go_back(git: &Git, hold: &Hold, file: &str) -> Result<(), Failure> {
     let target = Revision::new(hold.target.clone());
+    let wrong = |what: &str| {
+        let text = format!(
+            "the rollback hold in {file} names {what}, which the checkout does not have; {BY_HAND}"
+        );
+        Failure::new(text).ending(Exit::NeedsYou)
+    };
+    let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
+    let branch = branch.ok_or_else(|| wrong(&format!("the branch {}", hold.branch)))?;
+    if hold.is_switching {
+        // Both would make what the checkout left look like an edit of the owner.
+        if !git.has_commit(&target).map_err(Failure::new)? {
+            return Err(wrong(&format!("the commit {target}")));
+        }
+        git.replaces_nothing().map_err(|why| {
+            let text = format!("{why}, then run aqt-rig resume again");
+            Failure::new(text).ending(Exit::NeedsYou)
+        })?;
+    }
     let away = match Whereabouts::of(git, hold)? {
         Whereabouts::Branch => false,
         Whereabouts::Target if hold.is_switching => true,
@@ -112,7 +130,6 @@ fn go_back(git: &Git, hold: &Hold) -> Result<(), Failure> {
         return Ok(());
     }
     if away {
-        let branch = git.resolve_branch(&hold.branch).map_err(Failure::new)?;
         stop_for_leftovers(git, &branch, hold)?;
         back_to(git, hold, NOTHING)
     } else {

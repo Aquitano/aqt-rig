@@ -77,6 +77,9 @@ impl fmt::Display for Departed {
     }
 }
 
+/// What the ref of a branch starts with.
+const HEADS: &str = "refs/heads/";
+
 /// The bytes each file had when it was read, or `None` for one that was not there.
 pub type Contents = BTreeMap<RepoPath, Option<Vec<u8>>>;
 
@@ -89,15 +92,16 @@ struct OnDisk {
 impl Git {
     /// Temporarily checks out a revision without changing any branch ref. Callers must first make
     /// sure the worktree is clean and restore the branch when they are done. A file that git ignores and
-    /// the revision holds is this machine's own, so git then refuses and changes nothing.
+    /// the revision holds is this machine's own, so git then refuses and changes nothing. It writes what
+    /// the revision holds, and not what `git replace` shows for it.
     pub fn checkout_detached(&self, revision: &Revision) -> Result<()> {
-        self.run(["checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision.as_str()])
-            .map(|_| ())
+        let args = ["checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision.as_str()];
+        self.run_as_stored(args).map(|_| ())
     }
 
-    /// Restores a branch after a temporary detached checkout.
+    /// Restores a branch after a temporary detached checkout, also as it is stored.
     pub fn checkout_branch(&self, branch: &str) -> Result<()> {
-        self.run(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
+        self.run_as_stored(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
     }
 }
 
@@ -107,14 +111,27 @@ impl<M: Mode> Git<M> {
         Ok(self.ask(["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.map(Revision::new))
     }
 
-    /// The branch that is checked out, or `None` for a detached HEAD.
+    /// The branch that is checked out, or `None` for a detached HEAD. Git would shorten one that has the
+    /// name of a tag to `heads/<name>`, which it checks out as a commit.
     pub fn branch(&self) -> Result<Option<String>> {
-        self.ask(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        let name = self.ask(["symbolic-ref", "--quiet", "HEAD"])?;
+        Ok(name.map(|name| name.strip_prefix(HEADS).map(Into::into).unwrap_or(name)))
     }
 
-    /// The commit a branch of this repository is on.
-    pub fn resolve_branch(&self, branch: &str) -> Result<Revision> {
-        self.resolve(&format!("refs/heads/{branch}"))
+    /// The commit a branch of this repository is on, or `None` when no branch has just this name.
+    pub fn resolve_branch(&self, branch: &str) -> Result<Option<Revision>> {
+        // rev-parse would also take `main~1`.
+        let name = format!("{HEADS}{branch}");
+        let listed = self.text(["for-each-ref", "--format=%(objectname) %(refname)", &name])?;
+        let found = listed.lines().filter_map(|line| line.split_once(' '));
+        Ok(found.filter(|(_, found)| *found == name).map(|(id, _)| Revision::new(id)).next())
+    }
+
+    /// Whether this is the whole id of a commit that the repository has.
+    pub fn has_commit(&self, revision: &Revision) -> Result<bool> {
+        let commit = format!("{revision}^{{commit}}");
+        let found = self.ask(["rev-parse", "-q", "--verify", "--end-of-options", &commit])?;
+        Ok(found.is_some_and(|found| found == revision.as_str()))
     }
 
     /// The files that a checkout from the last commit to `other`, or back, writes or removes, and what

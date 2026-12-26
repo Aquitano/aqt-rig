@@ -22,6 +22,13 @@ impl Revision {
         &self.0
     }
 
+    /// Whether it is the whole id of a git object. Git takes a name or a part of an id for a commit too,
+    /// which can be another one later.
+    pub fn is_full_id(&self) -> bool {
+        let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        matches!(self.0.len(), 40 | 64) && self.0.bytes().all(is_digit)
+    }
+
     /// Its first twelve characters, for a line of text.
     pub fn short(&self) -> &str {
         self.0.get(..12).unwrap_or(&self.0)
