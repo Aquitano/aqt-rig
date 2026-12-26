@@ -1,6 +1,7 @@
 package rigtest
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,6 +49,15 @@ func Run(m *testing.M, more string) int {
 	}
 	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": file, "GIT_CONFIG_NOSYSTEM": "1", "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")} {
 		if err := os.Setenv(name, value); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	if runtime.GOOS == "windows" {
+		// To save or reuse a passing result, go test resolves every path the tests touched, which on
+		// Windows takes longer than running them. Without this log it does neither.
+		flag.Parse()
+		if err := flag.Set("test.testlogfile", ""); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
