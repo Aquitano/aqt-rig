@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -99,6 +100,10 @@ func readPlain(path string, list *Errors) (*yaml.Node, []byte, problems) {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
 			err = pathErr.Err
+		}
+		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+			// Windows says "Incorrect function." of a folder.
+			err = syscall.EISDIR
 		}
 		p.add(nil, "cannot be read: %v", err)
 		return nil, nil, p

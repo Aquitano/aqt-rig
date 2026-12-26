@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
-use std::fs;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
@@ -16,7 +15,7 @@ pub use rig_yaml::SyntaxError;
 use rig_yaml::{EventData, ScalarStyle};
 
 use crate::problem::{Problem, Problems};
-use crate::text::{reason, suggest};
+use crate::text::{read_file, reason, suggest};
 
 /// A file that nests deeper is refused. A tree is walked by recursion, and a stack is finite.
 const MAX_DEPTH: usize = 128;
@@ -330,7 +329,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn read(&mut self, file: &Path) -> Option<Vec<u8>> {
-        match fs::read(file) {
+        match read_file(file) {
             Ok(data) => Some(data),
             Err(error) => {
                 self.add(0, format_args!("cannot be read: {}", reason(&error)));

@@ -381,6 +381,10 @@ func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
 					if code != 1 || !strings.Contains(f.err.String(), file) {
 						t.Errorf("exit %d, want 1 with the name of the file:\n%s", code, f.err.String())
 					}
+					// init reads this one first. Windows has no words of its own for a folder.
+					if folder := scenario == "to a folder" && name == "machine.yaml"; folder && !strings.Contains(f.err.String(), "cannot be read: is a directory") {
+						t.Errorf("init does not say that the link leads to a folder:\n%s", f.err.String())
+					}
 					if after := behind(); after != before {
 						t.Errorf("init left %s behind the link, and before there was %s", after, before)
 					}

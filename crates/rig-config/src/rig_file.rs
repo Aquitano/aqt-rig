@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pin::{Pin, read_pin};
 use crate::problem::{ConfigError, Problem, Problems};
-use crate::text::{reason, suggest};
+use crate::text::{read_file, reason, suggest};
 use crate::yaml::{Node, Reader, parse};
 
 /// The file every config repo has at its root.
@@ -144,7 +144,7 @@ impl Rig {
 
     /// Also gives the bytes the settings came from.
     pub(crate) fn read(repo: &Path) -> (Self, Problems, Option<Vec<u8>>) {
-        let data = match fs::read(repo.join(RIG_FILE)) {
+        let data = match read_file(&repo.join(RIG_FILE)) {
             Ok(data) => data,
             Err(error) if error.kind() == ErrorKind::NotFound => return Default::default(),
             Err(error) => {

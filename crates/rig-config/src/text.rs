@@ -1,6 +1,8 @@
 //! Names, paths and quoted text as problems and output spell them.
 
 use std::fmt::Write;
+use std::path::Path;
+use std::{fs, io};
 
 use icu_casemap::CaseMapper;
 use icu_properties::CodePointMapData;
@@ -148,6 +150,15 @@ pub fn escape_html(json: &str) -> String {
         .replace('&', "\\u0026")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
+}
+
+/// Reads a file. Windows says of a folder that access is denied, which sends people to its permissions.
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    fs::read(path).map_err(
+        |error| {
+            if path.is_dir() { io::ErrorKind::IsADirectory.into() } else { error }
+        },
+    )
 }
 
 /// What the operating system says, without the number of the error.
