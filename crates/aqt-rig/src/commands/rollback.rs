@@ -32,9 +32,9 @@ pub struct Rollback {
 
 impl Command for Rollback {
     const USAGE: &'static str = "rollback <run-id>";
-    const ABOUT: &'static str =
-        "Show what going back to the revision of an earlier run would change";
-    const EXAMPLES: &'static str = "aqt-rig rollback 20261223T231841Z --dry-run";
+    const ABOUT: &'static str = "Apply the revision of an earlier run on this machine, and hold it there until aqt-rig resume";
+    const EXAMPLES: &'static str =
+        "aqt-rig rollback 20261223T231841Z --dry-run\naqt-rig rollback 20261223T231841Z";
     const OPERANDS: Operands = Operands::Exactly(1);
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
