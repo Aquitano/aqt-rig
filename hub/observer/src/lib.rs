@@ -154,6 +154,35 @@ fn endpoint(origin: &str) -> Option<String> {
     Some(format!("{scheme}://{}/api/router/observe", uri.authority()?))
 }
 
+fn proxy_from_env(get: impl Fn(&str) -> Option<String>) -> Option<ureq::Proxy> {
+    let proxy = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ]
+    .into_iter()
+    .filter_map(&get)
+    .find_map(|value| ureq::Proxy::new(&value).ok())?;
+    let mut builder = ureq::Proxy::builder(proxy.protocol())
+        .host(proxy.host())
+        .port(proxy.port());
+    if let Some(username) = proxy.username() {
+        builder = builder.username(username);
+    }
+    if let Some(password) = proxy.password() {
+        builder = builder.password(password);
+    }
+    if let Some(no_proxy) = get("NO_PROXY").or_else(|| get("no_proxy")) {
+        for expression in no_proxy.split(',') {
+            builder = builder.no_proxy(expression.trim());
+        }
+    }
+    builder.build().ok()
+}
+
 impl Observer {
     fn start() -> Option<Self> {
         let url = endpoint(&std::env::var("RIG_HUB_URL").ok()?)?;
@@ -196,7 +225,7 @@ fn forward(queue: Receiver<Measurement>, state: Arc<State>, url: &str, auth: Hea
     });
     let client: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
-        .proxy(if remote_https { ureq::Proxy::try_from_env() } else { None })
+        .proxy(if remote_https { proxy_from_env(|name| std::env::var(name).ok()) } else { None })
         .max_redirects(0)
         .max_redirects_will_error(false)
         .http_status_as_error(false)
@@ -275,5 +304,19 @@ mod tests {
         ] {
             assert!(endpoint(origin).is_none(), "{origin}");
         }
+    }
+
+    #[test]
+    fn https_proxy_wins_over_a_generic_proxy() {
+        let proxy = proxy_from_env(|name| match name {
+            "HTTPS_PROXY" => Some("http://https.proxy:8080".into()),
+            "ALL_PROXY" => Some("http://all.proxy:1080".into()),
+            "NO_PROXY" => Some(".internal.example".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(proxy.host(), "https.proxy");
+        assert_eq!(proxy.port(), 8080);
+        assert!(proxy.is_no_proxy(&"https://host.internal.example".parse().unwrap()));
     }
 }

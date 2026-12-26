@@ -1,12 +1,18 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
+#[cfg(unix)]
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use rig_native::links::inspect;
 use rig_native::links::{
-    Action, Found, GivenBack, Input, LinkError, Plan, Want, inspect, plan, records, resolve, target,
+    Action, Found, GivenBack, Input, LinkError, Plan, Want, plan, records, resolve, target,
 };
+#[cfg(windows)]
+use rig_native::links::{canonical, in_repo};
 use rig_native::records::LinkRecord;
 
 fn symlink(text: &Path, at: &Path) -> io::Result<()> {

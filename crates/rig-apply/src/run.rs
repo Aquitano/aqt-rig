@@ -348,7 +348,9 @@ impl Run<'_> {
             return Ok(step(self));
         }
         let result = step(self);
-        let held = Lock::wait(&self.state.skills_lock()).map_err(|e| Stopped::State(e.into()))?;
+        let held = Lock::wait_until(&self.state.skills_lock(), || self.place.interrupt.is_raised())
+            .map_err(|e| Stopped::State(e.into()))?
+            .ok_or(Stopped::Interrupted)?;
         self.skills_lock = Some(held);
         Ok(result)
     }

@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LockError {
@@ -97,8 +98,31 @@ impl Lock {
     /// Takes the lock at `path` once no other process holds it.
     pub fn wait(path: &Path) -> Result<Self, LockError> {
         let file = open(path)?;
-        file.lock().map_err(|source| failed(path, source))?;
-        Ok(Self { file })
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { file }),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(25)),
+                Err(TryLockError::Error(source)) => return Err(failed(path, source)),
+            }
+        }
+    }
+
+    /// Takes the lock at `path`, checking `stopped` while another process holds it.
+    pub fn wait_until(
+        path: &Path,
+        mut stopped: impl FnMut() -> bool,
+    ) -> Result<Option<Self>, LockError> {
+        let file = open(path)?;
+        loop {
+            if stopped() {
+                return Ok(None);
+            }
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(Self { file })),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(25)),
+                Err(TryLockError::Error(source)) => return Err(failed(path, source)),
+            }
+        }
     }
 }
 
@@ -133,5 +157,19 @@ mod tests {
         drop(lock);
         drop(Lock::take(&path).unwrap());
         drop(copy);
+    }
+
+    #[test]
+    fn a_waiting_lock_can_be_interrupted() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("lock");
+        let _held = Lock::take(&path).unwrap();
+        let mut attempts = 0;
+        let waited = Lock::wait_until(&path, || {
+            attempts += 1;
+            attempts > 2
+        })
+        .unwrap();
+        assert!(waited.is_none());
     }
 }

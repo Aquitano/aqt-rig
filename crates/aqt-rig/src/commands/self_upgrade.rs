@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use rig_config::{Pin, RELEASES, Release, Rig, quote};
 use rig_native::lock::LockError;
-use rig_state::{WriterError, load};
+use rig_state::{Hold, WriterError, load};
 use rig_status::pin_check;
 use rig_system::{SelfUpgradeError, latest_release};
 use serde::Serialize;
@@ -104,6 +104,7 @@ impl Command for SelfUpgrade {
                 }
             }
         };
+        let held = matches!(&end, End::Installed(_)) && Hold::refuse(&folder).is_err();
         let current = session.release_name().to_owned();
         let screen = &mut session.screen;
         let target = match &end {
@@ -127,7 +128,7 @@ impl Command for SelfUpgrade {
             let back = pin == Some(Pin::Exact(wanted.clone()));
             session.move_job_to(&repo, target, &wanted, self.dry_run, back);
         }
-        Ok(Box::new(Upgraded { dry_run: self.dry_run, from: running, to: wanted, end }))
+        Ok(Box::new(Upgraded { dry_run: self.dry_run, from: running, to: wanted, end, held }))
     }
 }
 
@@ -191,6 +192,19 @@ struct Upgraded {
     from: Option<Release>,
     to: Release,
     end: End,
+    held: bool,
+}
+
+fn installed_message(to: &Release, held: bool) -> String {
+    if held {
+        format!(
+            "the next aqt-rig command runs {to}; a rollback hold is still active, so run aqt-rig resume with a release the repo pin allows"
+        )
+    } else {
+        format!(
+            "the next aqt-rig command runs {to}; aqt-rig sync takes in and applies the config with it"
+        )
+    }
 }
 
 impl Outcome for Upgraded {
@@ -198,10 +212,7 @@ impl Outcome for Upgraded {
         match self.end {
             End::Runs | End::Failed(_) => {}
             End::Would(_) => screen.ok("done", "dry run, nothing changed"),
-            End::Installed(_) => {
-                let to = &self.to;
-                screen.ok("done", format!("the next aqt-rig command runs {to}; aqt-rig sync takes in and applies the config with it"));
-            }
+            End::Installed(_) => screen.ok("done", installed_message(&self.to, self.held)),
         }
     }
 
@@ -226,5 +237,19 @@ impl Outcome for Upgraded {
             to: self.to.to_string(),
             changed: matches!(self.end, End::Installed(_)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::installed_message;
+    use rig_config::Release;
+
+    #[test]
+    fn an_install_during_a_hold_tells_the_owner_to_resume() {
+        let release = Release::new("0.12.0").unwrap();
+        let message = installed_message(&release, true);
+        assert!(message.contains("aqt-rig resume"));
+        assert!(!message.contains("aqt-rig sync"));
     }
 }
