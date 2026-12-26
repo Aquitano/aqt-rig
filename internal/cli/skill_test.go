@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
 )
 
@@ -124,6 +126,25 @@ func TestSkillPrintWritesEmbeddedSkill(t *testing.T) {
 	f.expect(2, "skill", "print", "nope.md")
 	if !strings.Contains(f.err.String(), "SKILL.md") {
 		t.Errorf("unknown file error:\n%s", f.err.String())
+	}
+}
+
+func TestGlobalSkillWritersLeaveAnInstallInProgressAlone(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	held, err := lock.Take(filepath.Join(state.Open(f.home).Dir(), "skills.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	dir := filepath.Join(f.home, "new")
+	f.expect(1, "skill", "install", "--global")
+	f.expect(1, "new", dir, "--yes", "--skill", "global")
+	f.expect(1, "--repo", f.repo, "apply")
+	for _, path := range []string{"new", ".npmrc", ".agents/skills/aqt-rig", ".claude/skills/aqt-rig"} {
+		if exists(f.home, path) {
+			t.Errorf("%s was written during another install", path)
+		}
 	}
 }
 

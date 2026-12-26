@@ -533,6 +533,8 @@ func Open(home string) Store {
 
 func (s Store) Dir() string { return s.dir }
 
+func (s Store) SkillsLock() string { return filepath.Join(s.dir, "skills.lock") }
+
 func (s Store) file() string { return filepath.Join(s.dir, "state.json") }
 
 // EnsureNoRollbackHold fails with ErrRollbackHold while the marker of a rollback is there. A damaged one,

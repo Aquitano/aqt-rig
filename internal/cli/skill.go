@@ -12,6 +12,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
@@ -59,6 +60,11 @@ func skillCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
+func takeSkillLock(sys *System) (*lock.Lock, error) {
+	store := state.Open(sys.Home)
+	return store.LockToWrite(store.SkillsLock())
+}
+
 func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 	var global, local bool
 	cmd := &cobra.Command{
@@ -70,16 +76,15 @@ func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// A profile step can install globally while its parent holds the run lock.
+			take := takeSkillLock
 			if scope == scopeLocal {
-				held, err := takeRunLock(sys)
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				defer func() { _ = held.Release() }()
-			} else if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+				take = takeRunLock
+			}
+			held, err := take(sys)
+			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			defer func() { _ = held.Release() }()
 			return runSkillInstall(cmd.Context(), sys, g, scope)
 		},
 	}

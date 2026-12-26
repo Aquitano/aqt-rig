@@ -236,7 +236,9 @@ func (r *run) runCalls(files []generated.File) error {
 				r.fileCall(c, files)
 			}
 		case config.StepCall:
-			r.stepCall(c, v)
+			if err := r.runStep(func() { r.stepCall(c, v) }); err != nil {
+				return err
+			}
 		case config.CleanCall:
 			r.cleanCall(c, v)
 		}

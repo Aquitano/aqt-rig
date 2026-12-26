@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -134,11 +135,12 @@ var ErrUnknownFile = errors.New("no generated file is at this path; name the fil
 var ErrKindChanged = errors.New("a JSON or TOML target holds a record of another kind")
 
 type run struct {
-	ctx    context.Context
-	env    Env
-	opts   Options
-	store  state.Store
-	before state.State
+	ctx        context.Context
+	env        Env
+	opts       Options
+	store      state.Store
+	skillsLock *lock.Lock
+	before     state.State
 	// head is the commit the checkout was on before the plan was read, which is what this run
 	// applies even if the checkout moves while it runs.
 	head    string
@@ -213,6 +215,16 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		r.afterRelease = map[string]generated.Restoration{}
 	}
 	var err error
+	if !opts.DryRun {
+		if r.skillsLock, err = lock.Take(r.store.SkillsLock()); err != nil {
+			return Report{Incomplete: []Gap{GapStopped}}, err
+		}
+		defer func() {
+			if r.skillsLock != nil {
+				_ = r.skillsLock.Release()
+			}
+		}()
+	}
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{Incomplete: []Gap{GapStopped}}, fmt.Errorf("read the state: %w", err)
 	}
@@ -254,6 +266,22 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	reached(engine.Based)
 	r.report.Saved = result
 	return r.report, err
+}
+
+// A step can run skill install --global. Keep the run lock and let the child
+// take the skills lock until it has finished both folders.
+func (r *run) runStep(step func()) error {
+	if r.skillsLock == nil {
+		step()
+		return nil
+	}
+	if err := r.skillsLock.Release(); err != nil {
+		return fmt.Errorf("release the skills lock: %w", err)
+	}
+	step()
+	var err error
+	r.skillsLock, err = lock.Wait(r.store.SkillsLock())
+	return err
 }
 
 func (r *run) run() error {
