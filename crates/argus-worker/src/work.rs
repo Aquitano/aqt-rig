@@ -177,10 +177,31 @@ pub struct Worker {
     last_trouble: String,
 }
 
+/// The Windows installer briefly takes this lock to see whether its task has started.
+fn scheduled_lock(path: &Path, mut wait: impl FnMut(Duration)) -> Result<Lock, LockError> {
+    for delay in [10, 25, 50] {
+        match Lock::take(path) {
+            Err(LockError::Held(_)) => wait(Duration::from_millis(delay)),
+            result => return result,
+        }
+    }
+    Lock::take(path)
+}
+
 impl Worker {
     /// Takes the config's lock, so only one worker runs for it.
     pub fn new(setup: Setup) -> Result<(Self, Stop), StartError> {
         let lock = Lock::take(&with_suffix(&setup.config, ".lock"))?;
+        Self::with_lock(setup, lock)
+    }
+
+    /// The task launched by the Windows service installer.
+    pub fn scheduled(setup: Setup) -> Result<(Self, Stop), StartError> {
+        let lock = scheduled_lock(&with_suffix(&setup.config, ".lock"), thread::sleep)?;
+        Self::with_lock(setup, lock)
+    }
+
+    fn with_lock(setup: Setup, lock: Lock) -> Result<(Self, Stop), StartError> {
         let file = FileId::of(&setup.binary).map_err(StartError::Binary)?;
         let (sender, events) = channel();
         let stop = Stop { interrupt: setup.interrupt.clone(), events: sender.clone() };
@@ -703,5 +724,29 @@ impl FileId {
     #[cfg(windows)]
     fn of(path: &Path) -> io::Result<Self> {
         fs::metadata(path).map(|_| Self(0, 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::{Lock, LockError, scheduled_lock};
+
+    #[test]
+    fn a_scheduled_worker_outlasts_a_startup_probe_but_still_excludes_duplicates() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("worker.json.lock");
+        let mut probe = Some(Lock::take(&path).unwrap());
+        let worker = scheduled_lock(&path, |_| drop(probe.take())).unwrap();
+        assert!(probe.is_none());
+        let mut delays = 0;
+        let other = scheduled_lock(&path, |_| delays += 1);
+        assert!(matches!(other, Err(LockError::Held(_))));
+        assert_eq!(delays, 3);
+        drop(worker);
+        let bad = scheduled_lock(folder.path(), |_| delays += 1);
+        assert!(matches!(bad, Err(LockError::Io { .. })));
+        assert_eq!(delays, 3);
     }
 }

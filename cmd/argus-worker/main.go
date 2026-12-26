@@ -111,7 +111,7 @@ func service(ctx context.Context, svc worker.Service, action string) error {
 			_, _ = host.Wait()
 			cancel()
 		}()
-		return worker.Run(ctx, svc.File, svc.Home, version, svc.Binary, svc.Run)
+		return svc.RunScheduled(ctx, version)
 	}
 	return svc.Manage(ctx, worker.Action(action))
 }

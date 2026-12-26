@@ -61,16 +61,40 @@ func Run(ctx context.Context, file, home, version, binary string, run command.Ru
 	if err != nil {
 		return err
 	}
+	return Service{File: file, Home: home, Binary: binary, Run: run}.serve(ctx, version, held)
+}
+
+// RunScheduled lets the Windows installer finish probing the lock for startup.
+func (s Service) RunScheduled(ctx context.Context, version string) error {
+	held, err := scheduledLock(s.File+".lock", time.Sleep)
+	if err != nil {
+		return err
+	}
+	return s.serve(ctx, version, held)
+}
+
+func scheduledLock(path string, wait func(time.Duration)) (*lock.Lock, error) {
+	for _, delay := range []time.Duration{10, 25, 50} {
+		held, err := lock.Take(path)
+		if !errors.Is(err, lock.ErrHeld) {
+			return held, err
+		}
+		wait(delay * time.Millisecond)
+	}
+	return lock.Take(path)
+}
+
+func (s Service) serve(ctx context.Context, version string, held *lock.Lock) error {
 	defer func() { _ = held.Release() }()
-	identity, err := os.Stat(binary)
+	identity, err := os.Stat(s.Binary)
 	if err != nil {
 		return fmt.Errorf("inspect the running worker: %w", err)
 	}
 	version, _ = label(version)
 	w := &worker{
-		file: file, home: home, info: heartbeat{Version: version, Active: []string{}},
-		metrics: collector{run: run, rebootMarker: rebootMarker}, active: make(map[string]activeJob), done: make(chan string, 64),
-		binary: binary, identity: identity,
+		file: s.File, home: s.Home, info: heartbeat{Version: version, Active: []string{}},
+		metrics: collector{run: s.Run, rebootMarker: rebootMarker}, active: make(map[string]activeJob), done: make(chan string, 64),
+		binary: s.Binary, identity: identity,
 	}
 	next := time.NewTimer(0)
 	defer next.Stop()

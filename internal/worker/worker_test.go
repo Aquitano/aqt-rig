@@ -18,7 +18,35 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/lock"
 )
+
+func TestScheduledWorkerOutlastsAStartupProbeButExcludesDuplicates(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "worker.json.lock")
+	probe, err := lock.Take(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := scheduledLock(path, func(time.Duration) {
+		if err := probe.Release(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	delays := 0
+	wait := func(time.Duration) { delays++ }
+	if _, err := scheduledLock(path, wait); !errors.Is(err, lock.ErrHeld) || delays != 3 {
+		t.Fatalf("duplicate worker: %v after %d delays", err, delays)
+	}
+	if _, err := scheduledLock(folder, wait); err == nil || errors.Is(err, lock.ErrHeld) || delays != 3 {
+		t.Fatalf("lock error: %v after %d delays", err, delays)
+	}
+}
 
 func TestReloadWaitsForEnrollmentAndKeepsTheLastJobConnection(t *testing.T) {
 	home := t.TempDir()

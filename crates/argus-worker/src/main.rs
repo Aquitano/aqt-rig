@@ -126,7 +126,8 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
     let done = |what| Ok(format!("argus-worker {VERSION}: {what} OK ({})\n", config.display()));
     let (registration, what) = match args.task {
         Task::Run | Task::Service { task: ServiceTask::Run } => {
-            let (worker, stop) = Worker::new(Setup {
+            let start = if parent.is_some() { Worker::scheduled } else { Worker::new };
+            let (worker, stop) = start(Setup {
                 authority: authority()?,
                 host: Host::new(home, environment.clone()),
                 http: Http::new(&environment),
