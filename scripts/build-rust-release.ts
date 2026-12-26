@@ -5,7 +5,7 @@
 //
 // The target is explicit so a release job cannot accidentally publish a binary
 // for the runner's host while naming it as another platform.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -95,13 +95,22 @@ try {
   const home = join(smoke, "home");
   mkdirSync(repo, { recursive: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(repo, "rig.yaml"), "\n");
-  execFileSync(rig, ["--repo", repo, "--home", home, "module", "add", "argus"], {
+  const options = {
     cwd: repo,
     env: { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1" },
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+    encoding: "utf8" as const,
+    timeout: 30_000,
+  };
+  // Development builds warn and continue. A release must refuse before reading rig.ts.
+  const pin = release === "0.0.0" ? "0.0.1" : "0.0.0";
+  writeFileSync(join(repo, "rig.yaml"), `rig: "${pin}"\n`);
+  const refusal = spawnSync(rig, ["--repo", repo, "--home", home, "apply", "--dry-run", "--json"], options);
+  if (refusal.error) throw refusal.error;
+  if (refusal.status !== 3 || JSON.parse(refusal.stdout).error_code !== "rig-version") {
+    throw new Error(`The Rust release did not refuse pin ${pin}: ${refusal.stdout}${refusal.stderr}`);
+  }
+  writeFileSync(join(repo, "rig.yaml"), "\n");
+  execFileSync(rig, ["--repo", repo, "--home", home, "module", "add", "argus"], options);
   const embedded = readFileSync(join(repo, "lib", "argus", "release.ts"), "utf8");
   if (embedded !== env.AQT_RIG_ARGUS_PINS) throw new Error("the embedded Argus pins differ from the release assets");
   const workers = ["linux_amd64", "linux_arm64", "mac_amd64", "mac_arm64", "windows_amd64", "windows_arm64"];
