@@ -27,7 +27,13 @@ async function startHub(): Promise<Hub> {
   const hub: Hub = { server: createServer(), url: "", beats: 0, onBeat: () => {}, onFinish: () => {} };
   hub.server.on("request", async (request, response) => {
     const chunks: Array<Buffer> = [];
-    for await (const chunk of request) chunks.push(chunk);
+    try {
+      for await (const chunk of request) chunks.push(chunk);
+    } catch (error) {
+      // Stopping on the first heartbeat can interrupt the next claim.
+      if (request.destroyed && (error as NodeJS.ErrnoException).code === "ECONNRESET") return;
+      throw error;
+    }
     const answer = (body: unknown) => response.setHeader("content-type", "application/json").end(JSON.stringify(body));
     const route = request.url?.split("/").at(-1);
     if (route === "heartbeat") {
