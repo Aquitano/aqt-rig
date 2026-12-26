@@ -1704,6 +1704,117 @@ fn a_rollback_changes_no_worker_policy_behind_a_link() {
     }
 }
 
+#[cfg(unix)]
+const SKILLS: &str = r#"m.skills("~/.agents/skills", "skills");"#;
+
+/// A machine whose worker reads its policy in the skill argus, with the skill other beside it in the repo.
+#[cfg(unix)]
+fn with_policy_in_a_skill() -> Machine {
+    let machine = Machine::new();
+    for skill in ["argus", "other"] {
+        let folder = machine.repo().join("skills").join(skill);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), format!("{skill}\n")).unwrap();
+    }
+    fs::write(machine.repo().join("skills/argus/worker.json"), DEPLOYS).unwrap();
+    let config = machine.home().join(".config");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(machine.home().join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills/argus", config.join("argus")).unwrap();
+    machine
+}
+
+/// Applies each of these calls in a commit of its own, and gives the first run.
+#[cfg(unix)]
+fn first_of(machine: &Machine, calls: &[&str]) -> String {
+    for (n, call) in calls.iter().enumerate() {
+        machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {call}"#));
+        machine.apply();
+    }
+    machine.runs().last().unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+/// The checkout can declare what the earlier revision does, while the last apply did otherwise.
+#[cfg(unix)]
+#[test]
+fn a_rollback_links_and_unlinks_no_skill_that_holds_a_worker_policy() {
+    let why = "change the Argus worker policy in ~/.config/argus/worker.json";
+    for (earlier, applied) in [(SKILLS, ""), ("", SKILLS)] {
+        let machine = with_policy_in_a_skill();
+        let policy = machine.home().join(".config/argus/worker.json");
+        let id = first_of(&machine, &[earlier, applied]);
+        assert_eq!(policy.exists(), !applied.is_empty());
+        machine.commit(&format!(r#"m.text("~/.greeting", "unapplied\n"); {earlier}"#));
+        refuses(&machine, &id, why);
+        assert_eq!(policy.exists(), !applied.is_empty());
+    }
+
+    // The owner removed the link of the skill to stop the worker.
+    let machine = with_policy_in_a_skill();
+    let id = first_of(&machine, &[SKILLS, SKILLS]);
+    let link = machine.home().join(".agents/skills/argus");
+    fs::remove_file(&link).unwrap();
+    refuses(&machine, &id, why);
+    assert!(link.symlink_metadata().is_err());
+}
+
+/// The owner removes the link while git moves the checkout, after everything was looked at once.
+#[cfg(unix)]
+#[test]
+fn a_rollback_looks_at_the_skill_of_a_worker_policy_again_before_its_first_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = with_policy_in_a_skill();
+    let id = first_of(&machine, &[SKILLS, SKILLS]);
+    let link = machine.home().join(".agents/skills/argus");
+    let hook = machine.repo().join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nrm -f \"$HOME/.agents/skills/argus\"\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let before = machine.shot();
+    let refused = machine.rig(&["rollback", &id]);
+    let why = said(&refused);
+    assert_eq!(refused.status.code(), Some(3), "{why}");
+    assert!(why.contains("change the Argus worker policy in"), "{why}");
+    assert!(link.symlink_metadata().is_err());
+    assert_eq!((machine.shot(), marker(&machine).exists()), (before, false));
+}
+
+/// A skill beside the one with the policy goes and comes, and the one with the policy stays.
+#[cfg(unix)]
+#[test]
+fn a_rollback_links_and_unlinks_the_skills_beside_a_worker_policy() {
+    let only = |skill: &str| {
+        format!(r#"m.skills("~/.agents/skills", "skills", {{ only: ["{skill}"] }});"#)
+    };
+    let cases = [
+        (SKILLS.into(), only("argus"), true),
+        (only("argus"), SKILLS.into(), true),
+        // The owner has the policy in a folder of their own.
+        (only("other"), String::new(), false),
+        (String::new(), only("other"), false),
+    ];
+    for (earlier, applied, is_linked) in &cases {
+        let machine = with_policy_in_a_skill();
+        let skills = machine.home().join(".agents/skills");
+        if !is_linked {
+            fs::create_dir(skills.join("argus")).unwrap();
+            fs::write(skills.join("argus/worker.json"), NO_JOBS).unwrap();
+        }
+        let id = first_of(&machine, &[earlier, applied]);
+        let policy = || fs::read_to_string(machine.home().join(".config/argus/worker.json"));
+        let (before, has_other) = (policy().unwrap(), skills.join("other").exists());
+        for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
+            assert_eq!(skills.join("other").exists(), has_other);
+            let done = machine.rig(args);
+            assert!(done.status.success(), "{earlier} after {applied}: {}", said(&done));
+        }
+        assert_eq!(skills.join("other").exists(), !has_other, "{earlier} after {applied}");
+        assert_eq!(policy().unwrap(), before);
+        assert!(machine.rig(&["resume"]).status.success());
+        assert_eq!(skills.join("other").exists(), has_other);
+    }
+}
+
 /// Git alone changes what such a link shows, before anything is applied.
 #[cfg(unix)]
 #[test]

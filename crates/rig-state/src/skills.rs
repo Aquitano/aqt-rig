@@ -125,15 +125,15 @@ pub struct Held {
 impl SkillPlan {
     /// Decides for each folder and each skill of the repo whether it is linked. `folders` are those
     /// of one profile, which take their skills from one place, and `has_command` looks a program up
-    /// on the tool path.
+    /// on the tool path. `tree` can be a commit that is not checked out.
     pub fn new(
         home: &Path,
-        repo: &Path,
+        tree: &Tree,
         folders: &[SkillFolder],
         has_command: impl Fn(&str) -> bool,
     ) -> Result<Self, SkillPlanError> {
         let Some(SkillFolder { from, .. }) = folders.first() else { return Ok(Self::default()) };
-        let skills = Tree::on_disk(repo)
+        let skills = tree
             .skills(from)
             .map_err(|error| SkillPlanError::Source { from: from.clone(), error })?;
         let names: Vec<String> = skills.iter().map(ToString::to_string).collect();
@@ -159,7 +159,7 @@ impl SkillPlan {
         });
         Ok(Self {
             agents: agents.collect::<Result<_, _>>()?,
-            source: Some(canonical(&repo.join(from))?),
+            source: Some(canonical(&tree.root().join(from))?),
         })
     }
 

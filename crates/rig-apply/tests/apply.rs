@@ -3,6 +3,7 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -108,6 +109,17 @@ impl Home {
         attendance: Attendance<'_>,
         dry_run: bool,
     ) -> (Report, String) {
+        let options = Options { attendance, extent: Extent::Everything, dry_run };
+        self.apply_while(source, options, &mut |_| {})
+    }
+
+    /// Applies, and hands `told` the label of each line as it is said.
+    fn apply_while(
+        &self,
+        source: &NoCommit,
+        options: Options<'_>,
+        told: &mut dyn FnMut(&str),
+    ) -> (Report, String) {
         let path = format!("{}:/usr/bin:/bin", self.path("bin").display());
         let environment: Environment = [("PATH".into(), path.into())].into_iter().collect();
         let repo = Repo { path: self.path("repo"), named_by: NamedBy::Flag, skipped: None };
@@ -133,6 +145,7 @@ impl Home {
         let mut lines = String::new();
         let mut print = |_: Level, label: &'static str, text: &str| {
             lines.push_str(&format!("{label} {text}\n"));
+            told(label);
         };
         let report = run(
             Env {
@@ -150,7 +163,7 @@ impl Home {
                 print: &mut print,
                 passed: &mut |_| {},
             },
-            Options { attendance, extent: Extent::Everything, dry_run },
+            options,
         );
         (report, lines)
     }
@@ -434,4 +447,40 @@ fn a_skill_whose_backup_has_no_place_stops_no_other_skill() {
     assert!(!lines.contains("could not be saved"), "{lines}");
     assert!(home.path("home/.agents/skills/alpha/SKILL.md").exists(), "{lines}");
     assert_eq!(home.read("home/.claude/skills/alpha/mine"), "mine");
+}
+
+/// Someone can withdraw a job while the run is at work, after it found that no policy changes.
+#[test]
+fn a_run_of_a_rollback_makes_no_link_to_a_worker_policy_that_went_meanwhile() {
+    let home = two_agents(json!([]));
+    home.write("repo/skills/beta/SKILL.md", "---\nname: beta\n---\n");
+    home.write("repo/skills/alpha/worker.json", "{}");
+    fs::create_dir_all(home.path("home/.config")).unwrap();
+    let to = "../.agents/skills/alpha";
+    std::os::unix::fs::symlink(to, home.path("home/.config/argus")).unwrap();
+    assert!(home.apply_with(None, false).0.stopped.is_none());
+    let at = |skill: &str| home.path(&format!("home/.agents/skills/{skill}"));
+    let records = || {
+        let state: Value =
+            serde_json::from_str(&home.read("home/.local/state/aqt-rig/state.json")).unwrap();
+        let links = state["skill_links"].as_array().unwrap().iter().map(Value::to_string);
+        links.collect::<BTreeSet<_>>()
+    };
+    let before = records();
+    assert!(at("alpha").exists() && at("beta").exists());
+    // The line on links comes right before the skills.
+    let mut withdraw = |label: &str| {
+        if label == "links" {
+            fs::remove_file(at("alpha")).unwrap();
+            fs::remove_file(at("beta")).unwrap();
+        }
+    };
+    let attendance = Attendance::Attended(Attended::default());
+    let options = Options { attendance, extent: Extent::WithoutSteps, dry_run: false };
+    let (report, said) = home.apply_while(&NoCommit::AsHead, options, &mut withdraw);
+    assert!(report.stopped.is_none(), "{said}");
+    assert!(at("alpha").symlink_metadata().is_err(), "{said}");
+    assert!(at("beta").exists(), "{said}");
+    assert!(said.contains("alpha: left as it is for the Argus worker"), "{said}");
+    assert_eq!(records(), before);
 }

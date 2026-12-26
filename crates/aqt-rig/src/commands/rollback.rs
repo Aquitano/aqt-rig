@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 
-use rig_apply::{Extent, Stopped, WorkerPolicies, departures};
+use rig_apply::{Extent, Stopped, WorkerPolicies, departures, skill_plan};
 use rig_config::{
-    Config, Known, PinCheck, Plan, PlanComparison, PlannedKind, ProfilePlan, RepoLink, Rig, Tree,
-    expand_home, facts, user,
+    Config, ConfigError, Known, PinCheck, Plan, PlanComparison, PlannedKind, ProfilePlan, RepoLink,
+    Rig, Tree, expand_home, facts, user,
 };
 use rig_native::links::{LinkError, located, resolve, same_path, target};
-use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, load};
+use rig_state::{CompiledStore, Event, Hold, Journal, Run, RunEnd, RunId, SkillPlan};
 use rig_sync::{Git, GitError, RepoPath, SyncSource, list};
 use rig_system::read_commit;
 use rig_tools::{Tools, Values, names};
@@ -282,7 +282,7 @@ impl Preview {
             }
         }
         let mut unread = None;
-        let target = Self::target(&run, session, repo, &mut obstacles)?;
+        let target = Self::target(&run, found, session, &mut obstacles)?;
         if let (Some(_), Some(revision)) = (&target, &run.revision) {
             let own = own_files(&git, revision, repo).map_err(Failure::new)?;
             if !own.is_empty() {
@@ -293,12 +293,12 @@ impl Preview {
             }
         }
         let drift = match &target {
-            Some((plan, ..)) => Self::drift(&run, plan, session),
+            Some(target) => Self::drift(&run, &target.declared.plan, session),
             None => None,
         };
         let policies = WorkerPolicies::of(&session.home);
         let linked = match (&target, &run.revision) {
-            (Some((_, links, _)), Some(revision)) => {
+            (Some(target), Some(revision)) => {
                 let changed = match git.head().map_err(Failure::new)? {
                     Some(head) => git.changed(&head, revision).map_err(Failure::new)?,
                     None => Vec::new(),
@@ -309,24 +309,21 @@ impl Preview {
                 {
                     obstacles.push("an Argus worker reads its policy from this checkout, and that revision has another one there".into());
                 }
-                Linked::all(links, repo, &changed)
+                Linked::all(&target.declared.links, repo, &changed)
             }
             (None, _) | (_, None) => Vec::new(),
         };
         let (comparison, steps) = match &target {
-            Some((target, ..)) => match Self::now(found, session) {
+            Some(Target { declared: target, .. }) => match Self::now(found, session) {
                 Ok(now) => {
-                    if has_other_policy(&policies, &session.home, &now, target, &linked) {
+                    if target.has_other_policy(&now, &policies, &session.home, &linked) {
                         obstacles.push("that revision has another Argus worker policy than this checkout, and a rollback never brings one back".into());
                     }
-                    (Some(target.compare(&now)), different_steps(&now, target))
+                    (Some(target.plan.compare(&now.plan)), different_steps(&now.plan, &target.plan))
                 }
                 Err(failure) => {
                     session.go_on()?;
-                    let is_meant = |target: &str| {
-                        policies.includes(&expand_home(Path::new(target), &session.home))
-                    };
-                    if policies.may_exist() || target.declares(is_meant) {
+                    if policies.may_exist() || target.has_policy(&policies, &session.home) {
                         obstacles.push("this machine or that revision may have an Argus worker policy, and the current config cannot be read to compare it, so jobs revoked since could run again".into());
                     }
                     unread = failure.message;
@@ -340,9 +337,9 @@ impl Preview {
                 "the target changes install steps, so rollback refuses to run or undo them".into(),
             );
         }
-        if let Some((.., plan)) = &target {
+        if let Some(target) = &target {
             let is_blocked = !obstacles.is_empty();
-            let touched = touched_policies(&policies, plan, found, session, is_blocked)?;
+            let touched = touched_policies(&policies, target, found, session, is_blocked)?;
             if !touched.is_empty() {
                 obstacles.push(Stopped::WorkerPolicy(touched).to_string());
             }
@@ -378,34 +375,35 @@ impl Preview {
     }
 
     /// What the checkout declares now for the profile of this machine.
-    fn now(found: &Checkout, session: &Session<'_>) -> Result<ProfilePlan, Failure> {
+    fn now(found: &Checkout, session: &Session<'_>) -> Result<Declared, Failure> {
         let config = session.read_config(&found.repo.path)?;
         let choice = config.choose_profile(&found.remembered, session.os())?;
         let choice = choice.ok_or_else(|| config.no_default(session.os()))?;
-        Ok(config.describe(&choice.profile)?)
+        Ok(Declared::of(&config, &choice.profile)?)
     }
 
-    /// What the revision of the run declares for its profile, the links it makes, and its plan.
+    /// What the revision of the run asks of this machine for its profile.
     fn target(
         run: &Run,
+        found: &Checkout,
         session: &Session<'_>,
-        repo: &Path,
         obstacles: &mut Vec<String>,
-    ) -> Result<Option<(ProfilePlan, Vec<RepoLink>, Plan)>, Failure> {
+    ) -> Result<Option<Target>, Failure> {
         let (Some(revision), Some(profile)) = (&run.revision, &run.profile) else {
             obstacles.push("that run has no revision or no profile to go back to".into());
             return Ok(None);
         };
-        let read = read_commit(repo, &revision.to_string(), |folder, files| {
+        let place = session.place(found.repo.clone());
+        let read = read_commit(&found.repo.path, &revision.to_string(), |folder, files| {
             let pin = PinCheck::new(Rig::load(folder).0.pin, session.release());
             let built = || {
                 let machine = &session.machine;
                 build(&machine.streams.err, folder, &session.home, &machine.interrupt)
             };
             let config = Config::read(Tree::of_commit(folder, files), built);
-            let plan = config.describe(profile).and_then(|described| {
-                let links = config.repo_links(profile)?;
-                Ok((described, links, config.plan(profile, session.os())?))
+            let plan = Declared::of(&config, profile).and_then(|declared| {
+                let plan = config.plan(profile, session.os())?;
+                Ok(Target { declared, plan, skills: skill_plan(&place, &config, profile).ok() })
             });
             (pin, plan)
         });
@@ -428,18 +426,50 @@ impl Preview {
     }
 }
 
-/// Whether a plan has another policy for an Argus worker. A link shows the target revision while the
-/// rollback applies it.
-fn has_other_policy(
-    policies: &WorkerPolicies,
-    home: &Path,
-    now: &ProfilePlan,
-    target: &ProfilePlan,
-    linked: &[Linked],
-) -> bool {
-    let is_meant = |target: &str| policies.includes(&expand_home(Path::new(target), home));
-    let mut links = linked.iter().flat_map(|linked| &linked.links);
-    !target.is_same_at(now, is_meant) || links.any(|link| is_meant(&link.target))
+/// What a revision declares for a profile.
+struct Declared {
+    plan: ProfilePlan,
+    /// Its links, those of skills among them.
+    links: Vec<RepoLink>,
+}
+
+/// The revision a rollback goes to.
+struct Target {
+    declared: Declared,
+    plan: Plan,
+    /// `None` when apply would link no skill, since it cannot tell which.
+    skills: Option<SkillPlan>,
+}
+
+impl Declared {
+    fn of(config: &Config, profile: &str) -> Result<Self, ConfigError> {
+        Ok(Self { plan: config.describe(profile)?, links: config.repo_links(profile)? })
+    }
+
+    fn has_policy(&self, policies: &WorkerPolicies, home: &Path) -> bool {
+        let is_meant = |target: &str| policies.includes(&expand_home(Path::new(target), home));
+        self.plan.declares(is_meant) || self.links.iter().any(|link| is_meant(&link.target))
+    }
+
+    /// Whether this has another policy for an Argus worker than `now`. A link shows the target revision
+    /// while the rollback applies it.
+    fn has_other_policy(
+        &self,
+        now: &Self,
+        policies: &WorkerPolicies,
+        home: &Path,
+        linked: &[Linked],
+    ) -> bool {
+        let is_meant = |target: &str| policies.includes(&expand_home(Path::new(target), home));
+        let links = |declared: &Self| -> BTreeSet<(String, String)> {
+            let links = declared.links.iter().filter(|link| is_meant(&link.target));
+            links.map(|link| (link.target.clone(), link.source.clone())).collect()
+        };
+        let mut changed = linked.iter().flat_map(|linked| &linked.links);
+        !self.plan.is_same_at(&now.plan, is_meant)
+            || links(self) != links(now)
+            || changed.any(|link| is_meant(&link.target))
+    }
 }
 
 /// The worker policies on this machine that applying the plan would change, whatever the checkout
@@ -447,12 +477,13 @@ fn has_other_policy(
 /// starts no program for a value.
 fn touched_policies(
     policies: &WorkerPolicies,
-    plan: &Plan,
+    target: &Target,
     found: &Checkout,
     session: &Session<'_>,
     is_blocked: bool,
 ) -> Result<Vec<&'static str>, Failure> {
-    let (place, state) = (session.place(found.repo.clone()), session.state());
+    let Target { plan, skills, .. } = target;
+    let place = session.place(found.repo.clone());
     let mut own = plan.clone();
     own.calls.retain(|call| {
         let path = |target| expand_home(Path::new(target), &session.home);
@@ -467,8 +498,8 @@ fn touched_policies(
         Values::load(&Tools::new(&place), &own, facts).map_err(Failure::new)?.known
     };
     session.go_on()?;
-    let links = load(&state).map_err(Failure::new)?.links;
-    policies.touched_by(plan, &known, &place, &state, &links).map_err(Failure::new)
+    let touched = policies.touched_by(plan, skills.as_ref(), &known, &place, &session.state());
+    touched.map_err(Failure::new)
 }
 
 /// The names of the steps that only one plan has or that differ.

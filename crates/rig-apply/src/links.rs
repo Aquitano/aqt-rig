@@ -171,6 +171,8 @@ impl<'a> Run<'a> {
     ) -> Result<links::Plan, Stopped> {
         let (home, repo) = (&self.place.home, &self.place.repo.path);
         let mut plan = links::plan(&Input { home, repo, want, clean: &[], recorded, skills })?;
+        // Also one in place, which would be made again if someone removes it before its turn.
+        plan.entries.retain(|entry| !self.leaves(&entry.path));
         for entry in &mut plan.entries {
             if !matches!(entry.action, Action::InTheWay(_) | Action::Create) {
                 continue;
@@ -339,10 +341,11 @@ impl<'a> Run<'a> {
             clean.folders.iter().map(|folder| expand_home(Path::new(folder), home)).collect();
         let repo = &self.place.repo.path;
         let input = Input { home, repo, want: &[], clean: &folders, recorded: &[], skills: false };
-        for one in singly(links::plan(&input)?) {
-            if one.entries.iter().all(|entry| !self.links.declared.contains(&entry.path)) {
-                self.link(one)?;
-            }
+        let is_free = |path: &PathBuf| !self.links.declared.contains(path) && !self.leaves(path);
+        let mut plan = links::plan(&input)?;
+        plan.entries.retain(|entry| is_free(&entry.path));
+        for one in singly(plan) {
+            self.link(one)?;
         }
         Ok(())
     }
@@ -369,9 +372,6 @@ impl<'a> Run<'a> {
         mut plan: links::Plan,
         from: Option<(&Calls<'_>, &Link)>,
     ) -> Result<(), Stopped> {
-        if plan.entries.iter().any(|entry| self.leaves(&entry.path)) {
-            return Ok(());
-        }
         let agreed = plan.entries.iter().any(|entry| self.links.agreed.contains(&entry.path));
         if agreed && !self.is_preview {
             let of_links = |state: &mut State| std::mem::take(&mut state.links);

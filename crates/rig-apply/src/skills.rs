@@ -12,6 +12,7 @@ use rig_state::{
     AgentFolder, AgentSkills, Held, LinkAction, SkillAction, SkillChange, SkillPlan, SkillRecords,
     State, UnreadableFolder, Verdict, skill_records, update,
 };
+use rig_tools::Place;
 
 use crate::item::{self, Item, Kind, Reason};
 use crate::links::{change_of, in_the_way, is_failed, is_real, records_after};
@@ -66,21 +67,20 @@ struct Counted {
     not_linked: Vec<String>,
 }
 
-impl Run<'_> {
-    fn skill_plan(&self, config: &Config, profile: &str) -> Result<SkillPlan, String> {
-        let Self { place, .. } = self;
-        let folders = config.skills(Some(profile)).map_err(|error| error.to_string())?;
-        let variable = |name: &str| place.environment.get(name);
-        let path = process::tool_path(&place.home, variable);
-        let has = |command: &str| process::find(command.as_ref(), &path, variable).is_some();
-        SkillPlan::new(&place.home, &place.repo.path, folders, has)
-            .map_err(|error| error.to_string())
-    }
+/// Which skills of a config a machine links, and where.
+pub fn skill_plan(place: &Place, config: &Config, profile: &str) -> Result<SkillPlan, String> {
+    let folders = config.skills(Some(profile)).map_err(|error| error.to_string())?;
+    let variable = |name: &str| place.environment.get(name);
+    let path = process::tool_path(&place.home, variable);
+    let has = |command: &str| process::find(command.as_ref(), &path, variable).is_some();
+    SkillPlan::new(&place.home, config.tree(), folders, has).map_err(|error| error.to_string())
+}
 
+impl Run<'_> {
     /// The skill links as they stand before the calls, for the one question. Which skill an agent
     /// gets is decided again after the calls, since a step may install a command that a skill needs.
     pub fn expected_skill_links(&mut self, calls: &Calls<'_>) -> Result<links::Plan, Stopped> {
-        let plan = self.skill_plan(calls.config, &calls.plan.profile);
+        let plan = skill_plan(self.place, calls.config, &calls.plan.profile);
         let wants = plan.map(|plan| plan.wants(&self.place.home)).unwrap_or_default();
         let recorded = self.skills.recorded.records.clone();
         self.plan_links(&wants, &recorded, true)
@@ -88,7 +88,7 @@ impl Run<'_> {
 
     pub fn skill_links(&mut self, config: &Config, profile: &str) -> Result<(), Stopped> {
         let home = &self.place.home;
-        let skills = match self.skill_plan(config, profile) {
+        let skills = match skill_plan(self.place, config, profile) {
             Ok(skills) => skills,
             Err(error) => {
                 self.out.gap(Gap::SkillsUnread);
@@ -321,6 +321,10 @@ impl Run<'_> {
                 Verdict::Link => {
                     if let Some(outcome) = outcomes.get(&*links::clean(&skill.path)) {
                         self.count_skill(name, &skill.name, outcome, &mut counted);
+                    } else if self.leaves(&skill.path) {
+                        let target = display(&skill.path, home);
+                        let text = format!("{target}: left as it is for the Argus worker");
+                        self.out.say(Level::Info, "skills", text);
                     }
                 }
             }

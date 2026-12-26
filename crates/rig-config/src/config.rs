@@ -362,6 +362,11 @@ impl Config {
         Ok(ProfilePlan::new(profile, os, found))
     }
 
+    /// What the config was read from.
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
     /// The links of a profile, and those of the skills it gives to agents.
     pub fn repo_links(&self, profile: &str) -> Result<Vec<RepoLink>, ConfigError> {
         let (_, found) = self.checked(profile)?;

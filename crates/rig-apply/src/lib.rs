@@ -25,3 +25,4 @@ pub use run::{
     Attendance, Attended, Env, Extent, Options, Point, Source, SourceError, Stopped, departures,
     run,
 };
+pub use skills::skill_plan;

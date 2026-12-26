@@ -28,7 +28,7 @@ use crate::links::Links;
 use crate::policy::WorkerPolicies;
 use crate::question::Questions;
 use crate::report::{Gap, Ledger, Level, Printer, Report};
-use crate::skills::Skills;
+use crate::skills::{Skills, skill_plan};
 use crate::steps::Steps;
 use crate::text::list;
 
@@ -459,9 +459,9 @@ impl Run<'_> {
         let calls = Calls { plan, config, values: &values, verdicts, files, overwrite };
         self.prepare_worker(Some(&calls))?;
         if let Some(policies) = &self.policies {
+            let skills = skill_plan(self.place, config, &plan.profile).ok();
             let known = &calls.values.known;
-            let touched =
-                policies.touched_by(plan, known, self.place, self.state, &self.links.recorded);
+            let touched = policies.touched_by(plan, skills.as_ref(), known, self.place, self.state);
             let touched = touched.map_err(Stopped::State)?;
             if !touched.is_empty() {
                 return Err(Stopped::WorkerPolicy(touched));

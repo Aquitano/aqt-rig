@@ -161,18 +161,20 @@ impl ProfilePlan {
         Self { profile: name.into(), os, calls }
     }
 
-    /// Whether a call has a target that `is_meant`.
+    /// Whether a call has a target that `is_meant`. A call that links skills names only their folder, so
+    /// none counts here: [`crate::Config::repo_links`] names each skill.
     pub fn declares(&self, is_meant: impl Fn(&str) -> bool) -> bool {
         self.at(&is_meant).next().is_some()
     }
 
-    /// Whether both plans say the same about the targets that `is_meant`.
+    /// Whether both plans say the same about the targets that `is_meant`, skills left out as above.
     pub fn is_same_at(&self, other: &Self, is_meant: impl Fn(&str) -> bool) -> bool {
         self.at(&is_meant).map(|call| &call.does).eq(other.at(&is_meant).map(|call| &call.does))
     }
 
     fn at(&self, is_meant: &impl Fn(&str) -> bool) -> impl Iterator<Item = &PlannedCall> {
-        self.calls.iter().filter(move |call| call.target.as_deref().is_some_and(is_meant))
+        let calls = self.calls.iter().filter(|call| call.kind != PlannedKind::Skills);
+        calls.filter(move |call| call.target.as_deref().is_some_and(is_meant))
     }
 
     pub fn compare(&self, from: &Self) -> PlanComparison {

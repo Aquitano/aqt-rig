@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rig_config::{Pattern, Site, SkillFolder};
+use rig_config::{Pattern, Site, SkillFolder, Tree};
 use rig_native::links::{Want, canonical, make};
 use rig_native::records::LinkRecord;
 use rig_state::{AgentSkills, SkillLayout, SkillPlan, SkillRecords, State, Verdict, skill_records};
@@ -216,7 +216,9 @@ fn every_skill_gets_the_verdict_go_gives() {
         let context = format!("case {n}: {}", questions[n]);
         let records = || SkillRecords { records: case.records.clone(), ..SkillRecords::default() };
         let error = go["Error"].as_str().unwrap();
-        let made = SkillPlan::new(&case.home, &case.repo, &case.folders, |name| name == "there");
+        let made = SkillPlan::new(&case.home, &Tree::on_disk(&case.repo), &case.folders, |name| {
+            name == "there"
+        });
         let plan = match made {
             // Go lists the source also for a profile without skills, for which nothing asks it.
             Ok(plan) if case.folders.is_empty() => plan,
@@ -285,7 +287,7 @@ fn skills_that_cannot_be_listed_are_an_error() {
         requires: BTreeMap::new(),
         at: Site::default(),
     }];
-    let plan = SkillPlan::new(&case.home, &case.repo, &case.folders, |_| true);
+    let plan = SkillPlan::new(&case.home, &Tree::on_disk(&case.repo), &case.folders, |_| true);
     let text = plan.unwrap_err().to_string();
     assert!(text.starts_with("skills: from: nothing/here is no folder of the repo"), "{text}");
 }

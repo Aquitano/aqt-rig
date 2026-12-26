@@ -343,7 +343,7 @@ fn skills(
 ) -> Result<Vec<Agent>, String> {
     let Place { home, repo, .. } = request.place;
     let folders = config.skills(profile).map_err(|error| error.to_string())?;
-    let plan = SkillPlan::new(home, &repo.path, folders, |name| request.place.has_command(name))
+    let plan = SkillPlan::new(home, config.tree(), folders, |name| request.place.has_command(name))
         .map_err(|error| error.to_string())?;
     let want = plan.wants(home);
     let SkillRecords { records: recorded, unreadable } = skill_records(state, home);

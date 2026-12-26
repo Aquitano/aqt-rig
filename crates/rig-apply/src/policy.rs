@@ -8,6 +8,7 @@ use rig_config::{CallKind, Decision, Known, Plan};
 use rig_files::{AfterRelease, Files, State, TargetFile};
 use rig_native::links::{self, Found, clean, located, same_path, target};
 use rig_native::records::{LinkRecord, StateError, StateFolder};
+use rig_state::{SkillPlan, load, skill_records};
 use rig_tools::Place;
 
 use crate::links::path_of;
@@ -52,14 +53,14 @@ impl WorkerPolicies {
     }
 
     /// The policies that applying a plan would write, remove or ask to replace, and those of which nobody
-    /// can tell, such as while a value is missing.
+    /// can tell, such as while a value is missing. Without a plan for skills apply changes none of them.
     pub fn touched_by(
         &self,
         plan: &Plan,
+        skills: Option<&SkillPlan>,
         known: &Known,
         place: &Place,
         state: &StateFolder,
-        recorded: &[LinkRecord],
     ) -> Result<Vec<&'static str>, StateError> {
         let home = &place.home;
         let files = files_of(place, state, &plan.profile, known);
@@ -72,26 +73,45 @@ impl WorkerPolicies {
         targets.retain(|file| !stays(&files, file));
         let mut touched: Vec<_> = targets.iter().map(|file| file.path(home)).collect();
 
-        let mut kept = Vec::new();
+        let before = load(state)?;
+        let (mut wanted, mut waiting) = (Vec::new(), Vec::new());
         for call in &plan.calls {
             let CallKind::Link(link) = &call.kind else { continue };
             let path = path_of(&link.target, home);
-            if !self.includes(&path) {
-                continue;
-            }
             match known.decide(&call.when) {
                 Decision::DoesNotHold(_) => {}
-                Decision::Holds if !shows(&path, &place.repo.path.join(&link.source)) => {
-                    touched.push(path);
-                }
-                Decision::Holds | Decision::Undecided(_) | Decision::Exposes(_) => kept.push(path),
+                Decision::Holds => wanted.push((path, PathBuf::from(&link.source))),
+                Decision::Undecided(_) | Decision::Exposes(_) => waiting.push(path),
             }
         }
-        let recorded = recorded.iter().map(|record| clean(&record.path));
-        touched.extend(recorded.filter(|path| !kept.contains(path)));
+        let recorded = before.links.iter().filter(|record| !waiting.contains(&clean(&record.path)));
+        touched.extend(self.moved(wanted, recorded, place));
+        if let Some(skills) = skills {
+            let wanted = skills.wants(home).into_iter().map(|want| (want.path, want.source));
+            let mut made = skill_records(&before, home);
+            made.records.retain(|record| self.includes(&record.path));
+            let decided = skills.hold(made, home).decided;
+            touched.extend(self.moved(wanted, &decided, place));
+        }
         let is_touched =
             |name: &&str| touched.iter().any(|path| self.at(path).any(|at| at == *name));
         Ok(POLICIES.into_iter().filter(is_touched).collect())
+    }
+
+    /// The links to a policy that apply would make, replace or remove, given each one it wants with its
+    /// source in the repo.
+    fn moved<'r>(
+        &self,
+        wanted: impl IntoIterator<Item = (PathBuf, PathBuf)>,
+        recorded: impl IntoIterator<Item = &'r LinkRecord>,
+        place: &Place,
+    ) -> Vec<PathBuf> {
+        let wanted = wanted.into_iter().filter(|(path, _)| self.includes(path));
+        let (kept, moved): (Vec<_>, Vec<_>) =
+            wanted.partition(|(path, source)| shows(path, &place.repo.path.join(source)));
+        let released = recorded.into_iter().map(|record| clean(&record.path));
+        let released = released.filter(|path| kept.iter().all(|(kept, _)| kept != path));
+        moved.into_iter().map(|(path, _)| path).chain(released).collect()
     }
 }
 

@@ -38,12 +38,12 @@ The ownership records stay the only source for giving a value back. The journal 
 - A rollback runs no install step, no undo and no package manager, and starts no service. A target with a changed step is refused. When the current config cannot be read, there is nothing to compare with, so the rollback goes on and says that it does not know which steps differ. What a step did outside the files stays, and `--dry-run` lists the steps that differ between the two revisions.
 - An edit by a person or an app stays, under the same rules as in every apply.
 - A worker takes its policy as soon as the file changes, so an earlier one could let a job run again that was withdrawn since. A rollback therefore never changes `~/.config/argus/worker.json` or `~/.config/argus/rig-worker.json`, whatever the checkout declares: the last apply may have come from another revision. It is refused in each of these cases:
-  - Applying the target would write, remove, give back or ask to replace a policy on this machine. A policy that is gone counts, and so does one whose value is missing, since nobody can tell what it would say.
+  - Applying the target would write, remove, give back or ask to replace a policy on this machine. A policy that is gone counts, and so does one whose value is missing, since nobody can tell what it would say. So does a skill whose link the target would make, replace or remove where the worker reads its policy through that skill.
   - The target declares a policy in another way than the current config, or only one of the two does. A link that leads there counts, since it shows the target while the rollback applies it.
   - A link on this machine, also one that no config declares, leads the worker to a file in the checkout that differs between the two commits or that only one of them has. Git alone would change it.
   - The current config cannot be read, and the target declares a policy or Rig cannot confirm that both policy files are absent.
 
-  A policy that stays as it is stands in no rollback's way. All of this is checked before the checkout moves. The apply at the target checks the first case again, with the values that revision gets, before its first change. After that it writes to neither path.
+  A policy that stays as it is stands in no rollback's way, and neither does a change of another skill in the same folder. All of this is checked before the checkout moves. The apply at the target checks the first case again, with the values that revision gets, before its first change. After that it writes to neither path.
 - It never pushes, never rewrites shared history, and never installs an older aqt-rig on its own. When the pin of the old revision asks for one, the rollback refuses and says so. The temporary checkout is restored even when apply fails.
 
 ## The target on a machine with `signers`
