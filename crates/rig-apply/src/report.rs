@@ -9,7 +9,8 @@ use crate::item::Item;
 use crate::run::Stopped;
 
 /// How a printed line reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
     Ok,
@@ -22,7 +23,7 @@ pub type Printer<'a> = dyn FnMut(Level, &'static str, &str) + 'a;
 
 /// How a run ended. A single step, file or link that failed is in `result`.
 #[must_use]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Report {
     /// What the state keeps of the run.
     pub result: ApplyResult,

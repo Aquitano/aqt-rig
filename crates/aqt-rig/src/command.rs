@@ -325,8 +325,8 @@ fn asks_for_json(args: &[OsString]) -> bool {
     })
 }
 
-/// Text that `--help` and `--version` print.
-struct Text(String);
+/// Text that a command prints as it is, such as that of `--help`.
+pub struct Text(pub String);
 
 impl Outcome for Text {
     fn tell(&self, screen: &mut Screen) {

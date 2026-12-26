@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use rig_config::{Call, CallKind, Decision, Filled, Known, Waits, Withheld};
 use rig_files::Why;
 use rig_state::{InstalledStep, RecordedAction, State, StepChange, StepOutcome, update};
+use rig_sync::list;
 use rig_tools::{CommandFailed, Env, Outcome, Step};
 
 use crate::item::{self, Item, Kind, Reason};
 use crate::links::path_of;
 use crate::report::{Gap, Level};
 use crate::run::{Calls, Point, Run, Stopped};
-use crate::text::list;
 
 /// What the machine remembers of steps, as this run leaves it.
 pub struct Steps {

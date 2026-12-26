@@ -6,10 +6,8 @@ use rig_status::validate::check;
 use rig_sync::RepoPath;
 use rig_system::{PushedCommit, check_push};
 
-use crate::checkout::build;
 use crate::command::{Command, Operands};
-use crate::outcome::{Answer, Exit, Failure, Outcome};
-use crate::screen::Screen;
+use crate::outcome::{Answer, Exit, Failure, Told};
 use crate::session::Session;
 
 /// What the hook of the clone runs. It takes no lock, since sync's own push runs it while sync holds
@@ -31,7 +29,9 @@ impl Command for PrePush {
             problems_of(session, commit)
         });
         session.go_on()?;
-        Ok(Box::new(Checked { refusal: checked.err().map(|error| error.to_string()) }))
+        let Err(refusal) = checked else { return Ok(Box::new(Told(Exit::Done))) };
+        session.screen.complain(&format!("aqt-rig: {refusal}\n"));
+        Ok(Box::new(Told(Exit::Failed)))
     }
 }
 
@@ -40,9 +40,7 @@ impl Command for PrePush {
 /// deleted goes out while `rig.ts` still names it.
 fn problems_of(session: &Session<'_>, commit: PushedCommit<'_>) -> Result<Vec<String>, String> {
     let PushedCommit { folder, files, changed } = commit;
-    let errors = &session.machine.streams.err;
-    let built = build(errors, folder, &session.home, &session.machine.interrupt)
-        .map_err(|error| error.to_string())?;
+    let built = session.build_plan(folder).map_err(|error| error.to_string())?;
     let is_config = |path: &RepoPath| {
         let is_at = |file: &str| path.as_bytes() == file.as_bytes();
         is_at(RIG_FILE) || built.files.keys().any(|file| is_at(file))
@@ -54,21 +52,4 @@ fn problems_of(session: &Session<'_>, commit: PushedCommit<'_>) -> Result<Vec<St
     };
     let config = Config::read(Tree::of_commit(folder, files), || Ok(built));
     Ok(check(&config, names).iter().map(ToString::to_string).collect())
-}
-
-struct Checked {
-    /// Why git must not push.
-    refusal: Option<String>,
-}
-
-impl Outcome for Checked {
-    fn tell(&self, screen: &mut Screen) {
-        if let Some(refusal) = &self.refusal {
-            screen.complain(&format!("aqt-rig: {refusal}\n"));
-        }
-    }
-
-    fn end(&self) -> Result<Exit, Failure> {
-        Ok(if self.refusal.is_some() { Exit::Failed } else { Exit::Done })
-    }
 }

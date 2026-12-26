@@ -16,7 +16,7 @@ use rig_tools::{Tools, Values};
 use serde::Serialize;
 
 use crate::applying::{Applied, ApplyJson, Applying};
-use crate::checkout::{Checkout, build, git_of};
+use crate::checkout::{Checkout, git_of};
 use crate::command::{Command, Operands};
 use crate::commands::plan::described;
 use crate::commands::resume::leftovers::own_files;
@@ -291,7 +291,7 @@ impl Outcome for RolledBack {
         self.linked.iter().for_each(|linked| linked.tell(screen));
         let links: Vec<_> = self.linked.iter().flat_map(|linked| &linked.links).collect();
         let but = (!links.is_empty()).then(|| format!("what links show: {}", list(&links)));
-        self.applied.tell_match(screen, "the earlier revision", but);
+        self.applied.tell_match(screen, "this machine matches the earlier revision", but);
         screen.info(
             "rollback",
             "applied the earlier revision locally; sync is held until `aqt-rig resume`",
@@ -527,10 +527,7 @@ impl Preview {
         let place = session.place(found.repo.clone());
         let read = read_commit(&found.repo.path, &revision.to_string(), |folder, files| {
             let pin = PinCheck::new(Rig::load(folder).0.pin, session.release());
-            let built = || {
-                let machine = &session.machine;
-                build(&machine.streams.err, folder, &session.home, &machine.interrupt)
-            };
+            let built = || session.build_plan(folder);
             let config = Config::read(Tree::of_commit(folder, files), built);
             let plan = Declared::of(&config, profile).and_then(|declared| {
                 let plan = config.plan(profile, session.os())?;

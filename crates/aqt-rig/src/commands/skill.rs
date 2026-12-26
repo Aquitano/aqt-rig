@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::agent_skill::{
     self, Installed, MAIN, global_folders, install_global, install_local, version_tag,
 };
-use crate::command::{Command, Operands};
+use crate::command::{Command, Operands, Text};
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
@@ -53,15 +53,8 @@ impl Command for Install {
         match scope {
             Scope::Global => {
                 let _held = session.lock_skills()?;
-                for folder in global_folders() {
-                    match install_global(&session.home, &folder, release.as_ref()) {
-                        Ok(installed) => done.installed.push(installed),
-                        Err(error) => {
-                            done.stop = Some(Failure::new(error));
-                            break;
-                        }
-                    }
-                }
+                let ended = install_global(&session.home, release.as_ref(), &mut done.installed);
+                done.stop = ended.err().map(Failure::new);
             }
             Scope::Local => {
                 let _held = session.lock_run()?;
@@ -196,24 +189,12 @@ impl Command for Print {
         let name = operands.first().map_or(MAIN.into(), |name| name.to_string_lossy());
         let files = agent_skill::files();
         match files.iter().find(|(file, _)| *file == name) {
-            Some((_, data)) => Ok(Box::new(Printed(String::from_utf8_lossy(data).into_owned()))),
+            Some((_, data)) => Ok(Box::new(Text(String::from_utf8_lossy(data).into_owned()))),
             None => {
                 let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
                 let names = names.join(", ");
                 Err(Failure::usage(format!("the skill has no file {name}; it has {names}")))
             }
         }
-    }
-}
-
-struct Printed(String);
-
-impl Outcome for Printed {
-    fn tell(&self, screen: &mut Screen) {
-        screen.text(&self.0);
-    }
-
-    fn json(&self) -> serde_json::Result<Json> {
-        Ok(Json::Result(serde_json::json!({ "text": self.0 })))
     }
 }

@@ -37,10 +37,6 @@ impl Schedule {
         let Some(wanted) = &self.wanted else { return Ok(false) };
         self.timer().and_then(|timer| timer.is_overridden(wanted)).map_err(unasked)
     }
-
-    pub fn programs(&self) -> &(dyn Programs + Send + Sync) {
-        &*self.programs
-    }
 }
 
 impl Scheduler for Schedule {
@@ -287,7 +283,7 @@ impl Session<'_> {
         let from = if old.try_exists().is_ok_and(|exists| !exists) {
             format!("{}, which is gone, to release", old.display())
         } else {
-            let release = release_of(schedule.programs(), &old, Some(VERSION_LIMIT));
+            let release = release_of(&*schedule.programs, &old, Some(VERSION_LIMIT));
             let Ok(Some(release)) = release else { return false };
             if release == *running || !back && running.is_older_than(&release) {
                 return false;

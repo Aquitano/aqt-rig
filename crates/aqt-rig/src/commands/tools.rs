@@ -4,8 +4,7 @@ use rig_tools::Tools as Found;
 
 use crate::command::Command;
 use crate::downloads::Policy;
-use crate::outcome::{Answer, Exit, Failure, Outcome};
-use crate::screen::Screen;
+use crate::outcome::{Answer, Exit, Failure, Told};
 use crate::session::Session;
 
 #[derive(clap::Args)]
@@ -28,38 +27,17 @@ impl Command for Tools {
     fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let policy = Policy::read(&self.install_tools).map_err(Failure::usage)?;
         let found = session.repo_to_use("tools")?;
-        let _held = session.lock_run()?;
+        let held = session.lock_run()?;
         let place = session.place(found.repo);
         let tools = Found::new(&place);
         let needed = session.missing_tools(&tools, found.remembered.extensions_off)?;
         if needed.is_empty() {
-            return Ok(Box::new(Ended::HasEverything));
+            drop(held);
+            session.screen.ok("tools", "this machine has every tool the repo needs");
+            return Ok(Box::new(Told(Exit::Done)));
         }
         let retry = "run this tools command again with --install-tools=auto to download";
         let missing = session.install_tools(&tools, policy, &needed, retry)?;
-        Ok(Box::new(if missing.is_empty() { Ended::Installed } else { Ended::StillLacks }))
-    }
-}
-
-/// How it ended. Each download was told as it happened.
-enum Ended {
-    HasEverything,
-    Installed,
-    StillLacks,
-}
-
-impl Outcome for Ended {
-    fn tell(&self, screen: &mut Screen) {
-        match self {
-            Self::HasEverything => screen.ok("tools", "this machine has every tool the repo needs"),
-            Self::Installed | Self::StillLacks => {}
-        }
-    }
-
-    fn end(&self) -> Result<Exit, Failure> {
-        Ok(match self {
-            Self::HasEverything | Self::Installed => Exit::Done,
-            Self::StillLacks => Exit::Failed,
-        })
+        Ok(Box::new(Told(if missing.is_empty() { Exit::Done } else { Exit::Failed })))
     }
 }

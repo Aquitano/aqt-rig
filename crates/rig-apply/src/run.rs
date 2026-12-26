@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
 use std::thread;
 
 use rig_config::{
@@ -16,9 +15,10 @@ use rig_native::atomic::{Whose, sweep};
 use rig_native::joined;
 use rig_native::links::{self, LinkError};
 use rig_native::lock::{Lock, LockError};
+use rig_native::process::Stream;
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{ApplyResult, Moment, Remembered, State, load, skill_records, update};
-use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile};
+use rig_sync::{Contents, Departed, Git, RepoPath, Revision, Scope, SyncSource, TreeFile, list};
 use rig_tools::{
     AskError, Audience, GuardError, Http, LoadError, Place, Runner, SCHEMA, StepLimits, Tools,
     Unguarded, Values, Writers, find_unguarded, is_local_ignored, may_have_local,
@@ -31,7 +31,6 @@ use crate::question::Questions;
 use crate::report::{Gap, Ledger, Level, Printer, Report};
 use crate::skills::{Skills, skill_plan};
 use crate::steps::Steps;
-use crate::text::list;
 
 /// The machine a run works on, and everything it reaches outside its home folder and its repo.
 pub struct Env<'a> {
@@ -278,18 +277,7 @@ pub fn run(env: Env<'_>, options: Options<'_>) -> Report {
         head,
         ..ApplyResult::default()
     };
-    let mut report = Report {
-        result,
-        saved: false,
-        profile: None,
-        plan: None,
-        has_drafts: false,
-        kept: Vec::new(),
-        app_changed: Vec::new(),
-        items: Vec::new(),
-        incomplete: Vec::new(),
-        stopped: None,
-    };
+    let mut report = Report { result, ..Report::default() };
     let before = match load(&state) {
         Ok(before) => before,
         Err(error) => {
@@ -785,20 +773,10 @@ struct Output<'w>(&'w Writers);
 
 impl Write for Output<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        match self.0 {
-            Writers::Own => std::io::stdout().write(bytes),
-            Writers::OwnStderr => std::io::stderr().write(bytes),
-            Writers::To { out, .. } => {
-                out.lock().unwrap_or_else(PoisonError::into_inner).write(bytes)
-            }
-        }
+        self.0.with(Stream::Stdout, |out| out.write(bytes))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        match self.0 {
-            Writers::Own => std::io::stdout().flush(),
-            Writers::OwnStderr => std::io::stderr().flush(),
-            Writers::To { out, .. } => out.lock().unwrap_or_else(PoisonError::into_inner).flush(),
-        }
+        self.0.with(Stream::Stdout, |out| out.flush())
     }
 }

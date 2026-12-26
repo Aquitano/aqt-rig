@@ -270,11 +270,11 @@ impl Applied {
 
     /// Says how the apply ended, unless what stopped it says that.
     pub fn tell_end(&self, screen: &mut Screen) {
-        self.tell_match(screen, "the checkout", None);
+        self.tell_match(screen, "this machine matches the checkout", None);
     }
 
-    /// Says how the apply ended, against `what` it applied and with one more exception.
-    pub fn tell_match(&self, screen: &mut Screen, what: &str, but: Option<String>) {
+    /// Says how the apply ended: `done`, and what keeps that from being all true, with one more exception.
+    pub fn tell_match(&self, screen: &mut Screen, done: &str, but: Option<String>) {
         let failed = &self.report.result.failed;
         if self.report.stopped.is_some() {
             return;
@@ -287,11 +287,10 @@ impl Applied {
             screen.ok("done", "dry run, nothing changed");
         } else {
             let but: Vec<_> = but.into_iter().chain(self.exceptions()).collect();
-            let matches = format!("this machine matches {what}");
             if but.is_empty() {
-                screen.ok("done", matches);
+                screen.ok("done", done);
             } else {
-                screen.warn("done", format!("{matches}, except {}", but.join("; and ")));
+                screen.warn("done", format!("{done}, except {}", but.join("; and ")));
             }
         }
     }
@@ -311,7 +310,7 @@ impl Applied {
     }
 
     /// What keeps the machine from matching the checkout, though nothing failed.
-    pub fn exceptions(&self) -> Option<String> {
+    fn exceptions(&self) -> Option<String> {
         let mut parts = Vec::new();
         if !self.in_the_way.is_empty() {
             parts.push(format!("what is in the way: {}", list(&self.in_the_way)));

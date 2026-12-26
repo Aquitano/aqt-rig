@@ -45,6 +45,17 @@ pub trait Outcome {
     }
 }
 
+/// What a command gives when all there is to say was said while it ran.
+pub struct Told(pub Exit);
+
+impl Outcome for Told {
+    fn tell(&self, _: &mut Screen) {}
+
+    fn end(&self) -> Result<Exit, Failure> {
+        Ok(self.0)
+    }
+}
+
 /// What `--json` prints of an outcome.
 pub enum Json {
     Nothing,

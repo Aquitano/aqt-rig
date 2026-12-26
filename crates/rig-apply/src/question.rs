@@ -6,12 +6,13 @@ use std::path::PathBuf;
 
 use rig_files::{About, Consent, Question};
 use rig_native::links;
+use rig_sync::list;
 use rig_tools::Prompter;
 
 use crate::links::{in_the_way, is_real};
 use crate::report::Level;
 use crate::run::{Attendance, Attended, Calls, Run, Stopped};
-use crate::text::{count, list};
+use crate::text::count;
 
 /// Someone at a terminal. An error is a question the person cancelled.
 pub trait Questions: Prompter {

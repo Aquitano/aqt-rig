@@ -1,21 +1,20 @@
 //! What follows a run that changed the machine: the extensions of the repo, and then the report.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use rig_config::{Machine as Remembered, NamedBy, Repo, Rig, report_token_file};
 use rig_native::links::{clean, same_place};
 use rig_native::lock::{Lock, LockError};
-use rig_native::process::{Stream, Watch};
 use rig_state::{Event, ReportResult, WriterError, load, lock_to_write, update};
 use rig_status::{SCHEMA_VERSION, held_back};
 use rig_system::{
     COLLECT_LIMIT, EVENT_VARIABLE, ExtensionError, ExtensionRun, NodeSearch, Report, Sender,
     Source, extensions_lock, install_extensions, read_token, report_body,
 };
-use rig_tools::{Interrupt, Tool, Tools, Writers};
+use rig_tools::{Interrupt, Tool, Tools};
 
 use crate::commands::status::status_of;
 use crate::editor;
@@ -145,12 +144,16 @@ impl Session<'_> {
             repo: &repo.path,
             own: own.as_deref(),
         };
+        let writers = self.writers();
         let run = ExtensionRun {
             node,
             events,
             status: status.as_bytes(),
             now: &*self.machine.now,
-            output: watch(self.writers()),
+            output: Arc::new(move |stream, bytes| {
+                // A reader that is gone stops no program.
+                let _ = writers.with(stream, |to| to.write_all(bytes));
+            }),
         };
         let failures = run.run().map_err(|error| error.to_string())?;
         for failure in failures {
@@ -234,26 +237,6 @@ impl Session<'_> {
         let report = Report { url, token: token.as_ref(), event, source, version, body: &body };
         report.send(self.machine.http()).map_err(|error| error.to_string())
     }
-}
-
-/// Hands what a program prints to the streams of a command.
-fn watch(writers: Writers) -> Watch {
-    Arc::new(move |stream, bytes| {
-        use std::io::Write;
-        // A reader that is gone stops no program.
-        let _ = match (&writers, stream) {
-            (Writers::Own, Stream::Stdout) => std::io::stdout().write_all(bytes),
-            (Writers::Own, Stream::Stderr) | (Writers::OwnStderr, _) => {
-                std::io::stderr().write_all(bytes)
-            }
-            (Writers::To { out, .. }, Stream::Stdout) => {
-                out.lock().unwrap_or_else(PoisonError::into_inner).write_all(bytes)
-            }
-            (Writers::To { err, .. }, Stream::Stderr) => {
-                err.lock().unwrap_or_else(PoisonError::into_inner).write_all(bytes)
-            }
-        };
-    })
 }
 
 /// Raises the interrupt when `work` takes longer than the limit, which ends the programs it waits for.

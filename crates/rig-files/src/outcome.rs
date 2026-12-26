@@ -150,17 +150,27 @@ impl Addresses {
         }
     }
 
-    pub fn effects(&self) -> Vec<Effect> {
+    /// Each one by its key, or by `None` where no output can name it.
+    pub fn each(&self) -> Vec<Address<Option<&doc::Path>>> {
         match self {
-            Self::Open(list) => list.iter().map(|address| address.effect).collect(),
-            Self::Secret(list) => list.iter().map(|address| address.effect).collect(),
+            Self::Open(list) => list.iter().map(|a| a.with_name(Some(&a.name))).collect(),
+            Self::Secret(list) => list.iter().map(|a| a.with_name(None)).collect(),
         }
+    }
+
+    pub fn effects(&self) -> Vec<Effect> {
+        self.each().iter().map(|address| address.effect).collect()
     }
 }
 
 impl<N> Address<N> {
+    /// The same address by another name.
+    pub fn with_name<M>(&self, name: M) -> Address<M> {
+        Address { name, effect: self.effect, why: self.why }
+    }
+
     pub(crate) fn withheld(&self) -> Address<Withheld> {
-        Address { name: Withheld, effect: self.effect, why: self.why }
+        self.with_name(Withheld)
     }
 }
 

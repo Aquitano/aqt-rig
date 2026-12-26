@@ -92,15 +92,8 @@ impl Command for New {
                 version: version_tag(release.as_ref()),
             }),
             SkillPlace::Global => {
-                for folder in global_folders() {
-                    match install_global(&session.home, &folder, release.as_ref()) {
-                        Ok(installed) => skills.push(installed),
-                        Err(error) => {
-                            stop = Some(Failure::new(error));
-                            break;
-                        }
-                    }
-                }
+                let ended = install_global(&session.home, release.as_ref(), &mut skills);
+                stop = ended.err().map(Failure::new);
             }
             SkillPlace::None => {}
         }

@@ -3,6 +3,7 @@
 use rig_config::{Decision, FileFormat, Known};
 use rig_native::doc::{self, Format};
 use rig_native::records::{Record, StateError};
+use serde::Serialize;
 
 use crate::decide::Files;
 use crate::render::{Wants, render};
@@ -10,7 +11,8 @@ use crate::store::{Held as Content, with_newlines};
 use crate::target::TargetFile;
 
 /// Who put a declared value where it is. It never says what was there before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Held {
     Wrote,
     /// The file already held it when aqt-rig first came to it.

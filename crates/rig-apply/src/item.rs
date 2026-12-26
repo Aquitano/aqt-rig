@@ -271,15 +271,10 @@ fn file_action(outcome: &Outcome) -> (Action, Option<Reason>) {
 
 /// The one reason a file gives back for, or none when its keys do for several.
 fn given_why(addresses: &Addresses) -> Option<Reason> {
-    fn of<N>(list: &[Address<N>]) -> Option<Reason> {
-        let mut given = list.iter().filter(|address| address.effect == Effect::GaveBack);
-        let first = given.next()?.why?;
-        given.all(|address| address.why == Some(first)).then(|| first.into())
-    }
-    match addresses {
-        Addresses::Open(list) => of(list),
-        Addresses::Secret(list) => of(list),
-    }
+    let addresses = addresses.each();
+    let mut given = addresses.iter().filter(|address| address.effect == Effect::GaveBack);
+    let first = given.next()?.why?;
+    given.all(|address| address.why == Some(first)).then(|| first.into())
 }
 
 /// The reason of the kept address that most needs a person.
@@ -295,7 +290,7 @@ fn kept_reason(outcome: &Outcome) -> Reason {
 }
 
 fn keys_of(outcome: &Outcome, unsaved: bool) -> Vec<Key> {
-    let key = |path: Option<&doc::Path>, effect: Effect, why: Option<Why>| Key {
+    let key = |Address { name: path, effect, why }: Address<Option<&doc::Path>>| Key {
         path: path.map(ToString::to_string).unwrap_or_default(),
         segments: path.map(|path| path.0.clone()).unwrap_or_default(),
         withheld: path.is_none() && outcome.format.is_edited_by_key(),
@@ -316,13 +311,5 @@ fn keys_of(outcome: &Outcome, unsaved: bool) -> Vec<Key> {
             | Effect::NotApplied => why.map(Reason::from),
         },
     };
-    match &outcome.addresses {
-        Addresses::Open(list) => list
-            .iter()
-            .map(|address| key(Some(&address.name), address.effect, address.why))
-            .collect(),
-        Addresses::Secret(list) => {
-            list.iter().map(|address| key(None, address.effect, address.why)).collect()
-        }
-    }
+    outcome.addresses.each().into_iter().map(key).collect()
 }

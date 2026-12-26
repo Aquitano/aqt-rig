@@ -136,7 +136,6 @@ struct Origin {
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<Box<RawValue>>,
     available: bool,
-    #[serde(serialize_with = "held_name")]
     held: Held,
     /// The value is optional and unset here, so `or()` gives it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -149,14 +148,6 @@ enum Source {
     Literal,
     Env(String),
     Fact(&'static str),
-}
-
-fn held_name<S: serde::Serializer>(held: &Held, to: S) -> Result<S::Ok, S::Error> {
-    to.serialize_str(match held {
-        Held::Wrote => "wrote",
-        Held::Found => "found",
-        Held::NotYet => "not-yet",
-    })
 }
 
 fn describe(

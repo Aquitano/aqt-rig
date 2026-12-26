@@ -12,13 +12,13 @@ use rig_state::{
     AgentFolder, AgentSkills, Held, LinkAction, SkillAction, SkillChange, SkillPlan, SkillRecords,
     State, UnreadableFolder, Verdict, skill_records, update,
 };
+use rig_sync::list;
 use rig_tools::Place;
 
 use crate::item::{self, Item, Kind, Reason};
 use crate::links::{change_of, in_the_way, is_failed, is_real, records_after};
 use crate::report::{Gap, Level};
 use crate::run::{Calls, Point, Run, Stopped};
-use crate::text::list;
 
 /// The skill links, as far as the run got.
 #[derive(Default)]

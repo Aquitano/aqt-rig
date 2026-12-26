@@ -318,15 +318,8 @@ struct SetUp {
 
 impl Outcome for SetUp {
     fn tell(&self, screen: &mut Screen) {
-        let failed = &self.applied.report.result.failed;
-        if self.timer.is_some() {
-        } else if !failed.is_empty() {
-            screen.fail("failed", failed.join(", "));
-        } else {
-            match self.applied.exceptions() {
-                None => screen.ok("done", "this machine is set up"),
-                Some(but) => screen.warn("done", format!("this machine is set up, except {but}")),
-            }
+        if self.timer.is_none() {
+            self.applied.tell_match(screen, "this machine is set up", None);
         }
     }
 

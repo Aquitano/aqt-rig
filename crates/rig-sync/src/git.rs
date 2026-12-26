@@ -560,48 +560,17 @@ impl<M: Mode> SyncSource for Git<M> {
 
     fn checkout(&self) -> Result<Checkout<Upstream>> {
         let not_ready = |code, message| Ok(Checkout::NotReady { code, message });
-        // One git process answers all of these. `--path-format=absolute` makes the marker paths
-        // usable without another, and the final HEAD query may return 1 before the first commit.
-        let query = [
-            "rev-parse",
-            "--path-format=absolute",
-            "--is-inside-work-tree",
-            "--show-prefix",
-            "--git-path",
-            "MERGE_HEAD",
-            "--git-path",
-            "rebase-merge",
-            "--git-path",
-            "rebase-apply",
-            "--git-path",
-            "CHERRY_PICK_HEAD",
-            "--git-path",
-            "REVERT_HEAD",
-            "--verify",
-            "-q",
-            "HEAD^{commit}",
-        ];
-        let found = match self.run(query) {
+        // Ask the same batch of questions as the Go implementation. `--path-format=absolute`
+        // makes the marker paths usable without another Git process, and the final HEAD query is
+        // allowed to return 1 before the first commit.
+        let start = ["rev-parse", "--path-format=absolute"];
+        let place = ["--is-inside-work-tree", "--show-prefix"];
+        let markers = OPERATIONS.map(|(marker, _)| ["--git-path", marker]);
+        let query = [&start[..], &place, markers.as_flattened()].concat();
+        let found = match self.run(query.iter().chain(&["--verify", "-q", "HEAD^{commit}"])) {
             Ok(found) => found,
-            Err(GitError::Failed { code: 1, .. }) => {
-                // `--verify -q HEAD^{commit}` is the expected answer for an empty checkout.
-                self.run([
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--is-inside-work-tree",
-                    "--show-prefix",
-                    "--git-path",
-                    "MERGE_HEAD",
-                    "--git-path",
-                    "rebase-merge",
-                    "--git-path",
-                    "rebase-apply",
-                    "--git-path",
-                    "CHERRY_PICK_HEAD",
-                    "--git-path",
-                    "REVERT_HEAD",
-                ])?
-            }
+            // `--verify -q HEAD^{commit}` is the expected answer for an empty checkout.
+            Err(GitError::Failed { code: 1, .. }) => self.run(&query)?,
             Err(error) => return Err(error),
         };
         let mut lines: Vec<_> = found
@@ -621,27 +590,11 @@ impl<M: Mode> SyncSource for Git<M> {
             (paths, head)
         } else {
             // A checkout path may contain a newline, which makes the batch output ambiguous. Ask
-            // for each value on its own then.
-            let queries: [&[&str]; 7] = [
-                &["--is-inside-work-tree"],
-                &["--show-prefix"],
-                &["--git-path", "MERGE_HEAD"],
-                &["--git-path", "rebase-merge"],
-                &["--git-path", "rebase-apply"],
-                &["--git-path", "CHERRY_PICK_HEAD"],
-                &["--git-path", "REVERT_HEAD"],
-            ];
-            let mut paths = Vec::with_capacity(queries.len());
-            for query in queries {
-                paths.push(
-                    self.text(
-                        ["rev-parse", "--path-format=absolute"]
-                            .into_iter()
-                            .chain(query.iter().copied()),
-                    )?
-                    .into_bytes(),
-                );
-            }
+            // each value on its own, just as the Go implementation does in that case.
+            let queries = place.chunks(1).chain(markers.as_flattened().chunks(2));
+            let paths = queries
+                .map(|query| self.text(start.iter().chain(query)).map(String::into_bytes))
+                .collect::<Result<Vec<_>>>()?;
             let head = self.resolve("HEAD").ok();
             (paths, head)
         };

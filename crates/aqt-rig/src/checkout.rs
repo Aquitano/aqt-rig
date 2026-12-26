@@ -1,7 +1,7 @@
 //! Which repo a command works on, its config, and what a clone needs before it is applied.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use rig_apply::{Level, is_held_by_pin};
 use rig_config::{
@@ -16,6 +16,7 @@ use rig_tools::{Interrupt, Place, Writer};
 
 use crate::editor;
 use crate::outcome::{ErrorCode, Exit, Failure};
+use crate::screen::print;
 use crate::session::Session;
 
 /// A repo, and what machine.yaml said when it was found.
@@ -212,19 +213,14 @@ pub fn read_config(errors: &Writer, repo: &Path, home: &Path, until: &Interrupt)
     Config::read(Tree::on_disk(repo), || build(errors, repo, home, until))
 }
 
-pub fn build(
+fn build(
     errors: &Writer,
     repo: &Path,
     home: &Path,
     until: &Interrupt,
 ) -> Result<Built, BuildError> {
-    let mut print = |line: &str| {
-        let mut errors = errors.lock().unwrap_or_else(PoisonError::into_inner);
-        // A reader that is gone stops no command.
-        let _ = writeln!(errors, "{line}");
-    };
     let limits = Limits { stop: Arc::clone(until.flag()), ..Limits::default() };
-    evaluate(repo, Some(home), &limits, &mut print)
+    evaluate(repo, Some(home), &limits, &mut |line| print(errors, &format!("{line}\n")))
 }
 
 /// A path for a line of text, quoted when a terminal would not show it as it is.

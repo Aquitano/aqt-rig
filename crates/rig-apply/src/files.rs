@@ -2,24 +2,22 @@
 
 use rig_config::Call;
 use rig_domain::Kept;
-use rig_files::{Addresses, Effect, Outcome, State, TargetFile, Why};
+use rig_files::{Address, Effect, Outcome, State, TargetFile, Why};
+use rig_native::doc;
 use rig_native::links::{Found, display};
+use rig_sync::list;
 use rig_tools::Values;
 
 use crate::item::{self, Item, Reason};
 use crate::links::{path_of, told_of_file};
 use crate::report::{Gap, Level};
 use crate::run::{Calls, Extent, Point, Run, Stopped};
-use crate::text::{count, list};
+use crate::text::count;
 
 const UP_TO_DATE: &str = "up to date";
 
 /// An address by the name the output may give it.
-struct Told {
-    name: Name,
-    effect: Effect,
-    why: Option<Why>,
-}
+type Told = Address<Name>;
 
 enum Name {
     Shown(String),
@@ -28,29 +26,12 @@ enum Name {
 }
 
 fn addresses(outcome: &Outcome) -> Vec<Told> {
-    let whole = || Name::Shown("its content".into());
-    match &outcome.addresses {
-        Addresses::Open(list) => list
-            .iter()
-            .map(|address| Told {
-                name: if address.name.0.is_empty() {
-                    whole()
-                } else {
-                    Name::Shown(address.name.to_string())
-                },
-                effect: address.effect,
-                why: address.why,
-            })
-            .collect(),
-        Addresses::Secret(list) => list
-            .iter()
-            .map(|address| Told {
-                name: if outcome.format.is_edited_by_key() { Name::Withheld } else { whole() },
-                effect: address.effect,
-                why: address.why,
-            })
-            .collect(),
-    }
+    let name = |key: Option<&doc::Path>| match key {
+        Some(key) if !key.0.is_empty() => Name::Shown(key.to_string()),
+        None if outcome.format.is_edited_by_key() => Name::Withheld,
+        Some(_) | None => Name::Shown("its content".into()),
+    };
+    outcome.addresses.each().iter().map(|address| address.with_name(name(address.name))).collect()
 }
 
 /// The names of the addresses that match, or how many keys there are where they have no name to show.

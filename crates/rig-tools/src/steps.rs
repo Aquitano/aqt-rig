@@ -171,22 +171,29 @@ pub enum Writers {
 pub type Writer = Arc<Mutex<dyn Write + Send>>;
 
 impl Writers {
+    /// Lends `work` what a program that writes to `stream` would write to.
+    pub fn with<T>(&self, stream: Stream, work: impl FnOnce(&mut dyn Write) -> T) -> T {
+        let to = match (self, stream) {
+            (Self::Own, Stream::Stdout) => return work(&mut io::stdout()),
+            (Self::Own, Stream::Stderr) | (Self::OwnStderr, _) => return work(&mut io::stderr()),
+            (Self::To { out, .. }, Stream::Stdout) => out,
+            (Self::To { err, .. }, Stream::Stderr) => err,
+        };
+        work(&mut *to.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     fn streams(&self) -> Streams {
-        let (out, err) = match self.clone() {
+        let (out, err) = match self {
             Self::Own => return Streams { output: Sink::Own, ..Streams::default() },
             Self::OwnStderr => return Streams { output: Sink::OwnStderr, ..Streams::default() },
             Self::To { out, err } => (out, err),
         };
-        let is_one = std::ptr::addr_eq(Arc::as_ptr(&out), Arc::as_ptr(&err));
+        let is_one = std::ptr::addr_eq(Arc::as_ptr(out), Arc::as_ptr(err));
         let output = if is_one { Sink::Merged } else { Sink::Captured };
+        let writers = self.clone();
         let watch = Arc::new(move |stream, bytes: &[u8]| {
-            let to = match stream {
-                Stream::Stdout => &out,
-                Stream::Stderr => &err,
-            };
-            let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
             // A terminal that is gone does not stop an install.
-            let _ = to.write_all(bytes).and_then(|()| to.flush());
+            let _ = writers.with(stream, |to| to.write_all(bytes).and_then(|()| to.flush()));
         });
         Streams { output, watch: Some(watch), ..Streams::default() }
     }

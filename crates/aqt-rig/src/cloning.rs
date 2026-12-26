@@ -16,6 +16,7 @@ use rig_sync::{
 use rig_tools::Writer;
 
 use crate::outcome::Failure;
+use crate::screen::print;
 use crate::session::Session;
 
 impl Session<'_> {
@@ -150,8 +151,6 @@ impl Live {
     }
 
     fn print(&self, text: &[u8]) {
-        let mut to = self.to.lock().unwrap_or_else(PoisonError::into_inner);
-        // A reader that is gone stops no clone.
-        let _ = to.write_all(self.shown.text(text).as_bytes()).and_then(|()| to.flush());
+        print(&self.to, &self.shown.text(text));
     }
 }

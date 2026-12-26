@@ -91,22 +91,26 @@ pub fn global_folders() -> [String; 2] {
     ["claude", "codex"].map(skill_folder_of)
 }
 
-/// Installs the skill into one of [`global_folders`].
+/// Installs the skill into each of [`global_folders`], up to the first that fails. `done` gets those
+/// that worked.
 pub fn install_global(
     home: &Path,
-    folder: &str,
     release: Option<&Release>,
-) -> Result<Installed, SkillError> {
-    let path = expand_home(Path::new(folder), home);
-    let above = links::canonical(path.parent().unwrap_or(&path))?;
-    if !links::within(&above, &links::canonical(home)?) {
-        return Err(SkillError::LeavesHome(folder.into()));
+    done: &mut Vec<Installed>,
+) -> Result<(), SkillError> {
+    for folder in global_folders() {
+        let path = expand_home(Path::new(&folder), home);
+        let above = links::canonical(path.parent().unwrap_or(&path))?;
+        if !links::within(&above, &links::canonical(home)?) {
+            return Err(SkillError::LeavesHome(folder));
+        }
+        if let Some(to) = links::target(&path)? {
+            return Err(SkillError::Linked { folder, to });
+        }
+        let shown = links::display(&path.join(NAME), home);
+        done.push(install(&path, shown, release)?);
     }
-    if let Some(to) = links::target(&path)? {
-        return Err(SkillError::Linked { folder: folder.into(), to });
-    }
-    let shown = links::display(&path.join(NAME), home);
-    install(&path, shown, release)
+    Ok(())
 }
 
 /// Installs the skill into the folder of shared skills of a repo.

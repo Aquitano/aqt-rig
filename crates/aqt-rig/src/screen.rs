@@ -14,7 +14,7 @@ const INDENT: usize = 9;
 /// A printed line, as the envelope of `--json` holds it.
 #[derive(Debug, Serialize)]
 pub struct Line {
-    level: &'static str,
+    level: Level,
     label: String,
     text: String,
 }
@@ -67,9 +67,7 @@ impl Screen {
     pub fn line(&mut self, level: Level, label: &str, text: impl AsRef<str>) {
         let text = text.as_ref();
         match &mut self.lines {
-            Some(lines) => {
-                lines.push(Line { level: name(level), label: label.into(), text: text.into() });
-            }
+            Some(lines) => lines.push(Line { level, label: label.into(), text: text.into() }),
             None => print(&self.streams.out, &shown(level, label, text, self.has_color)),
         }
         if let Some(Log { file, now }) = &mut self.log {
@@ -115,15 +113,6 @@ impl Screen {
     }
 }
 
-fn name(level: Level) -> &'static str {
-    match level {
-        Level::Info => "info",
-        Level::Ok => "ok",
-        Level::Warn => "warn",
-        Level::Fail => "fail",
-    }
-}
-
 fn shown(level: Level, label: &str, text: &str, has_color: bool) -> String {
     let text = text.replace('\n', &format!("\n{:INDENT$}", ""));
     if !has_color {
@@ -139,7 +128,7 @@ fn shown(level: Level, label: &str, text: &str, has_color: bool) -> String {
 }
 
 /// A reader that is gone stops no command.
-fn print(to: &Writer, text: &str) {
+pub fn print(to: &Writer, text: &str) {
     let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
     let _ = to.write_all(text.as_bytes()).and_then(|()| to.flush());
 }

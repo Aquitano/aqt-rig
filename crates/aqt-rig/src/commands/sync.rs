@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::applying::{ApplyJson, Decisions};
 use crate::checkout::Checkout;
 use crate::command::Command;
-use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
+use crate::outcome::{Answer, Exit, Failure, Json, Outcome, Told};
 use crate::screen::Screen;
 use crate::session::{Session, run_lock};
 use crate::syncing::Syncing;
@@ -68,7 +68,7 @@ impl Command for Sync {
                 session.afterwards(|_| {});
                 let text = "another aqt-rig run is in progress; this sync stops";
                 session.screen.info("sync", text);
-                return Ok(Box::new(Busy));
+                return Ok(Box::new(Told(Exit::Done)));
             }
             Err(WriterError::Lock(error)) => return Err(error.into()),
             Err(error @ (WriterError::Held { .. } | WriterError::Unreadable(_))) => {
@@ -273,13 +273,6 @@ fn open_log(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)
-}
-
-/// Another run is at work.
-struct Busy;
-
-impl Outcome for Busy {
-    fn tell(&self, _: &mut Screen) {}
 }
 
 /// A sync that ran.
