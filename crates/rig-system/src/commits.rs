@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::panic::resume_unwind;
 use std::path::{Component, Path, PathBuf};
-use std::thread;
 
 use rig_native::atomic::make_private_folder;
 use rig_sync::{Git, GitError, RepoPath};
@@ -320,23 +318,23 @@ impl Commits {
         Ok(())
     }
 
-    /// The folder git takes hooks from, which core.hooksPath moves, and the git folder that worktrees
-    /// share.
-    pub fn hooks_folder(&self) -> Result<(PathBuf, PathBuf)> {
-        let path = |query: &[&str]| -> Result<PathBuf> {
-            let mut path = self.ask(&[&["rev-parse", "--path-format=absolute"], query].concat())?;
-            while path.last().is_some_and(|b| b"\r\n".contains(b)) {
-                path.pop();
-            }
-            // Git for Windows writes slashes.
-            Ok(RepoPath::new(path).local(Path::new("")).components().collect())
-        };
-        let (hooks, shared) = thread::scope(|threads| {
-            let hooks = threads.spawn(|| path(&["--git-path", "hooks"]));
-            let shared = path(&["--git-common-dir"]);
-            (hooks.join().unwrap_or_else(|panic| resume_unwind(panic)), shared)
-        });
-        Ok((hooks?, shared?))
+    /// The folder git takes hooks from, which core.hooksPath moves.
+    pub fn hooks_folder(&self) -> Result<PathBuf> {
+        self.git_path(&["--git-path", "hooks"])
+    }
+
+    /// The git folder that worktrees share.
+    pub fn shared_folder(&self) -> Result<PathBuf> {
+        self.git_path(&["--git-common-dir"])
+    }
+
+    fn git_path(&self, query: &[&str]) -> Result<PathBuf> {
+        let mut path = self.ask(&[&["rev-parse", "--path-format=absolute"], query].concat())?;
+        while path.last().is_some_and(|b| b"\r\n".contains(b)) {
+            path.pop();
+        }
+        // Git for Windows writes slashes.
+        Ok(RepoPath::new(path).local(Path::new("")).components().collect())
     }
 }
 

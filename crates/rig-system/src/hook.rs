@@ -115,7 +115,8 @@ enum Found {
 
 /// Writes aqt-rig's pre-push hook into the clone, or replaces an older one of aqt-rig's.
 pub fn ensure_hook(repo: &Path) -> Result<Hook, HookError> {
-    let (folder, git) = Commits::around(repo).hooks_folder()?;
+    let commits = Commits::around(repo);
+    let folder = commits.hooks_folder()?;
     let path = folder.join("pre-push");
     let found = inspect(&path)?;
     match found {
@@ -123,7 +124,7 @@ pub fn ensure_hook(repo: &Path) -> Result<Hook, HookError> {
         Found::Foreign => return Ok(Hook { place: HookPlace::Foreign, path }),
         Found::Old | Found::Nothing => {}
     }
-    if !within(&canonical(&folder)?, &canonical(&git)?) {
+    if !within(&canonical(&folder)?, &canonical(&commits.shared_folder()?)?) {
         return Ok(Hook { place: HookPlace::Outside, path });
     }
     let failed = |source| HookError::Io { doing: "write", path: path.clone(), source };

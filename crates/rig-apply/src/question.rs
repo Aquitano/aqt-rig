@@ -26,7 +26,14 @@ impl Run<'_> {
         calls: &Calls<'_>,
         plans: [&links::Plan; 2],
     ) -> Result<BTreeSet<PathBuf>, Stopped> {
-        if self.is_preview {
+        // The write pass still reports conflicts. Only a possible yes needs this extra read.
+        let can_agree = match &self.attendance {
+            Attendance::Unattended => false,
+            Attendance::Attended(Attended { terminal, replace_in_the_way, .. }) => {
+                terminal.is_some() || *replace_in_the_way
+            }
+        };
+        if self.is_preview || !can_agree {
             self.go_on()?;
             return Ok(BTreeSet::new());
         }
