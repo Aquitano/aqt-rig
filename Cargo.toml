@@ -25,6 +25,13 @@ todo = "warn"
 unwrap_used = "warn"
 wildcard_enum_match_arm = "warn"
 
+# A backtrace still names the lines of our crates. For a debugger, set CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Without optimizations a call of rig.ts takes about twice the stack, so fewer fit than in a release.
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
