@@ -78,7 +78,7 @@ fn InitFlags.save(f: InitFlags, at: Here, mut out: Printer) -> Machine needs { C
             out.say("ok", "fleet", "saved in ${machine_file(at.home)}")
         }
         if !f.token_file.is_empty() {
-            replace_file(token_file(at.home), token, false)?
+            write_settings(token_file(at.home), token)?
             out.say("ok", "token", "saved in ${token_file(at.home)}")
         }
     } catch { e => fail failed(e.why) }

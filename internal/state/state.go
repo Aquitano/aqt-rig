@@ -731,11 +731,6 @@ func EditFile(path string, data []byte, ready func() error) error {
 	return ReplaceFile(followed(path), data, ready)
 }
 
-// WritePrivate is WriteFile that keeps a link as EditFile does.
-func WritePrivate(path string, data []byte) error {
-	return WriteFile(followed(path), data)
-}
-
 // WriteScript is ReplaceFile for a program: the file gets mode 0755, also over one that could not run.
 func WriteScript(path string, data []byte, ready func() error) error {
 	return write(path, data, func(string) os.FileMode { return 0o755 }, ready)

@@ -225,10 +225,60 @@ func SaveReportToken(home string, token []byte) error {
 	return writePrivate(ReportTokenFile(home), token)
 }
 
-// writePrivate writes a file only its owner may read, also when it was readable before.
+// writePrivate writes a file only its owner may read, also when it was readable before. A link stays,
+// and the file it leads to is written.
 func writePrivate(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
+	err := os.MkdirAll(filepath.Dir(path), 0o750)
+	var file string
+	if err == nil {
+		file, err = settingsTarget(path)
 	}
-	return state.WritePrivate(path, data)
+	if err == nil {
+		err = state.WriteFile(file, data)
+	}
+	if err != nil {
+		return fmt.Errorf("save %s: %w", path, err)
+	}
+	return nil
+}
+
+// settingsTarget follows the links at path to the file they lead to, which need not be there yet. Its
+// folder has to be: no one asked for one behind a link.
+func settingsTarget(path string) (string, error) {
+	at := path
+	for range maxLinks {
+		info, err := os.Lstat(at)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return at, nil
+		case err != nil:
+			return "", err
+		case info.Mode()&fs.ModeSymlink == 0:
+			if at != path && !info.Mode().IsRegular() {
+				return "", errors.New("it is a link to something that is no file")
+			}
+			return at, nil
+		}
+		to, err := os.Readlink(at)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(to) {
+			// Joined as it is written, since a .. after a link leads elsewhere than the cleaned path says.
+			to = filepath.Dir(at) + string(filepath.Separator) + to
+		}
+		folder, name := filepath.Split(to)
+		if name == "" || name == "." || name == ".." {
+			return "", errors.New("it is a link to something that is no file")
+		}
+		folder, err = filepath.EvalSymlinks(folder)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", errors.New("it is a link into a folder that does not exist; create that folder or remove the link")
+		}
+		if err != nil {
+			return "", err
+		}
+		at = filepath.Join(folder, name)
+	}
+	return "", errors.New("it is a link that leads back to itself")
 }

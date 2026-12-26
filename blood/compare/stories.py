@@ -287,6 +287,27 @@ def has(path, text):
     return move
 
 
+def link_text(path, text):
+    """A symbolic link that holds just this text."""
+    def move(w):
+        at = os.path.join(w.home, path)
+        os.makedirs(os.path.dirname(at), exist_ok=True); drop(at)
+        os.symlink(text.replace("/", os.sep), at)
+    return move
+
+
+def leads_to(link, path):
+    """The link is still one, and it leads to a private file at `path`, or to none."""
+    def move(w):
+        at = os.path.join(w.home, link)
+        if not os.path.islink(at): raise AssertionError(f"{w.who}: {link} is no link any more")
+        if path is None:
+            if os.path.isfile(at): raise AssertionError(f"{w.who}: {link} leads to a file")
+        elif os.path.realpath(at) != os.path.realpath(os.path.join(w.home, path)) or not WINDOWS and stat.S_IMODE(os.stat(at).st_mode) != 0o600:
+            raise AssertionError(f"{w.who}: {link} leads to {os.path.realpath(at)}")
+    return move
+
+
 def works(*args):
     """Runs a command whose words the two programs may choose. The next command compares what it left."""
     def move(w):
@@ -547,6 +568,17 @@ STORIES = {
     "upgrade": [src("rig.yaml", "upgrade:\n  every: daily\n  managers: [mise]\n"), unavailable_mise, ("run", "upgrade", "--dry-run"), mise, ("run", "upgrade", "--dry-run"), ("run", "upgrade"), ("run", "upgrade", "--json"), st],
     "self-upgrade": [unavailable_mise, ("run", "self-upgrade", "0.10.0"), from_mise, ("run", "timer", "on"), ("run", "self-upgrade", "0.10.0", "--dry-run"), ("run", "self-upgrade", "0.10.0"), ("run", "self-upgrade", "0.10.0", "--json")],
     "new": [("bare", "new", "ROOT\\fresh"), ("bare", "validate", "--repo", "ROOT\\fresh"), ("bare", "module", "list", "--repo", "ROOT\\fresh"), ("bare", "module", "add", "git", "--repo", "ROOT\\fresh"), ("bare", "module", "outdated", "--repo", "ROOT\\fresh"), ("bare", "module", "update", "--repo", "ROOT\\fresh"), ("bare", "new", "ROOT\\fresh"), ("bare", "new", "ROOT\\two", "--values", "--upgrade", "mise", "--skill", "local", "--json")],
+    # A dotfiles manager keeps the settings of a machine behind links, which may be there before the files.
+    "settings-links": [move for name, flags in (("machine.yaml", ("--id", "new")), ("report.token", ("--report-token-file", "token"))) for move in [
+        lambda w: (drop(os.path.join(w.home, ".config")), drop(os.path.join(w.home, "vault")), write(os.path.join(w.root, "token"), "s3cret\n")),
+        link_text(".config/aqt-rig/" + name, "../../vault/" + name), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, None),
+        lambda w: os.mkdir(os.path.join(w.home, "vault")), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, "vault/" + name), ("run", "init", "--no-timer", *flags),
+        put("vault/" + name, "id: was\n", 0o644), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, "vault/" + name),
+        lambda w: (drop(os.path.join(w.home, "vault", name)), os.makedirs(os.path.join(w.home, "store"), exist_ok=True)),
+        link_text("store/deep", "../vault"), link_text(".config/aqt-rig/" + name, "../../store/deep/../first/" + name), link_text("first/" + name, "../vault/" + name),
+        ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, "vault/" + name),
+        link_text(".config/aqt-rig/" + name, "../../vault"), *([] if name == "machine.yaml" else [("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, None)]),
+        *([] if name == "machine.yaml" else [link_text(".config/aqt-rig/" + name, name), ("run", "init", "--no-timer", *flags), leads_to(".config/aqt-rig/" + name, None)])]],
     # What is beside a new folder, or where a copy waits for its place, can be the owner's.
     "init-beside": [repo_at(".x.aqt-rig-new"), works("init", "ROOT\\home\\.x.aqt-rig-new", "--repo", "ROOT\\home\\x", "--no-timer", "--install-tools", "never"), has(".x.aqt-rig-new/mine.ts", "mine"), has("x/rig.yaml", ""), has("x/mine.ts", None), ("bare", "status", "--repo", "ROOT\\home\\x")],
     "new-beside": [put(".n.aqt-rig-new/mine.ts", "mine"), ("bare", "new", "ROOT\\home\\n", "--yes", "--skill", "none"), has(".n.aqt-rig-new/mine.ts", "mine"), put("e/.aqt-rig-new/mine.ts", "mine"), ("bare", "new", "ROOT\\home\\e", "--yes", "--skill", "none"), has("e/.aqt-rig-new/mine.ts", "mine"),

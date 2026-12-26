@@ -4,6 +4,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use rig_native::atomic::write_private;
+use rig_native::if_there;
 
 use crate::problem::{ConfigError, Problem, Problems};
 use crate::repo::expand_home;
@@ -45,15 +46,42 @@ pub fn save_report_token(home: &Path, token: &[u8]) -> io::Result<()> {
     write_settings(&report_token_file(home), token)
 }
 
-/// Only the user may read the file, also in a `~/.config` that others can look into. A link to it stays,
-/// and the file it leads to is replaced.
+/// Only the user may read the file, also in a `~/.config` that others can look into. A link stays, and
+/// the file it leads to is written.
 fn write_settings(file: &Path, data: &[u8]) -> io::Result<()> {
     let mut folders = fs::DirBuilder::new();
     folders.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folders, 0o750);
     file.parent().map_or(Ok(()), |folder| folders.create(folder))?;
-    write_private(&fs::canonicalize(file).unwrap_or_else(|_| file.into()), data)
+    write_private(&settings_target(file)?, data)
+}
+
+/// Follows the links at `file` to the file they lead to, which need not be there yet. Its folder has to
+/// be: no one asked for one behind a link.
+fn settings_target(file: &Path) -> io::Result<PathBuf> {
+    const MOST_LINKS: usize = 40;
+    let no_file = || io::Error::other("it is a link to something that is no file");
+    let mut at = file.to_path_buf();
+    for _ in 0..MOST_LINKS {
+        match if_there(at.symlink_metadata())? {
+            Some(info) if info.is_symlink() => {}
+            Some(info) if at != file && !info.is_file() => return Err(no_file()),
+            Some(_) | None => return Ok(at),
+        }
+        let to = at.parent().unwrap_or(&at).join(fs::read_link(&at)?);
+        let is_folder = to.as_os_str().to_string_lossy().ends_with(std::path::is_separator);
+        let (Some(folder), Some(name), false) = (to.parent(), to.file_name(), is_folder) else {
+            return Err(no_file());
+        };
+        let folder = if_there(fs::canonicalize(folder))?.ok_or_else(|| {
+            io::Error::other(
+                "it is a link into a folder that does not exist; create that folder or remove the link",
+            )
+        })?;
+        at = folder.join(name);
+    }
+    Err(io::Error::other("it is a link that leads back to itself"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

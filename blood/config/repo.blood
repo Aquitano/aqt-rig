@@ -87,6 +87,40 @@ pub fn read_machine(home: str) -> Machine needs { std.sys.Fs } fails { Problem }
 /// The file with the token a report sends.
 fn token_file(home: str) -> str { join_path(home, ".config/aqt-rig/report.token") }
 
+/// Writes a settings file of this machine, which only its owner may read. A link stays, and the file it
+/// leads to is written.
+fn write_settings(file: str, data: [u8]) needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
+    try {
+        try { make_folders(folder_of(file), 0o750)? } catch { e => fail trouble(e) }
+        replace_file(settings_target(file)?, data, false)?
+    } catch { e => fail Trouble { why: "save ${file}: ${e.why}" } }
+}
+
+/// Follows the links at `file` to the file they lead to, which need not be there yet. Its folder has to
+/// be: no one asked for one behind a link.
+fn settings_target(file: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let no_file = Trouble { why: "it is a link to something that is no file" }
+    let at = file.clone()
+    for _ in 0u64..40 {
+        let found: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.lstat(at)
+        match found {
+            .Err(e) => if is_missing(e) { return at } else { fail trouble(e) },
+            .Ok(info) => match info.kind {
+                .Symlink => {},
+                .File => return at,
+                _ => if at == file { return at } else { fail no_file },
+            },
+        }
+        let to = try { std.sys.Fs.read_link(at)? } catch { e => fail trouble(e) }
+        let next = join_path(folder_of(at), to)
+        let name = name_of(next)
+        if name.is_empty() || name == "." || name == ".." || to.ends_with("/") || on_windows() && to.ends_with("\\") { fail no_file }
+        if look_for(folder_of(next))?.is_none() { fail Trouble { why: "it is a link into a folder that does not exist; create that folder or remove the link" } }
+        at = try { join_path(clean_path(std.sys.Fs.resolve(folder_of(next))?), name) } catch { e => fail trouble(e) }
+    }
+    fail Trouble { why: "it is a link that leads back to itself" }
+}
+
 /// Writes `machine.yaml`, unless it says the same already, and tells whether it changed.
 fn save_machine(home: str, machine: Machine) -> bool needs { std.sys.Fs, std.sys.FsSys } fails { Trouble } {
     let file = machine_file(home)
@@ -98,7 +132,7 @@ fn save_machine(home: str, machine: Machine) -> bool needs { std.sys.Fs, std.sys
     if !machine.report_url.is_empty() { text.push("report:\n    url: ${yaml_text(machine.report_url)}\n") }
     if machine.self_upgrade { text.push("self_upgrade: \"on\"\n") }
     if !machine.signers.is_empty() { text.push("signers: ${yaml_text(machine.signers)}\n") }
-    replace_file(canonical(file), text, false)?
+    write_settings(file, text)?
     true
 }
 

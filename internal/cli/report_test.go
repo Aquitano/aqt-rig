@@ -1,11 +1,15 @@
 package cli_test
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -258,6 +262,113 @@ func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	data := h.last(t, 1).body
 	if body := decoded[status.Uncollected](t, data); body.Machine.ID != "m-7f3a" || !strings.Contains(body.Error, "machine.yaml") {
 		t.Errorf("init report with an unreadable machine.yaml:\n%s", data)
+	}
+}
+
+// A dotfiles manager keeps the settings of a machine behind links, which may be there before the files.
+func TestInitWritesItsSettingsWhereALinkLeads(t *testing.T) {
+	const token = "s3cret"
+	vault := func(f *fixture, name string) string { return filepath.Join(f.home, "vault", name) }
+	folder := func(f *fixture, path string) {
+		f.t.Helper()
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	link := func(f *fixture, to, at string) {
+		f.t.Helper()
+		folder(f, filepath.Dir(at))
+		if err := os.Symlink(filepath.FromSlash(to), at); err != nil {
+			f.t.Skipf("no links here: %v", err)
+		}
+	}
+	// Each gets the settings file, which it makes a link, and returns where that leads, or nothing when
+	// nothing may be written.
+	scenarios := map[string]func(f *fixture, file, name string) string{
+		"to a file": func(f *fixture, file, name string) string {
+			link(f, "../../vault/"+name, file)
+			f.write(f.home, "vault/"+name, "id: was\n")
+			if err := os.Chmod(vault(f, name), 0o644); err != nil {
+				f.t.Fatal(err)
+			}
+			return vault(f, name)
+		},
+		"to a file that is not there yet": func(f *fixture, file, name string) string {
+			link(f, "../../vault/"+name, file)
+			folder(f, filepath.Join(f.home, "vault"))
+			return vault(f, name)
+		},
+		"through links in other folders": func(f *fixture, file, name string) string {
+			folder(f, filepath.Join(f.home, "vault"))
+			link(f, "../vault", filepath.Join(f.home, "store", "deep"))
+			// The folder above store/deep is the one above vault.
+			link(f, "../../store/deep/../first/"+name, file)
+			link(f, vault(f, name), filepath.Join(f.home, "first", name))
+			return vault(f, name)
+		},
+		"into a folder that is not there": func(f *fixture, file, name string) string {
+			link(f, "../../vault/"+name, file)
+			return ""
+		},
+		"to itself": func(f *fixture, file, name string) string {
+			link(f, name, file)
+			return ""
+		},
+		"to a folder": func(f *fixture, file, _ string) string {
+			folder(f, filepath.Join(f.home, "vault"))
+			link(f, "../../vault", file)
+			return ""
+		},
+	}
+	for scenario, prepare := range scenarios {
+		for _, name := range []string{"report.token", "machine.yaml"} {
+			t.Run(name+" "+scenario, func(t *testing.T) {
+				f := setup(t)
+				f.committed()
+				f.write(f.dir, "token", token+"\n")
+				file := filepath.Join(f.home, ".config", "aqt-rig", name)
+				to := prepare(f, file, name)
+				if name == "report.token" {
+					f.write(f.home, ".config/aqt-rig/machine.yaml", "id: was\n")
+				}
+				was, err := os.Readlink(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args, want := []string{"--repo", f.repo, "init", "--no-timer", "--id", "new"}, "id: new\n"
+				if name == "report.token" {
+					args, want = []string{"--repo", f.repo, "init", "--no-timer", "--report-token-file", "token"}, token+"\n"
+				}
+				behind := func() string {
+					entries, err := os.ReadDir(filepath.Join(f.home, "vault"))
+					return fmt.Sprint(entries, errors.Is(err, fs.ErrNotExist))
+				}
+				before := behind()
+				code := f.run(args...)
+				if said := f.out.String() + f.err.String(); strings.Contains(said, token) {
+					t.Errorf("init shows the token:\n%s", said)
+				}
+				if now, err := os.Readlink(file); err != nil || now != was {
+					t.Errorf("the link leads to %q, %v, and before to %q", now, err, was)
+				}
+				if to == "" {
+					if code != 1 || !strings.Contains(f.err.String(), file) {
+						t.Errorf("exit %d, want 1 with the name of the file:\n%s", code, f.err.String())
+					}
+					if after := behind(); after != before {
+						t.Errorf("init left %s behind the link, and before there was %s", after, before)
+					}
+					return
+				}
+				data, err := os.ReadFile(to)
+				if code != 0 || err != nil || !strings.Contains(string(data), want) {
+					t.Errorf("exit %d, and %s holds %q, %v:\n%s", code, to, data, err, f.err.String())
+				}
+				if info, err := os.Stat(to); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o600) {
+					t.Errorf("%s has %v, %v, want 0600", to, info, err)
+				}
+			})
+		}
 	}
 }
 
