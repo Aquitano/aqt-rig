@@ -34,7 +34,10 @@ func (r *run) verify(head, upstream, target string) error {
 	if err != nil {
 		return err
 	}
-	newest := newestSigned(incoming)
+	newest, stray := newestSigned(incoming)
+	if stray != nil {
+		return r.blockUnverified(fmt.Sprintf("%s %q comes from a history that shares no commit with this checkout, and no commit a key in %s signed here merges it; %s", short(stray.Hash), stray.Subject, signers, remedy))
+	}
 	scope, err := r.trustedScope(head, upstream, newest)
 	if err != nil {
 		return err
@@ -139,21 +142,31 @@ func (r *run) canVerify(signers string) (string, error) {
 }
 
 // newestSigned lists the signed incoming commits that no other signed incoming commit descends
-// from. incoming lists each commit before its parents.
-func newestSigned(incoming []git.Incoming) []string {
+// from. incoming lists each commit before its parents. The key may have signed commits of other
+// repositories too, so one counts only when a chain of its parents leads to a commit the checkout
+// has. stray is a commit without such a chain that no counted commit descends from: once the
+// checkout had it, the signed commits that follow it in its own repository would count.
+func newestSigned(incoming []git.Incoming) (newest []string, stray *git.Incoming) {
+	foreign := map[string]bool{}
+	for _, c := range slices.Backward(incoming) {
+		foreign[c.Hash] = !slices.ContainsFunc(c.Parents, func(parent string) bool { return !foreign[parent] })
+	}
 	below := map[string]bool{}
-	var newest []string
-	for _, c := range incoming {
-		if c.Signed && !below[c.Hash] {
+	for i, c := range incoming {
+		counts := c.Signed && !foreign[c.Hash]
+		if counts && !below[c.Hash] {
 			newest = append(newest, c.Hash)
 		}
-		if c.Signed || below[c.Hash] {
+		if foreign[c.Hash] && !below[c.Hash] && stray == nil {
+			stray = &incoming[i]
+		}
+		if counts || below[c.Hash] {
 			for _, parent := range c.Parents {
 				below[parent] = true
 			}
 		}
 	}
-	return newest
+	return newest, stray
 }
 
 // configChanges lists the files outside skill folders, own or copied, that differ between two

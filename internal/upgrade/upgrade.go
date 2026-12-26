@@ -99,7 +99,7 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		}
 		return result, nil
 	}
-	held, err := lock.Take(lockFile(env.Store))
+	held, err := env.Store.LockToWrite(lockFile(env.Store))
 	if err != nil {
 		return result, err
 	}

@@ -51,8 +51,11 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 		return nil
 	}
 	store := state.Open(sys.Home)
-	held, err := lock.Take(extensions.LockFile(store))
+	held, err := store.LockToWrite(extensions.LockFile(store))
 	switch {
+	case errors.Is(err, state.ErrRollbackHold):
+		say(apply.Info, "extension", "none run while a rollback holds this machine")
+		return nil
 	case errors.Is(err, lock.ErrHeld):
 		say(apply.Info, "extension", "another aqt-rig run is running the extensions; this run skips them")
 		return nil

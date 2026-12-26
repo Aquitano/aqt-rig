@@ -114,7 +114,7 @@ func TestSelfUpgradeOfABinaryMiseDidNotInstallPrintsTheStepsAndExits3(t *testing
 	f := withRig(t)
 	f.executable = binary
 	out := f.expect(3, "--repo", f.repo, "self-upgrade", "0.10.0")
-	if len(f.machine.ranOfRig()) > 0 || !strings.Contains(out, "releases/tag/v0.10.0") || !strings.Contains(out, "cmd/aqt-rig@v0.10.0") || !strings.Contains(out, "mise use -g --pin "+rigTool+"@0.10.0") {
+	if len(f.machine.ranOfRig()) > 0 || !strings.Contains(out, "releases/tag/v0.10.0") || !strings.Contains(out, "verify the archive") || !strings.Contains(out, "mise use -g --pin "+rigTool+"@0.10.0") {
 		t.Errorf("ran %v:\n%s", f.machine.ranOfRig(), out)
 	}
 }

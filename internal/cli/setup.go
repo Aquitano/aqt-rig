@@ -290,9 +290,10 @@ func checkout(ctx context.Context, sys *System, p printer, repo string, args []s
 var errRunning = errors.New("another aqt-rig run is in progress; run this again when it ends")
 
 // takeRunLock takes the lock sync holds, so a manual apply and the one a sync runs never
-// change the same files at once.
+// change the same files at once. It fails while a rollback holds the machine.
 func takeRunLock(sys *System) (*lock.Lock, error) {
-	held, err := lock.Take(sync.LockFile(state.Open(sys.Home)))
+	store := state.Open(sys.Home)
+	held, err := store.LockToWrite(sync.LockFile(store))
 	if errors.Is(err, lock.ErrHeld) {
 		return nil, errRunning
 	}
@@ -423,7 +424,12 @@ func timerUsable(sys *System, system config.OS) error {
 	return nil
 }
 
+// turnOn schedules sync. It takes no lock, since launchd starts a sync as soon as it has the job, and
+// that sync looks for a rollback hold under its own.
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
+	if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+		return err
+	}
 	spec, rig, err := jobSpec(sys, m)
 	if err != nil {
 		return err
@@ -457,7 +463,7 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 		return
 	}
 	spec, rig, err := jobSpec(sys, m)
-	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() {
+	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() || state.Open(sys.Home).EnsureNoRollbackHold() != nil {
 		return
 	}
 	if s, err := scheduler(sys, m); err == nil {
@@ -584,6 +590,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
+			if !dryRun {
+				if err := state.Open(sys.Home).EnsureNoRollbackHold(); err != nil {
+					return fail(ExitFailed, err)
+				}
+			}
 			m, _, err := g.repoAndOS(sys, "upgrade")
 			if err != nil {
 				return fail(ExitFailed, err)
