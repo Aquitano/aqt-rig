@@ -692,8 +692,8 @@ func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
 	if _, after := os.Lstat(dir); err == nil || !errors.Is(seen, fs.ErrNotExist) || !errors.Is(after, fs.ErrNotExist) {
 		t.Fatalf("clone: %v; the repo was there during it: %v, after it: %v", err, seen, after)
 	}
-	if err := os.MkdirAll(filepath.Join(parent, ".repo.aqt-rig-clone", "clone", ".git"), 0o700); err != nil {
-		t.Fatal(err)
+	if left, _ := os.ReadDir(parent); len(left) != 0 {
+		t.Errorf("the clone left %v", left)
 	}
 	if err := git.Clone(t.Context(), origin, dir, nil, io.Discard); err != nil {
 		t.Fatal(err)
@@ -704,19 +704,79 @@ func TestACloneCutOffLeavesNoRepoAndTheNextOneIsWhole(t *testing.T) {
 	}
 }
 
-// A folder at the place of a cut-off clone that aqt-rig did not make is not removed.
-func TestACloneLeavesAFolderItDidNotMake(t *testing.T) {
+// A clone removes only what it made itself, whatever is beside the repo under the names it uses. An
+// earlier release cloned in .repo.aqt-rig-clone/clone and removed what was there.
+func TestACloneRemovesNothingItDidNotMake(t *testing.T) {
+	for i := range 4 {
+		fails, alone := i%2 == 1, i < 2
+		parent, elsewhere := t.TempDir(), t.TempDir()
+		source := filepath.Join(parent, ".repo.aqt-rig-clone", "clone")
+		link := filepath.Join(parent, ".repo.aqt-rig-clone-1")
+		if err := errors.Join(os.MkdirAll(source, 0o700), os.WriteFile(filepath.Join(source, "rig.yaml"), nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, source, "init", "-q")
+		commitAll(t, source, "a")
+		mine := []string{filepath.Join(source, "untracked"), filepath.Join(elsewhere, "linked")}
+		if !alone {
+			mine = append(mine, filepath.Join(parent, ".repo.aqt-rig-clone", "beside"))
+		}
+		for _, file := range mine {
+			if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(elsewhere, link); err != nil && runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		from := source
+		if fails {
+			from = filepath.Join(parent, "missing")
+		}
+		before, _ := os.ReadDir(parent)
+		dir := filepath.Join(parent, "repo")
+		if err := git.Clone(t.Context(), from, dir, nil, io.Discard); (err != nil) != fails {
+			t.Errorf("clone of %s: %v", from, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "rig.yaml")); (err != nil) != fails {
+			t.Errorf("the clone of %s: %v", from, err)
+		}
+		for _, file := range mine {
+			if data, err := os.ReadFile(file); string(data) != "mine" {
+				t.Errorf("%s holds %q, %v", file, data, err)
+			}
+		}
+		want := len(before)
+		if !fails {
+			want++
+		}
+		if after, _ := os.ReadDir(parent); len(after) != want {
+			t.Errorf("the clone left %v, and before there was %v", after, before)
+		}
+	}
+}
+
+// A filter of the owner's runs in the unfinished clone and may write beside it.
+func TestAFailedCloneKeepsWhatAFilterWroteBesideIt(t *testing.T) {
 	origin, parent := t.TempDir(), t.TempDir()
 	gitIn(t, origin, "init", "-q")
-	mine := filepath.Join(parent, ".repo.aqt-rig-clone", "rig.yaml")
-	if err := errors.Join(os.Mkdir(filepath.Dir(mine), 0o700), os.WriteFile(mine, nil, 0o600)); err != nil {
-		t.Fatal(err)
+	for file, text := range map[string]string{".gitattributes": "rig.yaml filter=x\n", "rig.yaml": "a\n"} {
+		if err := os.WriteFile(filepath.Join(origin, file), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := git.Clone(t.Context(), origin, filepath.Join(parent, "repo"), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "move that folder away") {
-		t.Errorf("clone: %v", err)
+	commitAll(t, origin, "a")
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	for i, setting := range [][2]string{{"filter.x.required", "true"}, {"filter.x.smudge", "echo mine > ../retained; exit 1"}} {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
-	if _, err := os.Stat(mine); err != nil {
-		t.Error(err)
+	if err := git.Clone(t.Context(), origin, filepath.Join(parent, "repo"), nil, io.Discard); err == nil {
+		t.Fatal("the clone did not fail")
+	}
+	kept, _ := filepath.Glob(filepath.Join(parent, ".repo.aqt-rig-clone*", "*"))
+	if len(kept) != 1 || filepath.Base(kept[0]) != "retained" {
+		t.Errorf("beside the clone is %v, want only retained", kept)
 	}
 }
 

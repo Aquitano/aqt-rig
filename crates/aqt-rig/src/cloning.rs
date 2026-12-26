@@ -18,19 +18,22 @@ use crate::outcome::Failure;
 use crate::session::Session;
 
 impl Session<'_> {
-    /// Clones beside the folder and moves the finished clone there, so one that was cut off never
-    /// stands in the way of the next. The caller holds the run lock, so no other clone is at work. The
-    /// hook runs last, so it sees the folder that stays, and a clone whose hook fails stays too.
+    /// Clones into a new folder beside this one and moves the finished clone there, so one that was cut
+    /// off never stands in the way of the next. Only what this clone made is removed, so what a killed one
+    /// left stays there. The hook runs last, so it sees the folder that stays, and a clone whose hook
+    /// fails stays too.
     pub fn clone_repo(&self, url: &OsStr, folder: &Path) -> Result<(), Failure> {
         let failed =
             |error: io::Error| Failure::new(format!("clone into {}: {error}", folder.display()));
         let mut name = OsString::from(".");
         name.push(folder.file_name().unwrap_or_default());
-        name.push(".aqt-rig-clone");
-        let beside = folder.with_file_name(name);
-        let partial = beside.join(CLONE);
-        fs::create_dir_all(folder.parent().unwrap_or(folder)).map_err(failed)?;
-        remove_cut_off(&beside)?;
+        name.push(".aqt-rig-clone-");
+        let parent = folder.parent().unwrap_or(folder);
+        fs::create_dir_all(parent).map_err(failed)?;
+        // Kept, since a filter of the owner's may leave something beside the clone.
+        let beside = tempfile::Builder::new().prefix(&name).tempdir_in(parent);
+        let beside = beside.map_err(failed)?.keep();
+        let partial = beside.join("clone");
         let attendance = match self.is_at_terminal() {
             true => Attendance::Terminal,
             false => Attendance::Unattended,
@@ -64,16 +67,18 @@ impl Session<'_> {
             }
             Ok(commit)
         };
-        let commit = match cloned() {
-            Ok(commit) => commit,
-            Err(failure) => {
-                remove_cut_off(&beside)?;
-                return Err(failure);
-            }
-        };
-        fs::rename(&partial, folder).map_err(failed)?;
-        // It stays when a filter of the owner's left something there.
+        let moved = cloned().and_then(|commit| {
+            fs::rename(&partial, folder).map_err(failed)?;
+            Ok(commit)
+        });
+        let removed =
+            if moved.is_err() { if_there(fs::remove_dir_all(&partial)) } else { Ok(None) };
+        // It stays with what a filter left there.
         let _ = fs::remove_dir(&beside);
+        let commit = moved.map_err(|failure| match &removed {
+            Ok(_) => failure,
+            Err(error) => unremoved(failure, &partial, error),
+        })?;
         // Git runs no hook for a clone without a commit.
         commit.map_or(Ok(()), |commit| {
             ended(start_clone_hook(folder, &commit, attendance, watch.clone()))
@@ -81,26 +86,11 @@ impl Session<'_> {
     }
 }
 
-/// The folder that git clones into. The one it is in holds nothing else.
-const CLONE: &str = "clone";
-
-/// Removes what a clone that was cut off left in `beside`. Anything but its folder is someone's own.
-fn remove_cut_off(beside: &Path) -> Result<(), Failure> {
-    let shown = beside.display();
-    let failed = |error: io::Error| {
-        Failure::new(format!("remove a clone that was cut off at {shown}: {error}"))
-    };
-    let Some(entries) = if_there(fs::read_dir(beside)).map_err(failed)? else { return Ok(()) };
-    for entry in entries {
-        let name = entry.map_err(failed)?.file_name();
-        if name != CLONE {
-            let name = name.to_string_lossy();
-            return Err(Failure::new(format!(
-                "aqt-rig clones in {shown} first, and {name} there is not from a clone of its own; move that folder away"
-            )));
-        }
-    }
-    fs::remove_dir_all(beside).map_err(failed)
+/// The failure of a clone that also could not be removed.
+fn unremoved(failure: Failure, partial: &Path, error: &io::Error) -> Failure {
+    let why = failure.message.unwrap_or_default();
+    let message = format!("{why}\n{} is left of the clone: {error}", partial.display());
+    Failure { message: Some(message), ..failure }
 }
 
 /// What git prints about a URL, without its login.

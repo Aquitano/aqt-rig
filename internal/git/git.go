@@ -921,9 +921,10 @@ func Init(ctx context.Context, dir, branch string) error {
 
 // Clone clones from into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone. Its error shows the URL
-// as ShownURL does. git clones into a folder beside dir, which takes its place once it is whole, so a
-// clone that is cut off leaves nothing at dir, and the next one starts over. The post-checkout hook runs
-// after that, so it sees the folder that stays, and a clone whose hook fails stays next to the error.
+// as ShownURL does. git clones into a new folder beside dir, which takes its place once it is whole, so
+// a clone that is cut off leaves nothing at dir, and the next one starts over. Only what this clone made
+// is removed, so what a killed one left stays beside dir. The post-checkout hook runs last, so it sees
+// the folder that stays, and a clone whose hook fails stays next to the error.
 func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress io.Writer) error {
 	env := inherited()
 	if terminal == nil {
@@ -932,11 +933,16 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		defer cancel()
 		env = append(env, quietEnv...)
 	}
-	beside := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone")
-	partial := filepath.Join(beside, "clone")
-	if err := removeCutOff(beside); err != nil {
-		return err
+	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+		return fmt.Errorf("clone into %s: %w", dir, err)
 	}
+	beside, err := os.MkdirTemp(filepath.Dir(dir), "."+filepath.Base(dir)+".aqt-rig-clone-*")
+	if err != nil {
+		return fmt.Errorf("clone into %s: %w", dir, err)
+	}
+	partial := filepath.Join(beside, "clone")
+	// It stays when a filter of the owner's left something there.
+	defer func() { _ = os.Remove(beside) }()
 	shown := func(text string) string { return command.WithoutLogins(strings.ReplaceAll(text, from, ShownURL(from))) }
 	run := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", args...)
@@ -965,12 +971,12 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 	}
 	head, err := clone()
 	if err != nil {
-		return errors.Join(err, os.RemoveAll(beside))
+		return errors.Join(err, os.RemoveAll(partial))
 	}
 	if err := os.Rename(partial, dir); err != nil {
-		return err
+		return errors.Join(err, os.RemoveAll(partial))
 	}
-	// A filter of the owner's may have left something there.
+	// The hook does not see it, as it sees none after a clone by git.
 	_ = os.Remove(beside)
 	if head == "" {
 		// git runs no hook for a clone without a commit.
@@ -983,24 +989,6 @@ func Clone(ctx context.Context, from, dir string, terminal io.Reader, progress i
 		runHook = []string{"-C", dir, "-c", `alias.run-hook=!f() { hook="$(git rev-parse --git-path hooks)/post-checkout"; [ ! -x "$hook" ] || "$hook" "$@"; }; f`, "run-hook"}
 	}
 	return run(append(runHook, strings.Repeat("0", len(head)), head, "1")...)
-}
-
-// removeCutOff removes what a clone that was cut off left in beside. It holds a folder clone and nothing
-// else, so anything else there is someone's own.
-func removeCutOff(beside string) error {
-	entries, err := os.ReadDir(beside)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("look for a clone that was cut off: %w", err)
-	}
-	for _, entry := range entries {
-		if entry.Name() != "clone" {
-			return fmt.Errorf("aqt-rig clones in %s first, and %s there is not from a clone of its own; move that folder away", beside, entry.Name())
-		}
-	}
-	if err := os.RemoveAll(beside); err != nil {
-		return fmt.Errorf("remove a clone that was cut off: %w", err)
-	}
-	return nil
 }
 
 // ShownURL is a URL as output may show it: without the login of an http or https URL, where the name
