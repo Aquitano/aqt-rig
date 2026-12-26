@@ -1290,10 +1290,9 @@ func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignor
 // of the file on disk against the one in HEAD's tree. A folder is compared file by file: the
 // regular files under it on disk against those HEAD's tree holds under it. Ignore rules, index
 // flags and a repo nested in Dir do not change the answer. A file that equals HEAD, or that
-// neither disk nor HEAD holds, is missing from the result. read holds what some of files held when
-// they were read, nil for one that was not there. Such a file departs as well when HEAD does not
-// hold that, since the disk may have changed since.
-func (r Repo) Departures(ctx context.Context, files []string, read map[string][]byte) ([]Departed, error) {
+// neither disk nor HEAD holds, is missing from the result. Each read holds the bytes used by one
+// reader, nil for a missing file. The same file must match HEAD every time it was read.
+func (r Repo) Departures(ctx context.Context, files []string, reads ...map[string][]byte) ([]Departed, error) {
 	var departed []Departed
 	var regular []string
 	onDisk := map[string]bool{}
@@ -1331,32 +1330,21 @@ func (r Repo) Departures(ctx context.Context, files []string, read map[string][]
 			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
-	read = maps.Clone(read)
-	maps.DeleteFunc(read, func(file string, _ []byte) bool {
-		return slices.ContainsFunc(departed, func(d Departed) bool { return d.File == file })
-	})
-	since, err := r.departedSince(ctx, read, head)
-	if err != nil {
-		return nil, err
+	for _, read := range reads {
+		for _, file := range slices.Sorted(maps.Keys(read)) {
+			if slices.ContainsFunc(departed, func(d Departed) bool { return d.File == file }) {
+				continue
+			}
+			how, err := r.departure(ctx, file, read[file], head)
+			if err != nil {
+				return nil, err
+			}
+			if how != "" {
+				departed = append(departed, Departed{File: file, How: how})
+			}
+		}
 	}
-	departed = append(departed, since...)
 	r.nameIgnoreRules(ctx, files, departed)
-	return departed, nil
-}
-
-// departedSince are the files of read that head, the blob ids HEAD holds, does not hold as they were
-// read.
-func (r Repo) departedSince(ctx context.Context, read map[string][]byte, head map[string]string) ([]Departed, error) {
-	var departed []Departed
-	for _, file := range slices.Sorted(maps.Keys(read)) {
-		how, err := r.departure(ctx, file, read[file], head)
-		if err != nil {
-			return nil, err
-		}
-		if how != "" {
-			departed = append(departed, Departed{File: file, How: how})
-		}
-	}
 	return departed, nil
 }
 

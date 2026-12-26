@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -487,10 +486,7 @@ func (r *run) heldBack(plan config.Plan, machines map[string][]byte, loadErr err
 	if errors.As(loadErr, &configErr) {
 		inputs = append(inputs, configErr.Path)
 	}
-	read := map[string][]byte{}
-	maps.Copy(read, machines)
-	maps.Copy(read, plan.Read)
-	departed, err := git.Repo{Dir: r.env.Repo}.Departures(r.ctx, inputs, read)
+	departed, err := git.Repo{Dir: r.env.Repo}.Departures(r.ctx, inputs, machines, plan.Read, plan.Imports)
 	if err != nil {
 		return nil, err
 	}

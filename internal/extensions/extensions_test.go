@@ -310,7 +310,11 @@ func TestAnInstallThatChangedOnDiskIsMadeAgainFromTheCommit(t *testing.T) {
 			}
 		}},
 		"an extension nobody committed": {change: func(t *testing.T, install, _ string) { t.Helper(); write(t, install, "extensions/more/index.ts", "") }},
-		"nothing":                       {change: func(*testing.T, string, string) {}, stays: true},
+		"a module the helper omits": {change: func(t *testing.T, install, _ string) {
+			t.Helper()
+			write(t, install, "extensions/node_modules/extra/index.js", "")
+		}},
+		"nothing": {change: func(*testing.T, string, string) {}, stays: true},
 	} {
 		for _, isNewCommit := range []bool{false, true} {
 			t.Run(name+pick(isNewCommit, " and HEAD moved", ""), func(t *testing.T) {

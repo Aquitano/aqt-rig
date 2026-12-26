@@ -939,6 +939,26 @@ func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
 	}
 }
 
+func TestAnUnattendedRunChecksTheImportEvenWhenItReadsThePreferenceAgain(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	const target = "~/.config/app/settings.json"
+	m.setFile(rigtest.File{Target: target, JSON: map[string]any{"dark": rigtest.Sync(true)}})
+	name := config.PreferenceFile(target, []string{"dark"})
+	m.write(name, `{"target":"~/.config/app/settings.json","key":["dark"],"value":true}`)
+	m.commitAll()
+	_, built, err := rigtest.Files(m.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built.Files[name] = []byte(`{"target":"~/.config/app/settings.json","key":["dark"],"value":false}`)
+	t.Cleanup(config.UsePlan(m.repo, built))
+	report := m.apply(apply.Options{Unattended: true})
+	if !slices.Equal(report.HeldBack, []string{name}) || m.read(".tool.conf") != "" {
+		t.Errorf("held back %v, link %q", report.HeldBack, m.read(".tool.conf"))
+	}
+}
+
 func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

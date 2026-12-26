@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -203,7 +204,9 @@ func readFailed(repo string, err error) error {
 
 // isWhole says whether the install in dir still has each entry as the commit has it, and the helper.
 func isWhole(ctx context.Context, dir string, entries []git.TreeEntry) bool {
+	want := map[string]bool{rigts.HelperFile: true}
 	for _, e := range entries {
+		want[e.Path] = true
 		data, executable, err := readInstalled(dir, e.Path)
 		if err != nil || !git.IsBlob(data, e.Object) {
 			return false
@@ -212,7 +215,20 @@ func isWhole(ctx context.Context, dir string, entries []git.TreeEntry) bool {
 			return false
 		}
 	}
-	return helperIsCurrent(ctx, dir)
+	// The editor helper can summarize a whole folder, hiding extra entry points.
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			if !want[path] {
+				return fs.ErrInvalid
+			}
+			delete(want, path)
+		}
+		return nil
+	})
+	return err == nil && len(want) == 0 && helperIsCurrent(ctx, dir)
 }
 
 // readInstalled reads a file of the install in dir. An install has no links, so one on the way is an

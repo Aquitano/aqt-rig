@@ -66,11 +66,11 @@ type Profiles struct {
 	Default map[OS]string
 	// skillProblems are the problems of the m.skills calls alone.
 	skillProblems Errors
-	// files are the files of the repo rig.ts loaded, as slash paths, read holds what they and
-	// rig.yaml held then, and built says it built.
-	files []string
-	read  map[string][]byte
-	built bool
+	// Keep imports separate since rig.ts can read the same files as the config loader.
+	files   []string
+	imports map[string][]byte
+	rigData []byte
+	built   bool
 }
 
 // LoadProfiles reads the profiles and the defaults rig.ts built. A repo without rig.yaml has none.
@@ -109,8 +109,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	_, data := readRig(repo, list)
 	built := readPlan(repo, list, len(*list) > before)
 	profiles.files, profiles.built = slices.Sorted(maps.Keys(built.Files)), built.Plan != nil
-	profiles.read = map[string][]byte{rigFile: data}
-	maps.Copy(profiles.read, built.Files)
+	profiles.rigData, profiles.imports = data, built.Files
 	entry := filepath.Join(repo, EntryFile)
 	p := problems{path: entry, list: list}
 	var raw rawPlan
@@ -211,8 +210,9 @@ type Plan struct {
 	Inputs []string
 	// Read is what the inputs held that the plan was read from, nil for one that was not there. The
 	// disk may not hold it any more.
-	Read map[string][]byte
-	repo string
+	Read    map[string][]byte
+	Imports map[string][]byte
+	repo    string
 }
 
 // Of lists the calls of one kind, in order.
@@ -283,7 +283,7 @@ func planOf(files tree, name string, profile Profile, from Profiles, list *Error
 			*list = append(*list, problem)
 		}
 	}
-	read := maps.Clone(from.read)
+	read := map[string][]byte{rigFile: from.rigData}
 	inputs := slices.Concat([]string{rigFile}, from.files)
 	for _, preference := range shared {
 		inputs = append(inputs, preference.name)
@@ -296,7 +296,7 @@ func planOf(files tree, name string, profile Profile, from Profiles, list *Error
 			}
 		}
 	}
-	return Plan{Profile: name, OS: profile.OS, Calls: calls, Inputs: inputs, Read: read, repo: files.repo}
+	return Plan{Profile: name, OS: profile.OS, Calls: calls, Inputs: inputs, Read: read, Imports: from.imports, repo: files.repo}
 }
 
 // checkSources finds the files of the repo a profile's calls name that do not exist. Apply
