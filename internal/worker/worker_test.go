@@ -43,7 +43,7 @@ func TestScheduledWorkerOutlastsAStartupProbeButExcludesDuplicates(t *testing.T)
 	if _, err := scheduledLock(path, wait); !errors.Is(err, lock.ErrHeld) || delays != 3 {
 		t.Fatalf("duplicate worker: %v after %d delays", err, delays)
 	}
-	if _, err := scheduledLock(folder, wait); err == nil || errors.Is(err, lock.ErrHeld) || delays != 3 {
+	if _, err := scheduledLock(filepath.Join(path, "child"), wait); err == nil || errors.Is(err, lock.ErrHeld) || delays != 3 {
 		t.Fatalf("lock error: %v after %d delays", err, delays)
 	}
 }

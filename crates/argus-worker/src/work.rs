@@ -745,7 +745,7 @@ mod tests {
         assert!(matches!(other, Err(LockError::Held(_))));
         assert_eq!(delays, 3);
         drop(worker);
-        let bad = scheduled_lock(folder.path(), |_| delays += 1);
+        let bad = scheduled_lock(&path.join("child"), |_| delays += 1);
         assert!(matches!(bad, Err(LockError::Io { .. })));
         assert_eq!(delays, 3);
     }
