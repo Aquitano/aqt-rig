@@ -109,7 +109,7 @@ Rust `status` shows the hold. Rust `resume` restores the branch after an interru
 
 Each run keeps the plan it applied in the private state folder for as long as `history` lists it: text of the config repo and names of values, and no value of the machine.
 
-An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
+An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit as Git stored it, whatever `git replace` shows, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 
 ### The pinned release
 

@@ -211,7 +211,7 @@ impl<M: Mode> Git<M> {
     }
 
     /// The blob of each file a commit holds at or under `paths`, or `None` for a link or a repository
-    /// there.
+    /// there. What `git replace` shows in its place does not count.
     fn committed(
         &self,
         commit: &str,
@@ -221,7 +221,7 @@ impl<M: Mode> Git<M> {
             return Ok(BTreeMap::new());
         }
         let args = ["ls-tree", "-z", "-r", "--end-of-options", commit, "--"].map(OsString::from);
-        let output = match self.run(args.into_iter().chain(paths.iter().map(literal))) {
+        let output = match self.run_as_stored(args.into_iter().chain(paths.iter().map(literal))) {
             Ok(output) => output,
             Err(_) if self.head().is_ok_and(|head| head.is_none()) => return Ok(BTreeMap::new()),
             Err(error) => return Err(error),

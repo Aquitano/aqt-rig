@@ -967,6 +967,22 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			m.git("update-index", "--assume-unchanged", file)
 			m.write(file, "export const x = 1;\n")
 		}},
+		{"what git replace shows for the commit", "common/local.ts", "common/local.ts differs from HEAD", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("replace", "stored", "shown")
+			m.git("reset", "-q", "--hard", "stored")
+		}},
+		{"what git replace shows, hidden by the index", "common/local.ts", "common/local.ts differs from HEAD", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("reset", "-q", "--hard", "stored")
+			m.git("replace", "stored", "shown")
+			m.git("update-index", "--skip-worktree", file)
+			m.write(file, "export const x = 1;\n")
+		}},
+		{"replaced by a commit with other parents", "common/local.ts", "", func(m *machine, file string) {
+			commitTwice(m, file)
+			m.git("replace", "--graft", "shown")
+		}},
 		{"in a nested repo", "common/nested/local.ts", "common/nested/local.ts is not in HEAD", func(m *machine, file string) {
 			m.commitAll()
 			m.write(file, "export {};\n")
@@ -1008,6 +1024,17 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// commitTwice commits file twice, each time with other content, as the tags stored and shown.
+func commitTwice(m *machine, file string) {
+	m.t.Helper()
+	m.write(file, "export {};\n")
+	m.commitAll()
+	m.git("tag", "stored")
+	m.write(file, "export const x = 1;\n")
+	m.commitAll()
+	m.git("tag", "shown")
 }
 
 func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {

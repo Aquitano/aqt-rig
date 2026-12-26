@@ -1573,7 +1573,10 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 	if len(files) == 0 {
 		return head, nil
 	}
-	entries, err := r.lsTree(ctx, "HEAD", literal(files...), "-r")
+	// What git replace shows in place of the commit is not what the commit holds.
+	stored := r
+	stored.env = append(slices.Clone(r.env), "GIT_NO_REPLACE_OBJECTS=1")
+	entries, err := stored.lsTree(ctx, "HEAD", literal(files...), "-r")
 	if err != nil {
 		if _, unborn := r.Resolve(ctx, "HEAD"); unborn != nil {
 			return head, nil //nolint:nilerr // A HEAD without a commit holds nothing.

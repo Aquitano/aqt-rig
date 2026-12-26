@@ -382,13 +382,13 @@ impl Preview {
         if !changes.is_empty() {
             obstacles.push(format!("the checkout has {} local change(s)", changes.len()));
         }
-        if let Err(why) = git.replaces_nothing() {
-            obstacles.push(why.to_string());
-        } else if let (Some(signers), Some(revision)) = (&found.remembered.signers, &run.revision) {
+        if let (Some(signers), Some(revision)) = (&found.remembered.signers, &run.revision) {
             let checking = Git::new(repo.clone(), String::new(), session.ssh_keygen());
             if let Err(why) = checking.vouch(revision, signers) {
                 obstacles.push(format!("machine.yaml names signers, and {why}"));
             }
+        } else if let Err(why) = git.replaces_nothing() {
+            obstacles.push(why.to_string());
         }
         let mut unread = None;
         let target = Self::target(&run, found, session, &mut obstacles)?;

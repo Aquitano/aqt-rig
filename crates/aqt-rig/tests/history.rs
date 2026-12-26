@@ -2598,12 +2598,27 @@ fn a_rollback_applies_nothing_when_a_commit_is_replaced_on_the_way() {
 #[cfg(unix)]
 #[test]
 fn a_run_of_a_commit_that_git_showed_as_another_is_not_exact() {
-    for what in ["", "^{tree}", ":rig.ts"] {
+    // In the last case the index holds the stored file, so git status compares nothing with the disk.
+    for (what, is_hidden) in [("", false), ("^{tree}", false), (":rig.ts", false), ("", true)] {
         let machine = Machine::new();
         let commit = |text: &str| machine.commit(&format!(r#"m.text("~/.greeting", "{text}\n");"#));
         let (real, shown) = (commit("real"), commit("shown"));
-        machine.git(&["replace", &format!("{real}{what}"), &format!("{shown}{what}")]);
-        machine.git(&["reset", "-q", "--hard", &real]);
+        let replace =
+            || machine.git(&["replace", &format!("{real}{what}"), &format!("{shown}{what}")]);
+        if is_hidden {
+            machine.git(&["reset", "-q", "--hard", &real]);
+            replace();
+            machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
+            machine.declare(r#"m.text("~/.greeting", "shown\n");"#);
+            let stored = ["--no-replace-objects", "status", "--porcelain"];
+            assert_eq!(machine.git(&stored), "");
+        } else {
+            replace();
+            machine.git(&["reset", "-q", "--hard", &real]);
+        }
+        let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
+        assert!(said(&synced).contains("rig.ts differs from HEAD"), "{what}: {}", said(&synced));
+        assert!(!machine.home().join(".greeting").exists(), "{what}");
         let named: Value = serde_json::from_slice(
             &machine.rig(&["revision", rig_config::Os::current().name(), "--json"]).stdout,
         )
@@ -2615,10 +2630,14 @@ fn a_run_of_a_commit_that_git_showed_as_another_is_not_exact() {
         assert_eq!((&run["revision"], &run["is_exact"]), (&real.into(), &false.into()), "{what}");
 
         machine.git(&["replace", "-d", &machine.git(&["replace", "-l"])]);
+        machine.git(&["update-index", "--no-skip-worktree", "rig.ts"]);
         machine.git(&["reset", "-q", "--hard"]);
         machine.commit(r#"m.text("~/.greeting", "later\n");"#);
         machine.apply();
         let id = run["id"].as_str().unwrap();
+        // The entry alone has to stop it, without the saved plan to compare with.
+        let state = rig_native::records::StateFolder::of(machine.home());
+        fs::remove_dir_all(state.path().join("revisions")).unwrap();
         for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
             assert_eq!(machine.rig(args).status.code(), Some(3), "{what}");
         }
