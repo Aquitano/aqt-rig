@@ -10,7 +10,8 @@ pub enum Content { Keys { tree: Data }, Whole { held: Option<Data> } }
 /// `base` what it last wrote there or found there as wanted. `pending` is what a run was about to
 /// write: it is saved before the write and goes with the next save, so what a cut-off run wrote is
 /// known as its own. `enforced` says the address held the wanted value once while its mode was
-/// `enforce`.
+/// `enforce`. Beside a `pending` value, whose write may not have happened, it says that an earlier run
+/// saw that or that the owner agreed to replace what was there.
 pub struct Record { before: Option<Data>, base: Option<Data>, pending: Option<Data> = .None, enforced: bool = false }
 
 /// One address of a file: the keys that lead to a value, or none for the whole file.
@@ -54,6 +55,8 @@ pub struct Decided {
     drop: bool = false,
     /// The write puts the wanted value back over an app's change.
     reset: bool = false,
+    /// The address holds what only the owner can agree to replace.
+    asked: bool = false,
     /// The shape of the file keeps the value out.
     blocked: bool = false,
 }
@@ -153,6 +156,7 @@ fn Decided.declare(mut d: Decided, c: Content, found: Option<Record>, want: Data
     let wanted: Option<Data> = .Some(want.clone())
     let live = d.live.clone()
     let as_wanted = c.same(live, wanted)
+    d.asked = !consent.gone && !(if found is .Some(record) { c.same(live, record.base) } else { live.is_none() })
     let .Some(record) = found else {
         // Nothing is known of this address: only an empty place, or a yes, lets aqt-rig write.
         if !as_wanted && live.is_some() && !yes && !consent.overwrite && !consent.gone { d.outcome = .InTheWay; return }
@@ -221,7 +225,8 @@ pub fn carry_out(c: Content, mut decided: Vec<Decided>, take: Step -> Option<Sto
     for i in 0..decided.len() {
         if decided[i].claim is .Some(claim) { records[i] = .Some(claim.clone()) }
         if decided[i].write is .Some(to) && decided[i].address.want.is_some() && records[i] is .Some(record) {
-            records[i] = .Some(Record { pending: to.clone(), enforced: decided[i].address.enforce, ..record.clone() })
+            let adopted = if held[i] is .Some(before) { before.enforced } else { false }
+            records[i] = .Some(Record { pending: to.clone(), enforced: decided[i].address.enforce && (adopted || decided[i].asked), ..record.clone() })
         }
     }
     // Saved also when only the file changes: without its records no file may change.

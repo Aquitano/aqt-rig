@@ -124,3 +124,67 @@ fn normal_runs_preserve_edits_and_recover_at_every_durable_boundary() {
         }
     }
 }
+
+/// The declared value of an address that held `live`, with a late edit of an app after the run was cut
+/// off and then a run that asks nobody. Nothing tells an edit before the write from one after it, so
+/// both keep it, unless an earlier run enforced the address or only the owner's yes allowed the write.
+#[test]
+fn a_late_edit_after_a_cut_stays_unless_the_address_was_adopted() {
+    let (mut kept, mut undone) = (0, 0);
+    for record in records() {
+        for live in VALUES {
+            for (mode, consent) in [
+                (Mode::Enforce, false),
+                (Mode::Enforce, true),
+                (Mode::Local, false),
+                (Mode::Local, true),
+            ] {
+                let intent = Intent::Declare { value: WANT, mode };
+                let start = Disk {
+                    live: live.map(|v| (0, v)).into_iter().collect(),
+                    records: record.clone().map(|r| (0, r)).into_iter().collect(),
+                    ..Disk::default()
+                };
+                let cut = |after_write: bool, edit: Option<Value>| {
+                    let disk = Rc::new(RefCell::new(start.clone()));
+                    let saved = || Saved { disk: disk.clone(), faults: Faults::default() };
+                    let proposed = plan(&disk, &intent, consent.then_some(live));
+                    if !proposed.writes() {
+                        return None;
+                    }
+                    let claimed = proposed.claim(saved()).unwrap();
+                    if after_write {
+                        drop(claimed.write().unwrap());
+                    }
+                    disk.borrow_mut().live = edit.map(|v| (0, v)).into_iter().collect();
+                    // The second one shows that an edit is not only kept once.
+                    for _ in 0..2 {
+                        plan(&disk, &intent, None).run(saved()).unwrap();
+                    }
+                    let end = disk.borrow();
+                    Some((end.live.get(&0).copied(), end.records.clone()))
+                };
+                let holds =
+                    |r: &Record<Value>| live == r.base || live.is_some() && live == r.pending;
+                let unasked = record.as_ref().map_or(live.is_none(), holds);
+                let adopted = mode == Mode::Enforce
+                    && (record.as_ref().is_some_and(|r| r.enforced) || !unasked);
+                for edit in [None, Some(Value(5))] {
+                    let Some(before) = cut(false, edit) else { continue };
+                    let why = format!("{start:?} {intent:?} consent={consent} edit={edit:?}");
+                    assert_eq!(Some(&before), cut(true, edit).as_ref(), "{why}");
+                    if edit == live {
+                        assert_eq!(before.0, Some(WANT), "no edit: {why}");
+                    } else if adopted {
+                        assert_eq!(before.0, Some(WANT), "{why}");
+                        undone += 1;
+                    } else if edit.is_some() {
+                        assert_eq!(before.0, edit, "{why}");
+                        kept += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(kept > 100 && undone > 100, "{kept} kept, {undone} undone");
+}

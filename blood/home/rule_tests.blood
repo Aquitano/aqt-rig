@@ -75,6 +75,35 @@ test "what an app changed stays, unless the value is enforced and was adopted" {
     assert e.shows() == "rig - -"
 }
 
+test "a run killed before it ever enforced a value does not make it enforced" {
+    // Killed before the file is written, and right after that.
+    for left in 1u64..3 {
+        for was_local in [false, true] {
+            let m = Trial { tree: holding(["", "", ""]) }
+            if was_local { let _ = m.run(["old", "", ""], false, false) }
+            m.left = left
+            let _ = m.run(["rig", "", ""], false, true)
+            let ended = m.clone()
+            m.tree = holding(["app", "", ""])
+            assert m.run(["rig", "", ""], false, true) == [Outcome.InTheWay]
+            assert m.run(["rig", "", ""], false, true) == [Outcome.InTheWay]
+            assert m.shows() == "app - -"
+            // Without an edit in between, the next run ends it, and the value is enforced from then on.
+            let _ = ended.run(["rig", "", ""], false, true)
+            ended.tree = holding(["app", "", ""])
+            assert ended.run(["rig", "", ""], false, true) == [Outcome.Wrote]
+            assert ended.shows() == "rig - -"
+        }
+        // The owner agreed to replace what was there.
+        let y = Trial { tree: holding(["mine", "", ""]) }
+        y.left = left
+        let _ = y.run(["rig", "", ""], true, true)
+        y.tree = holding(["app", "", ""])
+        assert y.run(["rig", "", ""], false, true) == [Outcome.Wrote]
+        assert y.shows() == "rig - -"
+    }
+}
+
 test "a run killed after any step ends the same at the next one" {
     let lists: Vec<Vec<str>> = [["x", "", ""], ["x", "y", ""], ["", "y", "z"], ["w", "", "z"]]
     for enforce in [false, true] { for first in lists { for second in lists { for left in 0u64..4 {

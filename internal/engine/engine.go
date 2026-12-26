@@ -15,7 +15,9 @@ type Kind[V any] interface {
 // and what aqt-rig last wrote there or found there already as wanted. Pending is the value a run
 // was about to write, saved before the write and cleared with the base after it, so an address
 // that holds it after a run was cut off is known as aqt-rig's own write. Enforced says the address
-// was adopted: it held the wanted value, or aqt-rig wrote it, while its mode was enforce.
+// was adopted: it held the wanted value, or aqt-rig wrote it, while its mode was enforce. Beside a
+// pending value, whose write may not have happened, it says that an earlier run adopted the address
+// or that the owner agreed to replace what was there.
 type Record[V any] struct {
 	Enforced     bool
 	Before, Base V

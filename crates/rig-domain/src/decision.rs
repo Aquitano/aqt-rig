@@ -12,7 +12,9 @@ pub struct Record<V> {
     pub base: Option<V>,
     /// The value a run was about to write when it saved its claim.
     pub pending: Option<V>,
-    /// The address was adopted while its mode was [`Mode::Enforce`], so an app's change is undone.
+    /// The address was adopted while its mode was [`Mode::Enforce`], so an app's change is undone. Beside
+    /// a pending value, whose write may not have happened, an earlier run adopted it or the owner agreed
+    /// to replace what was there.
     pub enforced: bool,
 }
 
@@ -208,12 +210,19 @@ fn declare<V: Content>(
 ) -> Decision<V> {
     let enforce = mode == Mode::Enforce;
     let adopted = enforce && record.is_some_and(|r| r.enforced);
+    // Nothing there that only the owner could agree to replace.
+    let unasked = authority == Authority::StoreMissing
+        || record.map_or(live.is_none(), |r| same(live, r.base.as_ref()));
     // A yes to an address that was never adopted starts over: what is there becomes `before`.
     let record = record.filter(|_| !(enforce && !adopted && yes));
 
     let write = |basis: Record<V>, reset| Decision::Write {
         to: want.clone(),
-        claim: Record { pending: Some(want.clone()), enforced: enforce, ..basis },
+        claim: Record {
+            pending: Some(want.clone()),
+            enforced: adopted || enforce && !unasked,
+            ..basis
+        },
         reset,
     };
 
