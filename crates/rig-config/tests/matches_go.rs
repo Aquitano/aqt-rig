@@ -806,7 +806,7 @@ fn machine_yaml_is_read_once() {
     assert!(made.success());
     let (send, loaded) = std::sync::mpsc::channel();
     let at = home.path().to_owned();
-    std::thread::spawn(move || send.send(Machine::load(&at)));
+    std::thread::spawn(move || send.send(Machine::load(&at)).unwrap());
     fs::write(&file, "signers: /allowed\n").unwrap();
     let machine = loaded.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
     assert_eq!(machine.signers, Some("/allowed".into()));
