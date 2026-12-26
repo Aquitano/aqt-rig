@@ -58,7 +58,7 @@ type Node = {
 };
 const definitions: Record<string, Node> = schema.$defs;
 
-/** A report built from the Go schema: the fewest keys with every list null, or every key with one row per list. */
+/** A report built from the release schema: the fewest keys with every list null, or every key with one row per list. */
 function built(node: Node, full: boolean): Json {
   if (node.$ref) {
     return built(definitions[node.$ref.replace("#/$defs/", "")], full);

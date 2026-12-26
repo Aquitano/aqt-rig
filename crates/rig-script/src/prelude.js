@@ -1,5 +1,5 @@
-// Runs before internal/rigts/prelude.js, which both engines share. It takes away what QuickJS has and
-// the other engine has not, and every way QuickJS has to the clock and to the machine's time zone and
+// Runs before internal/rigts/prelude.js. It removes QuickJS globals the host does not expose and
+// every way the script can reach the clock or the machine's time zone and
 // locale. It captures what it calls later, so that rig.ts cannot put its own function in between.
 (function (host) {
   const { apply, construct, defineProperty, getOwnPropertyDescriptor, ownKeys } = Reflect;

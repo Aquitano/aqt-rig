@@ -28,7 +28,7 @@ pub struct Asset {
 }
 
 /// The tool, the system it is for, how its release names that system, and the size and SHA-256 of the
-/// download. The Go code has the same table until it goes, and a test compares the two.
+/// download.
 ///
 /// The sums are those of each release's own checksum file: `checksums.txt` of Varlock, since its
 /// `SHA256SUMS.txt` lists only the native helpers, and `SHASUMS256.txt` of Node. Those of TypeScript

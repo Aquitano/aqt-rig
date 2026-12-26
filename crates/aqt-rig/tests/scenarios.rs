@@ -836,29 +836,27 @@ export default rig({{profiles:{{work:profile("{os}",m=>{{{SETTINGS}}}),personal:
 
 mod steps {
     use super::*;
-    #[cfg(unix)]
-    const INSTALL: &str = r#"echo added > "$HOME/installed""#;
-    #[cfg(unix)]
-    const UNDO: &str = r#"rm "$HOME/installed""#;
-    #[cfg(unix)]
-    const READY: &str = r#"test -f "$HOME/ready" && "#;
-    #[cfg(windows)]
-    const INSTALL: &str = r#"Set-Content "$env:HOME/installed" added -Encoding ascii"#;
-    #[cfg(windows)]
-    const UNDO: &str = r#"Remove-Item "$env:HOME/installed""#;
-    #[cfg(windows)]
-    const READY: &str = r#"if (!(Test-Path "$env:HOME/ready")) { exit 1 }; "#;
+    const POSIX_INSTALL: &str = r#"echo added > "$HOME/installed""#;
+    const POSIX_UNDO: &str = r#"rm "$HOME/installed""#;
+    const POSIX_READY: &str = r#"test -f "$HOME/ready" && "#;
+    const WINDOWS_INSTALL: &str = r#"Set-Content "$env:HOME/installed" added -Encoding ascii"#;
+    const WINDOWS_UNDO: &str = r#"Remove-Item "$env:HOME/installed""#;
+    const WINDOWS_READY: &str = r#"if (!(Test-Path "$env:HOME/ready")) { exit 1 }; "#;
 
-    fn step(run: &str, undo: &str) -> String {
-        let shell = if cfg!(windows) { "pwsh" } else { "shell" };
+    fn step(run: &str, windows_run: &str, undo: &str, windows_undo: &str) -> String {
         format!(
-            r#"m.step("tool",{{check:exists("~/installed"), run:{shell}`{run}`,undo:{shell}`{undo}`}});"#
+            r#"m.step("tool",{{check:exists("~/installed"),run:m.os === "windows" ? pwsh`{windows_run}` : shell`{run}`,undo:m.os === "windows" ? pwsh`{windows_undo}` : shell`{undo}`}});"#
         )
     }
 
     #[test]
     fn Test_s12_apply_retry() {
-        let m = Machine::single(&step(&format!("{READY}{INSTALL}"), UNDO));
+        let m = Machine::single(&step(
+            &format!("{POSIX_READY}{POSIX_INSTALL}"),
+            &format!("{WINDOWS_READY}{WINDOWS_INSTALL}"),
+            POSIX_UNDO,
+            WINDOWS_UNDO,
+        ));
         let out = m.run(&["sync"]);
         assert!(!out.status.success(), "{out:?}");
         assert!(!m.home.join("installed").exists());
@@ -869,7 +867,7 @@ mod steps {
 
     #[test]
     fn Test_s61_step_undone() {
-        let m = Machine::single(&step(INSTALL, UNDO));
+        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
         m.apply();
         m.declare("");
         m.commit();
@@ -881,7 +879,7 @@ mod steps {
 
     #[test]
     fn Test_s62_step_found_in_place() {
-        let m = Machine::single(&step(INSTALL, UNDO));
+        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
         write(&m.home.join("installed"), "mine");
         m.apply();
         m.declare("");
@@ -891,7 +889,12 @@ mod steps {
 
     #[test]
     fn Test_s63_undo_fails() {
-        let m = Machine::single(&step(INSTALL, &format!("{READY}{UNDO}")));
+        let m = Machine::single(&step(
+            POSIX_INSTALL,
+            WINDOWS_INSTALL,
+            &format!("{POSIX_READY}{POSIX_UNDO}"),
+            &format!("{WINDOWS_READY}{WINDOWS_UNDO}"),
+        ));
         m.apply();
         m.declare("");
         m.expect(&["apply"], 1);
@@ -903,9 +906,12 @@ mod steps {
 
     #[test]
     fn Test_s64_step_renamed() {
-        let m = Machine::single(&step(INSTALL, UNDO));
+        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
         m.apply();
-        m.declare(&step(INSTALL, UNDO).replace("tool", "renamed"));
+        m.declare(
+            &step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO)
+                .replace("tool", "renamed"),
+        );
         m.apply();
         assert!(m.home.join("installed").exists());
         m.declare("");
@@ -961,11 +967,9 @@ fn Test_s35_when_optional_unset() {
 }
 #[test]
 fn Test_s36_when_after_step() {
-    let run = if cfg!(windows) {
-        r#"pwsh`Set-Content "$env:DOTFILES/.env.local" GIT_SIGNING_FORMAT=ssh -Encoding ascii`"#
-    } else {
-        r#"shell`echo GIT_SIGNING_FORMAT=ssh > "$DOTFILES/.env.local"`"#
-    };
+    let run = r#"m.os === "windows"
+        ? pwsh`Set-Content "$env:DOTFILES/.env.local" GIT_SIGNING_FORMAT=ssh -Encoding ascii`
+        : shell`echo GIT_SIGNING_FORMAT=ssh > "$DOTFILES/.env.local"`"#;
     let m = conditional(
         true,
         &format!(r#"m.step("configure",{{check:exists("~/.unused"),run:{run}}});"#),
@@ -1216,11 +1220,9 @@ writeFileSync(process.env.HOME + "/event", event + " " + status.apply.state);
 #[test]
 fn a_profile_step_can_install_the_global_skill() {
     let binary = json!(env!("CARGO_BIN_EXE_aqt-rig").replace('\\', "/"));
-    let run = if cfg!(windows) {
-        r#"pwsh`& "$env:RIG_BINARY" --home "$env:HOME" skill install --global`"#
-    } else {
-        r#"shell`"$RIG_BINARY" --home "$HOME" skill install --global`"#
-    };
+    let run = r#"m.os === "windows"
+        ? pwsh`& "$env:RIG_BINARY" --home "$env:HOME" skill install --global`
+        : shell`"$RIG_BINARY" --home "$HOME" skill install --global`"#;
     let m = Machine::single(&format!(
         r#"m.step("skill",{{check:exists("~/.agents/skills/aqt-rig/SKILL.md"),env:{{RIG_BINARY:{binary}}},run:{run}}});"#
     ));
