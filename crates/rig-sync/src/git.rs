@@ -560,9 +560,8 @@ impl<M: Mode> SyncSource for Git<M> {
 
     fn checkout(&self) -> Result<Checkout<Upstream>> {
         let not_ready = |code, message| Ok(Checkout::NotReady { code, message });
-        // Ask the same batch of questions as the Go implementation. `--path-format=absolute`
-        // makes the marker paths usable without another Git process, and the final HEAD query is
-        // allowed to return 1 before the first commit.
+        // One git process answers all of these. `--path-format=absolute` makes the marker paths
+        // usable without another, and the final HEAD query may return 1 before the first commit.
         let query = [
             "rev-parse",
             "--path-format=absolute",
@@ -622,7 +621,7 @@ impl<M: Mode> SyncSource for Git<M> {
             (paths, head)
         } else {
             // A checkout path may contain a newline, which makes the batch output ambiguous. Ask
-            // each value on its own, just as the Go implementation does in that case.
+            // for each value on its own then.
             let queries: [&[&str]; 7] = [
                 &["--is-inside-work-tree"],
                 &["--show-prefix"],

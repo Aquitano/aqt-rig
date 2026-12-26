@@ -1,4 +1,4 @@
-//! The registration of the worker, compared with what the Go worker writes, and the program itself.
+//! The registration of the worker, and the program itself.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 

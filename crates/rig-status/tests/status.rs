@@ -1,4 +1,4 @@
-//! What a status starts, and what it says where Go has no answer to compare with.
+//! What a status starts, and what it says.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 

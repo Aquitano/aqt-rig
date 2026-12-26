@@ -1,4 +1,4 @@
-//! Check the actual transaction against ownership rules independently of the Go implementation.
+//! Checks the actual transaction against the ownership rules.
 
 #![allow(clippy::unwrap_used)]
 

@@ -134,7 +134,7 @@ pub fn git(at: &Path, args: &[&str]) {
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-/// What `rig.ts` gave, for both programs.
+/// What `rig.ts` gave.
 pub struct Build(pub Result<Built, BuildError>);
 
 impl Build {

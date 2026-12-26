@@ -1,5 +1,4 @@
-//! What a run promises beside what Go does: limits, interrupts, installers, and secrets that stay out
-//! of messages.
+//! What a run promises: limits, interrupts, installers, and secrets that stay out of messages.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 

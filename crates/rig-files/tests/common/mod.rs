@@ -1,4 +1,4 @@
-//! Runs of apply that both programs make, each on a home folder of its own, and what they give.
+//! Runs of apply, each on a home folder of its own, and what they give.
 #![allow(clippy::unwrap_used, clippy::panic, dead_code)]
 
 use std::collections::BTreeMap;
