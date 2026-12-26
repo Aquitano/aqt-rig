@@ -69,9 +69,14 @@ fn settings_target(file: &Path) -> io::Result<PathBuf> {
             Some(info) if at != file && !info.is_file() => return Err(no_file()),
             Some(_) | None => return Ok(at),
         }
-        let to = at.parent().unwrap_or(&at).join(fs::read_link(&at)?);
-        let is_folder = to.as_os_str().to_string_lossy().ends_with(std::path::is_separator);
-        let (Some(folder), Some(name), false) = (to.parent(), to.file_name(), is_folder) else {
+        let to = fs::read_link(&at)?;
+        // Path drops a dot at the end, and with it that the text names a folder.
+        let text = to.as_os_str().to_string_lossy();
+        if matches!(text.rsplit(std::path::is_separator).next(), None | Some("" | "." | "..")) {
+            return Err(no_file());
+        }
+        let to = at.parent().unwrap_or(&at).join(&to);
+        let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
             return Err(no_file());
         };
         let folder = if_there(fs::canonicalize(folder))?.ok_or_else(|| {
