@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use rig_config::shell_word;
-use rig_sync::{AtHead, Git, GitError, RepoPath, Revision, SyncSource};
+use rig_sync::{AtHead, Flagged, Git, GitError, LocalChange, RepoPath, Revision, SyncSource};
 
 /// What stands in the checkout at a path.
 enum Standing {
@@ -55,7 +55,12 @@ pub fn steps(git: &Git, other: &Revision, repo: &Path) -> Result<Option<String>,
     let written = git.files_between(other)?;
     let mut left = Vec::new();
     let (mut away, mut added, mut at_head) = (BTreeSet::new(), Vec::new(), Vec::new());
-    for change in git.local_changes()? {
+    let flagged = git.flagged(&written)?;
+    let mut changes = git.local_changes()?;
+    let seen: BTreeSet<_> = changes.iter().map(|change| change.path.clone()).collect();
+    let hidden = flagged.iter().filter(|(path, flags)| flags.is_changed && !seen.contains(path));
+    changes.extend(hidden.map(|(path, _)| LocalChange { path: path.clone(), staged: false }));
+    for change in changes {
         let Some(held) = written.get(&change.path) else { continue };
         let path = change.path;
         let standing = Standing::of(&path, repo);
@@ -99,6 +104,21 @@ pub fn steps(git: &Git, other: &Revision, repo: &Path) -> Result<Option<String>,
             lines.push(format!("move out of the checkout: {shown}"));
         }
     }
+    // Git restores no file while it is told to pass over it.
+    let marked = |is_marked: fn(&Flagged) -> bool| -> Vec<_> {
+        left.iter().filter(|path| flagged.get(path).is_some_and(is_marked)).cloned().collect()
+    };
+    let (skipped, assumed) = (marked(|flags| flags.is_skipped), marked(|flags| flags.is_assumed));
+    let names: Vec<_> = left.iter().filter(|path| flagged.contains_key(path)).collect();
+    if !names.is_empty() {
+        let names = names.iter().map(|path| format!("{path:?}")).collect::<Vec<_>>().join(", ");
+        let text = format!(
+            "git was told to hide changes of {names}, so git status shows none until the update-index below takes that back"
+        );
+        lines.insert(1, text);
+    }
+    lines.extend(commands(repo, "update-index --no-skip-worktree", &skipped));
+    lines.extend(commands(repo, "update-index --no-assume-unchanged", &assumed));
     lines.extend(commands(repo, "reset --quiet HEAD", &added));
     let restore = "restore --source=HEAD --staged --worktree --no-recurse-submodules";
     lines.extend(commands(repo, restore, &at_head));

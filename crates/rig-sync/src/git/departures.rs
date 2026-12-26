@@ -2,7 +2,7 @@
 //! repository nested in the checkout do not change the answer, since git compares the content.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -77,6 +77,17 @@ impl fmt::Display for Departed {
     }
 }
 
+/// How the index marks a file that `git status` then says nothing about.
+#[derive(Clone, Copy, Debug)]
+pub struct Flagged {
+    /// By `git update-index --skip-worktree`, or in a sparse checkout.
+    pub is_skipped: bool,
+    /// By `git update-index --assume-unchanged`.
+    pub is_assumed: bool,
+    /// Whether the disk holds something else than the last commit.
+    pub is_changed: bool,
+}
+
 /// What the ref of a branch starts with.
 const HEADS: &str = "refs/heads/";
 
@@ -99,9 +110,12 @@ impl Git {
         self.run_as_stored(args).map(|_| ())
     }
 
-    /// Restores a branch after a temporary detached checkout, also as it is stored.
+    /// Restores a branch after a temporary detached checkout, also as it is stored. The caller makes sure
+    /// that there is one, since git would take a tag of this name.
     pub fn checkout_branch(&self, branch: &str) -> Result<()> {
-        self.run_as_stored(["checkout", "--quiet", "--no-overwrite-ignore", branch]).map(|_| ())
+        // Nor a file of this name, or a new branch from the one of a remote.
+        let args = ["checkout", "--quiet", "--no-overwrite-ignore", branch, "--no-guess", "--"];
+        self.run_as_stored(args).map(|_| ())
     }
 }
 
@@ -150,6 +164,42 @@ impl<M: Mode> Git<M> {
             has_file.then(|| (RepoPath::new(*path), here))
         });
         Ok(files.collect())
+    }
+
+    /// The files of `among` whose entry in the index has a flag that lets git pass over what the disk
+    /// holds.
+    pub fn flagged(
+        &self,
+        among: &BTreeMap<RepoPath, AtHead>,
+    ) -> Result<BTreeMap<RepoPath, Flagged>> {
+        let listed = self.run(["ls-files", "-z", "-v", "--full-name"])?;
+        let mut flagged: BTreeMap<_, _> = fields(&listed)
+            .filter_map(|entry| {
+                let (tag, path) = (entry.first()?, RepoPath::new(entry.get(2..)?));
+                let is_skipped = tag.eq_ignore_ascii_case(&b'S');
+                let is_assumed = tag.is_ascii_lowercase();
+                ((is_skipped || is_assumed) && among.contains_key(&path))
+                    .then_some((path, Flagged { is_skipped, is_assumed, is_changed: false }))
+            })
+            .collect();
+        if flagged.is_empty() {
+            return Ok(flagged);
+        }
+        // A sparse checkout has no file for an entry that it skips.
+        let is_sparse = ["config", "--type=bool", "--get", "core.sparseCheckout"];
+        let is_sparse = self.ask(is_sparse)?.is_some_and(|value| value == "true");
+        let paths: Vec<_> = flagged.keys().map(literal).collect();
+        let changes = self.with_index_of("HEAD", |run| {
+            let status = ["status", "--porcelain=v1", "-z", "-uno", "--no-renames", "--"];
+            let args = status.iter().map(OsStr::new).chain(paths.iter().map(OsString::as_os_str));
+            run(&args.collect::<Vec<_>>())
+        })?;
+        for change in fields(&changes).filter(|entry| entry.len() > 3) {
+            if let Some(found) = flagged.get_mut(&RepoPath::new(&change[3..])) {
+                found.is_changed = !(is_sparse && found.is_skipped && change[1] == b'D');
+            }
+        }
+        Ok(flagged)
     }
 
     /// The lock that a git command holds on the index, or one that was killed left there.

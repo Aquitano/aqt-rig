@@ -28,7 +28,7 @@ mod mode;
 mod vouch;
 
 pub use clone::{cloned_commit, start_clone, start_clone_files, start_clone_hook};
-pub use departures::{AtHead, Contents, Departed, Departure, IgnoreRule};
+pub use departures::{AtHead, Contents, Departed, Departure, Flagged, IgnoreRule};
 use mode::Mode;
 pub use mode::{Live, Plan};
 pub use vouch::NotVouched;
@@ -418,9 +418,21 @@ impl<M: Mode> Git<M> {
     /// owner's hooks.
     fn tree_from(
         &self,
-        onto: &Revision,
+        onto: &str,
         change: impl FnOnce(&dyn Fn(&[&OsStr]) -> Result<Vec<u8>>) -> Result<()>,
     ) -> Result<String> {
+        self.with_index_of(onto, |run| {
+            change(run)?;
+            Ok(trimmed(&run(&["write-tree".as_ref()])?))
+        })
+    }
+
+    /// Runs git on an index of its own that holds `onto` and none of the owner's flags.
+    fn with_index_of<T>(
+        &self,
+        onto: &str,
+        work: impl FnOnce(&dyn Fn(&[&OsStr]) -> Result<Vec<u8>>) -> Result<T>,
+    ) -> Result<T> {
         let at = std::env::temp_dir();
         let scratch = private_draft("aqt-rig-index-", &at)
             .map_err(|source| GitError::File { path: at, source })?;
@@ -437,9 +449,8 @@ impl<M: Mode> Git<M> {
                 [OsStr::new("-c"), "core.splitIndex=false".as_ref(), "-c".as_ref(), &hooks];
             self.run_with(config.iter().chain(args), &index())
         };
-        run(&["read-tree".as_ref(), onto.as_str().as_ref()])?;
-        change(&run)?;
-        Ok(trimmed(&run(&["write-tree".as_ref()])?))
+        run(&["read-tree".as_ref(), onto.as_ref()])?;
+        work(&run)
     }
 
     /// Makes an unsigned commit that no branch holds.

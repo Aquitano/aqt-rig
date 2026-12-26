@@ -195,16 +195,21 @@ pub fn moved(at: &str, hold: &Hold, done: &str) -> Failure {
 /// Checks out the branch from the target. Git fails for a hook of the owner's too, which runs once the
 /// files are there.
 pub fn back_to(git: &Git, hold: &Hold, done: &str) -> Result<(), Failure> {
-    let returned = match Whereabouts::of(git, hold)? {
-        Whereabouts::Branch => return Ok(()),
-        Whereabouts::Target => git.checkout_branch(&hold.branch),
-        Whereabouts::Elsewhere(at) => return Err(moved(&at, hold, done)),
-    };
     let failed = |why: &dyn Display| {
         Failure::new(format!(
             "{done}, and the checkout is not back on {}, which aqt-rig resume brings it to: {why}",
             hold.branch
         ))
+    };
+    let returned = match Whereabouts::of(git, hold)? {
+        Whereabouts::Branch => return Ok(()),
+        Whereabouts::Target
+            if git.resolve_branch(&hold.branch).map_err(Failure::new)?.is_none() =>
+        {
+            return Err(failed(&"that branch is gone, so make it again first"));
+        }
+        Whereabouts::Target => git.checkout_branch(&hold.branch),
+        Whereabouts::Elsewhere(at) => return Err(moved(&at, hold, done)),
     };
     match (Whereabouts::of(git, hold)?, returned) {
         (Whereabouts::Elsewhere(at), _) => Err(moved(&at, hold, done)),

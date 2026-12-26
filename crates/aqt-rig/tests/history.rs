@@ -122,7 +122,7 @@ export default rig({{
         let programs = self.home().join("programs");
         fs::create_dir_all(&programs).unwrap();
         let script = format!(
-            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) cd \"$2\" || exit 1; for to; do :; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
+            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) cd \"$2\" || exit 1; for last; do case \"$last\" in --*) ;; *) to=$last;; esac; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
             git.display()
         );
         fs::write(programs.join("git"), script).unwrap();
@@ -2764,16 +2764,154 @@ fn a_replacement_during_a_checkout_puts_no_other_file_into_it() {
 /// Git shortens such a branch to `heads/main`, which it checks out as a commit and not as the branch.
 #[cfg(unix)]
 #[test]
-fn a_rollback_returns_to_a_branch_that_has_the_name_of_a_tag() {
-    let Moved { machine, commits: [first, _, second], id } = Moved::new();
-    machine.git(&["update-ref", "refs/tags/main", &first]);
-    let rolled_back = machine.rig(&["rollback", &id]);
-    assert!(rolled_back.status.success(), "{}", said(&rolled_back));
-    assert_eq!(machine.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
+fn a_rollback_returns_to_a_branch_that_has_the_name_of_a_tag_or_a_file() {
+    for is_during_hold in [false, true] {
+        let Moved { machine, commits: [first, _, second], id } = Moved::new();
+        let tag = || machine.git(&["update-ref", "refs/tags/main", &first]);
+        fs::write(machine.repo().join(".git/info/exclude"), "main\n").unwrap();
+        fs::write(machine.repo().join("main"), "a file\n").unwrap();
+        if !is_during_hold {
+            tag();
+        }
+        let rolled_back = machine.rig(&["rollback", &id]);
+        assert!(rolled_back.status.success(), "{}", said(&rolled_back));
+        assert_eq!(machine.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
+        if is_during_hold {
+            tag();
+        }
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{}", said(&resumed));
+        assert_eq!(machine.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
+        assert_eq!(machine.git(&["rev-parse", "HEAD"]), second);
+        assert_eq!(machine.shot()[3], "second\n");
+        assert_eq!(fs::read_to_string(machine.repo().join("main")).unwrap(), "a file\n");
+    }
+}
+
+/// Git would take a tag of that name instead, or make a branch from the one of a remote.
+#[cfg(unix)]
+#[test]
+fn a_rollback_whose_branch_is_gone_returns_to_nothing_else() {
+    for other in ["tags/main", "remotes/origin/main"] {
+        let moved = Moved::new();
+        let [first, third, second] = &moved.commits;
+        let (machine, id) = (&moved.machine, &moved.id);
+        machine.git(&["config", "remote.origin.url", "../remote.git"]);
+        machine.git(&["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+        let gone = format!("$git update-ref refs/{other} {third}; $git branch -q -D main");
+        moved.hook(first, &gone, false);
+        for args in [&["rollback", id][..], &["resume"]] {
+            let stopped = machine.rig(args);
+            let why = said(&stopped);
+            assert!(!stopped.status.success() && why.contains("main"), "{other}: {why}");
+            assert!(marker(machine).exists(), "{other}: {why}");
+            assert_eq!(machine.git(&["rev-parse", "HEAD"]), *first, "{other}: {why}");
+            assert_eq!(machine.git(&["for-each-ref", "refs/heads/"]), "", "{other}: {why}");
+        }
+        machine.git(&["update-ref", "refs/heads/main", second]);
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{other}: {}", said(&resumed));
+        assert_eq!(machine.shot()[3], "second\n", "{other}");
+    }
+}
+
+/// `git status` shows no change of a file whose entry has one of these flags.
+#[cfg(unix)]
+const HIDING: [&str; 2] = ["--skip-worktree", "--assume-unchanged"];
+
+#[cfg(unix)]
+#[test]
+fn resume_finds_what_a_cut_off_checkout_left_in_a_file_that_git_status_hides() {
+    let whole = format!("\"$git\" show \"$to:{SKILL}\" > {SKILL}");
+    let link = r#"at=$("$git" show "$to:skills/one/link"); rm skills/one/link; ln -s "$at" skills/one/link"#;
+    let mode =
+        "if [ -x skills/one/run ]; then chmod -x skills/one/run; else chmod +x skills/one/run; fi";
+    let half = format!("printf 'the fir' > {SKILL}");
+    let gone = format!("rm {SKILL}");
+    let [skip, assume] = HIDING;
+    for (flag, path, how) in [
+        (skip, SKILL, &*whole),
+        (assume, SKILL, &whole),
+        (skip, SKILL, &gone),
+        (assume, SKILL, &half),
+        (skip, "skills/one/link", link),
+        (assume, "skills/one/run", mode),
+    ] {
+        for checkout in ["--detach", "main"] {
+            let what = format!("{path} {flag} {checkout}");
+            let (machine, id, _) = two_revisions_of_a_skill();
+            let how = format!("{how}; \"$git\" update-index {flag} {path}");
+            machine.cut_off(&["rollback", &id], checkout, &how);
+            assert_eq!(machine.git(&["status", "--porcelain", "-uall"]), "", "{what}");
+            let looks = || {
+                let at = machine.repo().join(path);
+                (fs::read(&at).ok(), fs::read_link(&at).ok(), machine.git(&["ls-files", "-v"]))
+            };
+            let left = looks();
+            for _ in 0..2 {
+                let refused = machine.rig(&["resume"]);
+                let why = said(&refused);
+                assert_eq!(refused.status.code(), Some(3), "{what}: {why}");
+                let unhide = format!("update-index {} -- ", flag.replacen("--", "--no-", 1));
+                assert!(why.contains(path) && why.contains(&unhide), "{what}: {why}");
+                assert!(why.contains("edit you made"), "{what}: {why}");
+            }
+            assert_eq!(looks(), left, "{what}");
+            assert_eq!(machine.rig(&["apply"]).status.code(), Some(3), "{what}");
+
+            machine.follow_resume();
+            let resumed = machine.rig(&["resume"]);
+            assert!(resumed.status.success(), "{what}: {}", said(&resumed));
+            assert_eq!(machine.shot()[1..], ["* main", "", "second\n"], "{what}");
+            assert_eq!(
+                fs::read_to_string(machine.repo().join(SKILL)).unwrap(),
+                "the second version\n"
+            );
+        }
+    }
+}
+
+/// These say nothing about a checkout that was cut off.
+#[cfg(unix)]
+#[test]
+fn resume_leaves_out_what_git_status_hides_for_the_owner() {
+    for flag in HIDING {
+        let Moved { machine, id, .. } = Moved::new();
+        let own = machine.repo().join("own.txt");
+        fs::write(&own, "theirs\n").unwrap();
+        machine.git(&["add", "own.txt"]);
+        machine.git(&["commit", "-qm", "own"]);
+        machine.apply();
+        // Both revisions of the rollback have to hold it, so the edit is in neither checkout's way.
+        let later = machine.commit(r#"m.text("~/.greeting", "later\n");"#);
+        machine.apply();
+        let earlier = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        assert_ne!(earlier, id);
+        machine.git(&["update-index", flag, "own.txt", "rig.ts"]);
+        fs::write(&own, "mine\n").unwrap();
+        machine.cut_off(&["rollback", &earlier], "--detach", ":");
+        let resumed = machine.rig(&["resume"]);
+        assert!(resumed.status.success(), "{flag}: {}", said(&resumed));
+        assert_eq!(fs::read_to_string(&own).unwrap(), "mine\n");
+        assert_eq!(machine.git(&["rev-parse", "HEAD"]), later);
+        assert_ne!(machine.git(&["ls-files", "-v", "own.txt"]), "H own.txt", "{flag}");
+    }
+
+    // A sparse checkout leaves out files, and marks them this way.
+    let (machine, id, _) = two_revisions_of_a_skill();
+    machine.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/skills/one/late"]);
+    assert_eq!(machine.git(&["ls-files", "-v", "skills/one/late"]), "S skills/one/late");
+    machine.cut_off(&["rollback", &id], "--detach", ":");
     let resumed = machine.rig(&["resume"]);
     assert!(resumed.status.success(), "{}", said(&resumed));
-    assert_eq!(
-        (&*machine.git(&["rev-parse", "HEAD"]), &*machine.shot()[3]),
-        (&*second, "second\n")
-    );
+    assert!(!machine.repo().join("skills/one/late").exists());
+
+    // Nothing is unfinished once the rollback is done, so a hidden draft is the owner's.
+    let Moved { machine, id, .. } = Moved::new();
+    assert!(machine.rig(&["rollback", &id]).status.success());
+    machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
+    machine.declare(r#"m.text("~/.greeting", "draft\n");"#);
+    let resumed = machine.rig(&["resume"]);
+    assert!(resumed.status.success(), "{}", said(&resumed));
+    assert_eq!(machine.shot()[3], "draft\n");
 }

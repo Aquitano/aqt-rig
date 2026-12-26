@@ -134,7 +134,7 @@ impl Mode for Live {
                 Err(error) => return Ok(not_signed(scheduled, &error)),
             }
         }
-        let tree = git.tree_from(onto, |run| {
+        let tree = git.tree_from(onto.as_str(), |run| {
             for (path, content) in files {
                 let input = With { input: Input::Bytes(content.clone()), ..With::default() };
                 let blob = trimmed(&git.run_with(["hash-object", "-w", "--stdin"], &input)?);
@@ -233,7 +233,7 @@ impl Mode for Plan {
     ) -> Result<Revision> {
         let path = literal(path);
         let add = ["add".as_ref(), "-A".as_ref(), "--".as_ref(), path.as_os_str()];
-        let tree = git.tree_from(onto, |run| run(&add).map(drop))?;
+        let tree = git.tree_from(onto.as_str(), |run| run(&add).map(drop))?;
         git.commit_tree(&tree, message, &[onto])
     }
 
