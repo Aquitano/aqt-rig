@@ -48,11 +48,12 @@ type Json = null | boolean | number | string | Array<Json> | { [key: string]: Js
 type Node = {
   $ref?: string;
   anyOf?: Array<Node>;
+  oneOf?: Array<Node>;
   const?: Json;
   enum?: Array<Json>;
   type?: string | Array<string>;
   format?: string;
-  properties?: Record<string, Node>;
+  properties?: Record<string, Node | undefined>;
   required?: Array<string>;
   items?: Node;
 };
@@ -65,6 +66,9 @@ function built(node: Node, full: boolean): Json {
   }
   if (node.anyOf) {
     return built(node.anyOf[full ? 0 : node.anyOf.length - 1], full);
+  }
+  if (node.oneOf) {
+    return built(node.oneOf[full ? 0 : node.oneOf.length - 1], full);
   }
   if (node.const !== undefined) {
     return node.const;
