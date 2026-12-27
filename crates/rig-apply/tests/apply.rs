@@ -599,3 +599,23 @@ fn nothing_goes_back_in_a_skills_folder_that_leads_out_of_the_home_folder() {
     assert_eq!(home.read(&left), "of someone else", "{lines}");
     assert!(!home.path("elsewhere/skills/own").exists(), "{lines}");
 }
+
+/// The timer often runs for the settings alone, which makes no link.
+#[test]
+fn a_link_that_a_killed_run_moved_away_comes_back_also_when_no_link_is_planned() {
+    let home = two_agents(json!([link("~/.tool.conf")]));
+    drop(home.apply(&NoCommit::AsHead, Attendance::Unattended, false));
+    let moved = [("home", ".tool.conf"), ("home/.claude/skills", "alpha")]
+        .map(|(folder, name)| (home.path(folder).join(name), left_by_a_killed_run(name)));
+    for (path, left) in &moved {
+        fs::rename(path, path.with_file_name(left)).unwrap();
+    }
+
+    let attendance = Attendance::Unattended;
+    let options = Options { attendance, extent: Extent::Settings, dry_run: false };
+    let (_, said) =
+        home.apply_while(&NoCommit::AsHead, options, &mut |_| {}, &Interrupt::default());
+    for (path, _) in &moved {
+        assert!(path.exists(), "{}: {said}", path.display());
+    }
+}

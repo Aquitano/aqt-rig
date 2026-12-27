@@ -122,9 +122,9 @@ impl Leftover {
         Ok(is_cleaned || self.is_named_by(input))
     }
 
-    /// Removes a link that a plan replaces without a question, and makes again where one is wanted.
-    /// Anything else is the owner's and goes back to its path, or where a yes would have moved it when
-    /// something is there by now: then this says where.
+    /// Puts what was at the path back, since not every run plans the link again. Where something came to the
+    /// path since, a link that a plan replaces without a question goes. Anything else is the owner's and
+    /// moves to where a yes would have moved it: then this says where.
     pub fn settle(&self, input: &Input<'_>) -> Result<Option<PathBuf>, LinkError> {
         let Self { at, path, part, from, .. } = self;
         match reach(path, from, input.home, input.repo) {
@@ -137,31 +137,25 @@ impl Leftover {
             // A junction starts as an empty folder.
             Part::New if !is_link(&info) && !(cfg!(windows) && info.is_dir()) => return Ok(None),
             Part::New => true,
-            Part::Old => match target(at)? {
-                Some(target) => self.is_replaceable(input, &target)?,
-                None => false,
+            Part::Old => match rename_new(at, path) {
+                Ok(()) => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => match target(at)? {
+                    Some(target) => self.is_replaceable(input, &target)?,
+                    None => false,
+                },
+                Err(error) => return Err(LinkError::io("move back", at)(error)),
             },
         };
         if is_ours {
             return remove_link(at).map(|()| None).map_err(LinkError::io("remove", at));
         }
-        match rename_new(at, path) {
-            Ok(()) => Ok(None),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                let folder = parent(path);
-                let kept = match path.file_name() {
-                    // An agent would load it from its own folder.
-                    Some(name) if input.skills => with_suffix(&folder, KEPT).join(name),
-                    Some(_) | None => with_suffix(path, KEPT),
-                };
-                make_folder(&parent(&kept))
-                    .map_err(LinkError::io("create the folder of", &kept))?;
-                free_path(&kept, |to| rename_new(at, to))
-                    .map(Some)
-                    .map_err(LinkError::io("move aside", at))
-            }
-            Err(error) => Err(LinkError::io("move back", at)(error)),
-        }
+        let kept = match path.file_name() {
+            // An agent would load it from its own folder.
+            Some(name) if input.skills => with_suffix(&parent(path), KEPT).join(name),
+            Some(_) | None => with_suffix(path, KEPT),
+        };
+        make_folder(&parent(&kept)).map_err(LinkError::io("create the folder of", &kept))?;
+        free_path(&kept, |to| rename_new(at, to)).map(Some).map_err(LinkError::io("move aside", at))
     }
 }
 
