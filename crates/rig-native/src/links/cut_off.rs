@@ -9,9 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::paths::{look_at, parent, remove_link};
 use super::{
-    Input, LinkError, canonical, clean, is_link, located, reach, same_path, target, within,
+    Input, LinkError, canonical, clean, is_dead, is_link, located, moved_skill, reach, same_path,
+    target, within,
 };
-use crate::atomic::{KEPT, free_path, rename_new, with_suffix};
+use crate::atomic::{KEPT, free_path, make_folder, rename_new, with_suffix};
 
 /// What stands beside a link while it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +49,8 @@ fn read_name(name: &OsStr) -> Option<(Part, &str)> {
     let (link, rest) = name.to_str()?.strip_prefix('.')?.rsplit_once(OF_LINK)?;
     let (part, named) = rest.split_once('-')?;
     let part = [Part::New, Part::Old].into_iter().find(|one| one.name() == part)?;
-    let is_number = !named.is_empty() && named.bytes().all(|byte| byte.is_ascii_digit());
+    // The owner may have a name much like it, but none with the nanoseconds of this century.
+    let is_number = named.len() == 19 && named.bytes().all(|byte| byte.is_ascii_digit());
     (is_number && !link.is_empty()).then_some((part, link))
 }
 
@@ -93,8 +95,9 @@ pub fn leftovers(input: &Input<'_>) -> Vec<Leftover> {
 }
 
 impl Leftover {
-    /// Removes a link of aqt-rig's, which the plan makes again where one is wanted. Anything else is the
-    /// owner's and goes back to its path, or stays beside what is there by now: then this says where.
+    /// Removes a link that a plan replaces without a question, and makes again where one is wanted.
+    /// Anything else is the owner's and goes back to its path, or where a yes would have moved it when
+    /// something is there by now: then this says where.
     pub fn settle(&self, input: &Input<'_>) -> Result<Option<PathBuf>, LinkError> {
         let Self { at, path, part, from, .. } = self;
         match reach(path, from, input.home, input.repo) {
@@ -109,7 +112,11 @@ impl Leftover {
             Part::New => true,
             Part::Old => match target(at)? {
                 Some(target) => {
-                    within(&target, &canonical(input.repo)?) || is_recorded(input, path, &target)?
+                    is_recorded(input, path, &target)?
+                        || within(&target, &canonical(input.repo)?)
+                            && (!input.skills
+                                || is_dead(at)
+                                || is_moved_skill(input, path, &target))
                 }
                 None => false,
             },
@@ -120,13 +127,25 @@ impl Leftover {
         match rename_new(at, path) {
             Ok(()) => Ok(None),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                free_path(&with_suffix(path, KEPT), |to| rename_new(at, to))
+                let folder = parent(path);
+                let kept = match path.file_name() {
+                    // An agent would load it from its own folder.
+                    Some(name) if input.skills => with_suffix(&folder, KEPT).join(name),
+                    Some(_) | None => with_suffix(path, KEPT),
+                };
+                make_folder(&parent(&kept))
+                    .map_err(LinkError::io("create the folder of", &kept))?;
+                free_path(&kept, |to| rename_new(at, to))
                     .map(Some)
                     .map_err(LinkError::io("move aside", at))
             }
             Err(error) => Err(LinkError::io("move back", at)(error)),
         }
     }
+}
+
+fn is_moved_skill(input: &Input<'_>, path: &Path, target: &Path) -> bool {
+    input.want.iter().any(|want| clean(&want.path) == path && moved_skill(want, target))
 }
 
 /// Whether aqt-rig recorded that the link at `path` leads to `target`.
@@ -137,4 +156,27 @@ fn is_recorded(input: &Input<'_>, path: &Path, target: &Path) -> Result<bool, Li
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn only_a_name_that_a_run_gave_is_a_leftover() {
+        let given = beside(Path::new("/home/.linkrc"), Part::Old);
+        assert_eq!(read_name(given.file_name().unwrap()), Some((Part::Old, ".linkrc")));
+        for name in [
+            ".draft.aqt-rig-old-123",
+            ".draft.aqt-rig-old-",
+            ".draft.aqt-rig-old-1798390091671015118.txt",
+            "draft.aqt-rig-old-1798390091671015118",
+            ".draft.aqt-rig-older-1798390091671015118",
+            "..aqt-rig-old-1798390091671015118",
+        ] {
+            assert_eq!(read_name(OsStr::new(name)), None, "{name}");
+        }
+    }
 }

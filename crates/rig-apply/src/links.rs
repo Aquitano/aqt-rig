@@ -154,7 +154,7 @@ impl<'a> Run<'a> {
     }
 
     /// Finishes what runs that were killed left beside the links of `input`, before a plan looks at them.
-    fn settle_leftovers(&mut self, input: &Input<'_>) {
+    pub fn settle_leftovers(&mut self, input: &Input<'_>) {
         if self.is_preview {
             return;
         }

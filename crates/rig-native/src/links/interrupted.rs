@@ -64,13 +64,23 @@ fn path_in(root: &Path) -> PathBuf {
     root.join("home/agent/link")
 }
 
+/// Where a yes moves what is in the way. An agent would load a skill from its own folder.
+fn backup_in(root: &Path, puts: Puts) -> PathBuf {
+    root.join(match puts {
+        Puts::File => "home/agent/link.pre-aqt-rig",
+        Puts::Link => "home/agent.pre-aqt-rig/link",
+    })
+}
+
 fn put(root: &Path, puts: Puts, text: &str) {
     let new = root.join("home/new/link");
     fs::create_dir_all(new.parent().unwrap()).unwrap();
     match puts {
         Puts::File => fs::write(&new, text).unwrap(),
         Puts::Link => {
-            let own = root.join(text);
+            // The hardest to tell from one of aqt-rig's is a link into the repo.
+            let own = root.join(if text == ORIGINAL { "own" } else { "repo" }).join(text);
+            fs::create_dir_all(own.parent().unwrap()).unwrap();
             fs::write(&own, text).unwrap();
             // As deep as the path, since it may be a relative one.
             make(&new, &own).unwrap();
@@ -95,9 +105,9 @@ impl Machine {
         match doing {
             Doing::Relink | Doing::Release | Doing::ReleaseAndRestore => {
                 make(&path, &at.join("repo/a")).unwrap();
-                let copy = (doing == Doing::ReleaseAndRestore)
-                    .then(|| path.with_file_name("link.pre-aqt-rig"));
+                let copy = (doing == Doing::ReleaseAndRestore).then(|| backup_in(at, puts));
                 if let Some(copy) = &copy {
+                    fs::create_dir_all(copy.parent().unwrap()).unwrap();
                     fs::write(copy, ORIGINAL).unwrap();
                     known.alive.insert(ORIGINAL.into());
                 }
@@ -148,7 +158,10 @@ impl Machine {
     fn check(&self, was_killed: bool, case: &str) {
         let undisturbed = Fate { saves: Vec::new(), killed: NEVER };
         let names = || {
-            let entries = fs::read_dir(self.root.path().join("home/agent")).unwrap();
+            // A skill that has to give way moves beside the folder of its agent.
+            let folders = ["home/agent", "home/agent.pre-aqt-rig"];
+            let entries = folders.map(|folder| fs::read_dir(self.root.path().join(folder)));
+            let entries = entries.into_iter().flatten().flatten();
             let text = |path: &Path| fs::read_to_string(path).unwrap_or_default();
             let one = |path: PathBuf| {
                 (path.file_name().unwrap().to_string_lossy().into_owned(), text(&path))
@@ -164,6 +177,10 @@ impl Machine {
 
         for (name, _) in &after {
             assert!(name.starts_with("link"), "something hidden stayed: {case}");
+        }
+        if self.puts == Puts::Link {
+            let own = fs::read_dir(self.root.path().join("home/agent")).unwrap();
+            assert!(own.count() <= 1, "a second skill in the folder of the agent: {case}");
         }
         let known = self.known.lock().unwrap();
         for text in &known.alive {
@@ -189,7 +206,8 @@ impl Machine {
 /// The steps of rig-apply around one link.
 fn apply(root: &Path, doing: Doing, skills: bool, agreed: bool, known: &Mutex<Known>) {
     let (home, repo) = (root.join("home"), root.join("repo"));
-    let want = Want { path: path_in(root), source: "b".into(), ..Want::default() };
+    let backup = Some(backup_in(root, if skills { Puts::Link } else { Puts::File }));
+    let want = Want { path: path_in(root), source: "b".into(), backup, ..Want::default() };
     let (want, clean) = match doing {
         Doing::Relink | Doing::ReplaceLink | Doing::ReplaceFile => (vec![want], vec![]),
         Doing::Release | Doing::ReleaseAndRestore => (vec![], vec![]),
