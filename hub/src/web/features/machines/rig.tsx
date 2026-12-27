@@ -32,9 +32,6 @@ export function Rig() {
   const newest = Math.max(0, ...devices.map((m) => m.host.lastReport?.at ?? 0));
   return (
     <section>
-      <div className="section-title">
-        <small>{newest > 0 ? `Newest report ${ago(now, newest)}` : "No report yet"}</small>
-      </div>
       <Records
         rows={devices}
         id={(m) => m.name}
@@ -54,7 +51,10 @@ export function Rig() {
           },
         ]}
       />
-      <p className="explain">Open a machine for its findings, the reports that changed something and the full report.</p>
+      <p className="explain">
+        {newest > 0 ? `Newest report ${ago(now, newest)}. ` : "No report yet. "}
+        Open a machine for its findings, the reports that changed something and the full report.
+      </p>
     </section>
   );
 }

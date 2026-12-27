@@ -1,13 +1,15 @@
 @layer app {
 .forge-states { scrollbar-width: none }
-.forge-states button { font-size: var(--fs); padding: 8px 0; color: var(--muted); font-weight: 550 }
-.forge-states button:hover, .forge-states button[aria-pressed=true] { color: var(--text) }
+.forge-states { margin-left: -9px }
+.forge-states button { font-size: var(--fs); line-height: 18px; padding: 5px 9px; border-radius: 6px; color: var(--muted); font-weight: 500 }
+.forge-states button:hover { background: var(--hover); color: var(--text) }
+.forge-states button[aria-pressed=true] { background: var(--current); color: var(--text) }
 .forge-states small { font-size: var(--fs-s); color: inherit; margin-left: 3px }
 .forge-legend > span { display: flex; align-items: center; gap: 5px }
-.forge-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--blue); margin-right: 3px }
+.forge-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--muted); margin-right: 3px }
 .forge-legend .dash { border-top-style: dashed }
 .forge-legend .dots { border-top-style: dotted }
-.forge-legend .available { border-top: 1px solid var(--green); opacity: .6 }
+.forge-legend .available { border-top-width: 1px; opacity: .6 }
 
 .forge-flow { display: grid; grid-template-columns: minmax(0, 28fr) minmax(0, 37fr) minmax(0, 35fr); margin: 22px 0 15px; row-gap: 11px }
 .forge-flow h2 { font-size: 14px }

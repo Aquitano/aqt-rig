@@ -486,7 +486,7 @@ function RunAgain({ job }: { job: Job }) {
   if (job.bytes) {
     return (
       <>
-        <small>It carried local changes, so it runs again from your checkout.</small>
+        <small>This job included local changes. Run it again from your checkout.</small>
         <CopyButton
           shown
           className="action"

@@ -141,7 +141,7 @@ export function RouterReadings() {
             </>
           )}
           {catalog?.panel && (
-            <a className="section-title more green" target="_blank" rel="noreferrer" href={catalog.panel}>
+            <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>
               Manage router <ArrowUpRight size={16} />
             </a>
           )}

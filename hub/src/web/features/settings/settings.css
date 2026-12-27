@@ -1,15 +1,15 @@
 @layer app {
 .settings { display: grid; gap: 0 48px }
-@media (min-width: 1161px) {
-  .settings { grid-template-columns: 176px minmax(0, 660px) minmax(0, 176px); justify-content: space-between; padding-top: 18px }
+@media (min-width: 1001px) {
+  .settings { grid-template-columns: 176px minmax(0, 720px) minmax(0, 1fr); padding-top: 18px }
   .settings > nav { position: sticky; top: 90px; align-self: start; display: flex; flex-direction: column; gap: 1px; margin-left: -8px }
   .settings > nav a { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-weight: 500 }
   .settings > nav a svg { width: 15px; height: 15px; opacity: .8 }
   .settings > nav a:hover { background: var(--hover); color: var(--text) }
   .settings > nav a[aria-current=page] { background: var(--current); color: var(--text) }
 }
-@media (max-width: 1160px) {
-  .settings { grid-template-columns: minmax(0, 660px); justify-content: center; padding-top: 0 }
+@media (max-width: 1000px) {
+  .settings { grid-template-columns: minmax(0, 720px); justify-content: center; padding-top: 0 }
   .settings > nav { display: flex; gap: 22px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
   .settings > nav a { padding: 4px 0 11px; color: var(--muted); white-space: nowrap }
   .settings > nav a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
@@ -37,7 +37,7 @@
 .setting-text strong button:hover { text-decoration: underline; text-underline-offset: 3px }
 .setting-text p { margin-top: 1px; font-size: var(--fs-s) }
 .setting-text .dot { width: 6px; height: 6px; margin-right: 3px; vertical-align: 1px }
-.setting-more { margin: 12px 0 4px }
+.setting-more { margin: 10px 0 4px; padding-left: 34px }
 .setting-more .code { margin: 8px 0 0 }
 .setting-actions { display: flex; align-items: center; gap: 8px; flex: none }
 .group-empty { padding: 22px 16px; text-align: center; color: var(--muted) }
@@ -49,9 +49,12 @@
 .themes label:has(:checked) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue) }
 .themes label:has(:focus-visible) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue), 0 0 0 7px color-mix(in srgb, var(--blue) 35%, transparent) }
 @media (max-width: 540px) {
-  .settings > nav { gap: 17px }
+  /* Runs to the edges of the screen, so a label that does not fit reads as more to scroll to. */
+  .settings > nav { gap: 11px; margin-inline: -15px; padding-inline: 15px }
   .settings > nav a { font-size: var(--fs-s) }
   .setting-row { gap: 12px }
+  .setting-more { padding-left: 0 }
+  .setting-text .heard { display: none }
   .setting.wide .setting-row { flex-wrap: wrap }
   .setting.wide .setting-text { flex-basis: 70% }
   .setting.wide .setting-actions { flex-basis: 100%; padding-left: 32px }

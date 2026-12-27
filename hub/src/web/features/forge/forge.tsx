@@ -109,7 +109,6 @@ export function Forge() {
   ) : (
     <>
       <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />
-      <Legend low={low.length} inspectLow={() => open(low[0])} />
       {visible.length > 0 ? (
         <Flow workers={visible} inspect={(w) => open(w.machine)} project={(name) => queue("All", name)} />
       ) : (
@@ -121,6 +120,7 @@ export function Forge() {
           </button>
         </div>
       )}
+      <Legend low={low.length} inspectLow={() => open(low[0])} />
     </>
   );
   const takerLine = `${takers} of ${workers.length} ${workers.length === 1 ? "worker" : "workers"} accepting jobs`;

@@ -28,11 +28,6 @@ export function Disk() {
   const low = disks.filter((m) => m.free < m.reserve).length;
   return (
     <section>
-      {disks.length > 0 && (
-        <div className="section-title">
-          <small className={low ? "amber" : ""}>{low ? `${low} below reserve` : "Every disk is above its reserve"}</small>
-        </div>
-      )}
       {disks.length ? (
         <Records
           rows={disks}
@@ -54,7 +49,10 @@ export function Disk() {
       ) : (
         <p className="empty">The worker reports its home volume by default. Waiting for the first reading.</p>
       )}
-      <p className="explain">A worker below its reserve takes no new job.</p>
+      <p className="explain">
+        {low > 0 && <span className="amber">{low} below reserve. </span>}
+        A worker below its reserve takes no new job.
+      </p>
       {disks.length > 0 && (
         <Traffic
           memory="fleet"

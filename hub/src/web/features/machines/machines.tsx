@@ -178,7 +178,7 @@ export function Telemetry() {
                 {sortable(c) ? (
                   <button type="button" onClick={() => setSort(i === column && !ascending ? `-${c}` : c)}>
                     {c}
-                    <ChevronDown size={14} className={i !== column ? "tw:opacity-40" : ascending ? "tw:rotate-180" : ""} />
+                    <ChevronDown size={14} className={i === column && ascending ? "tw:rotate-180" : ""} />
                   </button>
                 ) : (
                   c

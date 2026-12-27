@@ -185,7 +185,7 @@ function Frame() {
           error ? (
             <Unreachable error={error} retry={refresh} />
           ) : (
-            <p className="empty" role="status">
+            <p className="connecting" role="status">
               Connecting to the hub…
             </p>
           )

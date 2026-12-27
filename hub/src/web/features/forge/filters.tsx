@@ -37,26 +37,31 @@ export function Filters({
     counts[w.state]++;
   }
   return (
-    <div className="forge-filters tw:flex tw:items-center tw:justify-between tw:gap-5 tw:border-b tw:border-line tw:py-[11px] tw:max-[760px]:flex-wrap tw:max-[760px]:items-start tw:max-[760px]:gap-1">
+    <div className="forge-filters tw:flex tw:items-center tw:justify-between tw:gap-5 tw:py-[11px] tw:max-[760px]:flex-wrap tw:max-[760px]:items-start tw:max-[760px]:gap-1">
       <div
         role="group"
         aria-label="Worker state"
-        className="forge-states tw:flex tw:items-center tw:gap-[27px] tw:overflow-x-auto tw:whitespace-nowrap tw:max-[1000px]:gap-4 tw:max-[760px]:flex-wrap tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-0"
+        className="forge-states tw:flex tw:items-center tw:gap-1 tw:overflow-x-auto tw:whitespace-nowrap tw:max-[760px]:flex-wrap"
       >
-        {filters.map((f) => (
-          <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-            {f === "All" ? f : workerStates[f].label} <small>{counts[f]}</small>
-          </button>
-        ))}
+        {filters.flatMap((f) =>
+          f === "All" || f === filter || counts[f] > 0
+            ? [
+                <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                  {f === "All" ? f : workerStates[f].label} <small>{counts[f]}</small>
+                </button>,
+              ]
+            : [],
+        )}
       </div>
       <Tabs label="Worker order" choices={orders} value={order} onChange={setOrder} />
     </div>
   );
 }
 
+/** What each kind of line on the map means. Its colour is that of the project and the machine it joins, so the key is grey. */
 export function Legend({ low, inspectLow }: { low: number; inspectLow: () => void }) {
   return (
-    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:border-b tw:border-line tw:text-(length:--fs-s) tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px]">
+    <div className="forge-legend tw:flex tw:min-h-12 tw:items-center tw:gap-5 tw:text-(length:--fs-s) tw:text-muted tw:max-[760px]:flex-wrap tw:max-[760px]:gap-3 tw:max-[760px]:py-3 tw:max-[760px]:text-xs tw:max-[520px]:gap-[9px]">
       <span>
         <i />
         Running <ArrowRight size={13} />

@@ -179,7 +179,14 @@ export function MachineAccess() {
               }
               about={
                 <>
-                  <i className={`dot ${tone}`} /> {[label, seen && `${offline(m) ? "last heard" : "heard"} ${ago(now, seen)}`, m.system].filter(Boolean).join(" · ")}
+                  <i className={`dot ${tone}`} /> {label}
+                  {seen && (
+                    <span className="heard">
+                      {" · "}
+                      {offline(m) ? "last heard" : "heard"} {ago(now, seen)}
+                    </span>
+                  )}
+                  {m.system && ` · ${m.system}`}
                 </>
               }
             >
@@ -279,7 +286,7 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
       {state.linked ? (
         shows.map((page) => (
           <Link key={page} className="action" to={paths[page]}>
-            {page}
+            Open {page}
           </Link>
         ))
       ) : (
