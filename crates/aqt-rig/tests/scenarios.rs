@@ -1229,3 +1229,176 @@ fn a_profile_step_can_install_the_global_skill() {
     m.apply();
     assert!(m.home.join(".agents/skills/aqt-rig/SKILL.md").is_file());
 }
+
+/// Ends aqt-rig where it is about to commit, as a killed process would.
+#[cfg(unix)]
+fn killed_before_commit(m: &Machine) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let git =
+        std::env::split_paths(&path).map(|folder| folder.join("git")).find(|git| git.is_file());
+    let programs = m.root.path().join("programs");
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" commit -q \"*) kill -9 $PPID; exit 1;; esac\nexec '{}' \"$@\"\n",
+        git.unwrap().display()
+    );
+    write(&programs.join("git"), &script);
+    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let paths = [programs].into_iter().chain(std::env::split_paths(&path));
+    let mut sync = m.cmd(env!("CARGO_BIN_EXE_aqt-rig"));
+    sync.arg("--home").arg(&m.home).arg("--repo").arg(&m.repo).arg("sync");
+    let ended = sync.env("PATH", std::env::join_paths(paths).unwrap()).output().unwrap();
+    assert_eq!(ended.status.code(), None, "{ended:?}");
+}
+
+#[cfg(unix)]
+fn sync_with_hook(m: &Machine, name: &str, body: &str) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = m.repo.join(".git/hooks").join(name);
+    write(&hook, &format!("#!/bin/sh\n{body}\n"));
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = m.run(&["sync"]);
+    fs::remove_file(hook).unwrap();
+    output
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s90_rig_killed_during_commit_recovers_on_next_sync() {
+    let m = Machine::single("");
+    m.edit(SKILL, "edit");
+    let output = sync_with_hook(
+        &m,
+        "pre-commit",
+        "git_pid=$PPID; rig=$(ps -o ppid= -p $git_pid | tr -d ' '); kill -9 $rig; sleep 0.3",
+    );
+    assert_eq!(output.status.code(), None, "{output:?}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "edit");
+    m.sync();
+    assert_eq!(m.git(&["status", "--porcelain"]), "");
+    m.edit(SKILL, "later edit");
+    m.sync();
+    assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "later edit");
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s92_record_note_survives_a_slow_orphaned_commit() {
+    let m = Machine::single("");
+    m.edit(SKILL, "edit");
+    let output = sync_with_hook(
+        &m,
+        "pre-commit",
+        "git_pid=$PPID; rig=$(ps -o ppid= -p $git_pid | tr -d ' '); kill -9 $rig; sleep 5",
+    );
+    assert_eq!(output.status.code(), None, "{output:?}");
+    // The second run overlaps the orphaned hook. It must leave the durable note in place.
+    let _ = m.run(&["sync"]);
+    std::thread::sleep(Duration::from_secs(6));
+    m.sync();
+    assert_eq!(m.git(&["status", "--porcelain"]), "");
+    m.edit(SKILL, "later edit");
+    m.sync();
+    assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "later edit");
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s91_index_lock_during_repair_recovers_on_next_sync() {
+    let m = Machine::single("");
+    m.edit(SKILL, "edit");
+    let output = sync_with_hook(&m, "post-commit", ": > \"$(git rev-parse --git-dir)/index.lock\"");
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(m.git(&["status", "--porcelain"]), "MM common/agents/skills/own/SKILL.md");
+    fs::remove_file(m.repo.join(".git/index.lock")).unwrap();
+    m.sync();
+    assert_eq!(m.git(&["status", "--porcelain"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s85_killed_before_commit() {
+    let new = "common/agents/skills/own/new.md";
+    // What the owner may do before the next sync.
+    let nothing: fn(&Machine) = |_| {};
+    let commits: fn(&Machine) = |m| {
+        m.put("config", "mine");
+        m.git(&["commit", "-qm", "mine", "--", "config"]);
+    };
+    for owner in [nothing, commits] {
+        let m = Machine::single("");
+        m.edit(SKILL, "edit");
+        m.edit(new, "new");
+        settle(&m.repo.join("common/agents/skills"));
+        killed_before_commit(&m);
+        owner(&m);
+        m.sync();
+        assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "edit");
+        assert_eq!(m.git(&["show", &format!("HEAD:{new}")]), "new");
+        assert_eq!(m.git(&["status", "--porcelain"]), "");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s88_deleted_after_a_kill() {
+    let new = "common/agents/skills/own/new.md";
+    let m = Machine::single("");
+    m.edit(new, "new");
+    settle(&m.repo.join("common/agents/skills"));
+    killed_before_commit(&m);
+    fs::remove_file(m.repo.join(new)).unwrap();
+    m.sync();
+    assert_eq!(m.git(&["status", "--porcelain"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn Test_s89_folder_file_swap_after_a_kill() {
+    let old = "common/agents/skills/own/nested/file.md";
+    let replacement = "common/agents/skills/own/nested";
+    let m = Machine::single("");
+    m.put(old, "old");
+    m.commit();
+    settle(&m.repo.join("common/agents/skills"));
+    fs::remove_dir_all(m.repo.join("common/agents/skills/own/nested")).unwrap();
+    m.edit(replacement, "new");
+    settle(&m.repo.join("common/agents/skills"));
+    killed_before_commit(&m);
+    m.sync();
+    assert_eq!(m.git(&["show", &format!("HEAD:{replacement}")]), "new");
+    assert!(!m.git(&["ls-tree", "-r", "--name-only", "HEAD"]).lines().any(|path| path == old));
+    assert_eq!(m.git(&["status", "--porcelain"]), "");
+}
+
+/// The owner's own staging after a crash stays theirs, and sync goes on with everything else.
+#[cfg(unix)]
+#[test]
+fn Test_s86_staged_after_a_kill() {
+    let m = Machine::single("");
+    m.edit(SKILL, "edit");
+    killed_before_commit(&m);
+    m.edit(SKILL, "staged by the owner");
+    m.git(&["add", SKILL]);
+    m.edit(OTHER, "other edit");
+    m.sync();
+    assert_eq!(m.git(&["show", &format!(":{SKILL}")]), "staged by the owner");
+    assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "initial");
+    assert_eq!(m.git(&["show", &format!("HEAD:{OTHER}")]), "other edit");
+}
+
+/// Git shows no change of a file it was told to skip. The rest of its skill still goes out.
+#[test]
+fn Test_s87_skipped_file_of_a_skill() {
+    let m = Machine::single("");
+    let notes = "common/agents/skills/own/notes.md";
+    m.git(&["update-index", "--skip-worktree", SKILL]);
+    m.edit(SKILL, "only here");
+    m.edit(notes, "notes");
+    settle(&m.repo.join("common/agents/skills"));
+    m.sync();
+    assert_eq!(m.git(&["show", &format!("HEAD:{notes}")]), "notes");
+    assert_eq!(m.git(&["show", &format!("HEAD:{SKILL}")]), "initial");
+    assert_eq!(m.read(SKILL), "only here");
+}

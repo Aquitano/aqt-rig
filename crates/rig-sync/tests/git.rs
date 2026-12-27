@@ -26,6 +26,7 @@ use rig_sync::{
 use tempfile::TempDir;
 
 const SKILL: &str = "skills/own/SKILL.md";
+const SKILL_FOLDER: &str = "skills/own";
 
 fn command(folder: &Path, args: &[&str]) -> Command {
     let identity = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
@@ -135,7 +136,11 @@ impl World {
     }
 
     fn record(&self, attendance: Attendance) -> Result<Revision, GitError> {
-        self.source().record(&self.head(), &SKILL.into(), "record", attendance)
+        self.record_path(SKILL_FOLDER, attendance)
+    }
+
+    fn record_path(&self, path: &str, attendance: Attendance) -> Result<Revision, GitError> {
+        self.source().record(&self.head(), &path.into(), "record", attendance)
     }
 
     fn share(&self, attendance: Attendance) -> ShareCommit {
@@ -331,20 +336,178 @@ fn only_what_the_owner_may_answer_stays_with_the_terminal() {
 }
 
 #[test]
-fn a_commit_that_fails_leaves_nothing_staged_or_says_that_it_does() {
+fn a_commit_that_fails_leaves_nothing_staged() {
     let world = World::new();
     write(&world.root.join(SKILL), "v2");
+    let new = "skills/own/new.md";
+    write(&world.root.join(new), "new");
     let hook = world.root.join(".git/hooks/pre-commit");
     script(&hook, "echo no >&2; exit 1");
     let error = world.record(Attendance::Unattended).unwrap_err();
     assert!(matches!(&error, GitError::Failed { message, .. } if message == "no"), "{error:?}");
-    assert_eq!(world.status(), format!(" M {SKILL}"));
-    // Git that is killed leaves index.lock behind.
+    assert_eq!(world.status(), format!(" M {SKILL}\n?? {new}"));
     script(&hook, "kill -9 $PPID");
     let error = world.record(Attendance::Unattended).unwrap_err();
-    let GitError::LeftStaged { commit, reset } = &error else { panic!("{error:?}") };
-    assert!(matches!(**commit, GitError::Killed { .. }), "{commit:?}");
-    assert!(reset.to_string().contains("index.lock"), "{reset}");
+    assert!(matches!(error, GitError::Killed { .. }), "{error:?}");
+    assert_eq!(world.status(), format!(" M {SKILL}\n?? {new}"));
+    assert!(!world.root.join(".git/index.lock").exists());
+    fs::remove_file(hook).unwrap();
+    let report = world.sync();
+    assert_eq!((report.state, report.committed.len()), (State::Ok, 1), "{report:?}");
+}
+
+#[test]
+fn a_post_commit_kill_leaves_the_owner_index_clean() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    let hook = world.root.join(".git/hooks/post-commit");
+    script(&hook, "kill -9 $PPID");
+
+    let error = world.record(Attendance::Unattended).unwrap_err();
+
+    assert!(matches!(error, GitError::Killed { .. }), "{error:?}");
+    assert_eq!(git(&world.root, &["show", &format!("HEAD:{SKILL}")]), "v2");
+    assert_eq!(world.status(), "");
+}
+
+#[test]
+fn recording_a_skill_keeps_other_owner_staging() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    write(&world.root.join("owner.txt"), "owner change");
+    git(&world.root, &["add", "--", "owner.txt"]);
+
+    world.record(Attendance::Unattended).unwrap();
+
+    assert_eq!(world.status(), "A  owner.txt");
+}
+
+#[test]
+fn recording_a_skill_keeps_an_assume_unchanged_file_untouched() {
+    let world = World::new();
+    git(&world.root, &["update-index", "--assume-unchanged", SKILL]);
+    write(&world.root.join(SKILL), "v2");
+    write(&world.root.join("skills/own/new.md"), "new");
+
+    world.record(Attendance::Unattended).unwrap();
+
+    assert_eq!(git(&world.root, &["show", &format!("HEAD:{SKILL}")]), "v1");
+    assert_eq!(
+        git(&world.root, &["show", "--format=", "--name-only", "HEAD"]),
+        "skills/own/new.md"
+    );
+    assert!(git(&world.root, &["ls-files", "-v", "--", SKILL]).starts_with("h "));
+}
+
+#[test]
+fn recording_a_skill_keeps_a_commit_made_by_the_owner_during_the_hook() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    write(&world.root.join("owner.txt"), "owner");
+    let hook = world.root.join(".git/hooks/pre-commit");
+    script(
+        &hook,
+        "if [ -z \"$AQT_OWNER_COMMITTED\" ]; then export AQT_OWNER_COMMITTED=1; unset GIT_INDEX_FILE; git add -- owner.txt; git commit -qm owner -- owner.txt; fi",
+    );
+
+    let error = world.record(Attendance::Unattended).unwrap_err();
+
+    assert!(matches!(error, GitError::Failed { code: 128, .. }), "{error:?}");
+    assert_eq!(git(&world.root, &["show", &format!("HEAD:{SKILL}")]), "v1");
+    assert_eq!(git(&world.root, &["show", "HEAD:owner.txt"]), "owner");
+    assert!(world.status().contains(SKILL), "{}", world.status());
+}
+
+#[test]
+fn recording_a_skill_keeps_owner_staging_from_a_failed_hook() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    let hook = world.root.join(".git/hooks/pre-commit");
+    script(
+        &hook,
+        &format!(
+            "unset GIT_INDEX_FILE; echo owner > {SKILL}; git add {SKILL}; echo disk > {SKILL}; exit 1"
+        ),
+    );
+
+    let error = world.record(Attendance::Unattended).unwrap_err();
+
+    assert!(matches!(error, GitError::Failed { .. }), "{error:?}");
+    assert_eq!(git(&world.root, &["show", &format!(":{SKILL}")]), "owner");
+}
+
+#[test]
+fn recording_a_skill_keeps_owner_staging_from_a_successful_hook() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    let hook = world.root.join(".git/hooks/post-commit");
+    script(&hook, &format!("unset GIT_INDEX_FILE; echo owner > {SKILL}; git add {SKILL}"));
+
+    world.record(Attendance::Unattended).unwrap();
+
+    assert_eq!(git(&world.root, &["show", &format!("HEAD:{SKILL}")]), "v2");
+    assert_eq!(git(&world.root, &["show", &format!(":{SKILL}")]), "owner");
+}
+
+#[test]
+fn recording_a_skill_preserves_hook_pathspec_globs() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "secret");
+    let hook = world.root.join(".git/hooks/pre-commit");
+    script(
+        &hook,
+        "if git diff --cached -- '*.md' | grep -q secret; then echo secret >&2; exit 1; fi",
+    );
+
+    let error = world.record(Attendance::Unattended).unwrap_err();
+
+    assert!(matches!(&error, GitError::Failed { message, .. } if message == "secret"), "{error:?}");
+    assert_eq!(world.status(), " M skills/own/SKILL.md");
+}
+
+#[test]
+fn a_record_repaired_by_the_next_checkout_after_the_index_is_locked() {
+    let world = World::new();
+    write(&world.root.join(SKILL), "v2");
+    let hook = world.root.join(".git/hooks/post-commit");
+    script(&hook, ": > \"$(git rev-parse --git-dir)/index.lock\"");
+
+    assert!(world.record(Attendance::Unattended).is_err());
+    assert_eq!(world.status(), "MM skills/own/SKILL.md");
+    fs::remove_file(world.root.join(".git/index.lock")).unwrap();
+    world.source().checkout().unwrap();
+    assert_eq!(world.status(), "");
+}
+
+#[test]
+fn recording_a_path_with_pattern_characters_commits_that_path() {
+    let world = World::new();
+    let path = "skills/[own]/skill*.md";
+    write(&world.root.join(path), "v2");
+
+    world.record_path(path, Attendance::Unattended).unwrap();
+
+    assert_eq!(git(&world.root, &["show", "--format=", "--name-only", "HEAD"]), path);
+    assert_eq!(world.status(), "");
+}
+
+#[test]
+fn recording_a_folder_replaced_by_a_file_commits_both_sides() {
+    let world = World::new();
+    let old = "skills/own/nested/file.md";
+    let replacement = "skills/own/nested";
+    write(&world.root.join(old), "old");
+    world.commit("nested");
+    fs::remove_dir_all(world.root.join("skills/own/nested")).unwrap();
+    write(&world.root.join(replacement), "new");
+
+    world.record(Attendance::Unattended).unwrap();
+
+    assert_eq!(
+        git(&world.root, &["show", "--format=", "--name-status", "HEAD"]),
+        format!("A\t{replacement}\nD\t{old}")
+    );
+    assert_eq!(world.status(), "");
 }
 
 #[test]

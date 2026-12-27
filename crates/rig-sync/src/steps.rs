@@ -48,7 +48,7 @@ impl<'a, S, H> Steps<'a, S, H> {
     }
 
     /// How the run ended, given how its last step did. A stop does not hide what that step says,
-    /// which can be that it left something staged.
+    /// which can name something the owner had staged.
     pub fn end(&self, ended: Result<(), Stopped>) -> Result<(), Stopped> {
         match ended {
             Ok(()) => self.go_on(),

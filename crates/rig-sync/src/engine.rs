@@ -154,10 +154,8 @@ pub struct Outgoing {
 /// Runs sync once. Whatever stops it is in the report.
 ///
 /// The program must handle the first SIGINT and SIGTERM, or Ctrl-C on Windows, by setting
-/// [`Options::stop`] and must not exit then. The run ends before its next step. A program that
-/// exits at once can leave a skill staged between `git add` and `git commit`, and every later sync
-/// takes that for the owner's own staging. A second signal may end the program, since a fetch can
-/// take minutes.
+/// [`Options::stop`] and must not exit then. The run ends before its next step. A second signal may
+/// end the program, since a fetch can take minutes.
 pub fn run<S: SyncSource>(source: &S, host: &mut impl Host, options: &Options<'_>) -> Report {
     let steps = Steps::new(source, host, options.stop);
     let mut run = Run { steps, options, report: Report::default() };

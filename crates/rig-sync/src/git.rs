@@ -49,8 +49,6 @@ pub enum GitError {
     /// Something ended git from outside, which says nothing about what git thinks.
     #[error("git {command}: {status}")]
     Killed { command: String, status: ExitStatus },
-    #[error("{commit}; what it staged is still staged: {reset}")]
-    LeftStaged { commit: Box<GitError>, reset: Box<GitError> },
     #[error("git {command} printed {output:?}")]
     Unreadable { command: String, output: String },
     #[error("{path}: {source}")]
@@ -580,6 +578,7 @@ impl<M: Mode> SyncSource for Git<M> {
         if paths.len() != 7 || paths[0] != b"true" || !paths[1].is_empty() {
             return Err(GitError::NotACheckout(self.root.clone()));
         }
+        M::finish_record(self)?;
         for ((_, operation), marker) in OPERATIONS.iter().zip(&paths[2..]) {
             if PathBuf::from(os_name(marker)).symlink_metadata().is_ok() {
                 let message = format!("a {operation} is in progress; finish or abort it");
