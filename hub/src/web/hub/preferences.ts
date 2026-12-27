@@ -106,7 +106,8 @@ const nothing: ReadonlyArray<string> = [];
 export const useSeenJobs = () => useStored("localStorage", seenJobs, nothing, isList)[0];
 
 export function markSeen(id: string, isSeen = true) {
-  const others = load("localStorage", seenJobs, nothing, isList).filter((other) => other !== id && other !== `!${id}`);
+  const now = values.get(`localStorage/${seenJobs}`);
+  const others = (isList(now) ? now : load("localStorage", seenJobs, nothing, isList)).filter((other) => other !== id && other !== `!${id}`);
   store("localStorage", seenJobs, [isSeen ? id : `!${id}`, ...others].slice(0, 200));
 }
 

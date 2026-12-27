@@ -48,6 +48,9 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   );
 }
 
+// The hub sends no ID, and several calls can arrive in one moment.
+const idOf = (call: Call) => JSON.stringify(call);
+
 export function RouterCalls({ data }: { data: Traffic }) {
   const { now } = useHub();
   const [filter, choose] = useChoice("calls", "router.calls", filters);
@@ -92,6 +95,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
         memory="router.calls"
         param="order"
         rows={expanded ? rows : rows.slice(0, 6)}
+        id={idOf}
         open={select}
         columns={[
           {
@@ -130,7 +134,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
             : `Show latest ${rows.length} ${filter === "Failed" ? "failures" : "calls"}`}
         </button>
       )}
-      {active && <CallDetail key={active.at} call={active} close={() => select(null)} />}
+      {active && <CallDetail key={idOf(active)} call={active} close={() => select(null)} />}
     </section>
   );
 }

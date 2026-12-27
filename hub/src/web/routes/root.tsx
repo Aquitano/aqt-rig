@@ -16,6 +16,7 @@ import {
   sectionOf,
   trial,
   closeSearch,
+  useBackCloses,
   useConnection,
   useHub,
   useNotice,
@@ -55,6 +56,7 @@ function Dialogs() {
   // Back and a link leave what the search was opened over. The windows with a form stay until somebody closes them.
   const address = useRouterState({ select: ({ location }) => location.href });
   useEffect(() => closeSearch, [address]);
+  useBackCloses(panel);
   return (
     <>
       {stack.map(([key, id]) =>

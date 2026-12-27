@@ -35,14 +35,15 @@ const ended = (job: Job) => job.finished ?? job.created;
 
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
- * was opened, when a later failure of the same commit was opened, or when that commit has passed since.
+ * was read, when a later failure of the same commit was read, or when that commit has passed since. One the operator keeps
+ * has ! before its ID in `seen`, and only a pass settles it.
  */
 export function unsettled(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
   const settled = (job: Job) =>
     seen.includes(job.id) ||
     jobs.some(
       (later) =>
-        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && seen.includes(later.id))),
+        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && seen.includes(later.id) && !seen.includes(`!${job.id}`))),
     );
   return jobs
     .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute && !settled(job))

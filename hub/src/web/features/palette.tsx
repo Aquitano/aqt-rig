@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
-import { act, mac, requests, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
+import { act, mac, message, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
 import { groupBy, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
@@ -40,6 +40,27 @@ function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
   }
   const [first = ""] = words;
   return name.startsWith(first) ? 0 : name.includes(first) ? 1 : 2;
+}
+
+/** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
+async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
+  try {
+    await cancel(id);
+    let job = await requests.job(id);
+    if (job.finished === null) {
+      say(`Cancelling ${name}…`);
+    }
+    // A worker hears of it with its next output, and one that went away is given up on after a while.
+    for (let tries = 0; job.finished === null && tries < 60; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      job = await requests.job(id);
+    }
+    if (job.finished !== null) {
+      say(job.state === "cancelled" ? `Cancelled ${name}` : `${name} ended before that: ${jobStates[job.state].label}`);
+    }
+  } catch (error) {
+    say(message(error), true);
+  }
 }
 
 function useEntries(): Array<Entry> {
@@ -182,7 +203,7 @@ function useEntries(): Array<Entry> {
       if (job.finished === null) {
         return job.state === "cancelling"
           ? []
-          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => act(`Cancelling ${name}`, () => cancel(job.id)) }];
+          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => void stop(job.id, name, cancel) }];
       }
       // The dashboard cannot send a patch again.
       return job.bytes || !offersAgain(job, devices)

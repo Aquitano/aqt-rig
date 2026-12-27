@@ -1,6 +1,6 @@
 export { message, requests, type Tagged } from "./client";
 export { useNow } from "./clock";
-export { searchKeys, useFilter, type Search } from "./navigation";
+export { searchKeys, useBackCloses, useFilter, type Search } from "./navigation";
 export { home, mac, pageAt, paths, pilot, sectionOf, trial, type Page } from "./mode";
 export { markSeen, setPreference, usePreference, useSeenJobs, useTheme, type Theme } from "./preferences";
 export { HubProvider, useHub, type Hub, type MachineFinding, type Open } from "./provider";

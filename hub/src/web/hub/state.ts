@@ -29,8 +29,7 @@ export const useSession = create<Session>(() => ({
   badges: {},
 }));
 
-// Connect may hold a token the hub cannot show again, so it stays through Back, Forward and any other move until it
-// is closed in the dialog itself.
+// Connect may hold a token the hub cannot show again, so it asks before Back closes it, and stays through any other move.
 export const setPanel = (panel: Panel | null) => useSession.setState({ panel });
 
 /** Opens the search over any view or panel, or closes it. A window with a form keeps the page, because a jump would discard it. */

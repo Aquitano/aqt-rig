@@ -1,7 +1,8 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { pageAt, paths, type Page } from "./mode";
 import { usePreference } from "./preferences";
+import { useSession } from "./state";
 
 /** What opens over a view. Opening one is a step in the history, so Back closes it. */
 const panels = ["job", "machine", "session", "project", "queue"] as const;
@@ -17,6 +18,8 @@ declare module "@tanstack/history" {
   interface HistoryState {
     /** What each entry opened from this view showed, oldest first, so closing a dialog goes back to it. */
     under?: Array<Search>;
+    /** Whether this entry stands for a window that is not in the address, such as the search. */
+    window?: boolean;
   }
 }
 
@@ -66,11 +69,16 @@ export function useNavigation() {
         const order = [...panels].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
         const found = [...filters.map((key) => [key, pick(key, key !== "jobs" || (queueOf(picked) !== undefined && queueOf(picked) === queueOf(kept)))]), ...order.map((key) => [key, picked[key]])];
         const next: Search = Object.fromEntries(found.filter(([, value]) => value !== undefined));
+        // What a window leads to takes the place of its own entry.
+        const over = !!state.window;
         if (page !== from) {
-          void router.navigate({ to: paths[page], search: next });
+          void router.navigate({ to: paths[page], search: next, replace: over });
           return;
         }
         if (same(next, search, searchKeys)) {
+          if (over && !useSession.getState().panel) {
+            router.history.back();
+          }
           return;
         }
         // A dialog opened here closes by going back to the entry it was opened from, so Back never reopens it.
@@ -79,7 +87,7 @@ export function useNavigation() {
         const moved = !same(next, search, panels);
         const below = !moved ? -1 : under.findLastIndex((entry) => same(entry, next, panels));
         if (below >= 0) {
-          router.history.go(below - under.length);
+          router.history.go(below - under.length - Number(over));
           return;
         }
         // Another tab of the open queue is still the same panel.
@@ -89,7 +97,7 @@ export function useNavigation() {
         void router.navigate({
           to: paths[page],
           search: next,
-          replace: !opens,
+          replace: !opens || over,
           resetScroll: false,
           state: { under: opens ? [...under, search] : under },
         });
@@ -104,6 +112,29 @@ export function useNavigation() {
     queue: page === "Forge" ? (search.queue ?? null) : null,
     move,
   };
+}
+
+/** Gives the open window an entry in the history, so Back does what Escape does, wherever the page was opened from. */
+export function useBackCloses(panel: string | null) {
+  const router = useRouter();
+  const { move } = useNavigation();
+  const inHistory = useRouterState({ select: (state) => !!state.location.state.window });
+  const had = useRef(false);
+  useEffect(() => {
+    if (panel && !inHistory) {
+      if (had.current) {
+        [...document.querySelectorAll("dialog[open]")].at(-1)?.dispatchEvent(new Event("cancel", { cancelable: true }));
+      }
+      // A window can ask before it closes, and then it is still there.
+      if (useSession.getState().panel) {
+        const { href, state } = router.state.location;
+        void router.navigate({ href, state: { under: state.under, window: true }, resetScroll: false });
+      }
+    } else if (!panel && inHistory) {
+      move({});
+    }
+    had.current = !!panel && inHistory;
+  }, [panel, inHistory, router, move]);
 }
 
 /**
