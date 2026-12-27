@@ -160,12 +160,9 @@ export function Search({
             entriesIn(field.closest("dialog, main") ?? document.body)
               .find((entry) => field.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING)
               ?.focus();
-          } else if (event.key === "Escape" && field.value) {
-            // The first Escape empties the field, and the next one leaves it.
+          } else if (event.key === "Escape" && (field.value || !field.closest("dialog"))) {
+            // It leaves the field and keeps the filter, so J and K work on what was found.
             event.preventDefault();
-            field.value = "";
-            onChange("");
-          } else if (event.key === "Escape" && !field.closest("dialog")) {
             field.blur();
           }
         }}

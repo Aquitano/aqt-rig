@@ -152,8 +152,8 @@ export function Tokens() {
         />
       </div>
       <p className="explain">
-        The value at API prices is what this usage would have cost without your plans. The numbers come from Turnstash, which records your
-        coding agents’ sessions.
+        The value at API prices is what this usage would have cost without your plans. Turnstash, which records your coding
+        agents’ sessions, reports the last 24 hours in detail and the value of 14 days.
       </p>
       <div className="overview-columns">
         <Chart

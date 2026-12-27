@@ -360,7 +360,10 @@ export function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** A button for what cannot be taken back. The first press asks, and only a second one acts. A held key or a double click is one press. */
+/**
+ * A button for what cannot be taken back. The first press asks, and only a second one within a few seconds acts. A held
+ * key or a double click is one press.
+ */
 export function Twice({ ask, act, busy, className, children, label }: {
   ask: string;
   act: () => void;
@@ -370,26 +373,48 @@ export function Twice({ ask, act, busy, className, children, label }: {
   label: string;
 }) {
   const [asked, setAsked] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!asked) {
+      return;
+    }
+    const timer = setTimeout(() => setAsked(false), 6000);
+    return () => clearTimeout(timer);
+  }, [asked]);
   return (
-    <button
-      type="button"
-      className={className}
-      data-asked={asked || undefined}
-      aria-label={asked ? ask : label}
-      aria-disabled={busy}
-      onBlur={() => setAsked(false)}
-      onKeyDown={(event) => event.repeat && event.preventDefault()}
-      onClick={(event) => {
-        if (busy || event.detail > 1) {
-          return;
-        }
-        setAsked(!asked);
-        if (asked) {
-          act();
-        }
-      }}
-    >
-      {asked ? ask : children}
-    </button>
+    <span className="twice" onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsked(false)}>
+      {asked && (
+        <button
+          type="button"
+          className="quiet"
+          onClick={() => {
+            setAsked(false);
+            button.current?.focus();
+          }}
+        >
+          Keep as is
+        </button>
+      )}
+      <button
+        ref={button}
+        type="button"
+        className={className}
+        data-asked={asked || undefined}
+        aria-label={asked ? ask : label}
+        aria-disabled={busy}
+        onKeyDown={(event) => event.repeat && event.preventDefault()}
+        onClick={(event) => {
+          if (busy || event.detail > 1) {
+            return;
+          }
+          setAsked(!asked);
+          if (asked) {
+            act();
+          }
+        }}
+      >
+        {asked ? ask : children}
+      </button>
+    </span>
   );
 }

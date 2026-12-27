@@ -173,9 +173,10 @@ function useEntries(): Array<Entry> {
       warning: "Argus does not know the commands.",
       typed: true,
       go: () =>
-        act(`${machine.name} takes jobs of ${project} now`, async () => {
+        act(async () => {
           await requests.approve({ id: machine.name, project, approved: true });
           refresh();
+          return `${machine.name} takes jobs of ${project} now`;
         }),
     })),
     ...workload.recipes.map((recipe) => ({
@@ -185,7 +186,7 @@ function useEntries(): Array<Entry> {
       label: `Send ${recipe.project} · ${recipe.label}`,
       note: `Commit ${recipe.commit.slice(0, 8)} on any free machine`,
       typed: true,
-      go: () => act(`Sent ${recipe.project} · ${recipe.label}`, () => submit(recipe)),
+      go: () => act(() => submit(recipe).then(() => `Sent ${recipe.project} · ${recipe.label}`)),
     })),
     ...workload.workers.map(({ machine, pause }) => {
       const held = machine.host.reserved;
@@ -196,7 +197,7 @@ function useEntries(): Array<Entry> {
         kind: "Action" as const,
         note: held ? "" : pause ? "Paused by itself now. This holds it until you resume" : "Running jobs finish first",
         typed: true,
-        go: () => act(held ? `${machine.name} takes new jobs again` : `${machine.name} takes no new jobs`, () => reserve(machine)),
+        go: () => act(() => reserve(machine)),
       };
     }),
     ...jobs.flatMap((job) => {
@@ -220,7 +221,7 @@ function useEntries(): Array<Entry> {
               key: `again ${job.id}`,
               icon: <Refresh />,
               label: `Run ${name} again`,
-              go: () => act(`Sent ${name} again`, () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)),
+              go: () => act(() => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined).then(() => `Sent ${name} again`)),
             },
           ];
     }),

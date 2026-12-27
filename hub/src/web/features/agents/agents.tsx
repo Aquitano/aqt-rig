@@ -24,6 +24,16 @@ export function Agents(props: DraftProps) {
   const rows = devices.map((m) => inspect(m, held.get(m.name), catalog));
   return (
     <>
+      {!connected && devices.length > 0 && (
+        <p className="explain tw:mb-4">
+          Argus can show which machines have other instructions or skills than your config repository, and propose changes as pull
+          requests. Link the repository in{" "}
+          <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
+            Settings › Integrations
+          </Link>
+          . Until then nothing is compared.
+        </p>
+      )}
       {devices.length ? <Inventory rows={rows} compared={!!catalog} /> : <Onboarding />}
       {error && (
         <div className="notice" role="alert">
@@ -85,19 +95,11 @@ export function Agents(props: DraftProps) {
         </>
       ) : (
         !error &&
-        (connected ? (
+        connected && (
           <p className="empty" role="status">
             Loading config baseline…
           </p>
-        ) : (
-          <p className="explain">
-            Nothing is compared yet, so the table shows question marks. Link a config repository in{" "}
-            <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
-              Settings › Integrations
-            </Link>
-            . Argus then shows which machines have other instructions or skills, and proposes changes as pull requests.
-          </p>
-        ))
+        )
       )}
     </>
   );

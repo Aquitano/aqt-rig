@@ -49,6 +49,10 @@ export function unsettled(jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<str
     .toSorted((a, b) => ended(b) - ended(a));
 }
 
+/** The run that repeats a failed job now, if one is under way. */
+export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.finished === null && later.created > job.created && sameRun(later, job));
+
 /** Those failures as one entry per project and job, with the newest and how many there are. */
 export const failures = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
   Array.from(groupBy(unsettled(jobs, dismissed, now), (job) => `${job.project}/${job.task}`).values(), (list) => ({
@@ -60,7 +64,7 @@ export const failures = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<stri
 export type WorkerState = "Offline" | "Busy" | "Ready" | "Paused" | "Reserved";
 export type Pause = "battery" | "disk";
 
-function pauseOf(machine: Device): Pause | null {
+export function pauseOf(machine: Device): Pause | null {
   // A machine is reserved by the operator, or by its worker while it runs on battery.
   if (machine.reserved && !machine.host.reserved) {
     return "battery";

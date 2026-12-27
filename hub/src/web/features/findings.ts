@@ -79,7 +79,8 @@ export function remedy(finding: Finding, { free, reserve, sync, os, host }: Devi
     };
   }
   if (code === "disk-below-reserve") {
-    return { next: `Free up ${capacity(Math.max(0.1, reserve - free))} and it takes jobs again by itself.` };
+    const amount = capacity(Math.max(0.1, reserve - free));
+    return { next: host.reserved ? `Free up ${amount}. You paused it too, so resume it after that.` : `Free up ${amount} and it takes jobs again by itself.` };
   }
   if (code === "disk-nearly-full") {
     return { next: "Free up space before jobs or updates fail." };

@@ -125,6 +125,7 @@ export function Telemetry() {
       { label: "Rig sync", by: ({ machine }) => machine.syncAt },
     ],
     "machines",
+    ({ machine }) => machine.name,
   );
   const showArchive = devices.some((d) => d.host.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
@@ -162,7 +163,7 @@ export function Telemetry() {
             {showArchive && <th role="columnheader">Turnstash</th>}
           </tr>
         </thead>
-        <tbody role="rowgroup">
+        <tbody role="rowgroup" {...sort.holding}>
           {sort.rows.map(({ machine: m, readings }) => (
             <tr role="row" key={m.name} data-opens={m.name} className="row" onClick={() => open(m)}>
               <td role="cell">

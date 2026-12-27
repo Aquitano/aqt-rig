@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type FocusEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useFilter } from "../hub";
 
@@ -41,6 +41,7 @@ export function useSort<T>(
   rows: ReadonlyArray<T>,
   columns: ReadonlyArray<Sortable<T>>,
   memory: string,
+  id: (row: T, index: number) => string | number,
   param: "sort" | "order" | "jobs" = "sort",
 ) {
   const labels = columns.flatMap(({ label, by }) => (by ? [label] : []));
@@ -72,7 +73,7 @@ export function useSort<T>(
   // A phone shows no column heads to sort by.
   const select = labels.length > 0 && rows.length > 1 && (
     <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
-      <option value="">Usual order</option>
+      <option value="">Sort by…</option>
       {labels.flatMap((label) => [
         <option key={label} value={label}>
           By {label}
@@ -83,7 +84,19 @@ export function useSort<T>(
       ])}
     </select>
   );
-  return { rows: arranged(rows, columns, sort), head, sorted, select };
+  const now = arranged(rows, columns, sort);
+  // A row under the keyboard stays where it is, though the value it sorts by moves. New rows come last until then.
+  const [held, hold] = useState<ReadonlyArray<string | number> | null>(null);
+  const place = (row: T, index: number) => {
+    const at = held?.indexOf(id(row, index)) ?? -1;
+    return at < 0 ? Infinity : at;
+  };
+  const steady = held && sort ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
+  const holding = {
+    onFocus: () => hold((order) => order ?? now.map(id)),
+    onBlur: ({ currentTarget, relatedTarget }: FocusEvent) => !currentTarget.contains(relatedTarget) && hold(null),
+  };
+  return { rows: steady, holding, head, sorted, select };
 }
 
 function classOf<T>({ className, numeric }: Column<T>, row: T) {
@@ -117,7 +130,7 @@ export function Records<T>({
   /** Keeps the columns where they are when a filter changes the rows. */
   steady?: boolean;
 }) {
-  const sort = useSort(rows, columns, memory, param);
+  const sort = useSort(rows, columns, memory, (row, index) => id?.(row) ?? index, param);
   return (
     <div className="records-scroll tw:overflow-x-auto">
       <div className="table-tools">
@@ -134,7 +147,7 @@ export function Records<T>({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody {...sort.holding}>
           {sort.rows.map((row, index) => (
             <tr key={id?.(row) ?? index} data-opens={id?.(row)} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (

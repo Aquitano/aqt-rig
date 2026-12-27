@@ -90,7 +90,7 @@ function MemoryWarning({ m }: { m: Device }) {
         <strong>{label}</strong>
         <p>{message}</p>
         <p className="next">
-          <b>Next</b> Close what uses the most memory on {m.name}, or pause new jobs until it recovers.
+          <b>Next</b> Close what uses the most memory on {m.name}{m.reserved ? "." : ", or pause new jobs until it recovers."}
         </p>
       </div>
     </div>
@@ -180,11 +180,8 @@ function Run({ job, children }: { job: Job; children: ReactNode }) {
 function Forge({ m }: { m: Device }) {
   const { workload, reserve, now, jobs } = useHub();
   const reserving = useMutation({
-    mutationFn: async () => {
-      await reserve(m);
-      // P works from anywhere in the panel, also where this section is out of sight.
-      say(m.host.reserved ? `${m.name} takes new jobs again` : `${m.name} takes no new jobs`);
-    },
+    // P works from anywhere in the panel, also where this section is out of sight.
+    mutationFn: async () => say(await reserve(m)),
   });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);

@@ -9,7 +9,7 @@ export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"
       <h2>
         {name} {error ? "could not refresh" : "is not linked"}
       </h2>
-      <p>{error ?? "Add it to the hub’s settings file to see its readings here."}</p>
+      <p>{error ?? "Integrations shows how to link it."}</p>
       <Link className="action" to={paths.Integrations}>
         Open Integrations
       </Link>

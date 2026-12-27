@@ -293,7 +293,7 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
         unfolded &&
         !state.linked && (
           <>
-            <p>Add this section to the hub’s settings file, then restart the hub. The hub reads the paths on its own host.</p>
+            <p>Add this section to the JSON file that <code>HUB_SETTINGS</code> names on the hub’s host, then restart the hub.</p>
             <Code>{JSON.stringify(example, null, 2)}</Code>
           </>
         )
@@ -344,7 +344,7 @@ export function Integrations() {
   ];
   return (
     <>
-      <Intro title="Integrations">Services the hub reads from. You link them in the hub’s settings file.</Intro>
+      <Intro title="Integrations">Services the hub reads from. You link them in the hub’s settings file, which HUB_SETTINGS names.</Intro>
       <Group>
         {services.map((service) => (
           <Integration key={service.name} {...service} />

@@ -108,11 +108,16 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
               );
             })}
           </fieldset>
-          {hold && hold !== "full" && (
-            <p className="tw:mt-3" role="status">
-              <span className="amber">{target} takes no jobs now.</span> This one waits until it does, and is cancelled after a day.
-            </p>
-          )}
+          {/* Always two lines high, so a choice never moves the rows above it. */}
+          <p className="tw:mt-3 tw:min-h-[3.2em]" role="status">
+            {hold && hold !== "full" ? (
+              <>
+                <span className="amber">{target} takes no jobs now.</span> This one waits until it does, and is cancelled after a day.
+              </>
+            ) : (
+              `It starts as soon as ${target || "a matching machine"} has a free slot.`
+            )}
+          </p>
         </>
       )}
       {sending.isError && <p role="alert">{message(sending.error)}</p>}

@@ -1,9 +1,10 @@
-import type { Finding } from "../../contract";
+import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
-import { takers, failures } from "../../domain/work";
+import { failures, rerunOf, takers } from "../../domain/work";
 import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
+import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
 import { jobStates } from "./words";
 
@@ -52,6 +53,10 @@ export function useIssues(): Array<Issue> {
     { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens" },
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
   ] as const;
+  const rerun = (job: Job) => {
+    const run = rerunOf(job, jobs);
+    return run ? again(run, now) : "";
+  };
   const byMachine = Map.groupBy(findings, (f) => f.id);
   return [
     ...Array.from(byMachine, ([id, [top, ...rest]]: [string, Array<MachineFinding>]) => {
@@ -75,7 +80,7 @@ export function useIssues(): Array<Issue> {
       icon: Anvil,
       who: `${job.project} · ${job.task}`,
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
-      message: job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}.`,
+      message: [job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}.`, rerun(job)].join(" "),
       since: job.finished ?? undefined,
       opens: job.id,
       go: () => setJobId(job.id),

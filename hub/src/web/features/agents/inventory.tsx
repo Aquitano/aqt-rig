@@ -120,7 +120,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
             <small className="tw:ml-auto tw:self-center">
               {compared
                 ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
-                : "Not compared with a config repository"}
+                : ""}
             </small>
           </>
         }
@@ -135,7 +135,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
             className: (r) => r.tone,
             cell: (r) => (
               <>
-                {r.label}
+                {compared ? r.label : "Not compared"}
                 {r.gap && <small className="tw:block tw:text-muted">{r.gap}</small>}
               </>
             ),

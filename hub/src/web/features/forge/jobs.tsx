@@ -5,7 +5,7 @@ import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
-import { hasFailed, offersAgain, overdue, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { hasFailed, offersAgain, overdue, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, setPreference, useDismissed, useFilter, useHub } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { isText, useSort } from "../records";
@@ -45,6 +45,10 @@ const since = (at: number, now: number) => age(Math.max(0, now - at) / 1000);
 /** How long a job ran, or has run so far. */
 export const ran = ({ started, finished }: Job, now: number) => elapsed(started, finished ?? now);
 
+/** That a failed job runs again, for its entry in a list and its panel. */
+export const again = (rerun: Job, now: number) =>
+  rerun.started === null ? "It is queued again." : `It runs again, for ${ran(rerun, now)} so far.`;
+
 // The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
 function Ago({ at }: { at: number }) {
   return since(at, useHub().now);
@@ -82,6 +86,7 @@ export function Jobs({
       { label: "Submitted", by: (j) => j.created },
     ],
     `jobs:${memory}`,
+    (j) => j.id,
     memory === "recent" ? "sort" : "jobs",
   );
   if (!list.length) {
@@ -106,7 +111,7 @@ export function Jobs({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody {...sort.holding}>
             {sort.rows.map((j) => (
               <tr key={j.id} data-opens={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
@@ -339,6 +344,7 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
+  const rerun = failed ? rerunOf(job, jobs) : undefined;
   const next = job && advice.get(job.state);
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -416,6 +422,14 @@ export function JobDialog({ id }: { id: string }) {
           ))}
         </p>
       )}
+      {rerun && (
+        <p className="asks">
+          {again(rerun, now)}{" "}
+          <button type="button" className="blue" onClick={() => setJobId(rerun.id)}>
+            Open that run
+          </button>
+        </p>
+      )}
       {job.error && (
         <div className="callout red">
           <Warning size={18} />
@@ -490,8 +504,9 @@ function Wait({ job }: { job: Job }) {
       }
       // Sent first, so a hub that refuses the new job leaves the old one in the queue.
       await submit({ project: job.project, label: job.task, commit: job.commit });
-      await cancel(job.id).catch((error: unknown) =>
-        say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
+      await cancel(job.id).then(
+        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`),
+        (error: unknown) => say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
       );
     },
   });
@@ -511,7 +526,7 @@ function Wait({ job }: { job: Job }) {
   );
   return (
     <section>
-      <h3>Why it waits</h3>
+      <h3>{offers.some(({ block }) => block === null) ? "Machines that can take it" : "Why it waits"}</h3>
       {!offers.length && (
         <div className="callout amber">
           <Clock size={18} />
@@ -598,7 +613,7 @@ function JobFacts({ job }: { job: Job }) {
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
 function RunAgain({ job }: { job: Job }) {
   const { devices, submit } = useHub();
-  const again = useMutation({
+  const sending = useMutation({
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
   });
   if (job.finished === null) {
@@ -621,14 +636,14 @@ function RunAgain({ job }: { job: Job }) {
   const reason = offered ? null : job.pin ? `${job.pin} does not offer this job now.` : "No machine offers this job now.";
   return (
     <>
-      {again.isError && <small role="alert">{message(again.error)}</small>}
+      {sending.isError && <small role="alert">{message(sending.error)}</small>}
       {reason && <small>{reason}</small>}
       <button
         type="button"
         className="action primary"
         data-key="r"
-        disabled={reason !== null || again.isPending}
-        onClick={() => again.mutate()}
+        disabled={reason !== null || sending.isPending}
+        onClick={() => sending.mutate()}
       >
         Run again
       </button>

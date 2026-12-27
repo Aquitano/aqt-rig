@@ -3,7 +3,7 @@ import { createContext, use, useMemo, type ReactNode } from "react";
 import { useShallow } from "zustand/shallow";
 import type { BadgeChoice, Finding, HubData, Job, JobQuery, Sources, Submission } from "../../contract";
 import { rebadge, type Device } from "../../domain/fleet";
-import { work, type Recipe } from "../../domain/work";
+import { pauseOf, work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
 import { useNow } from "./clock";
 import type { Page } from "./mode";
@@ -45,7 +45,8 @@ export type Hub = {
   setQueue: (section: Section | null) => void;
   submit: (recipe: Recipe, pin?: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
-  reserve: (machine: Device) => Promise<void>;
+  /** Pauses a machine or lifts the pause, and tells what holds from then on. */
+  reserve: (machine: Device) => Promise<string>;
   /** Shows the choice at once and saves it. Null returns the machine to its automatic badge. */
   setBadge: (machine: Device, choice: BadgeChoice | null) => Promise<void>;
 };
@@ -129,6 +130,16 @@ function useHubValue(): Hub {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });
         // Done only once the page knows, so a second press means the opposite.
         await queryClient.invalidateQueries({ queryKey: fleetQuery.queryKey });
+        const { name } = machine;
+        const after = queryClient.getQueryData(fleetQuery.queryKey)?.devices.find((d) => d.name === name);
+        if (!machine.host.reserved) {
+          return `${name} takes no new jobs`;
+        }
+        // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.
+        const pause = after && pauseOf(after);
+        return pause
+          ? `Your pause of ${name} is lifted. It still takes no jobs, because ${pause === "battery" ? "it runs on battery" : "its disk is too full"}`
+          : `${name} takes new jobs again`;
       },
       async setBadge(machine: Device, choice: BadgeChoice | null) {
         const name = machine.name;

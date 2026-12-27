@@ -43,9 +43,9 @@ export function toggleSearch() {
 export const say = (text: string, bad = false) => useSession.setState({ notice: { text, bad } });
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
-export function act(done: string, run: () => Promise<void>) {
+export function act(run: () => Promise<string>) {
   run().then(
-    () => say(done),
+    (done) => say(done),
     (error: unknown) => say(message(error), true),
   );
 }

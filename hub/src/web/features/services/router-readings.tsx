@@ -33,12 +33,18 @@ export function RouterReadings() {
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   const access = (
     <section>
-      <div className="section-title">
-        <h2>Model access</h2>
-        <small>{since}</small>
+      <div className="provider-title section-title">
+        <h2 className="inline">
+          <Network size={20} className="blue" /> CLIProxyAPI
+        </h2>
+        <small className="tw:mr-auto">{since}</small>
+        <span className={`pill ${tone}`}>
+          <i className="dot" />
+          {state}
+        </span>
       </div>
       <p className="explain">
-        CLIProxyAPI passes calls from your tools on to the AI companies, so every tool can use one address.
+        It passes calls from your tools on to the AI companies, so every tool can use one address.
         {!t && (
           <>
             {" "}
@@ -49,15 +55,6 @@ export function RouterReadings() {
           </>
         )}
       </p>
-      <div className="provider-title section-title">
-        <h2 className="inline">
-          <Network size={20} className="blue" /> CLIProxyAPI
-        </h2>
-        <span className={`pill ${tone}`}>
-          <i className="dot" />
-          {state}
-        </span>
-      </div>
       <Detail name="Model list">
         {catalog
           ? `${models} models · loads in ${ms(timings.at(-1)?.mean ?? null)}`
