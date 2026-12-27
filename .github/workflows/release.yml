@@ -31,6 +31,10 @@ env:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      actions: read
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
@@ -43,11 +47,43 @@ jobs:
           cache: false
           install_args: node
       - id: targets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           node scripts/check-rust-release-tag.ts "$RELEASE_TAG"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            checked=""
+            api_failed=0
+            for attempt in {1..300}; do
+              if checked=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --event push --limit 1 --json status,conclusion --jq '.[] | [.status, (.conclusion // "")] | @tsv'); then
+                api_failed=0
+              else
+                api_failed=1
+                checked=""
+              fi
+              case "$checked" in
+                $'completed\tsuccess') break ;;
+                completed$'\t'*)
+                  echo "::error::Check failed for $GITHUB_SHA ($checked)"
+                  exit 1
+                  ;;
+              esac
+              if [[ "$attempt" == 300 || ("$attempt" == 20 && -z "$checked" && "$api_failed" == 0) ]]; then
+                if [[ "$api_failed" == 1 ]]; then
+                  echo "::error::Could not query the Check run for $GITHUB_SHA"
+                elif [[ "$attempt" == 20 ]]; then
+                  echo "::error::No Check push run became visible for $GITHUB_SHA after 5 minutes"
+                else
+                  echo "::error::Check did not finish for $GITHUB_SHA ($checked)"
+                fi
+                exit 1
+              fi
+              sleep 15
+            done
           fi
           matrix=$(node scripts/check-rust-release-targets.ts)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

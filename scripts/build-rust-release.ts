@@ -81,6 +81,28 @@ try {
   execFileSync(rig, ["--repo", repo, "--home", home, "module", "add", "argus"], options);
   const embedded = readFileSync(join(repo, "lib", "argus", "release.ts"), "utf8");
   if (embedded !== env.AQT_RIG_ARGUS_PINS) throw new Error("the embedded Argus pins differ from the release assets");
+  // Exercise the bundled TypeScript engine on every release target, including the optimized
+  // settings that ship in this archive. A module-only smoke test would miss a broken rig.ts.
+  writeFileSync(
+    join(repo, "rig.ts"),
+    `import { profile, rig, type Module } from "aqt-rig";
+const smoke: Module = (m) => {
+  m.json("~/.aqt-rig-release-smoke.json", { value: [1, "é"] });
+  m.text("~/.aqt-rig-release-smoke.txt", \`${"${1 + 1}"}\\n\`);
+};
+export default rig({ profiles: { linux: profile("linux", smoke), mac: profile("mac", smoke), windows: profile("windows", smoke) }, default: { linux: "linux", mac: "mac", windows: "windows" } });
+`,
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    execFileSync(rig, ["--repo", repo, "--home", home, "apply"], options);
+  }
+  if (readFileSync(join(home, ".aqt-rig-release-smoke.txt"), "utf8") !== "2\n") {
+    throw new Error("the bundled TypeScript engine did not apply rig.ts");
+  }
+  const smokeJson = JSON.parse(readFileSync(join(home, ".aqt-rig-release-smoke.json"), "utf8"));
+  if (JSON.stringify(smokeJson) !== JSON.stringify({ value: [1, "é"] })) {
+    throw new Error("the bundled TypeScript engine wrote the wrong JSON");
+  }
   if (process.platform === "linux") checkManagedWorker(rig, worker, repo, home, !local);
 
   const archive = join(output, "aqt-rig_" + release + "_" + platform + (extension ? ".zip" : ".tar.gz"));
