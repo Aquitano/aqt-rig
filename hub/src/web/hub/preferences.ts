@@ -33,6 +33,15 @@ function store(area: Area, key: string, value: unknown) {
   listeners.get(id)?.forEach((listener) => listener());
 }
 
+// Another tab changed a choice that every tab shares, such as the theme.
+window.addEventListener("storage", ({ key, storageArea }) => {
+  if (key?.startsWith(prefix) && storageArea === window.localStorage) {
+    const id = `localStorage/${key.slice(prefix.length)}`;
+    values.delete(id);
+    listeners.get(id)?.forEach((listener) => listener());
+  }
+});
+
 function sameKind<T>(value: unknown, initial: T): value is T {
   if (initial === null || typeof initial !== "object") {
     return typeof value === typeof initial;

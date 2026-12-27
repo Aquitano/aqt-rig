@@ -32,7 +32,7 @@
 .setting .badge { width: 42px; height: 30px }
 .setting .badge svg:last-child { width: 20px }
 .setting-text { flex: 1; min-width: 0 }
-.setting-text :is(h4, strong) { display: block; margin: 0; font-size: var(--fs); font-weight: 550; overflow-wrap: anywhere }
+.setting-text strong { display: block; margin: 0; font-size: var(--fs); font-weight: 550; overflow-wrap: anywhere }
 .setting-text strong button { font-weight: inherit }
 .setting-text strong button:hover { text-decoration: underline; text-underline-offset: 3px }
 .setting-text p { margin-top: 1px; font-size: var(--fs-s) }

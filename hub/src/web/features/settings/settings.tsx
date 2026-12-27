@@ -3,7 +3,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import type { ClientRef } from "../../../contract";
 import { offline, reportsOnly } from "../../../domain/fleet";
-import { message, paths, requests, useHub, useTheme, type Page, type Theme } from "../../hub";
+import { message, paths, queryClient, requests, useHub, useTheme, type Page, type Theme } from "../../hub";
 import { Badge, Code, download, Modal } from "../../ui";
 import { Bars, Bot, Branch, Download, Network, pageIcons, Plus, Prompt, type Icon } from "../../ui/icons";
 import { ago, standing } from "../shared";
@@ -93,40 +93,53 @@ function Setting({
 
 const counted = (n: number, name: string) => `${n}\u{a0}${name}${n === 1 ? "" : "s"}`;
 
-/** What the hub does to a client's jobs when its token goes, as the hub's store.revoke does it. */
+/** What the hub does when a token goes, as store.revoke and queue.lose do it on the server. */
 function useConsequence({ id, kind }: ClientRef) {
-  const { jobs, workload } = useHub();
+  const { jobs, workload, real } = useHub();
   if (kind === "submitter") {
     return "Every CLI or agent that uses it loses access at once. Jobs it already sent keep running.";
   }
   const active = workload.workers.find((w) => w.machine.name === id)?.assigned.length ?? 0;
-  const pinned = jobs.filter((job) => job.state === "queued" && job.pin === id).length;
+  const queued = jobs.filter((job) => job.state === "queued");
+  const pinned = queued.filter((job) => job.pin === id).length;
+  // The hub sends only the newest queued jobs. With more in the queue, it still says whether any is pinned here, not how many.
+  const all = queued.length >= workload.queued;
+  const some = pinned > 0 || !!real?.jobStats?.queuedByProject.some(({ pins }) => pins.includes(id));
   return [
     "The machine leaves the fleet at once, and its worker can no longer connect.",
     active > 0 && `${counted(active, "active job")} will be marked lost.`,
-    pinned > 0 && `${counted(pinned, "queued job")} pinned to it will be cancelled.`,
-    "Its report history stays in the hub.",
+    some && `${all ? counted(pinned, "queued job") : "All queued jobs"} pinned to it will be cancelled.`,
+    "You approve its projects again if you connect it later. Its report history stays in the hub.",
   ]
     .filter(Boolean)
     .join(" ");
 }
 
 function RevokeDialog({ client, close }: { client: ClientRef; close: () => void }) {
-  const { refresh } = useHub();
   const consequence = useConsequence(client);
   const revoke = useMutation({
-    mutationFn: () => requests.revoke(client),
+    mutationFn: async () => {
+      await requests.revoke(client);
+      await queryClient.invalidateQueries();
+    },
     onSuccess: () => {
-      refresh();
       close();
+      // The dialog hands focus back to the button that opened it, and that button leaves with its row.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          document.getElementById("content")?.focus({ preventScroll: true });
+        }
+      });
     },
   });
+  // Closing would look like stopping a request that is already on its way, and would hide its failure.
+  const leave = () => !revoke.isPending && close();
   return (
-    <Modal title={`Revoke ${client.id}?`} close={close}>
+    <Modal title={`Revoke ${client.id}?`} close={leave}>
       <p>{consequence}</p>
       {revoke.isError && <p role="alert">{message(revoke.error)}</p>}
       <div className="actions">
-        <button type="button" className="action" data-autofocus onClick={close}>
+        <button type="button" className="action" data-autofocus disabled={revoke.isPending} onClick={leave}>
           Cancel
         </button>
         <button type="button" className="action danger" aria-disabled={revoke.isPending} onClick={() => !revoke.isPending && revoke.mutate()}>
@@ -137,20 +150,22 @@ function RevokeDialog({ client, close }: { client: ClientRef; close: () => void 
   );
 }
 
-function Revoke(client: ClientRef) {
-  const [asking, ask] = useState(false);
-  return (
-    <>
-      <button type="button" className="action plain" aria-label={`Revoke ${client.id}`} aria-haspopup="dialog" onClick={() => ask(true)}>
+/** The Revoke button of each row, and the one dialog behind them. The dialog outlives the row of the client it removes. */
+function useRevoke() {
+  const [client, ask] = useState<ClientRef | null>(null);
+  return {
+    button: (next: ClientRef) => (
+      <button type="button" className="action plain" aria-label={`Revoke ${next.id}`} aria-haspopup="dialog" onClick={() => ask(next)}>
         Revoke
       </button>
-      {asking && <RevokeDialog client={client} close={() => ask(false)} />}
-    </>
-  );
+    ),
+    dialog: client && <RevokeDialog client={client} close={() => ask(null)} />,
+  };
 }
 
 export function MachineAccess() {
   const { devices, open, now } = useHub();
+  const revoke = useRevoke();
   return (
     <>
       <Intro title="Machine access">
@@ -190,12 +205,13 @@ export function MachineAccess() {
                 </>
               }
             >
-              <Revoke id={m.name} kind="worker" />
+              {revoke.button({ id: m.name, kind: "worker" })}
             </Setting>
           );
         })}
         {!devices.length && <li className="group-empty">No machine has a token yet.</li>}
       </Group>
+      {revoke.dialog}
     </>
   );
 }
@@ -203,6 +219,7 @@ export function MachineAccess() {
 export function CommandLine() {
   const { real, open } = useHub();
   const submitters = real?.submitters ?? [];
+  const revoke = useRevoke();
   return (
     <>
       <Intro title="CLI">Send, follow and cancel Forge jobs from a terminal, a script or a coding agent.</Intro>
@@ -217,7 +234,7 @@ export function CommandLine() {
       >
         {submitters.map((id) => (
           <Setting key={id} lead={<Prompt />} title={id} about="Can view, queue and cancel jobs on every machine">
-            <Revoke id={id} kind="submitter" />
+            {revoke.button({ id, kind: "submitter" })}
           </Setting>
         ))}
         {!submitters.length && <li className="group-empty">No tokens yet. The CLI needs one to reach this hub.</li>}
@@ -234,6 +251,7 @@ export function CommandLine() {
           </button>
         </Setting>
       </Group>
+      {revoke.dialog}
     </>
   );
 }

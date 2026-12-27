@@ -49,6 +49,8 @@ body { margin: 0; background: #0a0a0b; font: var(--fs)/1.45 Plex, sans-serif; fo
 @media (prefers-color-scheme: light) { body { background: #f3f3f3 } }
 body:has(.app) { background: #0a0a0b }
 body:has(.app.light) { background: #f3f3f3 }
+/* Keeps a control reached by keyboard clear of the sticky header and the frame. */
+html:has(.app) { scroll-padding: 68px 0 20px }
 body:has(dialog[open]) { overflow: hidden }
 .app {
   /* The page around the panel that holds the view, and the panel itself. */
@@ -335,7 +337,8 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .sensors dd { margin: 0 }
 
 .sheet-body h4 { margin: 14px 0 7px; font-size: var(--fs-s); font-weight: 400; color: var(--muted) }
-.run, .offer { align-items: center; gap: 14px; width: 100%; min-height: 44px; border-top: 1px solid var(--line); font-size: var(--fs) }
+.offer { width: 100% }
+.run, .offer { align-items: center; gap: 14px; min-height: 44px; border-top: 1px solid var(--line); font-size: var(--fs) }
 .run { display: flex; border-top: 0; min-height: 38px }
 .run > :first-child { flex: 1; min-width: 0 }
 .run:hover { background: var(--hover) }
@@ -381,6 +384,7 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .action.plain { background: none; border-color: transparent; color: var(--muted) }
 .action.plain:hover { color: var(--text) }
 .action.danger { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: color-mix(in srgb, var(--red) 34%, transparent); color: var(--red) }
+.light .action.danger { background: color-mix(in srgb, var(--red) 6%, transparent) }
 .action.danger:not(:disabled):hover { background: color-mix(in srgb, var(--red) 22%, transparent) }
 input[type=radio]:not(.tw\:sr-only) { appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--muted); border-radius: 50% }
 input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
@@ -420,7 +424,7 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
     content: ""; position: fixed; z-index: 3; inset: 8px 8px 8px var(--side); pointer-events: none;
     border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 0 0 16px var(--chrome);
   }
-  main { margin-right: 8px; padding-bottom: 8px }
+  main { margin-right: 8px }
 }
 /* The name of the view and the tools every view has, in the same place on all of them. */
 .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; height: 46px; padding-inline: max(36px, 50% - 690px); background: var(--bg); border-bottom: 1px solid var(--line) }
@@ -496,6 +500,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   :where(header, main, dialog) :where(a[href]) { display: inline-flex; align-items: center }
   :is(p, .notice) > :is(button, a[href]):not(.icon-btn, .action) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
   .icon-btn { min-width: 40px }
+  .issue, .link-row, .services button, .run, .queues a { min-height: 40px }
   .bar { height: 52px; padding-inline: 18px 8px }
   .bar > div { margin-right: 0 }
   h1 { font-size: 20px; letter-spacing: -.02em }
