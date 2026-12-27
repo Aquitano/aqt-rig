@@ -89,7 +89,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
                 <span className="tw:line-clamp-2" title={m.name}>
                   {m.name}
                 </span>
-                {note && <small className={`tw:block tw:text-xs ${note.tone}`}>{note.label}</small>}
+                {note && <small className={`tw:block tw:text-(length:--fs-s) ${note.tone}`}>{note.label}</small>}
               </span>
             </span>
             <span className="ticks">

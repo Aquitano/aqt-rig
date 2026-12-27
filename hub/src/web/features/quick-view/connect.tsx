@@ -35,7 +35,7 @@ function Step({
           {title}
           {optional && <small className="tw:ml-2 tw:font-normal">Optional</small>}
         </h3>
-        <span role="status" className={`inline tw:text-[13px] ${tone}`}>
+        <span role="status" className={`inline tw:text-(length:--fs-s) ${tone}`}>
           {tone === "green" ? <CircleCheck size={15} /> : <CircleDashed size={15} />}
           {state}
         </span>
@@ -144,7 +144,7 @@ function Issued({
       <div className="tw:flex tw:flex-wrap tw:gap-1.5">
         <button
           type="button"
-          className="action primary tw:p-[7px] tw:text-[13px]"
+          className="action primary tw:p-[7px] tw:text-(length:--fs-s)"
           onClick={() => {
             download(`${kind}.token`, token + "\n");
             onSaved();
@@ -156,7 +156,7 @@ function Issued({
         {navigator.clipboard && (
           <button
             type="button"
-            className="action tw:p-[7px] tw:text-[13px]"
+            className="action tw:p-[7px] tw:text-(length:--fs-s)"
             onClick={() =>
               void navigator.clipboard.writeText(token).then(
                 () => {
@@ -175,14 +175,14 @@ function Issued({
           <>
             <button
               type="button"
-              className="action tw:p-[7px] tw:text-[13px]"
+              className="action tw:p-[7px] tw:text-(length:--fs-s)"
               onClick={() => download(`${kind}.json`, config + "\n")}
             >
               <Download size={15} />
               {kind}.json
             </button>
             {!worker && (
-              <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
+              <a className="action tw:p-[7px] tw:text-(length:--fs-s)" href="/rig-hub.cjs" download>
                 <Download size={15} />
                 rig-hub.cjs
               </a>
@@ -288,18 +288,20 @@ function Issued({
 }
 
 function Enroll({
+  role,
   busy,
   error,
   create,
   amend,
 }: {
+  role: Role;
   busy: boolean;
   error: string;
   create: (request: Registration) => void;
   /** The form changed, so the last refusal no longer describes it. */
   amend: () => void;
 }) {
-  const [mode, setMode] = useState<Role>("Worker");
+  const [mode, setMode] = useState<Role>(role);
   const [id, setId] = useState("");
   const [badge, setBadge] = useState<BadgeChoice | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -364,13 +366,13 @@ function Enroll({
           ? rule
           : worker
             ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."
-            : "Names this token under Settings."}
+            : "Names this token under Settings › Command line."}
       </small>
       {worker && (
         <>
           <button
             type="button"
-            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-sm"
+            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-(length:--fs)"
             aria-expanded={choosing}
             aria-controls={chooser}
             onClick={() => setChoosing(!choosing)}
@@ -397,7 +399,7 @@ function Enroll({
   );
 }
 
-export function ConnectModal({ close }: { close: () => void }) {
+export function ConnectModal({ role = "Worker", close }: { role?: Role; close: () => void }) {
   const { refresh } = useHub();
   const issue = useMutation({ mutationFn: requests.issueClient, onSuccess: refresh });
   const [saved, setSaved] = useState(false);
@@ -437,6 +439,7 @@ export function ConnectModal({ close }: { close: () => void }) {
         />
       ) : (
         <Enroll
+          role={role}
           busy={issue.isPending}
           error={issue.isError ? message(issue.error) : ""}
           create={issue.mutate}

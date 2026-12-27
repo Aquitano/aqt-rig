@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { mac, paths, toggleSearch, useHub, useTheme, type Page } from "../hub";
+import { mac, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
 import { closeListing, showJobs } from "./forge/forge";
@@ -43,7 +43,7 @@ function rank({ label, note }: Entry, words: ReadonlyArray<string>) {
 function useEntries(): Array<Entry> {
   const { open, devices, jobs, workload, sources, now, refresh, setJobId, setMachineId, setProject, setTraceId } = useHub();
   const [theme, setTheme] = useTheme();
-  const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Settings"];
+  const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "Command line", "Integrations", "Appearance"];
   const visit = (page: Page) => {
     setJobId(null);
     setMachineId(null);
@@ -82,7 +82,7 @@ function useEntries(): Array<Entry> {
     },
     ...views.map((page) => {
       const Icon = pageIcons[page];
-      const parent = paths[page].split("/").length > 2 || page === "Telemetry" ? paths[page].split("/")[1] : "";
+      const parent = sectionOf[page] === page ? "" : sectionOf[page];
       return { key: page, icon: <Icon />, label: page, note: parent ? `View · ${parent}` : "View", go: () => visit(page) };
     }),
     ...workload.projects.map((project) => ({

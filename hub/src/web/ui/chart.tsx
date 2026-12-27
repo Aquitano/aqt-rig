@@ -59,41 +59,48 @@ export function Chart({
             {period && <span>{period}</span>}
             {legend(summary ?? samples[end])}
           </div>
-          <div
-            className={dates ? "chart daily" : "chart"}
-            role="slider"
-            aria-label={title}
-            tabIndex={0}
-            aria-valuenow={index}
-            aria-valuetext={`${when}, ${samples[index].map((n, i) => labels[i] + " " + format(n)).join(", ")}`}
-            aria-valuemin={0}
-            aria-valuemax={end}
-            onBlur={() => setHover(null)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                event.preventDefault();
-                setHover(Math.max(0, Math.min(end, index + (event.key === "ArrowLeft" ? -1 : 1))));
-              }
-            }}
-            onPointerLeave={() => setHover(null)}
-          >
-            {samples.map((pair, i) => (
-              <span
-                key={i}
-                className={hover === i ? "highlight" : ""}
-                onPointerEnter={() => setHover(i)}
-                onClick={() => setHover(i)}
-              >
-                {pair.map((n, j) => (
-                  <i key={j} style={n === null ? { visibility: "hidden" } : { height: `${(100 * n) / top}%` }} />
-                ))}
-              </span>
-            ))}
-          </div>
-          <div className="axis">
-            <span>{dates?.[0] ?? "1 hour ago"}</span>
-            <span>{peak}</span>
-            <span>{dates?.[end] ?? "Now"}</span>
+          <div className="plot">
+            <div
+              className={dates ? "chart daily" : "chart"}
+              role="slider"
+              aria-label={title}
+              tabIndex={0}
+              aria-valuenow={index}
+              aria-valuetext={`${when}, ${samples[index].map((n, i) => labels[i] + " " + format(n)).join(", ")}`}
+              aria-valuemin={0}
+              aria-valuemax={end}
+              onBlur={() => setHover(null)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                  event.preventDefault();
+                  setHover(Math.max(0, Math.min(end, index + (event.key === "ArrowLeft" ? -1 : 1))));
+                }
+              }}
+              onPointerLeave={() => setHover(null)}
+            >
+              {samples.map((pair, i) => (
+                <span
+                  key={i}
+                  className={hover === i ? "highlight" : ""}
+                  onPointerEnter={() => setHover(i)}
+                  onClick={() => setHover(i)}
+                >
+                  {pair.map((n, j) => (
+                    <i key={j} style={n === null ? { visibility: "hidden" } : { height: `${(100 * n) / top}%` }} />
+                  ))}
+                </span>
+              ))}
+            </div>
+            <div className="axis">
+              <span>{dates?.[0] ?? "1 hour ago"}</span>
+              <span>{peak}</span>
+              <span>{dates?.[end] ?? "Now"}</span>
+            </div>
+            <div className="scale" aria-hidden="true">
+              {[1, 2 / 3, 1 / 3].map((part) => (
+                <span key={part}>{format(top * part)}</span>
+              ))}
+            </div>
           </div>
           <div className="legend cursor">
             <span>{when}</span>
@@ -161,7 +168,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
           )}
           {choices.length > 2 && (
             <select
-              className="tw:max-w-44 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-[13px]"
+              className="tw:max-w-44 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-(length:--fs-s)"
               aria-label="Disk traffic by machine"
               value={machine.name}
               onChange={(e) => select(e.target.value)}

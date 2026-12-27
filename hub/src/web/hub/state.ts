@@ -6,7 +6,7 @@ import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
 
 /** What opens over any page without changing the address. */
-export type Panel = "Connect" | "Send job" | "Search";
+export type Panel = "Connect" | "New CLI token" | "Send job" | "Search";
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
 type Session = {

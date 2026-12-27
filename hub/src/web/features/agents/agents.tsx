@@ -35,7 +35,7 @@ export function Agents(props: DraftProps) {
       )}
       {catalog ? (
         <>
-          <div className="baseline tw:flex tw:flex-wrap tw:items-center tw:gap-4.5 tw:py-[17px] tw:text-[14px] tw:text-muted tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-3 tw:max-[760px]:text-[13px]">
+          <div className="baseline tw:flex tw:flex-wrap tw:items-center tw:gap-4.5 tw:py-[17px] tw:text-(length:--fs) tw:text-muted tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-3 tw:max-[760px]:text-[13px]">
             <span className="tw:max-[760px]:basis-full">
               Baseline <code>{catalog.base.slice(0, 10)}</code>
             </span>
@@ -92,8 +92,8 @@ export function Agents(props: DraftProps) {
         ) : (
           <p className="explain">
             Link a config repository in{" "}
-            <Link className="tw:text-blue tw:underline" to={paths.Settings}>
-              Settings
+            <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
+              Settings › Integrations
             </Link>{" "}
             to review agent files here and propose changes as pull requests.
           </p>

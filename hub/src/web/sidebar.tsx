@@ -3,9 +3,9 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { listedViews } from "./features/services/models";
 import type { Issue } from "./features/issues";
 import { IssueCount } from "./navigation";
-import { mac, pageAt, paths, useHub, type Page } from "./hub";
+import { mac, pageAt, paths, sectionOf, useHub, type Page } from "./hub";
 import { Mark } from "./ui/brand";
-import { pageIcons, Search } from "./ui/icons";
+import { pageIcons, Search, Wrench } from "./ui/icons";
 
 const machines = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
@@ -56,7 +56,10 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
           </>
         )}
         <hr />
-        {item("Settings")}
+        <Link to={paths["Machine access"]} activeOptions={{ includeSearch: false }} aria-current={sectionOf[page] === "Settings" ? "page" : undefined}>
+          <Wrench />
+          Settings
+        </Link>
       </nav>
     </aside>
   );

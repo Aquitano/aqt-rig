@@ -11,6 +11,7 @@ import type { Sources } from "../contract";
 import { openLastHour } from "./features/forge/forge";
 import { LoadingServices, modelViews, Models } from "./features/services/models";
 import { Machines } from "./features/machines/machines";
+import { Settings } from "./features/settings/settings";
 import { home, paths, queryClient, type Page, type Search } from "./hub";
 import { sourcesQuery } from "./hub/state";
 import { pages } from "./routes/pages";
@@ -59,6 +60,8 @@ const machines = createRoute({ getParentRoute, path: "/machines", component: Mac
 const inMachines = () => machines;
 const models = createRoute({ getParentRoute, path: "/models", component: Models });
 const inModels = () => models;
+const settings = createRoute({ getParentRoute, path: "/settings", component: Settings });
+const inSettings = () => settings;
 const noSources: Sources = { router: null, turnstash: null, traces: null };
 
 const routeTree = root.addChildren([
@@ -84,14 +87,19 @@ const routeTree = root.addChildren([
       pendingComponent: LoadingServices,
       beforeLoad: async ({ search }) => {
         const [first] = modelViews(await queryClient.ensureQueryData(sourcesQuery).catch(() => noSources));
-        throw redirect({ to: first ? paths[first] : paths.Settings, search, replace: true });
+        throw redirect({ to: first ? paths[first] : paths.Integrations, search, replace: true });
       },
     }),
     createRoute({ getParentRoute: inModels, path: "router", component: pages.Router }),
     createRoute({ getParentRoute: inModels, path: "tokens", component: pages.Tokens }),
     createRoute({ getParentRoute: inModels, path: "traces", component: pages.Traces }),
   ]),
-  view("Settings"),
+  settings.addChildren([
+    createRoute({ getParentRoute: inSettings, path: "/", component: pages["Machine access"] }),
+    createRoute({ getParentRoute: inSettings, path: "cli", component: pages["Command line"] }),
+    createRoute({ getParentRoute: inSettings, path: "integrations", component: pages.Integrations }),
+    createRoute({ getParentRoute: inSettings, path: "appearance", component: pages.Appearance }),
+  ]),
   moved("/activity", "Forge", openLastHour),
   moved("/storage", "Disk"),
   moved("/maintenance", "Rig"),

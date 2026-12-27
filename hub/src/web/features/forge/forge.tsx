@@ -126,7 +126,7 @@ export function Forge() {
   const takerLine = `${takers} of ${workers.length} ${workers.length === 1 ? "worker" : "workers"} accepting jobs`;
   return (
     <>
-      <div className="forge-totals tw:grid tw:min-h-[108px] tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-y tw:border-line tw:py-[18px] tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[760px]:py-[15px] tw:max-[560px]:grid-cols-2">
+      <div className="forge-totals tw:grid tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-b tw:border-line tw:pb-5 tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[560px]:grid-cols-2">
         <Metric icon={Anvil} label="Jobs" value={running + publishing} unit="running" onClick={() => queue("Running")} />
         <Metric icon={Clock} label="Queue" value={queued} unit="waiting" onClick={() => queue("Queued")} />
         <Metric
@@ -143,15 +143,15 @@ export function Forge() {
           <button type="button" className="action primary" onClick={() => open("Send job")} disabled={!recipes.length}>
             <Plus size={16} /> Send job
           </button>
-          <small className="tw:text-xs tw:text-muted">
+          <small className="tw:text-(length:--fs-s) tw:text-muted">
             {recipes.length} {recipes.length === 1 ? "job" : "jobs"} offered
           </small>
         </div>
       </div>
-      <section className="tw:my-[30px]">
+      <section className="tw:my-[26px]">
         <div className="section-title">
           <h2>Recent jobs</h2>
-          <button type="button" className="tw:text-blue tw:text-sm tw:hover:underline" onClick={() => queue("All")}>
+          <button type="button" className="tw:text-blue tw:text-(length:--fs) tw:hover:underline" onClick={() => queue("All")}>
             View job queue <ChevronRight size={15} />
           </button>
         </div>

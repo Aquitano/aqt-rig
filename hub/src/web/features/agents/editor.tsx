@@ -119,7 +119,7 @@ export function Editor({
         </>
       ) : (
         <>
-          <div className="editor-baseline tw:flex tw:flex-wrap tw:items-center tw:gap-2.5 tw:pb-4 tw:text-[13px] tw:text-muted">
+          <div className="editor-baseline tw:flex tw:flex-wrap tw:items-center tw:gap-2.5 tw:pb-4 tw:text-(length:--fs-s) tw:text-muted">
             <strong>{catalog.repo}</strong>
             <code>{(draft?.base ?? catalog.base).slice(0, 10)}</code>
             <span className="tw:ml-auto tw:max-[760px]:ml-0">Review branch</span>

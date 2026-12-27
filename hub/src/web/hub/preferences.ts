@@ -100,8 +100,8 @@ const watchSystem = (listener: () => void) => {
 const systemTheme = (): Theme => (lightSystem().matches ? "light" : "dark");
 
 /** The one choice that outlives the tab. Until the operator picks a theme, it follows the system. */
-export function useTheme(): [Theme, (theme: Theme) => void] {
+export function useTheme(): [Theme, (theme: Theme | null) => void, picked: Theme | null] {
   const [picked, pick] = useStored<Theme | null>("localStorage", "theme", null, isPicked);
   const system = useSyncExternalStore(watchSystem, systemTheme);
-  return [picked ?? system, pick];
+  return [picked ?? system, pick, picked];
 }

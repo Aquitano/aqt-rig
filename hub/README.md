@@ -91,7 +91,7 @@ Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interf
 
 ## Enroll a worker
 
-Open **Settings** and choose **Connect machine or CLI**, or choose **Connect machine** under **Machines**. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+Open **Settings** and choose **Connect machine**, or choose **Connect machine** under **Machines**. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
 
 ### With Rig
 
@@ -173,7 +173,7 @@ Neither `status` nor a dry run sends a report. The next accepted report from a n
 
 ## Submit work from an agent
 
-Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Open **Settings** and choose **Agent skill** under **Downloads** to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
+Use a separate **Submitter** token, made with **New token** under **Settings › Command line**. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. The same page has the CLI and the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
 
 ```sh
 node rig-hub.cjs -c submitter.json offers --json
@@ -200,7 +200,7 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 
 ## Connect the data sources
 
-Each section in [settings.example.json](settings.example.json) is optional. **Settings › Linked services** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
+Each section in [settings.example.json](settings.example.json) is optional. **Settings › Integrations** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
 
 | View | Source and behavior |
 | --- | --- |
@@ -231,7 +231,8 @@ Merge through GitHub. While Machines › Agents is open, it refreshes the baseli
 ## Upgrade notes
 
 - **Sidebar and search.** On a screen wider than 1160 px, a sidebar lists every view, so Telemetry, Rig, Disk, Agents, Router, Tokens and Traces are one click away. Narrower screens keep the five pages with their views as tabs. **Ctrl K**, or **⌘ K** on a Mac, finds a machine, project, recent job, view or action. The browser tab shows how many machines are failing. Overview starts with the fleet's and Forge's figures, and the disk traffic chart moved from Overview to Disk. All addresses stay as they are.
-- **Five pages.** The dashboard has Overview, Machines, Forge, Models and Settings. Machines switches between Telemetry, Rig, Disk and Agents columns. Models holds Router, Tokens and Traces and shows in the navigation once the hub links one of their services. Forge's **Last hour** view shows the active (running or publishing) and queued jobs and each worker's busy slots over the last hour. Settings holds client access, linked services and downloads. Each machine's report history in its details folds an ok sync or apply that has the same result as the report before it. The old addresses `#/activity`, `#/storage`, `#/maintenance`, `#/router`, `#/tokens`, `#/traces` and `#/agents` lead to the view that took over, with their search parameters.
+- **Settings pages.** Settings has four pages: **Machine access** at `#/settings`, **Command line** at `#/settings/cli`, **Integrations** at `#/settings/integrations` and **Appearance** at `#/settings/appearance`. The theme button left the header. Appearance picks light, dark or the system's theme, and **Ctrl K** switches between light and dark.
+- **Five pages.** The dashboard has Overview, Machines, Forge, Models and Settings. Machines switches between Telemetry, Rig, Disk and Agents columns. Models holds Router, Tokens and Traces and shows in the navigation once the hub links one of their services. Forge's **Last hour** view shows the active (running or publishing) and queued jobs and each worker's busy slots over the last hour. Each machine's report history in its details folds an ok sync or apply that has the same result as the report before it. The old addresses `#/activity`, `#/storage`, `#/maintenance`, `#/router`, `#/tokens`, `#/traces` and `#/agents` lead to the view that took over, with their search parameters.
 - **Project approval.** A hub with this change gives a worker jobs only for the projects approved for it. On its first start on an older database, it approves nothing: every enrolled worker's offers wait in Machines until the operator approves them, and the worker takes no job meanwhile. Before upgrading, drain the queue or expect queued jobs to wait. After the upgrade, open each worker in Machines and choose **Approve** for each project you trust it with, once its next heartbeat shows the offers. Approvals already stored stay as they are. A custom worker or submitter needs no change.
 - **Queue limit.** A hub with this change ends a job that no worker took within a day of its submission as **cancelled** and drops its patch. Its first pass after the upgrade does that to every job queued longer, including jobs waiting for a project approval. Check Forge for such jobs before upgrading.
 - **CPU and memory graphs.** The hub now keeps an hour of CPU and memory use for each machine. The graphs on Overview start empty after the upgrade and fill over the next hour. If you go back to an older hub, reload any open dashboard tab, because the newer page cannot read the older reply.
@@ -258,4 +259,4 @@ Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature
 
 Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
 
-The header and favicon share the Layers icon from AQT Pixelserife 08, in the dashboard's blue and gold. [brand.tsx](src/web/ui/brand.tsx) draws it for the header, where it follows the chosen theme, and [layers.svg](src/web/ui/layers.svg) is the favicon.
+The header and favicon share the Layers icon from AQT Pixelserife 08, in the dashboard's blue and gold. [brand.tsx](src/web/ui/brand.tsx) draws it for the sidebar and the header of a narrow screen, where it follows the chosen theme, and [layers.svg](src/web/ui/layers.svg) is the favicon.

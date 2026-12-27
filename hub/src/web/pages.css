@@ -1,14 +1,14 @@
 @layer app {
 .red, dialog p[role=alert] { color: var(--red) }
 input:not([type=radio]), select, textarea {
-  border-radius: 6px; border: 1px solid var(--track); background: var(--bg); padding: 8px 11px;
-  min-width: 0; max-width: 100%; color: var(--text); font-size: 14px;
+  border-radius: 6px; border: 1px solid var(--track); background: var(--bg); padding: 6px 10px;
+  min-width: 0; max-width: 100%; color: var(--text); font-size: var(--fs);
 }
 select { cursor: pointer }
-.field { display: grid; gap: 7px; color: var(--muted); font-size: 14px; margin-bottom: 14px }
+.field { display: grid; gap: 7px; color: var(--muted); font-size: var(--fs); margin-bottom: 14px }
 pre { margin: 10px 0 16px; padding: 12px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line) }
 details { border-top: 1px solid var(--line) }
-summary { cursor: pointer; color: var(--muted); padding-block: 15px; font-size: 14px }
+summary { cursor: pointer; color: var(--muted); padding-block: 15px; font-size: var(--fs) }
 summary:hover { color: var(--blue) }
 details pre { max-height: 45vh; overflow-y: auto }
 .code { position: relative; margin: 10px 0 16px }
@@ -16,13 +16,13 @@ details pre { max-height: 45vh; overflow-y: auto }
 .code .icon-btn { position: absolute; top: 5px; right: 5px }
 .detail + details { margin-top: 12px }
 .detail strong, .link-row, .metric-name, .metric-note, .axis, .detail, .inline, .more, .modal-body h2, dialog p { overflow-wrap: anywhere }
-.more { min-height: 49px; padding: 13px 0; border-top: 1px solid var(--line); font-size: 14px }
-.empty { color: var(--muted); padding: 30px 0; border-top: 1px solid var(--line); font-size: 14px }
+.more { min-height: 49px; padding: 13px 0; font-size: var(--fs) }
+.empty { color: var(--muted); padding: 30px 0; border-top: 1px solid var(--line); font-size: var(--fs) }
 .separated { margin-top: 32px }
-.unavailable { padding-block: 36px; max-width: 650px; border-top: 1px solid var(--line) }
-.views + .unavailable { padding-top: 0; border-top: 0 }
-.unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
-.notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
+.unavailable { display: grid; justify-items: center; max-width: 560px; margin-inline: auto; padding-block: 14vh 40px; text-align: center }
+.unavailable .stacks { margin-bottom: 18px }
+.unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: var(--fs); color: var(--muted) }
+.notice { padding: 12px 0; color: var(--amber); font-size: var(--fs); border-top: 1px solid var(--line) }
 /* Only pictures fade, so text and controls keep their contrast while the readings are old. A chart is a keyboard
    slider with a focus outline, so only its bars fade. */
 .snapshot :is(.chart i, .spark, .usage, .meter, .gauge-bar, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
@@ -30,8 +30,8 @@ dialog .traffic .chart-caption { justify-content: end; margin-top: 4px; padding-
 dialog .traffic .chart { height: 95px }
 dialog .traffic h2 { font-size: 16px; letter-spacing: -.015em }
 dialog .traffic .legend { flex-wrap: wrap; gap: 12px }
-dialog .traffic .legend b { font-size: 14px }
-dialog .traffic .cursor b { font-size: 13px }
+dialog .traffic .legend b { font-size: var(--fs) }
+dialog .traffic .cursor b { font-size: var(--fs-s) }
 .metric .meter { flex-shrink: 1; min-width: 0 }
 .meter i { flex-shrink: 1 }
 .machines .section-title { margin: 0 0 12px }
@@ -59,7 +59,7 @@ dialog .traffic .cursor b { font-size: 13px }
 .machine-views .badge svg:last-child { width: 21px }
 .machines .row button { max-width: 100%; line-height: 1.34 }
 @media (max-width: 960px) {
-  .machines .row button { font-size: 14px; gap: 8px }
+  .machines .row button { font-size: var(--fs); gap: 8px }
   .machines .since { display: none }
   .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { padding-right: 14px }
   .gauge small { font-size: 12px }
@@ -105,21 +105,21 @@ dialog::backdrop { transition: opacity .18s ease-out }
   dialog { transition-property: opacity }
   @starting-style { dialog[open] { transform: none } }
 }
-.disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: 14px; border-top: 1px solid var(--line) }
+.disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: var(--fs); border-top: 1px solid var(--line) }
 .disk > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.disk > span:nth-child(2) { font: 13px var(--mono) }
+.disk > span:nth-child(2) { font: var(--fs-s) var(--mono) }
 .disk progress { grid-column: span 2; height: 4px }
 .section-title + .disk { margin-top: 8px }
-.metrics.compact .readout b { font-size: clamp(26px, 3vw, 40px) }
-.last-hour .key, .heat-index, .heat > span:last-child { font: 13px Plex, sans-serif }
+.metrics.compact .readout b { font-size: 26px }
+.last-hour .key, .heat-index, .heat > span:last-child { font: var(--fs-s) Plex, sans-serif }
 .last-hour .key { margin-top: 14px; color: var(--muted) }
 .heat {
   display: grid; align-items: center; width: 100%; grid-template-columns: minmax(172px, 20%) 1fr 48px;
-  gap: 15px; min-height: 48px; border-top: 1px solid var(--line); font-size: 14px;
+  gap: 15px; min-height: 42px; padding-block: 5px; line-height: 1.35; border-top: 1px solid var(--line); font-size: var(--fs);
 }
 .heat > span:first-child { min-width: 0; overflow-wrap: anywhere }
 .heat > span:last-child { text-align: right }
-.heat-index { min-height: 35px; border-top: none; font-size: 13px; color: var(--muted) }
+.heat-index { min-height: 35px; border-top: none; font-size: var(--fs-s); color: var(--muted) }
 .spark { display: block; width: 100%; height: 28px }
 .ticks { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); gap: 2px }
 .ticks i { height: 21px; border-radius: 1px; background: var(--bar-blue) }
@@ -129,35 +129,24 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .key i:nth-child(2) { opacity: .43 }
 .key i:nth-child(3) { opacity: .72 }
 .key i:last-child { margin-right: 5px }
-.settings { align-items: start; grid-template-columns: minmax(0, 1.5fr) minmax(315px, 1fr) }
-.settings h3 { margin: 16px 0 7px }
-.settings .detail > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex-shrink: 3; text-align: left }
-.settings .detail button { white-space: nowrap }
-.linked-service { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 24px; padding-block: 16px; border-top: 1px solid var(--line); font-size: 14px }
-.linked-service h3 { margin: 0 }
-.linked-service > span { display: flex; align-items: center; gap: 7px; white-space: nowrap }
-.linked-service .links { gap: 18px }
-.linked-service .links a { display: inline-flex; align-items: center; gap: 2px; color: var(--blue) }
-.linked-service .links a:hover { color: var(--text) }
-.linked-service > :is(p, .code) { grid-column: 1 / -1; max-width: 650px; margin: 4px 0 0; color: var(--muted) }
 .provider-title { margin: 15px 0 }
-.provider-title h2 { font-size: 20px }
+.provider-title h2 { font-size: 15px }
 .searchable { margin-bottom: 14px }
 .search { position: relative; color: var(--muted) }
 .search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%) }
-.search input[type=search] { padding: 7px 8px 7px 32px; width: 232px }
+.search input[type=search] { padding: 5px 8px 5px 32px; width: 232px }
 .owner summary {
   display: grid; grid-template-columns: 1.4fr 1fr 1fr 16px; align-items: center;
-  font-size: 16px; gap: 15px; color: var(--text); padding-block: 17px;
+  font-size: 14px; gap: 15px; color: var(--text); padding-block: 12px;
 }
 .owner[open] summary > svg { transform: rotate(90deg) }
 .owner summary::-webkit-details-marker { display: none }
 .owner summary .inline { gap: 14px }
-.owner summary > span:last-of-type { justify-self: end; font-size: 14px }
+.owner summary > span:last-of-type { justify-self: end; font-size: var(--fs) }
 .disc { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 50% }
 .model-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 14px; color: var(--muted); padding: 4px 0 20px }
 .model-list > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
-.model-list small { font-size: 13px }
+.model-list small { font-size: var(--fs-s) }
 .chart.daily > span { flex: 1; padding-inline: .5% }
 .traffic .empty { margin-top: 23px; min-height: 150px }
 @media (max-width: 960px) {
@@ -180,20 +169,17 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .machines .section-title > select { order: -1; margin-left: auto }
   .machines .section-title > small:first-child { order: -2 }
   .machine-views .section-title { flex-wrap: wrap; gap: 4px 12px }
-  .settings section { width: 100% }
-  .linked-service { grid-template-columns: minmax(0, 1fr) auto }
-  .linked-service .links { grid-column: 1 / -1 }
   .heat { grid-template-columns: minmax(75px, 21%) minmax(0, 1fr) 44px }
   .heat .sigil { width: 15px }
   .ticks i { height: 16px }
-  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
+  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: var(--fs); gap: 8px }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
   .search, .search input[type=search] { width: 100% }
   .metric .readout b { max-width: 100%; text-overflow: ellipsis; overflow: hidden }
   .metric .readout { align-items: center }
   .metric .readout > span:not(.meter) { align-self: end; padding-bottom: 3px }
-  .disk { font-size: 13px }
+  .disk { font-size: var(--fs-s) }
   .disk > span:nth-child(2) { font-size: 12px }
 }
 }

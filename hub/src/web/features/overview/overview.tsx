@@ -86,7 +86,7 @@ export function Onboarding() {
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-5 tw:py-9 tw:max-[760px]:flex-col tw:max-[760px]:items-start">
       <div>
         <h2>Connect your first machine</h2>
-        <p className="tw:mt-3 tw:max-w-[610px] tw:text-sm tw:text-muted">
+        <p className="tw:mt-3 tw:max-w-[610px] tw:text-(length:--fs) tw:text-muted">
           Register the machine under its Rig ID, then start argus-worker on it. Add named jobs when you want it to
           take Forge work.
         </p>

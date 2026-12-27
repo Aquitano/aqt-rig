@@ -1,0 +1,60 @@
+@layer app {
+.settings { display: grid; gap: 0 48px }
+@media (min-width: 1161px) {
+  .settings { grid-template-columns: 176px minmax(0, 660px) minmax(0, 176px); justify-content: space-between; padding-top: 18px }
+  .settings > nav { position: sticky; top: 90px; align-self: start; display: flex; flex-direction: column; gap: 1px; margin-left: -8px }
+  .settings > nav a { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-weight: 500 }
+  .settings > nav a svg { width: 15px; height: 15px; opacity: .8 }
+  .settings > nav a:hover { background: var(--hover); color: var(--text) }
+  .settings > nav a[aria-current=page] { background: var(--current); color: var(--text) }
+}
+@media (max-width: 1160px) {
+  .settings { grid-template-columns: minmax(0, 660px); justify-content: center; padding-top: 0 }
+  .settings > nav { display: flex; gap: 22px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
+  .settings > nav a { padding: 4px 0 11px; color: var(--muted); white-space: nowrap }
+  .settings > nav a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
+  .settings > nav a:focus-visible { outline-offset: -2px }
+  .settings > nav svg { display: none }
+}
+.settings-page > header { margin-bottom: 30px }
+.settings-page > header h2 { font-size: 24px; letter-spacing: -.025em; line-height: 1.2 }
+.settings-page p { color: var(--muted); text-wrap: pretty }
+.settings-page > header p { margin-top: 7px }
+.settings-page > section + section { margin-top: 36px }
+.group-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; margin-bottom: 10px }
+.group-title small { margin-left: 4px; font-weight: 400 }
+.group { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+.setting { padding: 13px 16px; position: relative }
+.setting + .setting::before { content: ""; position: absolute; inset: 0 16px auto; border-top: 1px solid var(--line) }
+.setting-row { display: flex; align-items: center; gap: 14px; min-height: 34px }
+.setting-row > :is(svg, .badge):first-child { flex: none }
+.setting-row > svg:first-child { width: 18px; height: 18px; margin-inline: 1px; color: var(--muted) }
+.setting .badge { width: 42px; height: 30px }
+.setting .badge svg:last-child { width: 20px }
+.setting-text { flex: 1; min-width: 0 }
+.setting-text :is(h4, strong) { display: block; margin: 0; font-size: var(--fs); font-weight: 550; overflow-wrap: anywhere }
+.setting-text strong button { font-weight: inherit }
+.setting-text strong button:hover { text-decoration: underline; text-underline-offset: 3px }
+.setting-text p { margin-top: 1px; font-size: var(--fs-s) }
+.setting-text .dot { width: 6px; height: 6px; margin-right: 3px; vertical-align: 1px }
+.setting-more { margin: 12px 0 4px }
+.setting-more .code { margin: 8px 0 0 }
+.setting-actions { display: flex; align-items: center; gap: 8px; flex: none }
+.group-empty { padding: 22px 16px; text-align: center; color: var(--muted) }
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px }
+.themes label { display: grid; gap: 9px; cursor: pointer; color: var(--muted); font-weight: 500; text-align: center }
+.themes label:has(:checked) { color: var(--text) }
+.themes svg { display: block; width: 100%; height: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--track); transition: box-shadow .14s ease }
+.themes label:hover svg { box-shadow: 0 0 0 1px var(--muted) }
+.themes label:has(:checked) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue) }
+.themes label:has(:focus-visible) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue), 0 0 0 7px color-mix(in srgb, var(--blue) 35%, transparent) }
+@media (max-width: 540px) {
+  .settings > nav { gap: 17px }
+  .settings > nav a { font-size: var(--fs-s) }
+  .setting-row { gap: 12px }
+  .setting.wide .setting-row { flex-wrap: wrap }
+  .setting.wide .setting-text { flex-basis: 70% }
+  .setting.wide .setting-actions { flex-basis: 100%; padding-left: 32px }
+  .themes { gap: 10px }
+}
+}

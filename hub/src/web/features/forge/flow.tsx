@@ -395,7 +395,7 @@ export function Flow({
             <i className="dot" style={{ color: colors[i % colors.length] }} />
           </button>
         ))}
-        {!projects.length && <p className="tw:text-sm tw:text-muted">No jobs are advertised or queued.</p>}
+        {!projects.length && <p className="tw:text-(length:--fs) tw:text-muted">No jobs are advertised or queued.</p>}
       </div>
       <div className="forge-ribbons" ref={area}>
         <Ribbons shapes={shapes} width={width} focus={focus} />

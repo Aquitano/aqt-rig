@@ -223,7 +223,7 @@ export function Telemetry() {
           {mode === "Resources" && "The line on a bar is the peak of the last hour. "}A dash means the machine did not
           report this reading.
         </small>
-        <button type="button" className="blue inline tw:text-sm tw:whitespace-nowrap" onClick={() => open("Connect")}>
+        <button type="button" className="blue inline tw:text-(length:--fs) tw:whitespace-nowrap" onClick={() => open("Connect")}>
           <Plus size={16} />
           Connect machine
         </button>
