@@ -7,7 +7,7 @@ A command-line tool that makes a machine match a private config repository and k
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # contracts, formatting, Clippy, workspace tests with tsc, and the gateway observer
+mise run check   # contracts, formatting, Clippy, the gateway observer and workspace tests with tsc; on Linux it needs strace installed
 mise run test    # changed crates and their dependents
 mise run test --since HEAD   # the same, for what is not committed yet
 mise run test-all   # every workspace test, with TypeScript checks

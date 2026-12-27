@@ -13,7 +13,7 @@ run = "node scripts/test-rust.ts"
 
 [tasks.test-all]
 description = "Run every Rust test, also those that passed before"
-env = { AQT_RIG_TEST_TSC = "1" }
+env = { AQT_RIG_TEST_TSC = "1", AQT_RIG_TEST_STRACE = "1" }
 run = "node scripts/test-rust.ts --all"
 
 [tasks.sim]
