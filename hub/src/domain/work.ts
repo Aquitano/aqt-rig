@@ -29,15 +29,18 @@ const busy = (job: Job) => {
 
 export const hasFailed = ({ state }: Pick<Job, "state">) => state === "failed" || state === "timed-out" || state === "lost";
 
+const sameRun = (a: Job, b: Job) =>
+  a.project === b.project && a.task === b.task && a.commit === b.commit && a.bytes === b.bytes;
 const ended = (job: Job) => job.finished ?? job.created;
 
 /**
  * The jobs that failed in the last day and nobody opened, newest first, as one entry per project and job with how often
- * it failed since somebody last looked. A job sent first can fail last, so the end of each job counts.
+ * it failed since somebody last looked. A failure that the same commit has passed since is settled. A job sent first can fail last, so the end of each job counts.
  */
 export function unopened(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
   const recent = jobs
     .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute)
+    .filter((job) => !jobs.some((later) => later.state === "succeeded" && sameRun(later, job) && ended(later) > ended(job)))
     .toSorted((a, b) => ended(b) - ended(a));
   return Array.from(groupBy(recent, (job) => `${job.project}/${job.task}`).values(), (failures) => {
     const opened = failures.findIndex((job) => seen.includes(job.id));

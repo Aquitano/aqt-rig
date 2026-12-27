@@ -115,7 +115,7 @@ export function Records<T>({
 }) {
   const sort = useSort(rows, columns, memory, param);
   return (
-    <div className="tw:overflow-x-auto">
+    <div className="records-scroll tw:overflow-x-auto">
       <div className="table-tools">
         {tools}
         {sort.select}

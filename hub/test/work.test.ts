@@ -375,12 +375,13 @@ const failed = (created: number, over: Partial<Job> = {}) => ({
 });
 
 await test("a failed job asks for attention until somebody opens it, and again when it fails anew", () => {
-  const jobs = [failed(now - 1), finished(now - 2), failed(now - 3), failed(now - 4, { task: "Lint" }), failed(1, { task: "Old" })];
+  const jobs = [failed(now - 1), { ...finished(now - 2), commit: "0dd" }, failed(now - 3), failed(now - 4, { task: "Lint" }), failed(1, { task: "Old" })];
   const later = now + 20 * 3_600_000;
   const rows = (seen: Array<string>) => unopened(jobs, seen, later).map(({ job: { task, id }, times }) => [task, id, times]);
   assert.deepEqual(rows([]), [["Go tests", `job-${now - 1}`, 2], ["Lint", `job-${now - 4}`, 1]]);
   assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
+  assert.deepEqual(unopened([finished(now), failed(now - 1)], [], later), []);
   const slow = { ...failed(now - 9), finished: now };
   assert.equal(unopened([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });

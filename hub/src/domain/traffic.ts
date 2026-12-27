@@ -83,7 +83,7 @@ export function routerHealth({ router, traffic }: Sources, now: number) {
     return { state: "No models", tone: "amber" };
   }
   if (!traffic) {
-    return { state: "Catalog only", tone: "blue" };
+    return { state: "Model list only", tone: "blue" };
   }
   if (traffic.seen === null) {
     return { state: "Awaiting observer", tone: "muted" };

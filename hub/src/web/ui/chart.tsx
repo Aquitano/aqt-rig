@@ -182,7 +182,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
           )}
           {choices.length > 2 && (
             <select
-              className="tw:max-w-44 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-(length:--fs-s)"
+              className="tw:max-w-72 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-(length:--fs-s)"
               aria-label="Disk traffic by machine"
               value={machine.name}
               onChange={(e) => select(e.target.value)}

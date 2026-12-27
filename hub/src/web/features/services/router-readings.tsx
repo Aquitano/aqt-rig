@@ -8,8 +8,8 @@ import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
 import { ms, success, successTone } from "./format";
 
-const charts = ["Inference", "Volume", "Catalog"] as const;
-// The empty choice follows the data: inference once calls are observed, the catalog until then.
+const charts = ["Speed", "Calls", "Model list"] as const;
+// The empty choice follows the data: speed once calls are measured, the model list until then.
 const modes = ["", ...charts] as const;
 
 export function RouterReadings() {
@@ -17,7 +17,7 @@ export function RouterReadings() {
   const { router, traffic: t } = sources;
   const [mode, choose] = useChoice("columns", "router.chart", modes);
   const { state, tone } = routerHealth(sources, now);
-  const show = mode || (t?.count ? "Inference" : "Catalog");
+  const show = mode || (t?.count ? "Speed" : "Model list");
   const catalog = router?.data;
   const timings = catalog?.timings ?? [];
   const times = new Map(timings.map((s) => [s.at, s]));
@@ -37,7 +37,7 @@ export function RouterReadings() {
         <Metric
           label="Models"
           value={models ?? absent}
-          sub={catalog ? `${owners} catalog ${owners === 1 ? "owner" : "owners"}` : "Catalog unavailable"}
+          sub={catalog ? `From ${owners} ${owners === 1 ? "company" : "companies"}` : "The list did not load"}
         />
         {t ? (
           <>
@@ -55,26 +55,26 @@ export function RouterReadings() {
           </>
         ) : (
           <>
-            <Metric label="Model owners" value={owners} sub="CLIProxyAPI catalog" />
-            <Metric label="Catalog checks" value={checks} sub="Last hour" />
-            <Metric label="Peak latency" value={ms(peak)} sub="Catalog · Last hour" />
+            <Metric label="Companies" value={owners} sub="Whose models you can call" />
+            <Metric label="Checks" value={checks} sub="Of the model list, last hour" />
+            <Metric label="Slowest check" value={ms(peak)} sub="Last hour" />
           </>
         )}
       </div>
       <div className="overview-columns router-columns">
-        {show === "Catalog" ? (
+        {show === "Model list" ? (
           <Chart
-            title="Catalog latency"
+            title="How fast the model list loads"
             controls={controls}
             labels={["Mean", "Peak"]}
             samples={minutes.map((at) => [times.get(at)?.mean ?? null, times.get(at)?.peak ?? null])}
             summary={[mean, peak]}
             peak={`Peak · ${ms(peak)}`}
             format={ms}
-            caption="Model list · /v1/models"
+            caption="GET /v1/models"
             detail={`${checks} successful checks`}
           />
-        ) : show === "Volume" ? (
+        ) : show === "Calls" ? (
           <Chart
             title="Call volume"
             controls={controls}
@@ -83,12 +83,12 @@ export function RouterReadings() {
             summary={[t?.count ?? null, t?.failed ?? null]}
             peak="Per minute"
             format={(n) => (n === null ? absent : count(n))}
-            caption="Upstream executions"
-            detail="Retries count separately"
+            caption="Calls to the model companies"
+            detail="A retry counts as its own call"
           />
         ) : (
           <Chart
-            title="Request latency"
+            title="How long calls take"
             controls={controls}
             labels={["Median", "P95"]}
             samples={minutes.map((at) => [requests.get(at)?.p50 ?? null, requests.get(at)?.p95 ?? null])}
@@ -104,6 +104,7 @@ export function RouterReadings() {
             <h2>Model access</h2>
             <small>{since}</small>
           </div>
+          <p className="explain">CLIProxyAPI passes calls from your tools on to the AI companies.</p>
           <div className="provider-title section-title">
             <h2 className="inline">
               <Network size={20} className="blue" /> CLIProxyAPI
@@ -113,12 +114,12 @@ export function RouterReadings() {
               {state}
             </span>
           </div>
-          <Detail name="Model catalog">
+          <Detail name="Model list">
             {catalog
-              ? `${models} listed · ${ms(timings.at(-1)?.mean ?? null)} avg`
+              ? `${models} models · loads in ${ms(timings.at(-1)?.mean ?? null)}`
               : (router?.error ?? "Not linked")}
           </Detail>
-          <Detail name="Usage observer">{t ? observed : "Not linked"}</Detail>
+          <Detail name="Call measuring">{t ? observed : "Not linked"}</Detail>
           {t ? (
             <>
               <Detail name="Last call">
@@ -136,7 +137,7 @@ export function RouterReadings() {
             <>
               <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
               <p className="explain">
-                Connect the usage observer to measure inference. The catalog check only lists models.
+                Argus only loads the model list here. To see calls, their speed and their failures, add the usage observer from the hub README.
               </p>
             </>
           )}

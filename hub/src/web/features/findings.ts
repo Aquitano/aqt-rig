@@ -34,6 +34,14 @@ const conflict: Remedy = {
 
 // What Rig's own skill says to do for each code, in skills/aqt-rig/codes.md.
 const remedies = new Map<string, Remedy>([
+  [
+    "offline",
+    {
+      next: "Wake the machine. If it is on, see whether its worker runs. This is the command for a worker Rig installed.",
+      run: "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status",
+    },
+  ],
+  ["reboot-required", { next: "Restart it when no job runs. Pause new jobs first if it is busy." }],
   ["apply-failed", { next: "This lists what fails. Fix that, then run aqt-rig apply.", run: "aqt-rig apply --dry-run" }],
   ["files-unchecked", { next: "This names what is wrong in the config.", run: "aqt-rig validate" }],
   ["linger-off", { next: "Without this it syncs only while you are logged in.", run: 'sudo loginctl enable-linger "$USER"' }],
@@ -56,7 +64,7 @@ export function remedy({ code, check }: Finding, { free, reserve, sync }: Device
   if (code === "disk-nearly-full") {
     return { next: "Free up space before jobs or updates fail." };
   }
-  return remedies.get(code) ?? (check ? { next: check.includes("--version") ? "Check the version there." : "This shows the details.", run: check } : null);
+  return remedies.get(code) ?? (check ? { next: check.includes("--version") ? "Upgrade Rig as described. Then this shows the new version." : "This shows the details.", run: check } : null);
 }
 
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */

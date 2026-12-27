@@ -46,8 +46,8 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, go }, i) => (
-        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" onClick={go}>
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, leaves, go }, i) => (
+        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}

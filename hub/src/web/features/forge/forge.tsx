@@ -141,7 +141,7 @@ export function Forge() {
             View job queue <ChevronRight size={15} />
           </button>
         </div>
-        <Jobs list={latest} />
+        <Jobs memory="recent" list={latest} />
       </section>
       {!devices.length ? (
         <Onboarding />

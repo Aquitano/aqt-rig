@@ -133,7 +133,7 @@
   .forge-project small { font-size: 12px; margin-top: 0 }
   .forge-project strong { font-size: 12px }
   .forge-orbit { width: 23px; height: 23px; vertical-align: middle }
-  .forge-flow { grid-template-columns: minmax(0, 34fr) minmax(0, 29fr) minmax(0, 37fr) }
+  .forge-flow { grid-template-columns: minmax(0, 30fr) minmax(0, 20fr) minmax(0, 50fr) }
   .forge-worker-load { font-size: 12px }
   .forge-worker .badge { width: 28px; height: 27px }
 }

@@ -116,7 +116,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         <h2 className="inline">
           Agent inventory <small>{age(Math.min(...rows.map(elapsed)))}</small>
         </h2>
-        {listed.toggle}
         {profiles.length > 0 && (
           <small>
             {compared
@@ -127,6 +126,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
       </div>
       <Records
         memory="agents"
+        tools={listed.toggle}
         rows={rows.filter((r) => listed.devices.includes(r.machine))}
         id={(r) => r.machine.name}
         open={(r) => select(r.machine.name)}

@@ -16,6 +16,8 @@ export type Issue = {
   label: string;
   message: string;
   since?: number;
+  /** It opens another view instead of a panel over this one. */
+  leaves?: boolean;
   go: () => void;
 };
 
@@ -85,7 +87,7 @@ export function useIssues(): Array<Issue> {
               machine,
               who: machine.name,
               label: "Waits for approval",
-              message: `It offers jobs for ${projects.join(", ")}. Approve the project or leave it out.`,
+              message: `It offers jobs for ${projects.join(", ")}. Open it to approve them.`,
               go: () => open(machine),
             },
           ]
@@ -114,6 +116,7 @@ export function useIssues(): Array<Issue> {
             who: "Forge",
             label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
             message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
+            leaves: true,
             go: () => visit("Forge", "Queued"),
           },
         ]
@@ -128,6 +131,7 @@ export function useIssues(): Array<Issue> {
               who: name,
               label: issue,
               message: "",
+              leaves: true,
               go: () => open(page),
             },
           ]

@@ -171,7 +171,7 @@ export function Tokens() {
               <Tabs label="Daily chart" choices={charted} value={chart} onChange={setChart} />
             </>
           }
-          caption="Turnstash · Last 14 days"
+          caption="From Turnstash, which records your coding agents’ sessions"
           detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}
         />
         <section>

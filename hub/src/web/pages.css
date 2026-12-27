@@ -182,7 +182,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   dialog .grid-scroll table :is(th,td):first-child { background: var(--surface) }
   .grid-scroll table :is(th,td):last-child { padding-left: 6px }
   .searchable, .machines .section-title { flex-wrap: wrap; gap: 12px }
-  .machines .section-title > small:first-child { display: none }
+  .machines .section-title > small { display: none }
   .machines .section-title:first-child { align-items: stretch; gap: 10px; margin-bottom: 14px }
   .machines .section-title .tabs { order: 1; width: 100% }
   .machines .section-title .tabs button { flex: 1; text-align: center }

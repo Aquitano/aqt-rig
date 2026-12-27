@@ -92,6 +92,13 @@ export function Tabs<T extends string>({
   );
 }
 
+let next: HTMLElement | null = null;
+
+/** Names the control that focus goes back to from the dialog about to open, where nobody pressed that control. */
+export function returnTo(control: HTMLElement) {
+  next = control;
+}
+
 /** The base of every window over the page: focus goes in, stays in, and returns to where it came from. */
 export function Dialog({
   className,
@@ -110,6 +117,8 @@ export function Dialog({
   // the control that opened it.
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    next?.focus({ preventScroll: true });
+    next = null;
     dialog.showModal();
     (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector("h2"))?.focus();
     return () => {
@@ -336,4 +345,36 @@ export function download(name: string, text: string) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/** A button for what cannot be taken back. The first press asks, and only a second one acts. */
+export function Twice({ ask, act, busy, className, children, label }: {
+  ask: string;
+  act: () => void;
+  busy: boolean;
+  className: string;
+  children: string;
+  label: string;
+}) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={asked ? ask : label}
+      aria-disabled={busy}
+      onBlur={() => setAsked(false)}
+      onClick={() => {
+        if (busy) {
+          return;
+        }
+        setAsked(!asked);
+        if (asked) {
+          act();
+        }
+      }}
+    >
+      {asked ? ask : children}
+    </button>
+  );
 }

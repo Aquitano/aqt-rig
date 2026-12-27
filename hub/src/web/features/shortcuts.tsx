@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { Sources } from "../../contract";
 import { mac, sectionOf, setPanel, useHub, type Page } from "../hub";
-import { Modal } from "../ui";
+import { Modal, returnTo } from "../ui";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -33,22 +33,26 @@ function remember(event: MouseEvent) {
   const path = event.composedPath();
   const stop = listIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
   if (stop) {
-    const list = stop.closest("dialog") ?? content();
-    opener = { stop, list, at: listIn(list).indexOf(stop), view: view() };
+    const list = stop.closest("tbody, section, dialog") ?? content();
+    opener = { stop, list, at: panelsIn(list).indexOf(stop), view: view() };
   }
 }
+
+/** The entries of a list that open a panel. The others lead to another view. */
+const panelsIn = (list: Element) => listIn(list).filter((stop) => !stop.dataset.leaves);
 
 /** Opens the next entry of the list under a panel in place of the one it shows. */
 function follow(by: 1 | -1, close: () => void) {
   if (!opener?.list.isConnected || opener.view !== view()) {
     return;
   }
-  const list = listIn(opener.list);
+  const list = panelsIn(opener.list);
   const now = list.findIndex((stop) => opener?.stop.contains(stop));
   // Opening a failed job takes its row away, and the one after it then has its place.
   const next = list[now < 0 ? opener.at + Math.min(by, 0) : now + by];
   if (next) {
     close();
+    returnTo(next);
     next.click();
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { Warning } from "../../ui/icons";
+import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
@@ -55,8 +55,11 @@ export function Jobs({
   footer,
   empty = none,
   project,
+  memory,
 }: {
   list: ReadonlyArray<Job>;
+  /** Which list this is, because each keeps its own sort order. */
+  memory: string;
   /** The project every job of the list belongs to, so the rows leave it out. */
   project?: string;
   footer?: ReactNode;
@@ -73,8 +76,8 @@ export function Jobs({
       { label: "Duration", by: (j) => (j.started === null ? null : (j.finished ?? now) - j.started) },
       { label: "Submitted", by: (j) => j.created },
     ],
-    "jobs",
-    "jobs",
+    `jobs:${memory}`,
+    memory === "recent" ? "sort" : "jobs",
   );
   if (!list.length) {
     return (
@@ -195,6 +198,7 @@ function Queue({
         </p>
       )}
       <Jobs
+        memory={project ?? "queue"}
         list={list}
         project={project}
         empty={history.isPending || failed ? null : undefined}
@@ -391,7 +395,7 @@ export function JobDialog({ id }: { id: string }) {
       {job.state === "queued" ? (
         <Wait job={job} />
       ) : (
-        <div className={job.exitCode ? "log failed" : "log"}>
+        <div className={failed ? "log failed" : "log"}>
           <div>
             <span>Output</span>
             {job.trimmed && <small>Earlier output was trimmed</small>}
@@ -439,12 +443,43 @@ function JobTimes({ job }: { job: Job }) {
 
 /** Which machines could take a queued job, and what keeps each of them from it now. */
 function Wait({ job }: { job: Job }) {
-  const { workload, setMachineId } = useHub();
+  const { workload, setMachineId, devices, submit, cancel } = useHub();
+  // The dashboard cannot send a patch again.
+  const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices);
+  const moving = useMutation({
+    mutationFn: async () => {
+      await cancel(job.id);
+      await submit({ project: job.project, label: job.task, commit: job.commit });
+    },
+  });
   const offers = takers(job, workload.workers);
   return (
     <section>
       <h3>Why it waits</h3>
-      {!offers.length && <p>No connected machine offers this job for a project you approved.</p>}
+      {!offers.length && (
+        <div className="callout amber">
+          <Clock size={18} />
+          <div>
+            <p>
+              {job.pin
+                ? `The sender chose ${job.pin}, which does not offer this job.`
+                : "No connected machine offers this job for a project you approved."}{" "}
+              It is cancelled after a day.
+            </p>
+            {movable && (
+              <>
+                <p className="next">
+                  <b>Next</b> Other machines offer it. This cancels the job and sends it again without a chosen machine.
+                </p>
+                <button type="button" className="action" aria-disabled={moving.isPending} onClick={() => !moving.isPending && moving.mutate()}>
+                  Send to any machine
+                </button>
+              </>
+            )}
+            {moving.isError && <p role="alert">{message(moving.error)}</p>}
+          </div>
+        </div>
+      )}
       {offers.map(({ worker: { machine }, block }) => (
         <button type="button" key={machine.name} className="run" onClick={() => setMachineId(machine.name)}>
           <span className="inline">

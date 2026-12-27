@@ -145,8 +145,8 @@ export function Telemetry() {
   return (
     <section className="machines">
       <div className="section-title">
-        <small className="tw:mr-auto">Newest reading {ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
         {listed.toggle}
+        <small className="tw:mr-auto">Newest reading {ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
         {sort.select}
       </div>

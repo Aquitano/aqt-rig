@@ -45,8 +45,8 @@ import {
 } from "../words";
 import { Traffic } from "../../ui/chart";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
-import { Palette } from "../../ui/icons";
-import { BadgeChooser, Code, CopyButton, Detail, Fact, Glyph, Pill, Sheet } from "../../ui";
+import { Anvil, Palette } from "../../ui/icons";
+import { BadgeChooser, Code, CopyButton, Detail, Fact, Glyph, Pill, Sheet, Twice } from "../../ui";
 
 function Findings({ m }: { m: Device }) {
   const { now } = useHub();
@@ -90,6 +90,9 @@ function MemoryWarning({ m }: { m: Device }) {
       <div>
         <strong>{label}</strong>
         <p>{message}</p>
+        <p className="next">
+          <b>Next</b> Close what uses the most memory on {m.name}, or pause new jobs until it recovers.
+        </p>
       </div>
     </div>
   );
@@ -209,12 +212,14 @@ function Forge({ m }: { m: Device }) {
               aria-disabled={reserving.isPending}
               onClick={() => !reserving.isPending && reserving.mutate()}
             >
-              {manual ? "Resume jobs" : hold ? "Keep paused" : "Pause new jobs"}
+              {manual ? "Resume jobs" : hold ? "Pause until I resume" : "Pause new jobs"}
             </button>
           </>
         )}
       </div>
       {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
+      <h4>Projects it takes jobs from</h4>
+      <Projects host={m.host} />
       {!!worker?.assigned.length && <h4>Runs now</h4>}
       {worker?.assigned.map((job) => (
         <Run key={job.id} job={job}>
@@ -228,58 +233,82 @@ function Forge({ m }: { m: Device }) {
         </Run>
       ))}
       {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are in the job queue.</p>}
-      <h4>Projects it takes jobs from</h4>
-      <Projects host={m.host} />
     </section>
   );
 }
 
-/** A worker gets jobs only for the projects the operator approved for it. Each row joins a project's offers with that choice. */
-function Projects({ host }: { host: Host }) {
+function useApproval(id: string) {
   const { refresh } = useHub();
-  const change = useMutation({
-    mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id: host.id, ...input }),
+  return useMutation({
+    mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id, ...input }),
     onSuccess: refresh,
   });
+}
+
+const Tasks = ({ offers }: { offers: NonNullable<Host["info"]>["offers"] }) => (
+  <span>
+    {offers.map((o) => (
+      <code key={o.task} title={`Commit ${o.head.slice(0, 8)}, ${span(o.timeout * 1000)} limit`}>
+        {o.task}
+      </code>
+    ))}
+  </span>
+);
+
+/** The projects that wait for the operator, among the machine's problems, because nothing of theirs runs until then. */
+function Awaiting({ host }: { host: Host }) {
+  const change = useApproval(host.id);
+  const waiting = [...groupBy(host.awaiting ?? [], (o) => o.project)];
+  return waiting.map(([project, offers]) => (
+    <div key={project} className="callout amber">
+      <Anvil size={18} />
+      <div>
+        <strong>{project} waits for approval</strong>
+        <p>
+          {host.id} offers its {offers.length === 1 ? "job" : "jobs"} {offers.map((o) => o.task).join(", ")}. Approving lets the
+          project run commands there.
+        </p>
+        <p className="next">
+          <b>Next</b> Argus is not told the commands. Read them in the worker config on {host.id}, then approve. To refuse, take the
+          project out of that config.
+        </p>
+        <Twice
+          className="action primary"
+          label={`Approve ${project}`}
+          ask={`Let it run on ${host.id}`}
+          busy={change.isPending}
+          act={() => change.mutate({ project, approved: true })}
+        >
+          Approve
+        </Twice>
+        {change.isError && <p role="alert">{message(change.error)}</p>}
+      </div>
+    </div>
+  ));
+}
+
+/** A worker gets jobs only for the projects the operator approved for it. */
+function Projects({ host }: { host: Host }) {
+  const change = useApproval(host.id);
   const offered = groupBy(host.info?.offers ?? [], (o) => o.project);
-  const rows = [
-    ...Array.from(groupBy(host.awaiting ?? [], (o) => o.project), ([project, offers]) => ({
-      project,
-      offers,
-      approved: false,
-    })),
-    ...(host.approved ?? []).map((project) => ({ project, offers: offered.get(project) ?? [], approved: true })),
-  ];
   return (
     <>
-      {rows.map(({ project, offers, approved }) => (
+      {!host.approved?.length && <p>None yet.</p>}
+      {host.approved?.map((project) => (
         <div key={project} className="offer">
           <strong>{project}</strong>
-          <span>
-            {offers.map((o) => (
-              <code key={o.task} title={`Commit ${o.head.slice(0, 8)}, ${span(o.timeout * 1000)} limit`}>
-                {o.task}
-              </code>
-            ))}
-          </span>
-          {!approved && <span className="amber">Waits for you</span>}
-          <button
-            type="button"
-            className={approved ? "quiet" : "action primary"}
-            aria-label={`${approved ? "Withdraw" : "Approve"} ${project}`}
-            aria-disabled={change.isPending}
-            onClick={() => !change.isPending && change.mutate({ project, approved: !approved })}
+          <Tasks offers={offered.get(project) ?? []} />
+          <Twice
+            className="quiet"
+            label={`Withdraw ${project}`}
+            ask="Take no more of its jobs"
+            busy={change.isPending}
+            act={() => change.mutate({ project, approved: false })}
           >
-            {approved ? "Withdraw" : "Approve"}
-          </button>
+            Withdraw
+          </Twice>
         </div>
       ))}
-      {!!host.awaiting?.length && (
-        <p className="explain">
-          Approving lets the project run these jobs on {host.id}. Argus is not told their commands. They are in the worker config
-          on {host.id}.
-        </p>
-      )}
       {change.isError && <p role="alert">{message(change.error)}</p>}
     </>
   );
@@ -488,6 +517,7 @@ export function MachineDialog({ id }: { id: string }) {
         </div>
       )}
       <Findings m={m} />
+      <Awaiting host={m.host} />
       {m.memoryFull && <MemoryWarning m={m} />}
       {m.host.info && (
         <>

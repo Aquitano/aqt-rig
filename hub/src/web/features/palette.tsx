@@ -9,9 +9,10 @@ import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates } from "./words";
 
-type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; go: () => void };
+type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
 
 const most = 12;
+const again = window.matchMedia("(pointer: coarse)").matches ? "Tap again to confirm" : "Enter again to confirm";
 
 /** Opens and closes the search with Ctrl K, or ⌘ K on a Mac, where Ctrl K edits text. */
 export function useSearchKey() {
@@ -141,7 +142,8 @@ function useEntries(): Array<Entry> {
       label: `Approve ${project} on ${machine.name}`,
       kind: "Action" as const,
       note: `Lets it run ${tasks}`,
-      confirm: `Let ${project} run commands on ${machine.name}?`,
+      confirm: `Let ${project} run on ${machine.name}?`,
+      warning: "Argus does not know the commands.",
       typed: true,
       go: () =>
         act(`${machine.name} takes jobs of ${project} now`, async () => {
@@ -297,7 +299,7 @@ export function Palette({ close }: { close: () => void }) {
             <span className={asked === entry.key ? "amber" : undefined}>{asked === entry.key ? entry.confirm : entry.label}</span>
             <small>
               {entry.tone && <i className={`dot ${entry.tone}`} />}
-              {asked === entry.key ? "Enter again to confirm" : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
+              {asked === entry.key ? `${entry.warning ? `${entry.warning} ` : ""}${again}` : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
             </small>
           </li>
         ))}
