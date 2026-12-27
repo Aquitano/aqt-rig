@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { Plus } from "../../ui/icons";
@@ -34,6 +35,9 @@ const columns = {
   Thermals: ["CPU", "GPU", "Fan", "Power"],
 };
 
+/** Power is a phrase such as "Battery · 83%", which has no order. */
+const sortable = (column: string) => column !== "Power";
+
 const temperature = (n: number | null) => (n === null ? absent : `${Math.round(n)} °C`);
 
 type Reading = {
@@ -43,17 +47,18 @@ type Reading = {
   /** What the column sorts by. A machine without the reading has null and sorts last. */
   by: number | null;
   /** The reading as a bar, with a line at the last hour's peak where the hub keeps one. */
-  meter?: { value: number | null; peak?: number; low?: boolean; note: string };
+  meter?: { value: number | null; peak?: number; /** Amber, because the reading needs the operator. */ low?: boolean; note: string };
 };
 
 function percentage(m: Device, of: "cpu" | "ram", now: number, size?: string): Reading {
   const value = m[of];
+  const low = of === "ram" && m.memoryFull;
   const peak = Math.max(value ?? 0, ...usage(m.host, of, now).map((n) => n ?? 0));
   return {
     text: percent(value),
     of: value === null ? undefined : size,
     by: value,
-    meter: value === null ? { value, note: "" } : { value, peak, note: `Peak ${percent(peak)}` },
+    meter: value === null ? { value, note: "" }     : { value, peak, low, note: `Peak ${percent(peak)}` },
   };
 }
 
@@ -70,7 +75,7 @@ function values(m: Device, mode: Mode, now: number): Array<Reading> {
         {
           by: used,
           text: m.total ? `${capacity(m.free)} free` : absent,
-          meter: { value: used, low: diskLow(m), note: percent(used) },
+          meter: { value: used, low: diskLow(m), note: used === null ? "" : percent(used) },
         },
       ];
     }
@@ -81,7 +86,7 @@ function values(m: Device, mode: Mode, now: number): Array<Reading> {
         plain(m.cpuTemp, temperature(m.cpuTemp)),
         plain(m.gpuTemp, temperature(m.gpuTemp)),
         plain(m.fan, percent(m.fan)),
-        plain(Number.parseFloat(m.power) || null, m.power),
+        plain(null, m.power),
       ];
   }
 }
@@ -104,14 +109,14 @@ function Meter({ value, peak, low, note, text, of }: NonNullable<Reading["meter"
   );
 }
 
-function syncTone(m: Device) {
+function syncWord(m: Device) {
   const rig = rigStatus(m.host);
-  return rig ? named(syncStates, rig.sync).tone : "muted";
+  return rig ? named(syncStates, rig.sync) : { label: "", tone: "muted" as const };
 }
 
 export function Telemetry() {
   const [mode, setMode] = useChoice("machines:mode", modes);
-  const [sort, setSort] = usePreference("machines:sort", "");
+  const [sort, setSort] = usePreference(`machines:sort:${mode}`, "");
   const { devices, now, open, sources } = useHub();
   const showArchive = devices.some((d) => d.host.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
@@ -129,7 +134,6 @@ export function Telemetry() {
   if (!devices.length) {
     return <Onboarding />;
   }
-  // A sort by a column of another view waits for its return, and the fleet keeps its own order meanwhile.
   const ascending = sort.startsWith("-");
   const column = columns[mode].indexOf(sort.replace("-", ""));
   const rows = devices.map((machine) => ({ machine, readings: values(machine, mode, now) }));
@@ -142,26 +146,43 @@ export function Telemetry() {
   return (
     <section className="machines">
       <div className="section-title">
-        <h2 className="inline">
-          Fleet telemetry <small>{ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
-        </h2>
+        <small>Newest reading {ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
+        {/* A phone shows no column heads to sort by. */}
+        <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
+          <option value="">By name</option>
+          {columns[mode].filter(sortable).map((c) => (
+            <Fragment key={c}>
+              <option value={c}>{c}, highest first</option>
+              <option value={`-${c}`}>{c}, lowest first</option>
+            </Fragment>
+          ))}
+        </select>
       </div>
       {/* Mobile grid rows can lose their native table roles in the accessibility tree. */}
       <table role="table" aria-label={`${mode} by machine`} data-mode={mode}>
         <thead role="rowgroup">
           <tr role="row">
-            <th role="columnheader" aria-sort={column < 0 ? "ascending" : undefined}>
+            <th role="columnheader" aria-label="Machine" aria-sort={column < 0 ? "ascending" : undefined}>
               <button type="button" onClick={() => setSort("")}>
                 Machine
               </button>
             </th>
             {columns[mode].map((c, i) => (
-              <th role="columnheader" key={c} aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}>
-                <button type="button" onClick={() => setSort(i === column && !ascending ? `-${c}` : c)}>
-                  {c}
-                  {i === column && <ChevronDown size={14} className={ascending ? "tw:rotate-180" : ""} />}
-                </button>
+              <th
+                role="columnheader"
+                key={c}
+                aria-label={c}
+                aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}
+              >
+                {sortable(c) ? (
+                  <button type="button" onClick={() => setSort(i === column && !ascending ? `-${c}` : c)}>
+                    {c}
+                    <ChevronDown size={14} className={i !== column ? "tw:opacity-40" : ascending ? "tw:rotate-180" : ""} />
+                  </button>
+                ) : (
+                  c
+                )}
               </th>
             ))}
             <th role="columnheader">Rig sync</th>
@@ -179,7 +200,7 @@ export function Telemetry() {
                   role="cell"
                   key={columns[mode][i]}
                   data-label={columns[mode][i]}
-                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""}`}
+                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""} ${columns[mode][i] === "GPU" && meter?.value === null ? "tw:max-md:hidden" : ""}`}
                 >
                   {meter ? <Meter text={text} of={of} {...meter} /> : text}
                 </td>
@@ -187,8 +208,9 @@ export function Telemetry() {
               <td
                 role="cell"
                 data-label="Rig sync"
-                className={`numeric ${syncTone(m)}`}
+                className={`numeric ${syncWord(m).tone}`}
               >
+                {syncWord(m).tone && syncWord(m).label && <span className="tw:block">{syncWord(m).label}</span>}
                 {ago(now, m.syncAt)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}

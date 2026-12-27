@@ -24,6 +24,8 @@ function Attention() {
   const issues = useIssues();
   const [all, showAll] = useState(false);
   const firstHidden = useRef<HTMLButtonElement>(null);
+  // A button for a single hidden row would take that row's place.
+  const shown = all || issues.length <= preview + 1 ? issues.length : preview;
   const failing = issues.filter((i) => i.severity === "failing").length;
   if (!devices.length && !issues.length) {
     return null;
@@ -45,7 +47,7 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, all ? issues.length : preview).map(({ key, severity, icon: Icon, machine, who, label, message, since, go }, i) => (
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, go }, i) => (
         <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
@@ -62,7 +64,7 @@ function Attention() {
           <ChevronRight size={14} />
         </button>
       ))}
-      {!all && issues.length > preview && (
+      {shown < issues.length && (
         <button
           type="button"
           className="more blue tw:w-full tw:text-left"
@@ -112,7 +114,7 @@ function Readings({ machine: m }: { machine: Device }) {
         <b>{percent(at === null ? m.cpu : cpu[at])}</b>
         <span>Memory</span>
         <Usage values={ram} at={at} />
-        <b>{percent(at === null ? m.ram : ram[at])}</b>
+        <b className={m.memoryFull ? "amber" : ""}>{percent(at === null ? m.ram : ram[at])}</b>
         <span>Disk</span>
         <DiskUse machine={m} />
       </span>
@@ -161,12 +163,15 @@ function Reported({ machine: m }: { machine: Device }) {
 }
 
 function Fleet() {
-  const { open, devices } = useHub();
+  const { open, devices, workload } = useHub();
+  const connected = devices.filter((m) => !reportsOnly(m.host));
+  // Without Forge workers the figures above, which count the machines online, are not shown.
+  const online = workload.workers.length ? "" : `${connected.filter((m) => !offline(m)).length} of ${connected.length} online · `;
   return (
     <section className="fleet">
       <div className="section-title">
         <h2>Machines</h2>
-        {devices.some((m) => m.host.info) && <small>last hour</small>}
+        {connected.length > 0 && <small>{online}last hour</small>}
         <Link className="blue" to={paths.Telemetry}>
           All machines
         </Link>
@@ -203,7 +208,10 @@ function Summary() {
     return null;
   }
   const online = connected.filter((m) => !offline(m)).length;
-  const stuck = jobs.filter((job) => job.state === "queued" && !takers(job, workers).length).length;
+  const waiting = jobs.filter((job) => job.state === "queued");
+  const held = waiting.filter((job) => takers(job, workers).every(({ block }) => block && block !== "full")).length;
+  // The hub sends only the newest queued jobs of a long queue.
+  const heldLine = `${queued > waiting.length ? "At least " : ""}${held} cannot start now`;
   const show = (section: Section) => {
     showJobs(section);
     open("Forge");
@@ -233,7 +241,7 @@ function Summary() {
         label="Queue"
         value={queued}
         unit="waiting"
-        sub={stuck ? `${stuck} that no machine offers` : queued ? "Waiting for a free slot" : "Nothing waits"}
+        sub={held ? heldLine : queued ? "Waiting for a free slot" : "Nothing waits"}
         chart={<Sparkline values={history.queued} />}
         onClick={() => show("Queued")}
       />
@@ -361,7 +369,7 @@ function Services() {
       tone: rig === "accepted" ? "green" : reportStates[rig].tone,
       value: total(devices, (m) => m.agents.length),
       unit: "agent profiles",
-      info: reportProblem ? reportStates[rig].label : "",
+      info: reportProblem ? `Report ${reportStates[rig].label.toLowerCase()}` : "",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Rig" : "Agents",
     });

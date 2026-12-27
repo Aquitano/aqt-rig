@@ -27,6 +27,13 @@ export const useSession = create<Session>(() => ({
 // is closed in the dialog itself.
 const setPanel = (panel: Panel | null) => useSession.setState({ panel });
 
+/** Opens the search over any view or panel, or closes it. A window with a form keeps the page, because a jump would discard it. */
+export function toggleSearch() {
+  if (!document.querySelector("dialog[open]:not(.sheet, .palette)")) {
+    setPanel(useSession.getState().panel === "Search" ? null : "Search");
+  }
+}
+
 export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;
 
 // A hub on localhost answers while the machine is offline.
@@ -47,10 +54,16 @@ export const inTurn = (scope: string, send: () => Promise<void>) =>
 
 const poll = 5000;
 
+// Until the first answer each poll starts over as pending and forgets why the one before failed.
+let failure: Error | null = null;
+
 export const fleetQuery = queryOptions({
   queryKey: ["fleet"],
   queryFn: async ({ signal }) => {
-    const real = await requests.fleet(signal);
+    const real = await requests.fleet(signal).catch((error: unknown) => {
+      failure = error instanceof Error ? error : new Error(String(error));
+      throw error;
+    });
     return { real, devices: real.hosts.map((host) => device(host, real.at)) };
   },
   refetchInterval: poll,
@@ -71,8 +84,9 @@ export function useConnection() {
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
   const stale = isBehind(fleet);
-  const failure = fleet.isError ? fleet.error : stale ? fleet.failureReason : null;
-  const connection: Connection = fleet.isError
+  const unanswered = !fleet.data && fleet.errorUpdateCount > 0;
+  const reason = fleet.isError ? fleet.error : unanswered ? failure : stale ? fleet.failureReason : null;
+  const connection: Connection = fleet.isError || unanswered
     ? "offline"
     : !fleet.data
       ? "connecting"
@@ -86,7 +100,7 @@ export function useConnection() {
   return {
     connection,
     stale,
-    error: failure ? message(failure) : "",
+    error: reason ? message(reason) : "",
     sourcesError: feeds.isError ? message(feeds.error) : "",
   };
 }

@@ -77,7 +77,7 @@ function Alignment({ profile }: { profile?: Profile }) {
   const mark = markOf(profile);
   return (
     <>
-      <span aria-hidden="true">{marks[mark]}</span>
+      <span aria-hidden="true" className="agent-mark">{marks[mark]}</span>
       <span className="tw:sr-only">{alignments[mark].label}</span>
     </>
   );

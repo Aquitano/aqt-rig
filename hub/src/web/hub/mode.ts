@@ -1,5 +1,6 @@
 const root = document.getElementById("root");
 export const trial = root?.dataset.trial === "true";
+export const mac = /mac/i.test(navigator.platform);
 export const pilot = root?.dataset.pilot === "true";
 
 export const paths = {
@@ -37,7 +38,7 @@ for (const page of Object.keys(paths)) {
     byPath.set(paths[page], page);
   }
 }
-// #/models waits for the linked services before it picks a view, and reads as Models while it waits.
+// #/models waits for the linked services before it picks a view, and its title is that of the first view while it waits.
 byPath.set("/models", "Router");
 
 function isPage(name: string): name is Page {

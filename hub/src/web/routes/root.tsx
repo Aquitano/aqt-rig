@@ -133,12 +133,12 @@ function Frame() {
       <Sidebar />
       <header className="tw:border-b tw:border-line tw:xl:hidden">
         <div
-          className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-[clamp(32px,3.2vw,56px)] tw:max-2xl:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
+          className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
         >
           <Link
             to={paths.Overview}
             aria-label="Argus home"
-            className="tw:flex tw:items-center tw:gap-[11px] tw:whitespace-nowrap tw:text-[22px] tw:font-semibold tw:tracking-[-.04em] tw:max-2xl:gap-[7px] tw:max-2xl:text-[20px] tw:max-md:text-[19px]"
+            className="tw:flex tw:items-center tw:gap-[7px] tw:whitespace-nowrap tw:text-[20px] tw:font-semibold tw:tracking-[-.04em] tw:max-md:text-[19px]"
           >
             <Mark />
             Argus
@@ -189,9 +189,9 @@ function Frame() {
             </button>
           </div>
         )}
-        {sourcesError && !error && (
+        {sourcesError && !error && real && (
           <div className="notice" role="status">
-            Service readings did not update: {sourcesError} {hasFeeds && "Showing the last readings."} Machines and
+            Service readings did not update: {sourcesError}. {hasFeeds && "Showing the last readings."} Machines and
             jobs are current.{" "}
             <button type="button" className="blue" onClick={refresh}>
               Retry

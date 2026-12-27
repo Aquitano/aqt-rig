@@ -23,7 +23,7 @@ const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
 const frame = 480;
 const steps = 16;
 
-export type LinkKind = "running" | "publishing" | "pinned" | "available";
+export type LinkKind = "running" | "publishing" | "waiting" | "available";
 export type Link = {
   key: string;
   kind: LinkKind;
@@ -76,10 +76,11 @@ export function links(
           ...(load.publishing ? [link("publishing", load.publishing)] : []),
         ];
       }
-      if (pins.has(name)) {
-        return [link("pinned", 1)];
+      const blocks = (offers.get(p.name) ?? []).map((recipe) => blocked(w, recipe)).filter((block) => block !== "unavailable");
+      if (pins.has(name) || (p.waiting > 0 && blocks.length > 0 && !blocks.includes(null))) {
+        return [link("waiting", 1)];
       }
-      return offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
+      return blocks.includes(null) ? [link("available", 1)] : [];
     });
   });
 }
@@ -195,7 +196,7 @@ const Strands = memo(function Strands({ shape, paint }: { shape: Shape; paint?: 
   switch (shape.kind) {
     case "available":
       return <path d={shape.strands[0]} stroke="var(--green)" />;
-    case "pinned":
+    case "waiting":
       return <path d={shape.strands[0]} stroke={shape.end} strokeWidth="1.7" strokeDasharray="2 4" opacity=".83" />;
     case "running":
     case "publishing":
@@ -420,7 +421,7 @@ export function Flow({
                   {state === "Busy" ? `${assigned.length} / ${m.slots} busy` : label}
                   {state === "Busy" && hold && <span className={hold.tone}> · {hold.label}</span>}
                 </span>
-                <small>{m.gpu !== null ? `Graphics ${percent(m.gpu)}` : `Cores ${percent(m.cpu)}`}</small>
+                <small>CPU {percent(m.cpu)}</small>
               </span>
             </button>
           );

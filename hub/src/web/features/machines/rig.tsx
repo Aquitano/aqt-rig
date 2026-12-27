@@ -33,7 +33,7 @@ export function Rig() {
   return (
     <section>
       <div className="section-title">
-        <h2 className="inline">Rig status {newest > 0 && <small>newest report {ago(now, newest)}</small>}</h2>
+        <small>{newest > 0 ? `Newest report ${ago(now, newest)}` : "No report yet"}</small>
       </div>
       <Records
         rows={devices}

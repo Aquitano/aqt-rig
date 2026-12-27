@@ -342,3 +342,20 @@ void test("a disk reads as full only when nothing is free", () => {
   assert.equal(diskUsed({ free: 0, total: 7300 }), 100);
   assert.equal(diskUsed({ free: 7300, total: 7300 }), 0);
 });
+
+void test("memory counts as nearly full after five minutes, not after one peak or while the machine is away", () => {
+  const minute = 60_000;
+  const full = (ram: Array<number>, over: Partial<Host> = {}) =>
+    device(
+      liveHost({
+        info: info({ ram: 97 }),
+        readings: { from: now - (ram.length - 1) * minute, read: [], write: [], busy: [], cpu: [], ram },
+        ...over,
+      }),
+      now,
+    ).memoryFull;
+  assert.equal(full([60, 96, 97, 96, 98, 97]), true);
+  assert.equal(full([60, 60, 60, 60, 97]), false);
+  assert.equal(full([97]), false);
+  assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
+});

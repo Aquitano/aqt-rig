@@ -28,6 +28,9 @@ export function showJobs(section: Section, listing = true) {
   setPreference(listingKey, listing);
 }
 
+/** Keeps the job queue closed on the next visit to Forge. */
+export const closeListing = () => setPreference(listingKey, false);
+
 /** What Forge needs before it can take a job, when no connected machine offers one. */
 function NoOffers() {
   const { open, devices } = useHub();

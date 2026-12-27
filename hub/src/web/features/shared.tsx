@@ -49,6 +49,9 @@ export function standing(m: Device): Word {
   if (worst) {
     return severities[worst.severity];
   }
+  if (m.memoryFull) {
+    return severities.attention;
+  }
   return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };
 }
 
@@ -62,15 +65,20 @@ export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 /** The first cell of a machine's row in every Machines view: its badge, its name and when its worker last answered. */
 export function MachineName({ machine }: { machine: Device }) {
   const { now } = useHub();
+  const { label, tone } = standing(machine);
   const quiet = reportsOnly(machine.host);
   return (
     <button type="button" className="inline">
       <Badge machine={machine} />
       <span className="tw:min-w-0 tw:wrap-anywhere">
-        {machine.name}
+        <span className="tw:line-clamp-2" title={machine.name}>
+          {machine.name}
+        </span>
         <small>
-          <i className={`dot ${quiet ? "muted" : offline(machine) ? "amber" : "green"}`} />{" "}
-          {quiet ? "Reports only" : ago(now, machine.host.seen)}
+          <i className={`dot ${tone}`} />{" "}
+          {label !== "Online" && <span className={tone}>{label}</span>}
+          {label !== "Online" && !quiet && "\u{a0}· "}
+          {!quiet && ago(now, machine.host.seen)}
         </small>
       </span>
     </button>

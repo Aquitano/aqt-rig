@@ -41,7 +41,7 @@ export function Filters({
       <div
         role="group"
         aria-label="Worker state"
-        className="forge-states tw:flex tw:items-center tw:gap-[27px] tw:overflow-x-auto tw:whitespace-nowrap tw:max-[1000px]:gap-4 tw:max-[760px]:grow tw:max-[760px]:justify-between tw:max-[760px]:gap-3.5 tw:max-[520px]:gap-2.5"
+        className="forge-states tw:flex tw:items-center tw:gap-[27px] tw:overflow-x-auto tw:whitespace-nowrap tw:max-[1000px]:gap-4 tw:max-[760px]:flex-wrap tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-0"
       >
         {filters.map((f) => (
           <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
@@ -67,7 +67,7 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
       </span>
       <span>
         <i className="dots" />
-        Pinned wait
+        Waiting for it
       </span>
       <span>
         <i className="available" />

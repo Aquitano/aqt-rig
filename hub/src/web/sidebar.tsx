@@ -1,24 +1,19 @@
 import type { ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { modelViews } from "./features/services/models";
-import { useIssues } from "./features/issues";
-import { pageAt, paths, useHub, type Page } from "./hub";
+import { listedViews } from "./features/services/models";
+import { IssueCount } from "./navigation";
+import { mac, pageAt, paths, useHub, type Page } from "./hub";
 import { Mark } from "./ui/brand";
 import { pageIcons, Search } from "./ui/icons";
-
-/** How the keyboard opens the search on this system. */
-const shortcut = /mac/i.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 
 const machines = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
 /** Every view of the dashboard, one click away. A narrow screen shows Navigation and the views under the title instead. */
 export function Sidebar() {
   const { open, sources, workload } = useHub();
-  const issues = useIssues();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
-  const models = modelViews(sources);
+  const models = listedViews(sources, page);
   const active = workload.running + workload.publishing;
-  const failing = issues.some((issue) => issue.severity === "failing");
   const item = (name: Page, note?: ReactNode) => {
     const Icon = pageIcons[name];
     return (
@@ -38,17 +33,12 @@ export function Sidebar() {
       <button type="button" className="find" aria-haspopup="dialog" onClick={() => open("Search")}>
         <Search size={15} />
         Search
-        <kbd>{shortcut}</kbd>
+        <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
       <nav aria-label="Views">
         {item(
           "Overview",
-          issues.length > 0 && (
-            <small className={failing ? "count red" : "count amber"}>
-              {issues.length}
-              <span className="tw:sr-only"> to check</span>
-            </small>
-          ),
+          <IssueCount />,
         )}
         {item(
           "Forge",

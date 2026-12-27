@@ -29,9 +29,7 @@ export function Disk() {
   return (
     <section>
       <div className="section-title">
-        <h2 className="inline">
-          Disk space {low > 0 && <small className="amber">{low} below reserve</small>}
-        </h2>
+        <small className={low ? "amber" : ""}>{low ? `${low} below reserve` : "Every disk is above its reserve"}</small>
       </div>
       {disks.length ? (
         <Records

@@ -1,9 +1,11 @@
 import type { Finding } from "../../contract";
-import type { Device } from "../../domain/fleet";
+import { capacity, percent, type Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
+import { takers } from "../../domain/work";
 import { useHub, type MachineFinding } from "../hub";
-import { Anvil, Bars, Network, type Icon } from "../ui/icons";
+import { Anvil, Bars, Clock, Network, Pulse, type Icon } from "../ui/icons";
 import { presentation } from "./findings";
+import { showJobs } from "./forge/forge";
 
 type Issue = {
   key: string;
@@ -17,9 +19,10 @@ type Issue = {
   go: () => void;
 };
 
-/** What needs the operator: one entry per machine under its most severe finding, then one per service with a problem. */
+/** What needs the operator: each machine under its most severe finding, then what the page itself sees in the readings and jobs. */
 export function useIssues(): Array<Issue> {
-  const { open, devices, findings, sources, now } = useHub();
+  const { open, devices, findings, sources, now, jobs, workload } = useHub();
+  const unoffered = jobs.filter((job) => job.state === "queued" && !takers(job, workload.workers).length);
   const health = routerHealth(sources, now);
   const { traffic } = sources;
   const routerIssue =
@@ -68,6 +71,44 @@ export function useIssues(): Array<Issue> {
           ]
         : [];
     }),
+    ...devices.flatMap((machine) =>
+      machine.memoryFull
+        ? [
+            {
+              key: `memory ${machine.name}`,
+              severity: "attention" as const,
+              icon: Pulse,
+              machine,
+              who: machine.name,
+              label: "Memory nearly full",
+              message: `${percent(machine.ram)} of ${capacity(machine.memory)} in use for the last five minutes.`,
+              go: () => open(machine),
+            },
+          ]
+        : [],
+    ),
+    ...(unoffered.length
+      ? [
+          {
+            key: "unoffered",
+            severity: "attention" as const,
+            icon: Clock,
+            who: "Forge",
+            label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length} queued jobs cannot start`,
+            message: [
+              ...new Set(
+                unoffered.map(({ project, task, pin }) =>
+                  pin ? `${project} · ${task} is pinned to ${pin}, which does not offer it.` : `No machine offers ${project} · ${task}.`,
+                ),
+              ),
+            ].join(" "),
+            go: () => {
+              showJobs("Queued");
+              open("Forge");
+            },
+          },
+        ]
+      : []),
     ...services.flatMap(({ name, issue, icon: Icon, page }) =>
       issue
         ? [
