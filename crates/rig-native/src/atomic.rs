@@ -259,14 +259,16 @@ fn displaced_suffix(path: &Path, marks: Option<&Marks>) -> OsString {
     suffix
 }
 
-/// Refuses a path whose name gets too long with what [`displaced_suffix`] and the random part add. A save
-/// moved aside without them would be lost when the run is killed.
+/// Refuses a path that [`replace_checked`] could not move aside under a name that says where it belongs.
 pub fn check_name(path: &Path) -> Result<(), ChangeError> {
+    check_suffix(path, &displaced_suffix(path, Some(&Marks::of(b"", None))))
+}
+
+fn check_suffix(path: &Path, suffix: &OsStr) -> Result<(), ChangeError> {
     const LONGEST_NAME: usize = 255;
     // Six random characters, and what `system::aside_of` adds to them.
     const RANDOM: usize = 6 + 2;
-    let suffix = displaced_suffix(path, Some(&Marks::of(b"", None)));
-    if TEMPORARY.len() + RANDOM + system::length(&suffix) <= LONGEST_NAME {
+    if TEMPORARY.len() + RANDOM + system::length(suffix) <= LONGEST_NAME {
         return Ok(());
     }
     let source = io::Error::new(ErrorKind::InvalidFilename, "its name is too long");
@@ -439,10 +441,11 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
     if !holds(path, Some(expected)).map_err(failed("read"))? {
         return Err(ChangeError::Raced(path.into()));
     }
-    check_name(path)?;
+    let suffix = displaced_suffix(path, None);
+    check_suffix(path, &suffix)?;
     let moved = tempfile::Builder::new()
         .prefix(TEMPORARY)
-        .suffix(&displaced_suffix(path, None))
+        .suffix(&suffix)
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let Some(aside) = unless_missing(moved).map_err(failed("remove"))? else { return Ok(()) };
     let aside = aside.into_temp_path();

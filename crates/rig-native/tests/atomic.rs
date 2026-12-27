@@ -196,7 +196,11 @@ fn a_file_whose_name_gets_too_long_beside_its_path_is_never_made() {
     replace_checked(&longest, Some(b"one"), b"two").unwrap();
     assert_eq!(fs::read(&longest).unwrap(), b"two");
     remove_checked(&longest, b"two").unwrap();
-    assert!(replace_checked(&folder.path().join("n".repeat(196)), None, b"one").is_err());
+    let longer = folder.path().join("n".repeat(196));
+    assert!(replace_checked(&longer, None, b"one").is_err());
+    // An earlier release could make it, and it still can be given back.
+    fs::write(&longer, "one").unwrap();
+    remove_checked(&longer, b"one").unwrap();
     assert!(names(folder.path()).is_empty());
 }
 
