@@ -11,7 +11,7 @@ use rig_config::{
     facts, machine_file, user,
 };
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
-use rig_native::atomic::{Whose, sweep};
+use rig_native::atomic::{ChangeError, Whose, sweep};
 use rig_native::joined;
 use rig_native::links::{self, LinkError};
 use rig_native::lock::{Lock, LockError};
@@ -377,7 +377,12 @@ impl Run<'_> {
             .parent()
             .map_or(Ok(()), |folder| sweep(folder, Whose::Owners, now.time()));
         for error in [state, settings].into_iter().filter_map(Result::err) {
-            let text = format!("a temporary file of a run that was cut off stays: {error}");
+            let text = match error {
+                ChangeError::Stranded { .. } => error.to_string(),
+                ChangeError::Raced(_) | ChangeError::Failed { .. } => {
+                    format!("a temporary file of a run that was cut off stays: {error}")
+                }
+            };
             self.out.say(Level::Warn, "cleanup", text);
         }
     }

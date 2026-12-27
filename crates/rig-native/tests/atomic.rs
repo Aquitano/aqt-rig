@@ -149,7 +149,8 @@ fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
         fs::File::options().write(true).open(aside).unwrap().set_modified(saved).unwrap();
     }
     let later = SystemTime::now() + Duration::from_mins(11);
-    sweep(folder.path(), Whose::Owners, later).unwrap();
+    let told = sweep(folder.path(), Whose::Owners, later).unwrap_err();
+    assert!(matches!(told, ChangeError::Stranded { .. }), "{told}");
     sweep(folder.path(), Whose::Owners, later).unwrap();
     assert_eq!(names(folder.path()).len(), 7);
     assert_eq!(fs::read(at("taken.json.pre-aqt-rig")).unwrap(), b"original");
