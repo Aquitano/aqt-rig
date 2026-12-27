@@ -93,7 +93,11 @@ fn points(log: &str) -> Vec<(String, usize)> {
     let mut points = BTreeSet::new();
     for line in log.lines() {
         let Some((thread, rest)) = line.split_once(' ') else { continue };
+        // The rest of a call that another thread interrupted starts with `<...`.
         let Some((call, _)) = rest.trim_start().split_once('(') else { continue };
+        if call.starts_with('<') {
+            continue;
+        }
         let number = by_thread.entry((thread, call)).or_default();
         *number += 1;
         points.insert((call.to_owned(), *number));
@@ -101,23 +105,22 @@ fn points(log: &str) -> Vec<(String, usize)> {
     points.into_iter().collect()
 }
 
-/// What the owner sees in the home folder, without the repo and what aqt-rig keeps for itself.
-fn files(machine: &Machine) -> BTreeMap<String, String> {
+/// Everything in the home folder but the repo.
+fn everything(machine: &Machine) -> BTreeMap<String, String> {
     fn walk(home: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let name = path.strip_prefix(home).unwrap().to_str().unwrap().to_owned();
-            if ["repo", ".local/state/aqt-rig"].contains(&name.as_str()) {
-                continue;
-            }
             let info = path.symlink_metadata().unwrap();
             if info.is_symlink() {
                 let to = fs::read_link(&path).unwrap();
                 found.insert(name, format!("-> {}", to.display()));
             } else if info.is_dir() {
-                walk(home, &path, found);
+                if name != "repo" {
+                    walk(home, &path, found);
+                }
             } else {
-                found.insert(name, fs::read_to_string(path).unwrap());
+                found.insert(name, String::from_utf8_lossy(&fs::read(path).unwrap()).into());
             }
         }
     }
@@ -126,21 +129,31 @@ fn files(machine: &Machine) -> BTreeMap<String, String> {
     found
 }
 
+fn is_temporary(name: &str) -> bool {
+    name.contains(".aqt-rig-tmp-")
+}
+
+/// The same without what aqt-rig keeps for itself, except a temporary file, which nobody needs.
+fn files(machine: &Machine) -> BTreeMap<String, String> {
+    let mut all = everything(machine);
+    all.retain(|name, _| is_temporary(name) || !name.starts_with(".local/state/aqt-rig/"));
+    all
+}
+
 /// Only what is older than ten minutes is surely of a run that was killed.
 fn age_temporary_files(machine: &Machine) {
     let old = SystemTime::now() - Duration::from_mins(20);
-    for name in files(machine).into_keys().filter(|name| name.contains(".aqt-rig-tmp-")) {
+    for name in everything(machine).into_keys().filter(|name| is_temporary(name)) {
         let file = fs::File::options().write(true).open(machine.home().join(name)).unwrap();
         file.set_modified(old).unwrap();
     }
 }
 
-/// What the home folder holds after the config was applied, and once every target was given back.
-fn ends(machine: &Machine) -> [BTreeMap<String, String>; 2] {
-    let applied = files(machine);
+/// What the home folder holds once every target was given back.
+fn given_back(machine: &Machine) -> BTreeMap<String, String> {
     machine.declare("");
     apply(machine);
-    [applied, files(machine)]
+    files(machine)
 }
 
 #[test]
@@ -152,7 +165,8 @@ fn an_apply_that_is_killed_anywhere_is_put_right_by_the_next() {
     let undisturbed = machine();
     let (output, calls) = traced(&undisturbed, None);
     assert!(output.status.success(), "{}", text_of(&output));
-    let expected = ends(&undisturbed);
+    let expected = files(&undisturbed);
+    let expected_back = given_back(&undisturbed);
     let left = Mutex::new(points(&calls));
     let count = left.lock().unwrap().len();
     assert!(count > 30, "only {count} calls: {calls}");
@@ -164,9 +178,13 @@ fn an_apply_that_is_killed_anywhere_is_put_right_by_the_next() {
             let (output, _) = traced(&machine, Some(&at));
             assert_eq!(output.status.signal(), Some(9), "{at:?}: {}", text_of(&output));
             apply(&machine);
+            let mut found = files(&machine);
+            found.retain(|name, _| !is_temporary(name));
+            assert_eq!(found, expected, "killed at {at:?}, after the next apply");
             age_temporary_files(&machine);
             apply(&machine);
-            assert_eq!(ends(&machine), expected, "killed at {at:?}");
+            assert_eq!(files(&machine), expected, "killed at {at:?}, after a later apply");
+            assert_eq!(given_back(&machine), expected_back, "killed at {at:?}, given back");
         }
     };
     thread::scope(|scope| {
