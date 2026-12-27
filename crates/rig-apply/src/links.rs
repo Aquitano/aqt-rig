@@ -9,7 +9,7 @@ use rig_native::links::{
     self, Action, Found, GivenBack, Input, LinkError, Outcome, Want, display, in_home,
 };
 use rig_native::records::LinkRecord;
-use rig_state::{LinkAction, LinkChange, State, update};
+use rig_state::{LinkAction, LinkChange, State, is_usable, update};
 
 use crate::item::{self, Item, Kind, Reason};
 use crate::report::Level;
@@ -158,8 +158,19 @@ impl<'a> Run<'a> {
         if self.is_preview {
             return;
         }
+        let skill_links = self.before.skill_links.iter();
+        let skill_folders: BTreeSet<_> =
+            skill_links.filter_map(|one| folder_of(&one.path)).collect();
         for one in links::leftovers(input) {
-            if self.leaves(&one.path) || !self.links.leftovers.insert(one.at.clone()) {
+            let Some(folder) = folder_of(&one.path) else { continue };
+            let is_skipped = if input.skills {
+                !is_usable(&folder, input.home)
+            } else {
+                // A skill link has rules of its own.
+                skill_folders.contains(&folder) && !one.is_named_by(input)
+            };
+            if is_skipped || self.leaves(&one.path) || !self.links.leftovers.insert(one.at.clone())
+            {
                 continue;
             }
             let text = match one.settle(input) {
@@ -555,6 +566,10 @@ impl<'a> Run<'a> {
             None | Some(GivenBack::Kept) => format!("what it replaced stays at {at}"),
         }
     }
+}
+
+fn folder_of(path: &Path) -> Option<PathBuf> {
+    links::clean(path).parent().map(Path::to_path_buf)
 }
 
 /// One plan for each entry, since each is carried out at its own place in the run.

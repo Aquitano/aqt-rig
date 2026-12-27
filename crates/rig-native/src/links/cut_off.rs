@@ -95,6 +95,33 @@ pub fn leftovers(input: &Input<'_>) -> Vec<Leftover> {
 }
 
 impl Leftover {
+    /// Whether `input` asks for a link at the path or has one on record there.
+    pub fn is_named_by(&self, input: &Input<'_>) -> bool {
+        let recorded = input.recorded.iter().map(|record| &record.path);
+        let mut paths = input.want.iter().map(|want| &want.path).chain(recorded);
+        paths.any(|path| clean(path) == self.path)
+    }
+
+    /// Whether a plan replaces or removes a link to `target` at the path without a question.
+    fn is_replaceable(&self, input: &Input<'_>, target: &Path) -> Result<bool, LinkError> {
+        let Self { at, path, .. } = self;
+        for record in input.recorded.iter().filter(|record| clean(&record.path) == *path) {
+            if same_path(target, &located(&record.source)?) {
+                return Ok(true);
+            }
+        }
+        if !within(target, &canonical(input.repo)?) {
+            return Ok(false);
+        }
+        if input.skills {
+            let mut wants = input.want.iter().filter(|want| clean(&want.path) == *path);
+            return Ok(wants.any(|want| moved_skill(want, target)));
+        }
+        let folder = parent(path);
+        let is_cleaned = is_dead(at) && input.clean.iter().any(|one| clean(one) == folder);
+        Ok(is_cleaned || self.is_named_by(input))
+    }
+
     /// Removes a link that a plan replaces without a question, and makes again where one is wanted.
     /// Anything else is the owner's and goes back to its path, or where a yes would have moved it when
     /// something is there by now: then this says where.
@@ -111,13 +138,7 @@ impl Leftover {
             Part::New if !is_link(&info) && !(cfg!(windows) && info.is_dir()) => return Ok(None),
             Part::New => true,
             Part::Old => match target(at)? {
-                Some(target) => {
-                    is_recorded(input, path, &target)?
-                        || within(&target, &canonical(input.repo)?)
-                            && (!input.skills
-                                || is_dead(at)
-                                || is_moved_skill(input, path, &target))
-                }
+                Some(target) => self.is_replaceable(input, &target)?,
                 None => false,
             },
         };
@@ -142,20 +163,6 @@ impl Leftover {
             Err(error) => Err(LinkError::io("move back", at)(error)),
         }
     }
-}
-
-fn is_moved_skill(input: &Input<'_>, path: &Path, target: &Path) -> bool {
-    input.want.iter().any(|want| clean(&want.path) == path && moved_skill(want, target))
-}
-
-/// Whether aqt-rig recorded that the link at `path` leads to `target`.
-fn is_recorded(input: &Input<'_>, path: &Path, target: &Path) -> Result<bool, LinkError> {
-    for record in input.recorded.iter().filter(|record| clean(&record.path) == path) {
-        if same_path(target, &located(&record.source)?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

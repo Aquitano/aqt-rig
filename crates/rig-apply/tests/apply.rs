@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
 use rig_apply::{
@@ -499,7 +499,7 @@ fn a_run_of_a_rollback_makes_no_link_to_a_worker_policy_that_went_meanwhile() {
     home.write("repo/skills/alpha/worker.json", "{}");
     fs::create_dir_all(home.path("home/.config")).unwrap();
     let to = "../.agents/skills/alpha";
-    std::os::unix::fs::symlink(to, home.path("home/.config/argus")).unwrap();
+    symlink(to, home.path("home/.config/argus")).unwrap();
     assert!(home.apply_with(None, false).0.stopped.is_none());
     let at = |skill: &str| home.path(&format!("home/.agents/skills/{skill}"));
     let records = || {
@@ -536,7 +536,7 @@ fn a_run_of_a_rollback_puts_no_worker_policy_back_that_a_killed_run_moved_away()
     home.write(aside, "{}");
     fs::create_dir_all(home.path("home/.config/argus")).unwrap();
     let link = home.path("home/.config/argus/worker.json");
-    std::os::unix::fs::symlink("../aqt-rig/worker.json", &link).unwrap();
+    symlink("../aqt-rig/worker.json", &link).unwrap();
     let apply = |extent| {
         let options = Options {
             attendance: Attendance::Attended(Attended::default()),
@@ -550,4 +550,52 @@ fn a_run_of_a_rollback_puts_no_worker_policy_back_that_a_killed_run_moved_away()
     assert!(home.path(aside).exists() && !link.exists(), "{said}");
     let said = apply(Extent::Everything);
     assert!(!home.path(aside).exists() && link.exists(), "{said}");
+}
+
+/// The hidden name under which a run that was killed left what was at a link's path.
+fn left_by_a_killed_run(name: &str) -> String {
+    format!(".{name}.aqt-rig-old-1798390091671015118")
+}
+
+#[test]
+fn a_link_the_owner_made_comes_back_whatever_else_is_in_its_folder() {
+    let home = two_agents(json!([link("~/.claude/skills/notes"), link("~/.tool.conf")]));
+    let (_, lines) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    assert!(home.path("home/.claude/skills/notes").exists(), "{lines}");
+    home.write("repo/drafts/own/SKILL.md", "");
+    let at = |name: &str| home.path("home/.claude/skills").join(name);
+    for (name, to) in [("own", "repo/drafts/own"), ("gone", "repo/drafts/gone")] {
+        symlink(home.path(to), at(&left_by_a_killed_run(name))).unwrap();
+    }
+    // These two are aqt-rig's own.
+    symlink(home.path("repo/tool.conf"), at(&left_by_a_killed_run("notes"))).unwrap();
+    symlink(home.path("repo/skills/alpha"), at(&left_by_a_killed_run("alpha"))).unwrap();
+    let own = home.path("repo/drafts/own");
+    symlink(&own, home.path("home").join(left_by_a_killed_run("own"))).unwrap();
+
+    let (_, lines) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    for (name, to) in [("own", "repo/drafts/own"), ("gone", "repo/drafts/gone")] {
+        assert_eq!(fs::read_link(at(name)).unwrap(), home.path(to), "{lines}");
+    }
+    assert_eq!(fs::read_link(home.path("home/own")).unwrap(), own, "{lines}");
+    let names: BTreeSet<_> = fs::read_dir(at(""))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["alpha", "gone", "notes", "own"].map(String::from).into(), "{lines}");
+}
+
+#[test]
+fn nothing_goes_back_in_a_skills_folder_that_leads_out_of_the_home_folder() {
+    let home = two_agents(json!([]));
+    let (_, lines) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    assert!(home.path("home/.claude/skills/alpha").exists(), "{lines}");
+    fs::rename(home.path("home/.claude"), home.path("elsewhere")).unwrap();
+    symlink(home.path("elsewhere"), home.path("home/.claude")).unwrap();
+    let left = format!("elsewhere/skills/{}", left_by_a_killed_run("own"));
+    home.write(&left, "of someone else");
+
+    let (_, lines) = home.apply(&NoCommit::AsHead, Attendance::Unattended, false);
+    assert_eq!(home.read(&left), "of someone else", "{lines}");
+    assert!(!home.path("elsewhere/skills/own").exists(), "{lines}");
 }

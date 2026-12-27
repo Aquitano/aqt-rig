@@ -27,7 +27,7 @@ pub use runs::{
 };
 pub use skills::{
     AgentFolder, AgentSkills, Held, Skill, SkillPlan, SkillPlanError, SkillRecords,
-    UnreadableFolder, Verdict, skill_records,
+    UnreadableFolder, Verdict, is_usable, skill_records,
 };
 pub use state::{
     Event, ExtensionFailure, Extensions, InstalledStep, ManagerUpgrade, RecordedAction, Remembered,
