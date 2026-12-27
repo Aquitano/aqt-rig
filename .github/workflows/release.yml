@@ -39,6 +39,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
+          cache: false
           install_args: node
       - id: targets
         run: |
@@ -63,6 +64,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
+          cache: false
           install_args: node rust
       - name: Prepare the static Linux toolchain
         if: runner.os == 'Linux'
@@ -88,6 +90,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
+          cache: false
           install_args: node
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -118,6 +121,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
+          cache: false
           install_args: node rust
       - name: Prepare the static Linux toolchain
         if: runner.os == 'Linux'

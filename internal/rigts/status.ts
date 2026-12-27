@@ -23,6 +23,15 @@ export interface Status {
     readonly unpushed_own_skills_only: boolean;
     readonly error?: string;
   };
+  readonly rollback?:
+    | {
+        readonly target: string;
+        readonly profile: string;
+        readonly branch: string;
+      }
+    | {
+        readonly error: string;
+      };
   readonly sync: {
     readonly state: "ok" | "offline" | "conflict" | "blocked" | "push-failed" | "error" | "never";
     readonly last_attempt_at: string | null;

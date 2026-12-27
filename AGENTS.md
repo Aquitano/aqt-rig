@@ -46,7 +46,6 @@ crates/aqt-rig     the program, its commands, flags and output
 scripts/test-rust.ts  picks the crates a change affects for local tests
 scripts/bench-cli.ts  compares CLI release binaries in temporary Linux homes
 scripts/bench-worker.ts  compares worker programs: start, time per job, memory and CPU
-scripts/build-rust-linux.ts  builds the static Rust aqt-rig for Linux, with the functions every command runs together
 scripts/build-rust-release.ts  builds and verifies the native Rust CLI and worker with the release's Argus pins
 crates/aqt-rig/tests/upgrade.rs  published Go releases and this checkout on the same home folder
 hub/observer       the Rust usage plugin for CLIProxyAPI

@@ -106,3 +106,22 @@ fn what_a_later_release_wrote_is_said_and_stays_a_valid_report() {
     assert!(said.contains("; a later aqt-rig release wrote down why"), "{said}");
     assert_is_a_report(&json(&Status::new(found, now())).unwrap());
 }
+
+#[test]
+fn a_rollback_hold_is_a_valid_report() {
+    let scratch = repo("");
+    scratch.write(
+        "home/.local/state/aqt-rig/rollback.json",
+        &json!({
+            "version": 1,
+            "repo": scratch.repo(),
+            "branch": "main",
+            "target": "0123456789012345678901234567890123456789",
+            "profile": "dev",
+        })
+        .to_string(),
+    );
+    let found = facts(&scratch, NamedBy::Flag);
+    assert!(found.rollback.is_some());
+    assert_is_a_report(&json(&Status::new(found, now())).unwrap());
+}

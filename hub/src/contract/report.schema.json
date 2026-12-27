@@ -606,6 +606,40 @@
       ],
       "type": "string"
     },
+    "Rollback": {
+      "oneOf": [
+        {
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "profile": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "profile",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Repo": {
       "properties": {
         "behind": {
@@ -813,6 +847,9 @@
         },
         "repo": {
           "$ref": "#/$defs/Repo"
+        },
+        "rollback": {
+          "$ref": "#/$defs/Rollback"
         },
         "report": {
           "$ref": "#/$defs/Report"
