@@ -351,8 +351,10 @@ fn place_copy(
 /// other add and update out.
 pub fn finish_cut_off(repo: &Path) -> Result<(), CopyError> {
     // Behind a link, what looks like a leftover is of someone else.
-    if let Ok(folder) = folder_of_copy(repo, FOLDER) {
-        sweep(&folder, Whose::Owners, SystemTime::now())?;
+    if let Ok(folder) = folder_of_copy(repo, FOLDER)
+        && let Some(error) = sweep(&folder, Whose::Owners, SystemTime::now()).pop()
+    {
+        return Err(error.into());
     }
     for copied in Manifest::read(repo)?.modules {
         let path = &copied.path;

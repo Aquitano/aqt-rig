@@ -34,12 +34,18 @@ impl Doing {
     }
 }
 
+/// What the app does to the file, first and then again.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Save {
+enum App {
     /// As most apps do, and editors.
-    Rename,
-    InPlace,
+    Renames,
+    WritesInPlace,
+    SavesAndDeletes,
+    DeletesAndSaves,
 }
+
+const APPS: [App; 4] =
+    [App::Renames, App::WritesInPlace, App::SavesAndDeletes, App::DeletesAndSaves];
 
 /// What the app did to the file.
 #[derive(Default)]
@@ -47,6 +53,8 @@ struct Saved {
     count: usize,
     /// The saves that nobody but aqt-rig could have lost.
     alive: BTreeSet<String>,
+    /// The last thing the app did was to delete a file that was not a save of its own.
+    is_deleted: bool,
 }
 
 struct Home {
@@ -82,26 +90,40 @@ impl Home {
     }
 
     /// Plays a run and gives how many steps it had.
-    fn play(&self, fate: &Fate, how: Save, run: impl FnOnce(&Path) + Send + 'static) -> usize {
+    fn play(&self, fate: &Fate, how: App, run: impl FnOnce(&Path) + Send + 'static) -> usize {
         let (app, path) = (self.path.clone(), self.path.clone());
         let (saves, saved) = (fate.saves.clone(), Arc::clone(&self.saved));
         let at = move |step| {
             for _ in saves.iter().filter(|at| **at == step) {
                 let mut saved = saved.lock().unwrap();
-                // The app replaces what is there, also when that is a save of its own.
-                if let Ok(there) = fs::read_to_string(&app) {
-                    saved.alive.remove(&there);
-                }
-                let text = format!("save {}", saved.count);
+                let turn = saved.count;
                 saved.count += 1;
-                saved.alive.insert(text.clone());
-                match how {
-                    Save::Rename => {
-                        let new = app.with_file_name("app.new");
-                        fs::write(&new, text).unwrap();
-                        fs::rename(new, &app).unwrap();
+                // The app replaces what is there, also when that is a save of its own.
+                let there = fs::read_to_string(&app).ok();
+                if let Some(there) = &there {
+                    saved.alive.remove(there);
+                }
+                let deletes = match how {
+                    App::Renames | App::WritesInPlace => false,
+                    App::SavesAndDeletes => turn == 1,
+                    App::DeletesAndSaves => turn == 0,
+                };
+                if deletes {
+                    if let Some(there) = there {
+                        fs::remove_file(&app).unwrap();
+                        saved.is_deleted = !there.starts_with("save");
                     }
-                    Save::InPlace => fs::write(&app, text).unwrap(),
+                    continue;
+                }
+                saved.is_deleted = false;
+                let text = format!("save {turn}");
+                saved.alive.insert(text.clone());
+                if how == App::WritesInPlace {
+                    fs::write(&app, text).unwrap();
+                } else {
+                    let new = app.with_file_name("app.new");
+                    fs::write(&new, text).unwrap();
+                    fs::rename(new, &app).unwrap();
                 }
             }
         };
@@ -110,7 +132,7 @@ impl Home {
         steps
     }
 
-    fn change(&self, doing: Doing, how: Save, fate: &Fate) -> usize {
+    fn change(&self, doing: Doing, how: App, fate: &Fate) -> usize {
         self.play(fate, how, move |path| {
             let (old, new) = doing.versions();
             let _ = match new {
@@ -121,7 +143,7 @@ impl Home {
     }
 
     /// The sweep of the next run. An error is told and leaves the rest to the one after.
-    fn sweep(&self, how: Save, fate: &Fate) -> usize {
+    fn sweep(&self, how: App, fate: &Fate) -> usize {
         self.play(fate, how, |path| {
             let _ = sweep(path.parent().unwrap(), Whose::Owners, SystemTime::now());
         })
@@ -140,13 +162,10 @@ impl Home {
     fn next_run(&self, later: Duration) {
         let kept = || self.files().keys().filter(|name| name.contains(KEPT)).count();
         let before = kept();
-        match sweep(self.folder.path(), Whose::Owners, SystemTime::now() + later) {
-            Ok(()) => assert_eq!(kept(), before, "kept beside without a word"),
-            Err(ChangeError::Stranded { path, kept }) => {
-                assert_eq!(path, self.path);
-                assert!(kept.exists());
-            }
-            Err(error) => panic!("{error}"),
+        let told = sweep(self.folder.path(), Whose::Owners, SystemTime::now() + later);
+        assert_eq!(told.len(), kept() - before, "{told:?}");
+        for one in told {
+            assert!(matches!(&one, ChangeError::Stranded { kept, .. } if kept.exists()), "{one}");
         }
     }
 
@@ -173,22 +192,23 @@ impl Home {
         for save in &saved.alive {
             assert!(after.values().any(|text| text == save), "lost {save}: {case}");
         }
-        match saved.count {
-            0 => {
-                let (old, new) = doing.versions();
-                assert!(there == new || was_killed && there == old, "{case}");
-                assert!(after.len() <= 1, "{case}");
-            }
-            1 => assert_eq!(there, Some("save 0"), "{case}"),
-            _ => {}
+        if saved.count == 0 {
+            let (old, new) = doing.versions();
+            assert!(there == new || was_killed && there == old, "{case}");
+            assert!(after.len() <= 1, "{case}");
+        } else if saved.is_deleted && saved.alive.is_empty() {
+            assert_eq!(there, None, "a deleted file came back: {case}");
+        } else if saved.count == 1 && !saved.alive.is_empty() {
+            assert_eq!(there, Some("save 0"), "{case}");
         }
     }
 }
 
-fn plays_all(doing: Doing, how: Save) -> usize {
+fn plays_all(doing: Doing, how: App) -> usize {
     let mut played = 0;
-    // Files are slow on Windows, where only the renames differ.
-    let most = if cfg!(windows) { 1 } else { 2 };
+    // Files are slow on Windows, where only the renames differ. They do so in a replacement.
+    let is_enough = cfg!(windows) && (doing, how) != (Doing::Replace, App::Renames);
+    let most = if is_enough { 1 } else { 2 };
     let steps = |fate: &Fate| Home::new(doing).change(doing, how, fate);
     fates(most, &steps, &mut |fate| {
         let killed = || {
@@ -221,7 +241,7 @@ fn a_change_killed_anywhere_loses_no_save_made_anywhere() {
         Doing::Remove,
     ];
     let played: usize = thread::scope(|scope| {
-        let both = all.iter().flat_map(|doing| [(*doing, Save::Rename), (*doing, Save::InPlace)]);
+        let both = all.iter().flat_map(|doing| APPS.map(|app| (*doing, app)));
         let runs: Vec<_> =
             both.map(|(doing, how)| scope.spawn(move || plays_all(doing, how))).collect();
         runs.into_iter().map(|run| run.join().unwrap()).sum()

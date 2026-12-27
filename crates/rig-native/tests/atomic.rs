@@ -6,7 +6,9 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rig_native::atomic::{ChangeError, Whose, keep_copy, remove_checked, replace_checked, sweep};
+use rig_native::atomic::{
+    ChangeError, Whose, keep_copy, remove_checked, replace_checked, sweep, sweep_except,
+};
 
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
@@ -149,9 +151,10 @@ fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
         fs::File::options().write(true).open(aside).unwrap().set_modified(saved).unwrap();
     }
     let later = SystemTime::now() + Duration::from_mins(11);
-    let told = sweep(folder.path(), Whose::Owners, later).unwrap_err();
-    assert!(matches!(told, ChangeError::Stranded { .. }), "{told}");
-    sweep(folder.path(), Whose::Owners, later).unwrap();
+    let told = sweep(folder.path(), Whose::Owners, later);
+    assert!(told.iter().all(|one| matches!(one, ChangeError::Stranded { .. })), "{told:?}");
+    assert_eq!(told.len(), 3, "each that was kept beside its path is told");
+    assert!(sweep(folder.path(), Whose::Owners, later).is_empty());
     assert_eq!(names(folder.path()).len(), 7);
     assert_eq!(fs::read(at("taken.json.pre-aqt-rig")).unwrap(), b"original");
     assert_eq!(fs::read(at("taken.json.pre-aqt-rig-2")).unwrap(), b"earlier");
@@ -175,12 +178,53 @@ fn only_what_a_run_that_was_cut_off_left_is_swept() {
         fs::create_dir_all(folder.path().join(".aqt-rig-tmp-folder")).unwrap();
     };
     fill();
-    sweep(folder.path(), Whose::Ours, SystemTime::now()).unwrap();
+    assert!(sweep(folder.path(), Whose::Ours, SystemTime::now()).is_empty());
     assert_eq!(names(folder.path()).len(), 5, "a run that goes on may still write there");
     let later = SystemTime::now() + Duration::from_mins(11);
-    sweep(folder.path(), Whose::Owners, later).unwrap();
+    assert!(sweep(folder.path(), Whose::Owners, later).is_empty());
     assert_eq!(names(folder.path()), [&[".aqt-rig-tmp-folder"], &all[1..]].concat());
     fill();
-    sweep(folder.path(), Whose::Ours, later).unwrap();
+    assert!(sweep(folder.path(), Whose::Ours, later).is_empty());
     assert_eq!(names(folder.path()), &all[2..]);
+}
+
+#[test]
+fn a_file_with_the_longest_name_is_made_changed_and_removed() {
+    let folder = tempfile::tempdir().unwrap();
+    for length in [190, 200, 220, 255] {
+        let path = folder.path().join("n".repeat(length));
+        replace_checked(&path, None, b"one").unwrap();
+        replace_checked(&path, Some(b"one"), b"two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        remove_checked(&path, b"two").unwrap();
+        assert!(names(folder.path()).is_empty(), "{length}");
+    }
+}
+
+/// An app that runs as another user may save a file that this one can only move.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_goes_back_all_the_same() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let marks = "0123456789abcdef-0123456789abcdef";
+    let aside = folder.path().join(format!(".aqt-rig-tmp-abcdef.{marks}.old.settings.json"));
+    fs::write(&aside, "mine").unwrap();
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o000)).unwrap();
+    let told = sweep(folder.path(), Whose::Owners, SystemTime::now());
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), ["settings.json"]);
+}
+
+/// A rollback changes no policy of the Argus worker, also not one that a killed run left half changed.
+#[test]
+fn what_was_moved_away_from_a_path_that_is_left_alone_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let aside = ".aqt-rig-tmp-abcdef.old.worker.json";
+    fs::write(folder.path().join(aside), "mine").unwrap();
+    let later = SystemTime::now() + Duration::from_mins(11);
+    let leaves = |path: &Path| path.ends_with("worker.json");
+    let told = sweep_except(folder.path(), Whose::Owners, later, leaves);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), [aside]);
 }

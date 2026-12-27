@@ -202,7 +202,9 @@ impl<'p> Tools<'p> {
         let folder = self.folder(tool);
         let beside = folder.parent().unwrap_or(&folder);
         make_private_folder(beside)?;
-        sweep(beside, Whose::Ours, SystemTime::now()).map_err(io::Error::other)?;
+        if let Some(error) = sweep(beside, Whose::Ours, SystemTime::now()).pop() {
+            return Err(io::Error::other(error).into());
+        }
         let mut download = tempfile::Builder::new().prefix(TEMPORARY).tempfile_in(beside)?;
         let expected = Expected { url: &asset.url, sha256: &asset.sha256, size: Some(asset.size) };
         http.fetch(expected, &self.place.interrupt, download.as_file_mut())?;

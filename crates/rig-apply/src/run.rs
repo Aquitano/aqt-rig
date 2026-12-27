@@ -371,12 +371,12 @@ impl Run<'_> {
             // What cannot be looked at cannot be swept either, and that says why.
             (!is_kept_out).then_some(path)
         };
-        let state = self.state.sweep(now.time(), reached);
+        let mut told = self.state.sweep(now.time(), reached, |path| self.leaves(path));
         // A token can be half written there.
-        let settings = machine_file(home)
-            .parent()
-            .map_or(Ok(()), |folder| sweep(folder, Whose::Owners, now.time()));
-        for error in [state, settings].into_iter().filter_map(Result::err) {
+        if let Some(folder) = machine_file(home).parent() {
+            told.extend(sweep(folder, Whose::Owners, now.time()));
+        }
+        for error in told {
             let text = match error {
                 ChangeError::Stranded { .. } => error.to_string(),
                 ChangeError::Raced(_) | ChangeError::Failed { .. } => {
