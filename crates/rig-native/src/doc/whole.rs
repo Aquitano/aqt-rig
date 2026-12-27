@@ -105,7 +105,11 @@ fn check_leaf(format: Format, leaf: &Leaf) -> Result<(), Problem> {
             git_names(&leaf.path)?;
             let items =
                 if let Value::Array(items) = value { items } else { std::slice::from_ref(value) };
-            if items.iter().all(holds_text) { Ok(()) } else { Err(Problem::GitValue) }
+            if !items.iter().all(holds_text) {
+                return Err(Problem::GitValue);
+            }
+            let has_nul = |item: &Value| matches!(item, Value::String(text) if text.contains('\0'));
+            if items.iter().any(has_nul) { Err(Problem::GitNul) } else { Ok(()) }
         }
     }
 }
