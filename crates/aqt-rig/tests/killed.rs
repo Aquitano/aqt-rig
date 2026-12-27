@@ -19,7 +19,7 @@ use common::Machine;
 
 /// A `?` stands for a call that some processors do not have.
 const CALLS: &str = "trace=?rename,?renameat,renameat2,?unlink,unlinkat,?rmdir,?symlink,symlinkat,\
-                     ?link,linkat,?mkdir,mkdirat,ftruncate";
+                     ?link,linkat,?mkdir,mkdirat,?openat,?openat2,ftruncate";
 
 const FIRST: &str = r#"
 m.json("~/tool.json", { model: "one", gone: true });
@@ -100,7 +100,11 @@ fn points(log: &str) -> Vec<(String, usize)> {
         }
         let number = by_thread.entry((thread, call)).or_default();
         *number += 1;
-        points.insert((call.to_owned(), *number));
+        // `openat` also reads files. Only its O_CREAT calls add a folder entry, which is the
+        // interruption window this test covers.
+        if !matches!(call, "openat" | "openat2") || rest.contains("O_CREAT") {
+            points.insert((call.to_owned(), *number));
+        }
     }
     points.into_iter().collect()
 }
