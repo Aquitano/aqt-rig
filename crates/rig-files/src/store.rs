@@ -170,7 +170,7 @@ impl Job<'_> {
             self.done.removed = true;
             return Ok(());
         };
-        check_recovery_name(&self.path, self.live.as_deref(), &content).map_err(change_failed)?;
+        check_recovery_name(&self.path, self.live.as_deref(), content).map_err(change_failed)?;
         if fs::metadata(&self.path).is_ok_and(|info| info.is_dir()) {
             self.clear()?;
         }
