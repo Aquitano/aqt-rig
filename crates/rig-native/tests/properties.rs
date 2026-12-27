@@ -364,7 +364,8 @@ fn a_whole_file_that_passes_the_check_is_written_and_git_reads_it_back() {
         }
         let sorted = |list: &str| {
             let mut all: Vec<_> = list.split_terminator('\0').map(str::to_owned).collect();
-            all.sort();
+            // Of two values of one name, the last one counts.
+            all.sort_by_key(|one| one.split('\n').next().map(str::to_owned));
             all
         };
         assert_eq!(sorted(&read), sorted(&wanted), "case {case}: {text:?}");
