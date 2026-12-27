@@ -22,7 +22,7 @@ function money(costs: ReadonlyArray<Cost>) {
 }
 
 const charted = ["Tokens", "At API prices"] as const;
-const usageBy = ["Models", "Machines", "Projects", "Subscriptions"] as const;
+const usageBy = ["Models", "Machines", "Projects", "Plans"] as const;
 
 const number = (n: number) => n.toLocaleString();
 
@@ -207,13 +207,13 @@ export function Tokens() {
         ) : (
           <p className="empty">Turnstash reported no project totals for this period.</p>
         ))}
-      {by === "Subscriptions" &&
+      {by === "Plans" &&
         (subscriptions?.length ? (
           <Records memory="tokens" rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
         ) : (
           <p className="empty">No subscription data. Set up plans in Turnstash to compare costs.</p>
         ))}
-      {by === "Subscriptions" && !!subscriptions?.length && (
+      {by === "Plans" && !!subscriptions?.length && (
         <p className="explain">
           What your plans cost is their price for this period only. Each amount keeps its original currency.
         </p>

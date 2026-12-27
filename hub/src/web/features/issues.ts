@@ -1,8 +1,8 @@
 import type { Finding } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
-import { takers, unopened } from "../../domain/work";
-import { useHub, useSeenJobs, type MachineFinding } from "../hub";
+import { takers, failures } from "../../domain/work";
+import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { cause, memoryWarning, presentation } from "./findings";
 import { jobStates } from "./words";
@@ -16,15 +16,17 @@ export type Issue = {
   label: string;
   message: string;
   since?: number;
+  /** The machine or job it opens. */
+  opens?: string;
   /** It opens another view instead of a panel over this one. */
   leaves?: boolean;
   go: () => void;
 };
 
-/** What needs the operator: each machine under its most severe finding, then failed jobs nobody opened, then what the page itself sees in the readings and the queue. */
+/** What needs the operator: each machine under its most severe finding, then failed jobs nobody dismissed, then what the page itself sees in the readings and the queue. */
 export function useIssues(): Array<Issue> {
   const { open, visit, setJobId, devices, findings, sources, now, jobs, workload } = useHub();
-  const seen = useSeenJobs();
+  const dismissed = useDismissed();
   const unoffered = jobs.filter((job) => job.state === "queued" && !takers(job, workload.workers).length);
   // The hub sends only the newest queued jobs of a long queue.
   const more = workload.queued > jobs.filter((job) => job.state === "queued").length ? "+" : "";
@@ -59,6 +61,7 @@ export function useIssues(): Array<Issue> {
         severity: top.severity,
         icon: presentation(top).icon,
         machine,
+        opens: id,
         who: id,
         label: presentation(top).label,
         message: rest.length ? `${cause(top)} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : cause(top),
@@ -66,7 +69,7 @@ export function useIssues(): Array<Issue> {
         go: () => machine && open(machine),
       };
     }),
-    ...unopened(jobs, seen, now).map(({ job, times }) => ({
+    ...failures(jobs, dismissed, now).map(({ job, times }) => ({
       key: `failed ${job.project} ${job.task}`,
       severity: "attention" as const,
       icon: Anvil,
@@ -74,6 +77,7 @@ export function useIssues(): Array<Issue> {
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
       message: job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}.`,
       since: job.finished ?? undefined,
+      opens: job.id,
       go: () => setJobId(job.id),
     })),
     ...devices.flatMap((machine) => {
@@ -85,6 +89,7 @@ export function useIssues(): Array<Issue> {
               severity: "attention" as const,
               icon: Anvil,
               machine,
+              opens: machine.name,
               who: machine.name,
               label: "Waits for approval",
               message: `It offers jobs for ${projects.join(", ")}. Open it to approve them.`,
@@ -100,6 +105,7 @@ export function useIssues(): Array<Issue> {
               key: `memory ${machine.name}`,
               severity: "attention" as const,
               machine,
+              opens: machine.name,
               who: machine.name,
               ...memoryWarning(machine),
               go: () => open(machine),
@@ -117,7 +123,7 @@ export function useIssues(): Array<Issue> {
             label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
             message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
             ...(unoffered.length === 1
-              ? { go: () => setJobId(unoffered[0].id) }
+              ? { opens: unoffered[0].id, go: () => setJobId(unoffered[0].id) }
               : { leaves: true, go: () => visit("Forge", "Queued") }),
           },
         ]

@@ -66,6 +66,7 @@ export function Traces() {
       </div>
       <Records
         memory="traces"
+        steady
         rows={sessions}
         id={(s) => s.id}
         open={(s) => setTraceId(s.id)}
@@ -112,11 +113,11 @@ export function Traces() {
       />
       {!sessions.length && <p className="empty">No matching sessions.</p>}
       {selected && (
-        <Sheet key={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
+        <Sheet key={selected.id} shows={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
           <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">
             <section>
               <h3>Session</h3>
-              <Detail name="Provider">{selected.provider}</Detail>
+              <Detail name="Agent">{selected.provider}</Detail>
               <Detail name="Machines">{machines(selected)}</Detail>
               <Detail name="Branch">{selected.gitBranch ?? absent}</Detail>
               <Detail name="Start">{stamp(Date.parse(selected.startedAt))}</Detail>

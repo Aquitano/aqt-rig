@@ -138,7 +138,7 @@ export function Forge() {
         <div className="section-title">
           <h2>Recent jobs</h2>
           <button type="button" className="tw:text-blue tw:text-(length:--fs) tw:hover:underline" onClick={() => setQueue("All")}>
-            View job queue <ChevronRight size={15} />
+            View all jobs <ChevronRight size={15} />
           </button>
         </div>
         <Jobs memory="recent" list={latest} />

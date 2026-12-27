@@ -95,7 +95,7 @@ function useEntries(): Array<Entry> {
     ...(workload.recipes.length
       ? [{ key: "send", icon: <Send />, kind: "Action" as const, label: "Send job", note: "", go: () => open("Send job") }]
       : []),
-    { key: "queue", icon: <Clock />, kind: "Action", label: "Open job queue", note: "", go: () => visit("Forge", "All") },
+    { key: "queue", icon: <Clock />, kind: "Action", label: "Open all jobs", note: "", go: () => visit("Forge", "All") },
     { key: "connect", icon: <Plus />, kind: "Action", label: "Connect machine or CLI", note: "", go: () => open("Connect") },
     { key: "refresh", icon: <Refresh />, kind: "Action", label: "Refresh readings", note: "", go: refresh },
     {
@@ -340,7 +340,7 @@ export function Palette({ close }: { close: () => void }) {
       </ul>
       {!found.length && (
         <p role="status">
-          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions, and recent jobs and sessions. Older jobs are in the job queue.
+          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions, and recent jobs and sessions. Older jobs are under All jobs in Forge.
         </p>
       )}
     </Dialog>

@@ -16,7 +16,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
   const { open } = useHub();
   const { machine, profiles } = row;
   return (
-    <Sheet title={machine.name + " · Agents"} close={close}>
+    <Sheet shows={machine.name} title={machine.name + " · Agents"} close={close}>
       <Detail name="Profile">{machine.profile}</Detail>
       <Detail name="Applied revision">
         <code>{machine.revision}</code>

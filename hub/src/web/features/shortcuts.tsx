@@ -36,7 +36,7 @@ export function useShortcuts() {
   const { visit, sources } = useHub();
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
-      const over = [...document.querySelectorAll("dialog[open]")].at(-1);
+      const over = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1);
       if (event.ctrlKey || event.metaKey || event.altKey || document.activeElement?.matches("input:not([type=radio], [type=checkbox]), select, textarea") || (over && !over.matches(".sheet"))) {
         return;
       }
@@ -59,7 +59,7 @@ export function useShortcuts() {
           step(over ?? content(), by);
         }
       } else if (key === "/") {
-        const field = over ? null : document.querySelector<HTMLElement>("main input[type=search]");
+        const field = (over ?? content()).querySelector<HTMLElement>("input[type=search]");
         if (field) {
           field.focus();
         } else {
@@ -96,6 +96,7 @@ export function Shortcuts({ close }: { close: () => void }) {
     ["Close the panel", "Esc"],
     ["Filter the list, or search", "/"],
     ["In a job, run it again", "R"],
+    ["In a failed job, dismiss it", "E"],
     ["In a machine, pause or resume it", "P"],
     ["In a panel, copy for agent", "C"],
     ...[...goes].flatMap(([key, page]): Array<[string, string, string]> =>

@@ -7,6 +7,7 @@ import { paths, useFilter, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
 import { reportStates, severities, type Word } from "./words";
+import { entriesIn } from "../ui/origin";
 
 /** One of a few tabs. The first is the one a new browser tab starts with, and the address names any other. */
 export function useChoice<const T extends string>(
@@ -32,7 +33,7 @@ export function useMachines(pool?: ReadonlyArray<Device>) {
     none: only && !wanting.length && <p className="empty">No machine needs attention.</p>,
     toggle: (
       <button type="button" className="chip" aria-pressed={only} onClick={() => setShow(only ? "all" : "attention")}>
-        Needs attention <small>{only ? `${wanting.length} of ${devices.length}` : wanting.length}</small>
+        Machines that need attention <small>{only ? `${wanting.length} of ${devices.length}` : wanting.length}</small>
         {only && <X size={13} />}
       </button>
     ),
@@ -151,6 +152,20 @@ export function Search({
         onChange={(event) => {
           sent.current.push(event.target.value);
           onChange(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          const field = event.currentTarget;
+          if (event.key === "Enter" || event.key === "ArrowDown") {
+            event.preventDefault();
+            entriesIn(field.closest("dialog, main") ?? document.body)[0]?.focus();
+          } else if (event.key === "Escape" && field.value) {
+            // The first Escape empties the field, and the next one leaves it.
+            event.preventDefault();
+            field.value = "";
+            onChange("");
+          } else if (event.key === "Escape" && !field.closest("dialog")) {
+            field.blur();
+          }
         }}
       />
       {value && (

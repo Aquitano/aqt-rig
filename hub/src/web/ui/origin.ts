@@ -31,26 +31,48 @@ export function takeOrigin(dialog: Element) {
   }
 }
 
+const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
+
+/** The entry a dialog was opened from. One that came with the address or a reload has the entry that would open it. */
+function originOf(dialog: HTMLElement): Origin | undefined {
+  const known = origins.get(dialog);
+  if (known) {
+    return known.entries.some((entry) => entry.isConnected) ? known : undefined;
+  }
+  const under = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
+  const entries = entriesIn(under ?? document.getElementById("content") ?? document.body);
+  const entry = entries.find((one) => dialog.dataset.shows && opens(one) === dialog.dataset.shows);
+  const list = entry?.closest("tbody, section, dialog");
+  if (!entry || !list) {
+    return;
+  }
+  const listed = entries.filter((one) => list.contains(one) && !one.dataset.leaves);
+  const origin = { entries: listed, at: listed.indexOf(entry) };
+  origins.set(dialog, origin);
+  return origin;
+}
+
 /** The nearest entry still listed on one side of a dialog's own. */
 function near({ entries, at }: Origin, by: 1 | -1) {
-  const { opens } = entries[at].dataset;
+  const own = opens(entries[at]);
   // A machine can be listed twice, and its second entry opens what is open already.
-  const next = (entry: HTMLElement) => entry.isConnected && (!opens || entry.dataset.opens !== opens);
+  const next = (entry: HTMLElement) => entry.isConnected && (!own || opens(entry) !== own);
   return by > 0 ? entries.findIndex((entry, i) => i > at && next(entry)) : entries.findLastIndex((entry, i) => i < at && next(entry));
 }
 
-/** Where focus goes when a dialog closes and its own entry left the list. */
-export function heir(dialog: Element) {
-  const origin = origins.get(dialog);
-  return origin && (origin.entries[near(origin, 1)] ?? origin.entries[near(origin, -1)]);
+/** Where focus goes when a dialog closes: to its own entry, or to the next one when that left the list. */
+export function heir(dialog: HTMLElement) {
+  const origin = originOf(dialog);
+  const own = origin?.entries[origin.at];
+  return own?.isConnected ? own : origin && (origin.entries[near(origin, 1)] ?? origin.entries[near(origin, -1)]);
 }
 
-/** Whether the dialog was opened from a list that is still there. */
-export const isListed = (dialog: Element) => !!origins.get(dialog)?.entries.some((entry) => entry.isConnected);
+/** Whether the dialog shows an entry of a list that is there. */
+export const isListed = (dialog: HTMLElement) => !!originOf(dialog);
 
 /** Opens the entry before or after a dialog's own in its place. */
-export function follow(dialog: Element, by: 1 | -1) {
-  const origin = origins.get(dialog);
+export function follow(dialog: HTMLElement, by: 1 | -1) {
+  const origin = originOf(dialog);
   const at = origin ? near(origin, by) : -1;
   if (origin && at >= 0) {
     // What Escape does. A panel under this one stays.

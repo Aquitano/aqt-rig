@@ -17,6 +17,8 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const task = recipes.find(
     (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
   );
+  const chosen = workers.find((w) => w.machine.name === target);
+  const hold = chosen && task ? blocked(chosen, task) : null;
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
@@ -97,13 +99,20 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   {m.name}
                   <small>
                     {!offered
-                      ? "Commit or job unavailable"
+                      ? m.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)
+                        ? "Has another commit"
+                        : "Does not offer this job"
                       : reason ? blocks[reason] : `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`}
                   </small>
                 </label>
               );
             })}
           </fieldset>
+          {hold && hold !== "full" && (
+            <p className="tw:mt-3" role="status">
+              <span className="amber">{target} takes no jobs now.</span> This one waits until it does, and is cancelled after a day.
+            </p>
+          )}
         </>
       )}
       {sending.isError && <p role="alert">{message(sending.error)}</p>}
@@ -117,7 +126,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
           disabled={!task || sending.isPending}
         >
           <Send size={15} />
-          {sending.isPending ? "Submitting…" : target ? `Queue on ${target}` : "Queue job"}
+          {sending.isPending ? "Submitting…" : target ? `Send to ${target}` : "Send job"}
           <kbd>{mac ? "⌘ Enter" : "Ctrl Enter"}</kbd>
         </button>
       </div>

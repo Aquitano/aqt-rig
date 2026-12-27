@@ -125,6 +125,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .disk progress { grid-column: span 2; height: 4px }
 .section-title + .disk { margin-top: 8px }
 .metrics.compact .readout b { font-size: 26px; white-space: normal }
+@media (min-width: 761px) { .metrics.compact .readout b { font-size: clamp(19px, 1.8vw, 26px) } }
 .last-hour .key, .heat-index, .heat > span:last-child { font: var(--fs-s) Plex, sans-serif }
 .last-hour .key { margin-top: 14px; color: var(--muted) }
 .heat {

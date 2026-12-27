@@ -6,13 +6,15 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
 import { hasFailed, offersAgain, overdue, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { message, markSeen, requests, say, useHub, useSeenJobs } from "../../hub";
+import { dismiss, message, requests, say, useDismissed, useFilter, useHub } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
-import { useSort } from "../records";
+import { isText, useSort } from "../records";
+import { Search } from "../shared";
 import { blocks, jobStates, waitWord } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
-export const sections = jobSections;
+// A job sends its last output for a moment only, and All has it too.
+export const sections = jobSections.filter((section) => section !== "Publishing");
 export type Section = JobQuery["section"];
 
 const queues = ["forge", "jobs"] as const;
@@ -106,7 +108,7 @@ export function Jobs({
           </thead>
           <tbody>
             {sort.rows.map((j) => (
-              <tr key={j.id} className="row" onClick={() => setJobId(j.id)}>
+              <tr key={j.id} data-opens={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
                   <button type="button">
                     {project ? j.task : `${j.project} · ${j.task}`}
@@ -160,6 +162,7 @@ function Queue({
   project?: string;
   snapshot: ReadonlyArray<Job>;
 }) {
+  const [match, setMatch] = useFilter("match", "queue:match", "", isText);
   const { jobs, real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -168,7 +171,12 @@ function Queue({
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  const list = useMemo(() => (history.data ? merged(history.data.pages) : snapshot), [history.data, snapshot]);
+  const loaded = useMemo(() => (history.data ? merged(history.data.pages) : snapshot), [history.data, snapshot]);
+  const words = match.toLowerCase().split(/\s+/);
+  const list = loaded.filter((j) => {
+    const all = [j.project, j.task, j.commit, j.worker ?? j.pin, jobStates[j.state].label].join(" ").toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
 
   // The poll holds only the newest queued jobs, so a change to an older one shows only in the queue counts.
   const queues = real?.jobStats?.queuedByProject;
@@ -200,6 +208,7 @@ function Queue({
           </button>
         </p>
       )}
+      <Search label="Filter jobs" placeholder="Filter by job, commit, machine or state" value={match} onChange={setMatch} />
       <Jobs
         memory={project ?? "queue"}
         list={list}
@@ -219,7 +228,7 @@ function Queue({
                 disabled={history.isFetchingNextPage}
                 onClick={() => void history.fetchNextPage()}
               >
-                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · the order covers the ${list.length} loaded`}
+                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · filter and order cover the ${loaded.length} loaded`}
               </button>
             )
           )
@@ -252,8 +261,8 @@ export function QueueDialog({
   );
   return (
     <Sheet
-      title={project ?? "Job queue"}
-      about={project ? "Jobs of this project" : "Jobs of every project"}
+      title={project ?? "All jobs"}
+      about={project ? "Jobs of this project" : "Of every project"}
       close={close}
       wide
       footer={
@@ -269,14 +278,16 @@ export function QueueDialog({
     >
       <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
       <div className="forge-queue">
-        {section === "Publishing" && <p>{publishing}</p>}
         <Queue section={section} project={project} snapshot={snapshot} />
       </div>
     </Sheet>
   );
 }
 
-const publishing = "A job publishes when its command is done and it sends the last of its output to the hub.";
+const advice = new Map<Job["state"], string>([
+  ["timed-out", "Read where the output stops. If it only needs longer, raise the timeout of the job in the worker config."],
+  ["lost", "Its worker went away while it ran. Check the machine, then run it again."],
+]);
 
 type Output = JobDetail & { trimmed: boolean; parts: ReadonlyArray<{ at: number; text: string }> };
 
@@ -325,24 +336,18 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
-  const opened = useSeenJobs();
-  const seen = opened.includes(id);
-  const kept = opened.includes(`!${id}`);
-  // Whether it would be under Needs attention had nobody opened it.
-  const asks = unsettled(jobs, opened.filter((other) => other !== id), now).some((other) => other.id === id);
-  useEffect(() => {
-    if (!failed || kept) {
-      return;
-    }
-    // Stepping past it with J is not reading it.
-    const read = setTimeout(() => markSeen(id), 3000);
-    return () => clearTimeout(read);
-  }, [failed, kept, id]);
+  const next = job && advice.get(job.state);
+  const dismissed = useDismissed();
+  const off = dismissed.includes(id);
+  // Whether it is under Needs attention, or would be had nobody dismissed it.
+  const asking = unsettled(jobs, dismissed.filter((other) => other !== id), now);
+  const asks = asking.some((other) => other.id === id);
+  const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
   useEffect(() => {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
     }
-    // The line about Needs attention comes a moment later and takes height from the output.
+    // The line about Needs attention takes height from the output.
   }, [job?.log, asks]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
@@ -358,13 +363,14 @@ export function JobDialog({ id }: { id: string }) {
   );
   if (!job) {
     return (
-      <Sheet title="Job details" close={close}>
+      <Sheet shows={id} title="Job details" close={close}>
         {alert || <p role="status">Loading output…</p>}
       </Sheet>
     );
   }
   return (
     <Sheet
+      shows={id}
       title={`${job.project} · ${job.task}`}
       status={<Pill tone={jobStates[job.state].tone}>{jobStates[job.state].label}</Pill>}
       about={<JobTimes job={job} />}
@@ -394,24 +400,32 @@ export function JobDialog({ id }: { id: string }) {
       {alert}
       <JobFacts job={job} />
       {asks && (
-        <p className="seen">
-          {kept
-            ? "It stays under Needs attention until you remove it or it passes."
-            : seen
-              ? "You read it, so it left Needs attention on this device."
-              : "It leaves Needs attention in a moment."}{" "}
-          <button type="button" className="blue" onClick={() => markSeen(id, kept)}>
-            {kept ? "Remove it" : "Keep it there"}
+        <p className="asks">
+          {off ? "Dismissed on this device." : "Under Needs attention until this commit passes."}{" "}
+          <button type="button" className="blue" data-key="e" onClick={() => dismiss(id, !off)}>
+            {off ? "Undo" : "Dismiss"}
           </button>
+          {others.length > 0 && " Also failed: "}
+          {others.slice(0, 3).map((other) => (
+            <button type="button" className="blue" key={other.id} onClick={() => setJobId(other.id)}>
+              {other.commit.slice(0, 8)}, {since(other.created, now)}
+            </button>
+          ))}
         </p>
       )}
       {job.error && (
         <div className="callout red">
           <Warning size={18} />
-          <p>{job.error}</p>
+          <div>
+            <p>{job.error}</p>
+            {next && (
+              <p className="next">
+                <b>Next</b> {next}
+              </p>
+            )}
+          </div>
         </div>
       )}
-      {job.state === "publishing" && <p>{publishing}</p>}
       {job.state === "queued" ? (
         <Wait job={job} />
       ) : (
@@ -465,7 +479,7 @@ function JobTimes({ job }: { job: Job }) {
 function Wait({ job }: { job: Job }) {
   const { workload, setMachineId, devices, submit, cancel } = useHub();
   // The dashboard cannot send a patch again.
-  const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices);
+  const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices.filter(({ name }) => name !== job.pin));
   const moving = useMutation({
     mutationFn: async () => {
       if ((await requests.job(job.id)).state !== "queued") {
@@ -479,6 +493,19 @@ function Wait({ job }: { job: Job }) {
     },
   });
   const offers = takers(job, workload.workers);
+  const held = offers.every(({ block }) => block && block !== "full");
+  const move = movable && held && (
+    <>
+      <p className="next">
+        <b>Next</b> Other machines offer it. This sends the job again without a
+        chosen machine and cancels this one.
+      </p>
+      <button type="button" className="action" aria-disabled={moving.isPending} onClick={() => !moving.isPending && moving.mutate()}>
+        Send to any machine
+      </button>
+      {moving.isError && <p role="alert">{message(moving.error)}</p>}
+    </>
+  );
   return (
     <section>
       <h3>Why it waits</h3>
@@ -492,17 +519,7 @@ function Wait({ job }: { job: Job }) {
                 : "No connected machine offers this job for a project you approved."}{" "}
               It is cancelled after a day.
             </p>
-            {movable && (
-              <>
-                <p className="next">
-                  <b>Next</b> Other machines offer it. This sends the job again without a chosen machine and cancels this one.
-                </p>
-                <button type="button" className="action" aria-disabled={moving.isPending} onClick={() => !moving.isPending && moving.mutate()}>
-                  Send to any machine
-                </button>
-              </>
-            )}
-            {moving.isError && <p role="alert">{message(moving.error)}</p>}
+            {move}
           </div>
         </div>
       )}
@@ -518,6 +535,15 @@ function Wait({ job }: { job: Job }) {
           <ChevronRight size={14} />
         </button>
       ))}
+      {offers.length > 0 && move && (
+        <div className="callout amber tw:mt-3">
+          <Clock size={18} />
+          <div>
+            <p>It starts once {job.pin} takes jobs again. After a day it is cancelled.</p>
+            {move}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

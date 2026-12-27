@@ -64,7 +64,7 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
       </span>
       <span>
         <i className="dash" />
-        <ArrowLeft size={13} /> Publishing
+        <ArrowLeft size={13} /> Sending output
       </span>
       <span>
         <i className="dots" />

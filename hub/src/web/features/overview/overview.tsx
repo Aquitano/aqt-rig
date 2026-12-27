@@ -4,8 +4,8 @@ import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
-import { takers } from "../../../domain/work";
-import { paths, useHub, type Page } from "../../hub";
+import { takers, unsettled } from "../../../domain/work";
+import { paths, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
@@ -16,7 +16,7 @@ import { ago, standing } from "../shared";
 import { DiskUse } from "../machines/disk";
 import { holdOf, named, reportStates, severities, syncStates, type Word } from "../words";
 
-const preview = 6;
+const preview = 12;
 
 function Attention() {
   const { devices, now } = useHub();
@@ -46,8 +46,8 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, leaves, go }, i) => (
-        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={machine?.name} onClick={go}>
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, leaves, opens, go }, i) => (
+        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={opens} onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}
@@ -179,7 +179,7 @@ function Fleet() {
         {devices.map((m) => {
           const { label, tone } = standing(m);
           return (
-            <button type="button" key={m.name} onClick={() => open(m)}>
+            <button type="button" key={m.name} data-opens={m.name} onClick={() => open(m)}>
               <span className="card-title">
                 <Badge machine={m} />
                 <strong>{m.name}</strong>
@@ -199,7 +199,8 @@ function Fleet() {
 
 /** The fleet and its jobs in four figures, each a way into the page behind it. */
 function Summary() {
-  const { open, visit, devices, workload, jobs } = useHub();
+  const { open, visit, devices, workload, jobs, now } = useHub();
+  const asking = unsettled(jobs, useDismissed(), now).length;
   const { workers, running, publishing, queued, failed, used, slots } = workload;
   const history = useJobHistory();
   const connected = devices.filter((m) => !reportsOnly(m.host));
@@ -249,7 +250,7 @@ function Summary() {
         label="Failures"
         value={failed}
         unit="failed"
-        sub="In the last hour"
+        sub={failed && !asking ? "In the last hour, all settled since" : "In the last hour"}
         tone={failed ? "red" : undefined}
         onClick={() => show("Failed")}
       />

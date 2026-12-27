@@ -57,7 +57,7 @@ export function Router() {
         <p className="explain">
           Argus reads only the list of models so far, not your calls. To see calls, failures and speed, add its plugin to
           CLIProxyAPI.{" "}
-          <a className="blue" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
+          <a className="blue tw:whitespace-nowrap" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
             How to add it
           </a>
         </p>

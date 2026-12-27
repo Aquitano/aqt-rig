@@ -166,7 +166,7 @@ function Vitals({ m }: { m: Device }) {
 function Run({ job, children }: { job: Job; children: ReactNode }) {
   const { setJobId } = useHub();
   return (
-    <button type="button" className="run" onClick={() => setJobId(job.id)}>
+    <button type="button" className="run" data-opens={job.id} onClick={() => setJobId(job.id)}>
       <strong>
         {job.project} · {job.task}
       </strong>
@@ -237,7 +237,7 @@ function Forge({ m }: { m: Device }) {
           <span>{ago(now, job.finished)}</span>
         </Run>
       ))}
-      {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are in the job queue.</p>}
+      {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are under All jobs in Forge.</p>}
     </section>
   );
 }
@@ -497,6 +497,7 @@ export function MachineDialog({ id }: { id: string }) {
   return (
     <Sheet
       title={id}
+      shows={id}
       close={close}
       lead={<Glyph choice={chosen ?? autoBadge(id)} />}
       status={<Pill tone={tone}>{label}</Pill>}

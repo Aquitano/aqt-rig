@@ -103,6 +103,7 @@ export function Records<T>({
   memory,
   param,
   tools,
+  steady,
 }: {
   columns: ReadonlyArray<Column<T>>;
   rows: ReadonlyArray<T>;
@@ -113,6 +114,8 @@ export function Records<T>({
   param?: "sort" | "order";
   /** Controls above the table. */
   tools?: ReactNode;
+  /** Keeps the columns where they are when a filter changes the rows. */
+  steady?: boolean;
 }) {
   const sort = useSort(rows, columns, memory, param);
   return (
@@ -121,7 +124,7 @@ export function Records<T>({
         {tools}
         {sort.select}
       </div>
-      <table className="records">
+      <table className={steady ? "records steady" : "records"}>
         <thead>
           <tr>
             {columns.map(({ label, numeric }) => (
@@ -133,7 +136,7 @@ export function Records<T>({
         </thead>
         <tbody>
           {sort.rows.map((row, index) => (
-            <tr key={id?.(row) ?? index} className={open && "row"} onClick={open && (() => open(row))}>
+            <tr key={id?.(row) ?? index} data-opens={id?.(row)} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (
                 <td key={column.label} data-label={first ? column.label : undefined} className={classOf(column, row)}>
                   {column.cell(row)}

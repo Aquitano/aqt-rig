@@ -97,11 +97,14 @@ export function Tabs<T extends string>({
 export function Dialog({
   className,
   titleId,
+  shows,
   close,
   children,
 }: {
   className: string;
   titleId: string;
+  /** The ID of what it shows, which the entry that opens it names too. */
+  shows?: string;
   close: () => void;
   children: ReactNode;
 }) {
@@ -139,6 +142,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      data-shows={shows}
       className={className}
       onCancel={(e) => {
         e.preventDefault();
@@ -220,6 +224,7 @@ export function Sheet({
   footer,
   children,
   close,
+  shows,
   wide = false,
 }: {
   title: string;
@@ -231,11 +236,12 @@ export function Sheet({
   footer?: ReactNode;
   children: ReactNode;
   close: () => void;
+  shows?: string;
   wide?: boolean;
 }) {
   const titleId = useId();
   return (
-    <Dialog className={wide ? "sheet wide" : "sheet"} titleId={titleId} close={close}>
+    <Dialog className={wide ? "sheet wide" : "sheet"} titleId={titleId} shows={shows} close={close}>
       <header>
         {lead}
         <div>

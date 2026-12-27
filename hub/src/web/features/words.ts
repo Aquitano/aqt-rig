@@ -11,7 +11,7 @@ const word = (label: string, tone: Tone = ""): Word => ({ label, tone });
 export const jobStates = {
   queued: word("Queued", "muted"),
   running: word("Running", "blue"),
-  publishing: word("Publishing", "blue"),
+  publishing: word("Sending output", "blue"),
   cancelling: word("Cancelling", "amber"),
   cancelled: word("Cancelled", "muted"),
   succeeded: word("Succeeded", "green"),

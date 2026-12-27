@@ -5,7 +5,8 @@
 .forge-queue th:nth-child(3) { width: 21% }
 .forge-queue th:nth-child(4) { width: 14% }
 .forge-queue th:nth-child(5) { width: 12% }
-.forge-queue p { margin-bottom: 12px }
+.forge-queue .search { width: min(340px, 100%); margin: 0 0 14px }
+@media (min-width: 761px) { .forge-queue table { table-layout: fixed } }
 .forge-states { scrollbar-width: none }
 .forge-states { margin-left: -9px }
 .forge-states button { font-size: var(--fs); line-height: 18px; padding: 5px 9px; border-radius: 6px; color: var(--muted); font-weight: 500 }

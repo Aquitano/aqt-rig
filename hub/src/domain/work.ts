@@ -35,15 +35,14 @@ const ended = (job: Job) => job.finished ?? job.created;
 
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
- * was read, when a later failure of the same commit was read, or when that commit has passed since. One the operator keeps
- * has ! before its ID in `seen`, and only a pass settles it.
+ * or a later failure of the same commit was dismissed, or when that commit has passed since.
  */
-export function unsettled(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
+export function unsettled(jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) {
   const settled = (job: Job) =>
-    seen.includes(job.id) ||
+    dismissed.includes(job.id) ||
     jobs.some(
       (later) =>
-        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && seen.includes(later.id) && !seen.includes(`!${job.id}`))),
+        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && dismissed.includes(later.id))),
     );
   return jobs
     .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute && !settled(job))
@@ -51,10 +50,10 @@ export function unsettled(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>,
 }
 
 /** Those failures as one entry per project and job, with the newest and how many there are. */
-export const unopened = (jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) =>
-  Array.from(groupBy(unsettled(jobs, seen, now), (job) => `${job.project}/${job.task}`).values(), (failures) => ({
-    job: failures[0],
-    times: failures.length,
+export const failures = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
+  Array.from(groupBy(unsettled(jobs, dismissed, now), (job) => `${job.project}/${job.task}`).values(), (list) => ({
+    job: list[0],
+    times: list.length,
   }));
 
 /** Reserved is the operator's hold. Paused is one that ends by itself: on battery, or disk below its reserve. */

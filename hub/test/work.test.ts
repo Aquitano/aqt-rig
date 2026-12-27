@@ -4,7 +4,7 @@ import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/cont
 import { agentLabels, device, diskUsed, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { brief } from "../src/domain/brief.ts";
-import { isIn, overdue, takers, unopened, work } from "../src/domain/work.ts";
+import { isIn, overdue, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -374,19 +374,18 @@ const failed = (created: number, over: Partial<Job> = {}) => ({
   ...over,
 });
 
-await test("a failed job asks for attention until somebody opens it, and again when it fails anew", () => {
+await test("a failed job asks for attention until somebody dismisses it, and again when it fails anew", () => {
   const jobs = [failed(now - 1), { ...finished(now - 2), commit: "0dd" }, failed(now - 3), failed(now - 4, { task: "Lint" }), failed(1, { task: "Old" })];
   const later = now + 20 * 3_600_000;
-  const rows = (seen: Array<string>) => unopened(jobs, seen, later).map(({ job: { task, id }, times }) => [task, id, times]);
+  const rows = (dismissed: Array<string>) => failures(jobs, dismissed, later).map(({ job: { task, id }, times }) => [task, id, times]);
   assert.deepEqual(rows([]), [["Go tests", `job-${now - 1}`, 2], ["Lint", `job-${now - 4}`, 1]]);
   assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
-  assert.deepEqual(unopened([finished(now), failed(now - 1)], [], later), []);
-  assert.deepEqual(rows([`job-${now - 1}`, `!job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 3}`, 1]]);
+  assert.deepEqual(failures([finished(now), failed(now - 1)], [], later), []);
   const other = failed(now - 5, { commit: "0dd" });
-  assert.deepEqual(unopened([failed(now - 1), other], [`job-${now - 1}`], later), [{ job: other, times: 1 }]);
+  assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), [{ job: other, times: 1 }]);
   const slow = { ...failed(now - 9), finished: now };
-  assert.equal(unopened([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
+  assert.equal(failures([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });
 
 await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {

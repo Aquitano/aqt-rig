@@ -7,7 +7,9 @@ import { useSession } from "./state";
 /** What opens over a view. Opening one is a step in the history, so Back closes it. */
 const panels = ["job", "machine", "session", "project", "queue"] as const;
 /** How a view shows its lists. A change replaces the address, so Back leaves the view at once. */
-const filters = ["map", "workers", "order", "columns", "sort", "show", "find", "by", "calls", "jobs"] as const;
+const filters = ["map", "workers", "order", "columns", "sort", "show", "find", "by", "calls", "jobs", "match"] as const;
+/** The filters of the open list of jobs, which end with it. */
+const ofQueue: ReadonlyArray<string> = ["jobs", "match"];
 export const searchKeys = [...panels, ...filters];
 type Panel = (typeof panels)[number];
 type Filter = (typeof filters)[number];
@@ -67,7 +69,7 @@ export function useNavigation() {
         // The newest panel comes last in the address, so a reload stacks the panels as they were opened.
         const isNew = (key: Panel) => picked[key] !== search[key];
         const order = [...panels].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
-        const found = [...filters.map((key) => [key, pick(key, key !== "jobs" || (queueOf(picked) !== undefined && queueOf(picked) === queueOf(kept)))]), ...order.map((key) => [key, picked[key]])];
+        const found = [...filters.map((key) => [key, pick(key, !ofQueue.includes(key) || (queueOf(picked) !== undefined && queueOf(picked) === queueOf(kept)))]), ...order.map((key) => [key, picked[key]])];
         const next: Search = Object.fromEntries(found.filter(([, value]) => value !== undefined));
         // What a window leads to takes the place of its own entry.
         const over = !!state.window;

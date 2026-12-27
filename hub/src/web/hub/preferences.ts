@@ -99,16 +99,16 @@ export const setPreference = (key: string, value: unknown) => store("sessionStor
 
 const isList = (value: unknown): value is ReadonlyArray<string> =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
-const seenJobs = "seen-jobs";
+const dismissed = "dismissed-jobs";
 const nothing: ReadonlyArray<string> = [];
 
-/** The failed jobs somebody read in this browser, in any tab, so Overview stops asking for them. A kept one has ! before its ID. */
-export const useSeenJobs = () => useStored("localStorage", seenJobs, nothing, isList)[0];
+/** The failed jobs somebody took off Needs attention in this browser, in any tab. */
+export const useDismissed = () => useStored("localStorage", dismissed, nothing, isList)[0];
 
-export function markSeen(id: string, isSeen = true) {
-  const now = values.get(`localStorage/${seenJobs}`);
-  const others = (isList(now) ? now : load("localStorage", seenJobs, nothing, isList)).filter((other) => other !== id && other !== `!${id}`);
-  store("localStorage", seenJobs, [isSeen ? id : `!${id}`, ...others].slice(0, 200));
+export function dismiss(id: string, off = true) {
+  const now = values.get(`localStorage/${dismissed}`);
+  const others = (isList(now) ? now : load("localStorage", dismissed, nothing, isList)).filter((other) => other !== id);
+  store("localStorage", dismissed, off ? [id, ...others].slice(0, 200) : others);
 }
 
 export type Theme = "dark" | "light";

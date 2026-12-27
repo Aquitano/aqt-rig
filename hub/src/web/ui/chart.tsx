@@ -166,6 +166,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       format={rate}
       base={1024}
       summary={machine.host.info ? [machine.read, machine.write] : undefined}
+      period="Now"
       peak={rates.length ? `Peak minute in total · ${rate(Math.max(...rates))}` : ""}
       caption={choices.length > 1 ? `${machine.name} · Host disk I/O` : undefined}
       detail={detail}
