@@ -381,6 +381,8 @@ await test("a failed job asks for attention until somebody opens it, and again w
   assert.deepEqual(rows([]), [["Go tests", `job-${now - 1}`, 2], ["Lint", `job-${now - 4}`, 1]]);
   assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
+  const slow = { ...failed(now - 9), finished: now };
+  assert.equal(unopened([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });
 
 await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {

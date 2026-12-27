@@ -19,9 +19,10 @@ export function useChoice<const T extends string>(
 const needy = (m: Device) => m.host.findings.length > 0 || m.memoryFull || !!m.host.awaiting?.length;
 const shows = ["all", "attention"] as const;
 
-/** The machines a table of the Machines page lists, with the switch between all of them and those that need somebody. */
-export function useMachines() {
-  const { devices } = useHub();
+/** The machines of `pool`, or all, that a table of the Machines page lists, with the switch between all of them and those that need somebody. */
+export function useMachines(pool?: ReadonlyArray<Device>) {
+  const hub = useHub();
+  const devices = pool ?? hub.devices;
   const [show, setShow] = useChoice("show", "machines:show", shows);
   const wanting = devices.filter(needy);
   const only = show === "attention";
@@ -126,9 +127,13 @@ export function Search({
   onChange: (value: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  // The address answers a moment after a key, so the field keeps its own text while somebody types in it.
+  // The address answers a moment after a key. What comes back from the field itself must not overwrite what was typed
+  // since, and any other value comes from a link.
+  const sent = useRef<Array<string>>([]);
   useEffect(() => {
-    if (input.current && input.current !== document.activeElement) {
+    const at = sent.current.indexOf(value);
+    sent.current = at < 0 ? [] : sent.current.slice(at + 1);
+    if (at < 0 && input.current) {
       input.current.value = value;
     }
   }, [value]);
@@ -141,7 +146,10 @@ export function Search({
         aria-label={label}
         placeholder={placeholder}
         defaultValue={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          sent.current.push(event.target.value);
+          onChange(event.target.value);
+        }}
       />
     </label>
   );

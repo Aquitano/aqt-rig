@@ -28,11 +28,13 @@ function step(scope: Element, by: 1 | -1) {
   list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + by))]?.focus();
 }
 
+// When G was pressed, in the time of keyboard events.
+let going = -Infinity;
+
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
   const { visit, sources } = useHub();
   useEffect(() => {
-    let going = 0;
     const press = (event: KeyboardEvent) => {
       const over = [...document.querySelectorAll("dialog[open]")].at(-1);
       if (event.ctrlKey || event.metaKey || event.altKey || document.activeElement?.matches("input, select, textarea") || (over && !over.matches(".sheet"))) {
@@ -40,7 +42,7 @@ export function useShortcuts() {
       }
       const key = event.key.toLowerCase();
       const page = event.timeStamp - going < 1500 ? goes.get(key) : undefined;
-      going = 0;
+      going = -Infinity;
       if (page) {
         if (reachable(page, sources)) {
           visit(page);

@@ -1,5 +1,5 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useEffectEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { pageAt, paths, type Page } from "./mode";
 import { usePreference } from "./preferences";
 
@@ -82,7 +82,7 @@ export function useNavigation() {
         }
         // Another tab of the open queue is still the same panel.
         const opens = panels.some(
-          (key) => next[key] !== undefined && next[key] !== search[key] && !(key === "queue" && search.queue),
+          (key) => next[key] !== undefined && next[key] !== search[key] && !(key === "queue" && (search.queue || search.project)),
         );
         void router.navigate({
           to: paths[page],
@@ -114,12 +114,18 @@ export function useFilter<T extends string>(
   initial: T,
   accepts: (value: unknown) => value is T,
 ): [T, (value: T) => void] {
+  const router = useRouter();
   const { move } = useNavigation();
+  const [home] = useState(() => pageAt(router.state.location.pathname));
   const named = useRouterState({ select: (state): string | undefined => state.location.search[param] });
   const [kept, keep] = usePreference(key, initial, accepts);
   const linked = accepts(named) ? named : undefined;
   // Only a new address is news here. A choice made in the view is stored and sent to the address together.
   const follow = useEffectEvent(() => {
+    // The address moves on before the view it leaves is gone. What it names then belongs to the next view.
+    if (pageAt(router.state.location.pathname) !== home) {
+      return;
+    }
     if (linked !== undefined) {
       keep(linked);
     } else if (kept !== initial) {

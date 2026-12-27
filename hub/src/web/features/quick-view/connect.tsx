@@ -79,30 +79,35 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
   }
 }
 
-function KeepOrDiscard({ client, stay, close }: { client: ClientRef; stay: () => void; close: () => void }) {
-  const { refresh } = useHub();
-  const { id, kind } = client;
-  // Nobody holds this token, and it is new, because the hub refuses a second one for the same ID.
-  const discard = useMutation({
-    mutationFn: () => requests.revoke({ id, kind }),
-    onSuccess: () => {
-      refresh();
-      close();
-    },
-  });
+function KeepOrDiscard({
+  id,
+  used,
+  busy,
+  error,
+  stay,
+  discard,
+}: {
+  id: string;
+  used: boolean;
+  busy: boolean;
+  error: string;
+  stay: () => void;
+  discard: () => void;
+}) {
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => keep.current?.focus(), []);
   return (
     <div role="alert" className="tw:mt-5 tw:border-t tw:border-line tw:pt-3">
       <p className="tw:text-amber">
-        This token has not been saved, and the hub cannot show it again. Discarding it also removes {id} from the hub.
+        This token has not been saved, and the hub cannot show it again.{" "}
+        {used ? `${id} already answers with a newer token, so it stays connected.` : `Discarding it also removes ${id} from the hub.`}
       </p>
-      {discard.isError && <p role="alert">{message(discard.error)}</p>}
+      {error && <p role="alert">{error}</p>}
       <div className="actions tw:mt-0">
-        <button type="button" className="action" aria-disabled={discard.isPending} onClick={() => !discard.isPending && discard.mutate()}>
-          {discard.isPending ? "Discarding" : "Discard token"}
+        <button type="button" className="action" aria-disabled={busy} onClick={() => !busy && discard()}>
+          {busy ? "Discarding" : "Discard token"}
         </button>
-        <button type="button" className="action primary" ref={keep} onClick={stay}>
+        <button type="button" className="action primary" ref={keep} aria-disabled={busy} onClick={() => !busy && stay()}>
           Keep open
         </button>
       </div>
@@ -127,7 +132,7 @@ function Issued({
   requestClose: () => void;
   close: () => void;
 }) {
-  const { real, now } = useHub();
+  const { real, now, refresh } = useHub();
   const [copy, setCopy] = useState<"ready" | "copied" | "blocked">("ready");
   const [setup, setSetup] = useState<(typeof setups)[number]>("Rig module");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -139,6 +144,20 @@ function Issued({
   const host = real?.hosts.find((h) => h.id === id);
   const report: ReportState = host ? reportState(host, now) : { kind: "none" };
   const offers = host?.info?.offers.length ?? 0;
+  // Revoking clears when a machine was last heard, and this token never left the dialog. A machine that has answered since
+  // holds a token somebody issued for the same ID later.
+  const used = !saved && !!host?.seen;
+  const discard = useMutation({
+    mutationFn: async () => {
+      if (!used) {
+        await requests.revoke({ id, kind });
+      }
+    },
+    onSuccess: () => {
+      refresh();
+      close();
+    },
+  });
 
   useEffect(() => heading.current?.focus(), []);
 
@@ -155,6 +174,7 @@ function Issued({
         <button
           type="button"
           className="action primary tw:p-[7px] tw:text-(length:--fs-s)"
+          disabled={discard.isPending}
           onClick={() => {
             download(`${kind}.token`, token + "\n");
             onSaved();
@@ -167,6 +187,7 @@ function Issued({
           <button
             type="button"
             className="action tw:p-[7px] tw:text-(length:--fs-s)"
+            disabled={discard.isPending}
             onClick={() =>
               void navigator.clipboard.writeText(token).then(
                 () => {
@@ -278,13 +299,16 @@ function Issued({
       )}
       {leaving ? (
         <KeepOrDiscard
-          client={client}
+          id={id}
+          used={used}
+          busy={discard.isPending}
+          error={discard.isError ? message(discard.error) : ""}
           stay={() => {
             stay();
             // The button returns with the next paint. Without this, focus would fall out of the dialog's content.
             requestAnimationFrame(() => done.current?.focus());
           }}
-          close={close}
+          discard={discard.mutate}
         />
       ) : (
         <div className="actions">

@@ -22,7 +22,7 @@ function state(label: string, read: (rig: Status) => Word) {
     return rig ? read(rig) : { label: absent, tone: "muted" as const };
   };
   // The worst comes first.
-  const rank = (m: Device) => ["muted", "", "amber", "red"].indexOf(word(m).tone);
+  const rank = (m: Device) => (rigStatus(m.host) ? ["muted", "", "amber", "red"].indexOf(word(m).tone) : null);
   return { label, by: rank, className: (m: Device) => word(m).tone, cell: (m: Device) => word(m).label };
 }
 

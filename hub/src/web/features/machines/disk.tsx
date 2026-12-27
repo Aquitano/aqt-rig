@@ -21,11 +21,11 @@ export function DiskUse({ machine: m }: { machine: Device }) {
 
 export function Disk() {
   const { devices, open, now } = useHub();
-  const listed = useMachines();
+  const disks = devices.filter((m) => m.total > 0);
+  const listed = useMachines(disks);
   if (!devices.length) {
     return <Onboarding />;
   }
-  const disks = devices.filter((m) => m.total > 0);
   const low = disks.filter((m) => m.free < m.reserve).length;
   return (
     <section>
@@ -34,7 +34,7 @@ export function Disk() {
         <Records
           memory="disk"
           tools={listed.toggle}
-          rows={listed.devices.filter((m) => m.total > 0)}
+          rows={listed.devices}
           id={(m) => m.name}
           open={open}
           columns={[

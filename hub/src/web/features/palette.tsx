@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
 import { act, mac, requests, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
-import { offersAgain } from "../../domain/work";
+import { groupBy, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
 import { modelViews } from "./services/models";
@@ -46,7 +46,11 @@ function useEntries(): Array<Entry> {
   const [theme, setTheme] = useTheme();
   const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
   const waiting = devices.flatMap((machine) =>
-    [...new Set(machine.host.awaiting?.map((offer) => offer.project))].map((project) => ({ machine, project })),
+    Array.from(groupBy(machine.host.awaiting ?? [], (offer) => offer.project), ([project, offers]) => ({
+      machine,
+      project,
+      tasks: offers.map((offer) => offer.task).join(", "),
+    })),
   );
   const show = (machine: Device) => {
     setJobId(null);
@@ -119,12 +123,12 @@ function useEntries(): Array<Entry> {
         setJobId(job.id);
       },
     })),
-    ...waiting.map(({ machine, project }) => ({
+    ...waiting.map(({ machine, project, tasks }) => ({
       key: `approve ${project} ${machine.name}`,
       icon: <Check size={16} />,
       label: `Approve ${project} on ${machine.name}`,
       kind: "Action" as const,
-      note: "",
+      note: `Lets it run ${tasks}`,
       typed: true,
       go: () =>
         act(`${machine.name} takes jobs of ${project} now`, async () => {
@@ -135,7 +139,7 @@ function useEntries(): Array<Entry> {
     ...workload.workers.map(({ machine }) => {
       const held = machine.host.reserved;
       return {
-        key: `pause ${machine.name}`,
+        key: `${held ? "resume" : "pause"} ${machine.name}`,
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
@@ -172,27 +176,32 @@ function useEntries(): Array<Entry> {
   ];
 }
 
+const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+function matching(entries: ReadonlyArray<Entry>, query: string) {
+  const words = wordsOf(query);
+  return entries
+    .flatMap((entry) => {
+      const score = entry.typed && !words.length ? null : rank(entry, words);
+      return score === null ? [] : [{ entry, score }];
+    })
+    .toSorted((a, b) => a.score - b.score)
+    .slice(0, words.length ? most : entries.length)
+    .map(({ entry }) => entry);
+}
+
 /** Finds a view, machine, project, job or action by typing, and opens it with the keyboard alone. */
 export function Palette({ close }: { close: () => void }) {
   const entries = useEntries();
   const id = useId();
   const list = useRef<HTMLUListElement>(null);
   const [query, setQuery] = useState("");
-  const [at, setAt] = useState("");
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = entries
-    .flatMap((entry) => {
-      if (entry.typed && !words.length) {
-        return [];
-      }
-      const score = rank(entry, words);
-      return score === null ? [] : [{ entry, score }];
-    })
-    .toSorted((a, b) => a.score - b.score)
-    .slice(0, words.length ? most : entries.length)
-    .map(({ entry }) => entry);
-  // The fleet answers every few seconds and can move the entries, so the cursor stays with its entry.
-  const current = Math.max(0, found.findIndex((entry) => entry.key === at));
+  const [at, setAt] = useState(entries[0]?.key);
+  const words = wordsOf(query);
+  const found = matching(entries, query);
+  // The fleet answers every few seconds and can move, add or drop entries. The cursor stays with the entry it was on, and
+  // when that is gone nothing is chosen, so Enter never runs an action nobody read.
+  const current = found.findIndex((entry) => entry.key === at);
   useEffect(() => {
     list.current?.children[current]?.scrollIntoView({ block: "nearest" });
   }, [current]);
@@ -210,7 +219,7 @@ export function Palette({ close }: { close: () => void }) {
     }[event.key];
     if (next !== undefined) {
       event.preventDefault();
-      setAt(found[next]?.key ?? "");
+      setAt(found[next]?.key);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       choose(found[current]);
@@ -228,7 +237,7 @@ export function Palette({ close }: { close: () => void }) {
           role="combobox"
           aria-expanded={found.length > 0}
           aria-controls={`${id}list`}
-          aria-activedescendant={found.length ? `${id}${current}` : undefined}
+          aria-activedescendant={found[current] ? `${id}${current}` : undefined}
           aria-label="Search views, machines, projects, jobs and actions"
           autoComplete="off"
           spellCheck={false}
@@ -236,7 +245,7 @@ export function Palette({ close }: { close: () => void }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setAt("");
+            setAt(matching(entries, event.target.value)[0]?.key);
           }}
           onKeyDown={press}
         />
