@@ -114,7 +114,7 @@ function Readings({ machine: m }: { machine: Device }) {
         <b>{percent(at === null ? m.cpu : cpu[at])}</b>
         <span>Memory</span>
         <Usage values={ram} at={at} />
-        <b className={m.memoryFull ? "amber" : ""}>{percent(at === null ? m.ram : ram[at])}</b>
+        <b className={m.memoryFull && at === null ? "amber" : ""}>{percent(at === null ? m.ram : ram[at])}</b>
         <span>Disk</span>
         <DiskUse machine={m} />
       </span>

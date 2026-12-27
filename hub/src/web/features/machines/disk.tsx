@@ -28,9 +28,11 @@ export function Disk() {
   const low = disks.filter((m) => m.free < m.reserve).length;
   return (
     <section>
-      <div className="section-title">
-        <small className={low ? "amber" : ""}>{low ? `${low} below reserve` : "Every disk is above its reserve"}</small>
-      </div>
+      {disks.length > 0 && (
+        <div className="section-title">
+          <small className={low ? "amber" : ""}>{low ? `${low} below reserve` : "Every disk is above its reserve"}</small>
+        </div>
+      )}
       {disks.length ? (
         <Records
           rows={disks}

@@ -7,7 +7,7 @@ import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { memoryWarning, presentation } from "./findings";
 import { showJobs } from "./forge/forge";
 
-type Issue = {
+export type Issue = {
   key: string;
   severity: Finding["severity"];
   icon: Icon;
@@ -23,6 +23,15 @@ type Issue = {
 export function useIssues(): Array<Issue> {
   const { open, devices, findings, sources, now, jobs, workload } = useHub();
   const unoffered = jobs.filter((job) => job.state === "queued" && !takers(job, workload.workers).length);
+  // The hub sends only the newest queued jobs of a long queue.
+  const more = workload.queued > jobs.filter((job) => job.state === "queued").length ? "+" : "";
+  const reasons = [
+    ...new Set(
+      unoffered.map(({ project, task, pin }) =>
+        pin ? `${project} · ${task} is pinned to ${pin}, which does not offer it.` : `No machine offers ${project} · ${task}.`,
+      ),
+    ),
+  ];
   const health = routerHealth(sources, now);
   const { traffic } = sources;
   const routerIssue =
@@ -92,14 +101,8 @@ export function useIssues(): Array<Issue> {
             severity: "attention" as const,
             icon: Clock,
             who: "Forge",
-            label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length} queued jobs cannot start`,
-            message: [
-              ...new Set(
-                unoffered.map(({ project, task, pin }) =>
-                  pin ? `${project} · ${task} is pinned to ${pin}, which does not offer it.` : `No machine offers ${project} · ${task}.`,
-                ),
-              ),
-            ].join(" "),
+            label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
+            message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
             go: () => {
               showJobs("Queued");
               open("Forge");

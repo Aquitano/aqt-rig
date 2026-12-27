@@ -125,10 +125,10 @@ export const usage = ({ readings }: Pick<Host, "readings">, of: "cpu" | "ram", n
   lastHour(now).map((at) => readings[of][(at - readings.from) / minute] ?? null);
 
 const fullMemory = 95;
-/** Whether at least 95% of the memory was in use in every reading of the last five minutes, so one short peak does not count. */
-function memoryFull(host: Host, ram: number | null, now: number) {
-  const recent = usage(host, "ram", now).slice(-5).filter((n) => n !== null);
-  return ram !== null && recent.length >= 3 && [...recent, ram].every((n) => n >= fullMemory);
+/** Whether at least 95% of the memory was in use in each of the last five minutes. One minute may lack a reading. */
+function memoryFull(host: Host, now: number) {
+  const recent = usage(host, "ram", now).slice(-6).filter((n) => n !== null).slice(-5);
+  return recent.length === 5 && recent.every((n) => n >= fullMemory);
 }
 
 export function io(machine: Device, now = Date.now()) {
@@ -156,7 +156,7 @@ export function device(host: Host, now: number) {
     gpu: current?.gpu ?? null,
     memory: reading?.memory ?? 0,
     ram: current?.ram ?? null,
-    memoryFull: memoryFull(host, current?.ram ?? null, now),
+    memoryFull: current !== undefined && memoryFull(host, now),
     volume: reading?.volume ?? absent,
     free: reading?.free ?? 0,
     total: reading?.total ?? 0,

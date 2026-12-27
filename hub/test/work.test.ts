@@ -357,5 +357,6 @@ void test("memory counts as nearly full after five minutes, not after one peak o
   assert.equal(full([60, 96, 97, 96, 98, 97]), true);
   assert.equal(full([60, 60, 60, 60, 97]), false);
   assert.equal(full([97]), false);
+  assert.equal(full([96, 96, 97]), false);
   assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
 });

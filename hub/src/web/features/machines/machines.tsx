@@ -58,7 +58,7 @@ function percentage(m: Device, of: "cpu" | "ram", now: number, size?: string): R
     text: percent(value),
     of: value === null ? undefined : size,
     by: value,
-    meter: value === null ? { value, note: "" }     : { value, peak, low, note: `Peak ${percent(peak)}` },
+    meter: value === null ? { value, note: "" } : { value, peak, low, note: `Peak ${percent(peak)}` },
   };
 }
 
@@ -200,7 +200,7 @@ export function Telemetry() {
                   role="cell"
                   key={columns[mode][i]}
                   data-label={columns[mode][i]}
-                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""} ${columns[mode][i] === "GPU" && meter?.value === null ? "tw:max-md:hidden" : ""}`}
+                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""} ${columns[mode][i] === "GPU" && meter?.value === null ? "tw:max-md:sr-only" : ""}`}
                 >
                   {meter ? <Meter text={text} of={of} {...meter} /> : text}
                 </td>
@@ -211,7 +211,7 @@ export function Telemetry() {
                 className={`numeric ${syncWord(m).tone}`}
               >
                 {syncWord(m).tone && syncWord(m).label && <span className="tw:block">{syncWord(m).label}</span>}
-                {ago(now, m.syncAt)}
+                {(m.syncAt !== null || !syncWord(m).label) && ago(now, m.syncAt)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>

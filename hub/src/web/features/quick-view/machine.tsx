@@ -119,7 +119,7 @@ function Vitals({ m }: { m: Device }) {
             <span>
               {name} <small>{at === null ? note : minuteLabel(at, minutes)}</small>
             </span>
-            <b className={of === "ram" && m.memoryFull ? "amber" : ""}>{percent(at === null ? m[of] : series[of][at])}</b>
+            <b className={of === "ram" && m.memoryFull && at === null ? "amber" : ""}>{percent(at === null ? m[of] : series[of][at])}</b>
             <Usage values={series[of]} at={at} label={summary(name, series[of])} />
           </div>
         ))}
@@ -458,7 +458,7 @@ export function MachineDialog({ id }: { id: string }) {
         </div>
       )}
       <Findings m={m} />
-          {m.memoryFull && <MemoryWarning m={m} />}
+      {m.memoryFull && <MemoryWarning m={m} />}
       {m.host.info && (
         <>
           <Vitals m={m} />

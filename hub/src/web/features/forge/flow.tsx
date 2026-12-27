@@ -12,8 +12,9 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import type { Job } from "../../../contract";
 import { percent } from "../../../domain/fleet";
-import { blocked, groupBy, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
+import { blocked, groupBy, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
 import { holdOf, workerWord } from "../words";
@@ -40,7 +41,14 @@ export function links(
   projects: ReadonlyArray<ProjectQueue>,
   workers: ReadonlyArray<Worker>,
   recipes: ReadonlyArray<Recipe>,
+  jobs: ReadonlyArray<Job>,
 ): Array<Link> {
+  // A queued job waits for each machine that offers it and cannot take it now, or for the one it is pinned to.
+  const awaited = new Set(
+    jobs
+      .filter((job) => job.state === "queued")
+      .flatMap((job) => takers(job, workers).flatMap(({ worker, block }) => (block ? [`${job.project}\n${worker.machine.name}`] : []))),
+  );
   const offers = groupBy(recipes, (recipe) => recipe.project);
   const loads = workers.map((w) => {
     const load = new Map<string, { running: number; publishing: number }>();
@@ -76,11 +84,10 @@ export function links(
           ...(load.publishing ? [link("publishing", load.publishing)] : []),
         ];
       }
-      const blocks = (offers.get(p.name) ?? []).map((recipe) => blocked(w, recipe)).filter((block) => block !== "unavailable");
-      if (pins.has(name) || (p.waiting > 0 && blocks.length > 0 && !blocks.includes(null))) {
+      if (pins.has(name) || awaited.has(`${p.name}\n${name}`)) {
         return [link("waiting", 1)];
       }
-      return blocks.includes(null) ? [link("available", 1)] : [];
+      return offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
     });
   });
 }
@@ -321,6 +328,7 @@ export function Flow({
   project: (name: string) => void;
 }) {
   const {
+    jobs,
     workload: { projects, recipes },
   } = useHub();
   const [focus, setFocus] = useState<string | null>(null);
@@ -331,9 +339,9 @@ export function Flow({
 
   // Every fleet snapshot builds a new graph. The paths are rebuilt only when what is drawn changes, never for a hover or a tick.
   const next = useMemo(() => {
-    const graph = { list: links(projects, workers, recipes), rows: projects.length, targets: workers.length };
+    const graph = { list: links(projects, workers, recipes, jobs), rows: projects.length, targets: workers.length };
     return { graph, signature: JSON.stringify(graph) };
-  }, [projects, workers, recipes]);
+  }, [projects, workers, recipes, jobs]);
   const graph = useStable(next.graph, next.signature);
   const shapes = useMemo(
     () => (width && height ? graph.list.map((l) => shape(l, graph.rows, graph.targets, width, height)) : []),

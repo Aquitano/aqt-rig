@@ -95,7 +95,8 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const { sources, refresh, real, revision, open } = useHub();
-  const failing = useIssues().filter((issue) => issue.severity === "failing").length;
+  const issues = useIssues();
+  const failing = issues.filter((issue) => issue.severity === "failing").length;
   useSearchKey();
   const { connection, stale, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
@@ -130,7 +131,7 @@ function Frame() {
       >
         Skip to the view
       </a>
-      <Sidebar />
+      <Sidebar issues={issues} />
       <header className="tw:border-b tw:border-line tw:xl:hidden">
         <div
           className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
@@ -143,7 +144,7 @@ function Frame() {
             <Mark />
             Argus
           </Link>
-          <Navigation />
+          <Navigation issues={issues} />
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>

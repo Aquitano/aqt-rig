@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { listedViews } from "./features/services/models";
+import type { Issue } from "./features/issues";
 import { IssueCount } from "./navigation";
 import { mac, pageAt, paths, useHub, type Page } from "./hub";
 import { Mark } from "./ui/brand";
@@ -9,7 +10,7 @@ import { pageIcons, Search } from "./ui/icons";
 const machines = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
 /** Every view of the dashboard, one click away. A narrow screen shows Navigation and the views under the title instead. */
-export function Sidebar() {
+export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
   const { open, sources, workload } = useHub();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const models = listedViews(sources, page);
@@ -36,10 +37,7 @@ export function Sidebar() {
         <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
       <nav aria-label="Views">
-        {item(
-          "Overview",
-          <IssueCount />,
-        )}
+        {item("Overview", <IssueCount issues={issues} />)}
         {item(
           "Forge",
           active > 0 && (
