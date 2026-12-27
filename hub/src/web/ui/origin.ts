@@ -1,0 +1,61 @@
+/**
+ * The entry of a list that a dialog was opened from. J and K go on from it, and closing the dialog goes back to it.
+ * The entries keep the order they had then, because a list can sort by a value that moves.
+ */
+type Origin = { entries: ReadonlyArray<HTMLElement>; at: number };
+
+/** Everything in a view or panel that stands for one thing and opens it. */
+const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button";
+
+export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElement>(stops)].filter((entry) => entry.checkVisibility());
+
+// What was pressed last, until the dialog it opens takes it.
+let pressed: Origin | null = null;
+const origins = new WeakMap<Element, Origin>();
+
+export function notePress(event: MouseEvent) {
+  const path = event.composedPath();
+  const entry = entriesIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
+  const list = entry?.closest("tbody, section, dialog");
+  // The entries that lead to another view open no panel.
+  const entries = list ? entriesIn(list).filter((one) => !one.dataset.leaves) : [];
+  pressed = entry && entries.includes(entry) ? { entries, at: entries.indexOf(entry) } : null;
+}
+
+/** Gives a dialog that is about to open the entry it was opened from, and that entry the focus. */
+export function takeOrigin(dialog: Element) {
+  if (pressed) {
+    origins.set(dialog, pressed);
+    pressed.entries[pressed.at].focus({ preventScroll: true });
+    pressed = null;
+  }
+}
+
+/** The nearest entry still listed on one side of a dialog's own. */
+function near({ entries, at }: Origin, by: 1 | -1) {
+  const { opens } = entries[at].dataset;
+  // A machine can be listed twice, and its second entry opens what is open already.
+  const next = (entry: HTMLElement) => entry.isConnected && (!opens || entry.dataset.opens !== opens);
+  return by > 0 ? entries.findIndex((entry, i) => i > at && next(entry)) : entries.findLastIndex((entry, i) => i < at && next(entry));
+}
+
+/** Where focus goes when a dialog closes and its own entry left the list. */
+export function heir(dialog: Element) {
+  const origin = origins.get(dialog);
+  return origin && (origin.entries[near(origin, 1)] ?? origin.entries[near(origin, -1)]);
+}
+
+/** Whether the dialog was opened from a list that is still there. */
+export const isListed = (dialog: Element) => !!origins.get(dialog)?.entries.some((entry) => entry.isConnected);
+
+/** Opens the entry before or after a dialog's own in its place. */
+export function follow(dialog: Element, by: 1 | -1) {
+  const origin = origins.get(dialog);
+  const at = origin ? near(origin, by) : -1;
+  if (origin && at >= 0) {
+    // What Escape does. A panel under this one stays.
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    origin.entries[at].click();
+    pressed = { entries: origin.entries, at };
+  }
+}

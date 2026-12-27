@@ -4,7 +4,7 @@ import { absent, count, total } from "../../../domain/fleet";
 import { groupBy } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
-import { Bars, Coin, Down, Up } from "../../ui/icons";
+import { Bars, Coin, Down } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { Records, type Column } from "../records";
 import { ago, turnstashId, useChoice } from "../shared";
@@ -41,7 +41,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
           cell: (m) => (
             <>
               {m.name}
-              <small className="machine-id">{m.id === m.name ? "" : m.id}</small>
+              <small className="machine-id">{m.id === m.name || workers.has(m.id) ? "" : m.id}</small>
             </>
           ),
         },
@@ -79,7 +79,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", by: (m) => m.modelId, cell: (m) => <b>{m.modelId}</b> },
-  { label: "Sent through", by: (m) => m.route, cell: (m) => m.route ?? absent },
+  { label: "Sent through", by: (m) => m.route, cell: (m) => (m.route === "cliproxy" ? "CLIProxyAPI" : (m.route ?? absent)) },
   { label: "Requests", numeric: true, by: (m) => m.requests, cell: (m) => number(m.requests) },
   { label: "Input", numeric: true, by: (m) => m.inputTokens, cell: (m) => number(m.inputTokens) },
   { label: "Output", numeric: true, by: (m) => m.outputTokens, cell: (m) => number(m.outputTokens) },
@@ -128,15 +128,9 @@ export function Tokens() {
       <div className="metrics compact">
         <Metric
           icon={Down}
-          label="Input tokens · 24h"
-          value={count(overall.inputTokens)}
-          sub={`${count(overall.cacheReadTokens)} cache reads`}
-        />
-        <Metric
-          icon={Up}
-          label="Output tokens · 24h"
-          value={count(overall.outputTokens)}
-          sub={`${count(overall.reasoningTokens)} reasoning`}
+          label="Tokens · 24h"
+          value={count(overall.inputTokens + overall.outputTokens)}
+          sub={`${count(overall.inputTokens)} in, ${count(overall.outputTokens)} out, ${count(overall.cacheReadTokens)} from cache`}
         />
         <Metric
           icon={Bars}
@@ -146,14 +140,24 @@ export function Tokens() {
         />
         <Metric
           icon={Coin}
-          label="At API prices · 24h"
+          label="Value at API prices"
           value={usd(overall.costUsd)}
-          sub={plans ? `Your plans cost ${plans}` : "An estimate, not a bill"}
+          sub="24 hours without your plans"
+        />
+        <Metric
+          icon={Coin}
+          label="You pay for plans"
+          value={plans || absent}
+          sub={plans ? "Their share of 24 hours" : "Add your plans in Turnstash"}
         />
       </div>
+      <p className="explain">
+        The value at API prices is what this usage would have cost without your plans. The numbers come from Turnstash, which records your
+        coding agents’ sessions.
+      </p>
       <div className="overview-columns">
         <Chart
-          title={priced ? "Daily cost" : "Daily tokens"}
+          title={priced ? "Daily value at API prices" : "Daily tokens"}
           labels={priced ? ["At API prices"] : ["Input", "Output"]}
           samples={recent.map((d) => (priced ? [d.costUsd] : [d.inputTokens, d.outputTokens]))}
           summary={
@@ -171,12 +175,12 @@ export function Tokens() {
               <Tabs label="Daily chart" choices={charted} value={chart} onChange={setChart} />
             </>
           }
-          caption="Turnstash, your session archive"
+          caption="Last 14 days"
           detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}
         />
         <section>
           <div className="section-title">
-            <h2>Cost by model</h2>
+            <h2>Value by model</h2>
             <small>
               24 hours{overall.unpricedRequests > 0 && ` · ${number(overall.unpricedRequests)} calls without a price`}
             </small>
@@ -211,14 +215,13 @@ export function Tokens() {
         ))}
       {by === "Subscriptions" && !!subscriptions?.length && (
         <p className="explain">
-          Turnstash prorates your plans over this period. The amount at API prices is what the same usage would
-          have cost without a plan. Each amount keeps its original currency.
+          What your plans cost is their price for this period only. Each amount keeps its original currency.
         </p>
       )}
       {by === "Machines" && (
         <p className="explain">
-          Set the worker’s <code>turnstashId</code> to the ID under its Turnstash name. Last seen reflects contact
-          with Turnstash. A shared session can appear on multiple machines.
+          To link a machine, set <code>turnstashId</code> in its worker config to the ID under its name here. Last seen is when
+          Turnstash last heard from it. A session used on two machines counts on both.
         </p>
       )}
     </>

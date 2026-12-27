@@ -4,7 +4,7 @@ import { routerHealth } from "../../domain/traffic";
 import { takers, unopened } from "../../domain/work";
 import { useHub, useSeenJobs, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
-import { memoryWarning, presentation } from "./findings";
+import { cause, memoryWarning, presentation } from "./findings";
 import { jobStates } from "./words";
 
 export type Issue = {
@@ -61,7 +61,7 @@ export function useIssues(): Array<Issue> {
         machine,
         who: id,
         label: presentation(top).label,
-        message: rest.length ? `${top.message} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : top.message,
+        message: rest.length ? `${cause(top)} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : cause(top),
         since: top.since,
         go: () => machine && open(machine),
       };
@@ -116,8 +116,9 @@ export function useIssues(): Array<Issue> {
             who: "Forge",
             label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
             message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
-            leaves: true,
-            go: () => visit("Forge", "Queued"),
+            ...(unoffered.length === 1
+              ? { go: () => setJobId(unoffered[0].id) }
+              : { leaves: true, go: () => visit("Forge", "Queued") }),
           },
         ]
       : []),

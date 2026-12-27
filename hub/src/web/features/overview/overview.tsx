@@ -47,7 +47,7 @@ function Attention() {
         </p>
       )}
       {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, leaves, go }, i) => (
-        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} onClick={go}>
+        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={machine?.name} onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}

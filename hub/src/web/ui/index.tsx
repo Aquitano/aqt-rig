@@ -4,6 +4,7 @@ import { Copy, type Icon } from "./icons";
 
 import { say, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
+import { heir, takeOrigin } from "./origin";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
 
@@ -92,20 +93,6 @@ export function Tabs<T extends string>({
   );
 }
 
-let next: HTMLElement | null = null;
-
-/** Names the control that focus goes back to from the dialog about to open, where nobody pressed that control. */
-export function returnTo(control: HTMLElement) {
-  next = control;
-}
-
-let neighbours: ReadonlyArray<HTMLElement> = [];
-
-/** Names the entries beside the one a dialog opens from, for when closing it finds that entry gone from its list. */
-export function beside(entries: ReadonlyArray<HTMLElement>) {
-  neighbours = entries;
-}
-
 /** The base of every window over the page: focus goes in, stays in, and returns to where it came from. */
 export function Dialog({
   className,
@@ -124,10 +111,17 @@ export function Dialog({
   // the control that opened it.
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    next?.focus({ preventScroll: true });
-    next = null;
+    takeOrigin(dialog);
     dialog.showModal();
-    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector("h2"))?.focus();
+    // After a reload a view can bring its own panel later than what was open over it. The document has them in order.
+    for (const over of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
+      if (dialog.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        over.close();
+        over.showModal();
+      }
+    }
+    const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? dialog;
+    (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
     return () => {
       dialog.close();
       const active = document.activeElement;
@@ -136,7 +130,8 @@ export function Dialog({
       }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
       const below = [...document.querySelectorAll("dialog[open]")].at(-1);
-      const target = below?.querySelector("button") ?? neighbours.find((entry) => entry.isConnected) ?? document.getElementById("content");
+      const near = heir(dialog);
+      const target = near && near.closest("dialog") === (below ?? null) ? near : (below?.querySelector("button") ?? document.getElementById("content"));
       target?.focus({ preventScroll: true });
     };
   }, []);
@@ -359,7 +354,7 @@ export function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** A button for what cannot be taken back. The first press asks, and only a second one acts. */
+/** A button for what cannot be taken back. The first press asks, and only a second one acts. A held key or a double click is one press. */
 export function Twice({ ask, act, busy, className, children, label }: {
   ask: string;
   act: () => void;
@@ -377,8 +372,9 @@ export function Twice({ ask, act, busy, className, children, label }: {
       aria-label={asked ? ask : label}
       aria-disabled={busy}
       onBlur={() => setAsked(false)}
-      onClick={() => {
-        if (busy) {
+      onKeyDown={(event) => event.repeat && event.preventDefault()}
+      onClick={(event) => {
+        if (busy || event.detail > 1) {
           return;
         }
         setAsked(!asked);

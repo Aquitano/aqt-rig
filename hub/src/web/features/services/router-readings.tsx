@@ -33,34 +33,18 @@ export function RouterReadings() {
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   return (
     <>
-      <div className="metrics">
-        <Metric
-          label="Models"
-          value={models ?? absent}
-          sub={catalog ? `From ${owners} ${owners === 1 ? "company" : "companies"}` : "The list did not load"}
-        />
-        {t ? (
-          <>
-            <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
-            <Metric
-              label="Success"
-              value={<span className={successTone(t)}>{success(t)}</span>}
-              sub={`${t.failed} failed`}
-            />
-            <Metric
-              label="First token"
-              value={ms(t.first)}
-              sub={`Median · ${t.streams} ${t.streams === 1 ? "stream" : "streams"}`}
-            />
-          </>
-        ) : (
-          <>
-            <Metric label="Companies" value={owners} sub="Whose models you can call" />
-            <Metric label="Checks" value={checks} sub="Of the model list, last hour" />
-            <Metric label="Slowest check" value={ms(peak)} sub="Last hour" />
-          </>
-        )}
-      </div>
+      {t && (
+        <div className="metrics">
+          <Metric
+            label="Models"
+            value={models ?? absent}
+            sub={catalog ? `From ${owners} ${owners === 1 ? "company" : "companies"}` : "The list did not load"}
+          />
+          <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
+          <Metric label="Success" value={<span className={successTone(t)}>{success(t)}</span>} sub={`${t.failed} failed`} />
+          <Metric label="First token" value={ms(t.first)} sub={`Median · ${t.streams} ${t.streams === 1 ? "stream" : "streams"}`} />
+        </div>
+      )}
       <div className="overview-columns router-columns">
         {show === "Model list" ? (
           <Chart
@@ -134,12 +118,7 @@ export function RouterReadings() {
               </Detail>
             </>
           ) : (
-            <>
-              <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
-              <p className="explain">
-                Argus only loads the model list so far. It can also measure the calls. The README of the hub says how.
-              </p>
-            </>
+            <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
           )}
           {catalog?.panel && (
             <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>

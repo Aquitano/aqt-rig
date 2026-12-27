@@ -1,4 +1,4 @@
-import type { Finding, HubCode } from "../../contract";
+import type { Finding, Host, HubCode } from "../../contract";
 import { capacity, percent, type Device } from "../../domain/fleet";
 import { Bot, Branch, Database, Monitor, Pulse, Wrench, type Icon } from "../ui/icons";
 
@@ -34,13 +34,6 @@ const conflict: Remedy = {
 
 // What Rig's own skill says to do for each code, in skills/aqt-rig/codes.md.
 const remedies = new Map<string, Remedy>([
-  [
-    "offline",
-    {
-      next: "Wake the machine. If it is on, see whether its worker runs. This is the command for a worker Rig installed.",
-      run: "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status",
-    },
-  ],
   ["reboot-required", { next: "Restart it when no job runs. Pause new jobs first if it is busy." }],
   ["apply-failed", { next: "This lists what fails. Fix that, then run aqt-rig apply.", run: "aqt-rig apply --dry-run" }],
   ["files-unchecked", { next: "This names what is wrong in the config.", run: "aqt-rig validate" }],
@@ -53,16 +46,36 @@ const remedies = new Map<string, Remedy>([
   ["upgrade-failed", { next: "This shows why, without changing anything. Then run aqt-rig upgrade.", run: "aqt-rig upgrade --dry-run" }],
 ]);
 
+// An old Rig whose timer holds the path of its binary. The hub's message says the steps in a sentence.
+const isOldRig = ({ code, message }: Finding) => code === "report-rejected" && message.includes("timer off");
+
+/** What is wrong, without the steps that `remedy` lists. */
+export const cause = (finding: Finding) => (isOldRig(finding) ? finding.message.split(" Upgrade Rig")[0] : finding.message);
+
+/** When a machine whose worker is silent still sent a Rig report, if it did. */
+export function aliveSince({ lastReport, seen }: Host) {
+  return lastReport && seen && lastReport.at > seen + 60_000 ? lastReport.at : null;
+}
+
 /** What to do about a finding. A code nobody wrote a remedy for keeps the command the hub sent. */
-export function remedy({ code, check, message }: Finding, { free, reserve, sync }: Device): Remedy | null {
+export function remedy(finding: Finding, { free, reserve, sync, os, host }: Device): Remedy | null {
+  const { code, check, message } = finding;
   if (code === "sync-stopped" && sync === "conflict") {
     return conflict;
   }
-  // An old Rig whose timer holds the path of its binary, as the hub's message says.
-  if (code === "report-rejected" && message.includes("timer off")) {
+  if (isOldRig(finding)) {
     return {
-      next: "These are the steps. Upgrade Rig the way you installed it.",
+      next: "Upgrade Rig the way you installed it. The timer keeps the path of the old one, so switch it off before and on after.",
       run: "aqt-rig timer off\n# upgrade aqt-rig here\naqt-rig --version\naqt-rig timer on",
+    };
+  }
+  if (code === "offline") {
+    return {
+      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, see" : "See"} whether its worker runs. This is the command for a worker Rig installed.`,
+      run:
+        os === "windows"
+          ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json" service status`
+          : "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status",
     };
   }
   if (code === "disk-below-reserve") {
@@ -71,7 +84,17 @@ export function remedy({ code, check, message }: Finding, { free, reserve, sync 
   if (code === "disk-nearly-full") {
     return { next: "Free up space before jobs or updates fail." };
   }
-  return remedies.get(code) ?? (check ? { next: check.includes("--version") ? "Upgrade Rig as described. Then this shows the new version." : "This shows the details.", run: check } : null);
+  const known = remedies.get(code);
+  if (known || !check) {
+    return known ?? null;
+  }
+  const upgrades = /upgrade/i.test(message);
+  const next = !check.includes("--version")
+    ? "This shows the details."
+    : upgrades
+      ? "Upgrade Rig as described. Then this shows the new version."
+      : "This shows which Rig it runs.";
+  return { next, run: check };
 }
 
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */

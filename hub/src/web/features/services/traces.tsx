@@ -2,7 +2,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
 import { useFilter, useHub } from "../../hub";
-import { Detail, Metric, Sheet } from "../../ui";
+import { CopyButton, Detail, Metric, Sheet } from "../../ui";
 import { isText, Records } from "../records";
 import { ago, Search } from "../shared";
 import { stamp } from "../time";
@@ -112,11 +112,10 @@ export function Traces() {
       />
       {!sessions.length && <p className="empty">No matching sessions.</p>}
       {selected && (
-        <Sheet wide title={selected.projectKey || "Session trace"} close={() => setTraceId(null)}>
-          <p>{selected.id}</p>
+        <Sheet key={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
           <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">
             <section>
-              <h3>Turnstash</h3>
+              <h3>Session</h3>
               <Detail name="Provider">{selected.provider}</Detail>
               <Detail name="Machines">{machines(selected)}</Detail>
               <Detail name="Branch">{selected.gitBranch ?? absent}</Detail>
@@ -126,6 +125,9 @@ export function Traces() {
               <Detail name="Messages">{selected.messageCount}</Detail>
               <Detail name="Requests">{selected.requestCount}</Detail>
               <Detail name="At API prices">{usd(selected.costUsd)}</Detail>
+              <Detail name="Session ID">
+                <code>{selected.id.slice(0, 8)}</code> <CopyButton text={selected.id} label="Copy session ID" />
+              </Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
               {data.url && (
                 <div className="actions">

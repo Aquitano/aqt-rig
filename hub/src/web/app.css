@@ -116,6 +116,7 @@ small { font-size: var(--fs-s); color: var(--muted) }
 code, pre { font: var(--fs-s)/1.55 var(--mono) }
 code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
 :is(th, td).numeric { text-align: right }
+.numeric + :is(th, td):not(.numeric) { padding-left: 32px }
 .lucide { stroke-width: 1.7 }
 .lucide, .pixel { flex: none; vertical-align: middle }
 .green { color: var(--green) }
@@ -450,6 +451,11 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 .find { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
 .find:hover { background: var(--current) }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
+@media (min-width: 1100px) {
+  /* Beside a panel, not across its edge. */
+  body:has(dialog.sheet[open]) .toast { left: calc(50vw - 320px) }
+  body:has(dialog.sheet.wide[open]) .toast { left: calc(50vw - 450px) }
+}
 .table-tools { display: flex; flex-wrap: wrap; gap: 0 8px }
 .table-tools > * { margin-bottom: 8px }
 .shortcuts { margin: 0 }
@@ -499,7 +505,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .palette li[data-asked] { flex-wrap: wrap; row-gap: 2px }
 .palette li[data-asked] > span:not(.sigil) { flex: 1; max-width: none }
-.palette li[data-asked] > small { flex: 1 0 100%; margin-left: 32px; white-space: normal }
+.palette li[data-asked] > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
 .palette .search button:not(:focus-visible) { outline: 0 }
 .palette .search .icon-btn { display: none }
 @media (pointer: coarse) {
@@ -507,7 +513,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .palette .search .icon-btn { display: grid }
   .palette li { flex-wrap: wrap; gap: 0 12px; padding-block: 8px }
   .palette li > span:not(.sigil) { flex: 1; max-width: none; white-space: normal }
-  .palette li > small { flex: 1 0 100%; margin-left: 32px; white-space: normal }
+  .palette li > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
 }
 .palette li > small .dot { width: 6px; height: 6px; margin-right: 6px }
 .palette p { margin: 0; padding: 22px 16px; font-size: var(--fs); color: var(--muted) }

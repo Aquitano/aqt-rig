@@ -6,8 +6,8 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
 import { hasFailed, offersAgain, overdue, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { message, markSeen, requests, useHub, useSeenJobs } from "../../hub";
-import { Badge, CopyButton, Fact, Pill, Sheet, Tabs } from "../../ui";
+import { message, markSeen, requests, say, useHub, useSeenJobs } from "../../hub";
+import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { useSort } from "../records";
 import { blocks, jobStates, waitWord } from "../words";
 import { elapsed, momentOf, span } from "../time";
@@ -48,6 +48,9 @@ function Ago({ at }: { at: number }) {
   return since(at, useHub().now);
 }
 
+// From waiting to lost, so sorting starts with what went wrong.
+const states = Object.keys(jobStates);
+
 const none = <p className="empty">No jobs in this view.</p>;
 
 export function Jobs({
@@ -72,7 +75,7 @@ export function Jobs({
       { label: "Job", by: (j) => `${j.project} ${j.task}` },
       { label: "Commit", by: (j) => j.commit },
       { label: "Machine", by: (j) => j.worker ?? j.pin },
-      { label: "State", by: (j) => jobStates[j.state].label },
+      { label: "State", by: (j) => states.indexOf(j.state) },
       { label: "Duration", by: (j) => (j.started === null ? null : (j.finished ?? now) - j.started) },
       { label: "Submitted", by: (j) => j.created },
     ],
@@ -216,7 +219,7 @@ function Queue({
                 disabled={history.isFetchingNextPage}
                 onClick={() => void history.fetchNextPage()}
               >
-                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · ${list.length} loaded`}
+                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · the order covers the ${list.length} loaded`}
               </button>
             )
           )
@@ -266,11 +269,14 @@ export function QueueDialog({
     >
       <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
       <div className="forge-queue">
+        {section === "Publishing" && <p>{publishing}</p>}
         <Queue section={section} project={project} snapshot={snapshot} />
       </div>
     </Sheet>
   );
 }
+
+const publishing = "A job publishes when its command is done and it sends the last of its output to the hub.";
 
 type Output = JobDetail & { trimmed: boolean; parts: ReadonlyArray<{ at: number; text: string }> };
 
@@ -321,13 +327,17 @@ export function JobDialog({ id }: { id: string }) {
   const failed = !!job && hasFailed(job);
   const opened = useSeenJobs();
   const seen = opened.includes(id);
+  const kept = opened.includes(`!${id}`);
   // Whether it would be under Needs attention had nobody opened it.
   const asks = unsettled(jobs, opened.filter((other) => other !== id), now).some((other) => other.id === id);
   useEffect(() => {
-    if (failed) {
-      markSeen(id);
+    if (!failed || kept) {
+      return;
     }
-  }, [failed, id]);
+    // Stepping past it with J is not reading it.
+    const read = setTimeout(() => markSeen(id), 3000);
+    return () => clearTimeout(read);
+  }, [failed, kept, id]);
   useEffect(() => {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
@@ -367,14 +377,15 @@ export function JobDialog({ id }: { id: string }) {
             <CopyButton text={job.id} label="Copy job ID" />
           </span>
           {job.finished === null && (
-            <button
-              type="button"
+            <Twice
               className="action"
-              disabled={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
-              onClick={() => stopping.mutate()}
+              label="Cancel job"
+              ask={job.worker ? `Stop it on ${job.worker}` : "Take it out of the queue"}
+              busy={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
+              act={() => stopping.mutate()}
             >
               {job.state === "cancelling" ? "Cancelling…" : "Cancel job"}
-            </button>
+            </Twice>
           )}
           <RunAgain job={job} />
         </>
@@ -384,9 +395,13 @@ export function JobDialog({ id }: { id: string }) {
       <JobFacts job={job} />
       {asks && (
         <p className="seen">
-          {seen ? "You opened it, so it left Needs attention on this device." : "It stays under Needs attention."}{" "}
-          <button type="button" className="blue" onClick={() => markSeen(id, !seen)}>
-            {seen ? "Keep it there" : "Remove it"}
+          {kept
+            ? "It stays under Needs attention until you remove it or it passes."
+            : seen
+              ? "You read it, so it left Needs attention on this device."
+              : "It leaves Needs attention in a moment."}{" "}
+          <button type="button" className="blue" onClick={() => markSeen(id, kept)}>
+            {kept ? "Remove it" : "Keep it there"}
           </button>
         </p>
       )}
@@ -396,6 +411,7 @@ export function JobDialog({ id }: { id: string }) {
           <p>{job.error}</p>
         </div>
       )}
+      {job.state === "publishing" && <p>{publishing}</p>}
       {job.state === "queued" ? (
         <Wait job={job} />
       ) : (
@@ -452,8 +468,14 @@ function Wait({ job }: { job: Job }) {
   const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices);
   const moving = useMutation({
     mutationFn: async () => {
-      await cancel(job.id);
+      if ((await requests.job(job.id)).state !== "queued") {
+        throw new Error("It no longer waits, so it was not sent again.");
+      }
+      // Sent first, so a hub that refuses the new job leaves the old one in the queue.
       await submit({ project: job.project, label: job.task, commit: job.commit });
+      await cancel(job.id).catch((error: unknown) =>
+        say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
+      );
     },
   });
   const offers = takers(job, workload.workers);
@@ -473,7 +495,7 @@ function Wait({ job }: { job: Job }) {
             {movable && (
               <>
                 <p className="next">
-                  <b>Next</b> Other machines offer it. This cancels the job and sends it again without a chosen machine.
+                  <b>Next</b> Other machines offer it. This sends the job again without a chosen machine and cancels this one.
                 </p>
                 <button type="button" className="action" aria-disabled={moving.isPending} onClick={() => !moving.isPending && moving.mutate()}>
                   Send to any machine

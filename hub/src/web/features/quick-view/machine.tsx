@@ -21,7 +21,7 @@ import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
 import { message, requests, say, useHub } from "../../hub";
-import { memoryWarning, presentation, remedy } from "../findings";
+import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, standing } from "../shared";
@@ -50,9 +50,8 @@ import { BadgeChooser, Code, CopyButton, Detail, Fact, Glyph, Pill, Sheet, Twice
 
 function Findings({ m }: { m: Device }) {
   const { now } = useHub();
-  const { lastReport, seen } = m.host;
-  const aliveAt = lastReport && seen && lastReport.at > seen + 60_000 ? lastReport.at : null;
-  const problems = m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding) }));
+  const aliveAt = aliveSince(m.host);
+  const problems = m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding), message: cause(finding) }));
   return (
     <>
       {problems.map(({ icon: Icon, label, severity, since, message: text, code, guide, next, run }, i) => (
@@ -287,7 +286,7 @@ function Awaiting({ host }: { host: Host }) {
         >
           Approve
         </Twice>
-        {change.isError && <p role="alert">{message(change.error)}</p>}
+        {change.isError && change.variables.project === project && <p role="alert">{message(change.error)}</p>}
       </div>
     </div>
   ));

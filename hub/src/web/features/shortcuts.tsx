@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import type { Sources } from "../../contract";
 import { mac, sectionOf, setPanel, useHub, type Page } from "../hub";
-import { beside, Modal, returnTo } from "../ui";
+import { Modal } from "../ui";
+import { entriesIn, follow, isListed, notePress } from "../ui/origin";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -18,50 +19,10 @@ const goes = new Map<string, Page>([
   ["s", "Machine access"],
 ]);
 
-/** Everything in a view or panel that stands for one thing and opens it. */
-const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button";
-
-const listIn = (scope: Element) => [...scope.querySelectorAll<HTMLElement>(stops)].filter((stop) => stop.checkVisibility());
-
-// The row or card a panel was opened from: the list it is in, its place there and the view.
-let opener: { stop: Element; list: Element; at: number; view: string } | null = null;
-
 const content = () => document.getElementById("content") ?? document.body;
-const view = () => location.hash.split("?", 1)[0];
-
-function remember(event: MouseEvent) {
-  const path = event.composedPath();
-  const stop = listIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
-  if (stop) {
-    const list = stop.closest("tbody, section, dialog") ?? content();
-    const entries = panelsIn(list);
-    const at = entries.indexOf(stop);
-    opener = { stop, list, at, view: view() };
-    beside([entries[at + 1], entries[at - 1]].filter(Boolean));
-  }
-}
-
-/** The entries of a list that open a panel. The others lead to another view. */
-const panelsIn = (list: Element) => listIn(list).filter((stop) => !stop.dataset.leaves);
-
-/** Opens the next entry of the list under a panel in place of the one it shows. */
-function follow(by: 1 | -1, close: () => void) {
-  if (!opener?.list.isConnected || opener.view !== view()) {
-    return;
-  }
-  const list = panelsIn(opener.list);
-  const now = list.findIndex((stop) => opener?.stop.contains(stop));
-  // Opening a failed job takes its row away, and the one after it then has its place.
-  const next = list[now < 0 ? opener.at + Math.min(by, 0) : now + by];
-  if (next) {
-    close();
-    returnTo(next);
-    next.click();
-  }
-}
 
 function step(scope: Element, by: 1 | -1) {
-  const list = listIn(scope);
+  const list = entriesIn(scope);
   const row = document.activeElement?.closest("tr");
   const at = list.findIndex((stop) => stop === document.activeElement || (!!row && row.contains(stop)));
   list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + by))]?.focus();
@@ -72,7 +33,7 @@ let going = -Infinity;
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources, setJobId, setMachineId } = useHub();
+  const { visit, sources } = useHub();
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = [...document.querySelectorAll("dialog[open]")].at(-1);
@@ -92,11 +53,8 @@ export function useShortcuts() {
         setPanel("Shortcuts");
       } else if (key === "j" || key === "k") {
         const by = key === "j" ? 1 : -1;
-        if (over && !over.querySelector("tbody")) {
-          follow(by, () => {
-            setJobId(null);
-            setMachineId(null);
-          });
+        if (over && isListed(over) && !over.querySelector("tbody")) {
+          follow(over, by);
         } else {
           step(over ?? content(), by);
         }
@@ -116,13 +74,13 @@ export function useShortcuts() {
       }
       event.preventDefault();
     };
-    window.addEventListener("click", remember, true);
+    window.addEventListener("click", notePress, true);
     window.addEventListener("keydown", press);
     return () => {
-      window.removeEventListener("click", remember, true);
+      window.removeEventListener("click", notePress, true);
       window.removeEventListener("keydown", press);
     };
-  }, [visit, sources, setJobId, setMachineId]);
+  }, [visit, sources]);
 }
 
 /** Models holds only the services the hub links. Every other view is always there. */

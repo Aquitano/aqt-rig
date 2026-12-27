@@ -1,4 +1,11 @@
 @layer app {
+/* Every tab of the queue keeps the columns where they are. */
+.forge-queue th:nth-child(1) { width: 25% }
+.forge-queue th:nth-child(2) { width: 15% }
+.forge-queue th:nth-child(3) { width: 21% }
+.forge-queue th:nth-child(4) { width: 14% }
+.forge-queue th:nth-child(5) { width: 12% }
+.forge-queue p { margin-bottom: 12px }
 .forge-states { scrollbar-width: none }
 .forge-states { margin-left: -9px }
 .forge-states button { font-size: var(--fs); line-height: 18px; padding: 5px 9px; border-radius: 6px; color: var(--muted); font-weight: 500 }

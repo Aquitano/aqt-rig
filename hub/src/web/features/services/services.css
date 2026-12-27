@@ -42,8 +42,6 @@
 .session-columns .detail { min-height: 38px }
 .session-columns .timeline { max-height: none }
 .session-columns p { font-size: var(--fs-s); margin-top: 6px }
-@media (max-width: 760px) {
-}
 @media (max-width: 470px) {
   .timeline time, .timeline li > span:last-child { font-size: 12px }
   .searchable .tabs { max-width: 100%; overflow: auto }

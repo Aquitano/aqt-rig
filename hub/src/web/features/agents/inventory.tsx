@@ -154,7 +154,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
       />
       {listed.none}
       <Legend />
-      {row && <Report row={row} close={() => select("")} />}
+      {row && <Report key={selected} row={row} close={() => select("")} />}
     </section>
   );
 }

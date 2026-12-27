@@ -127,7 +127,8 @@ function useHubValue(): Hub {
       },
       async reserve(machine: Device) {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });
-        refresh();
+        // Done only once the page knows, so a second press means the opposite.
+        await queryClient.invalidateQueries({ queryKey: fleetQuery.queryKey });
       },
       async setBadge(machine: Device, choice: BadgeChoice | null) {
         const name = machine.name;

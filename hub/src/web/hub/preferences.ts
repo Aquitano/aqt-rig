@@ -102,12 +102,12 @@ const isList = (value: unknown): value is ReadonlyArray<string> =>
 const seenJobs = "seen-jobs";
 const nothing: ReadonlyArray<string> = [];
 
-/** The failed jobs somebody opened in this browser, in any tab, so Overview stops asking for them. */
+/** The failed jobs somebody read in this browser, in any tab, so Overview stops asking for them. A kept one has ! before its ID. */
 export const useSeenJobs = () => useStored("localStorage", seenJobs, nothing, isList)[0];
 
 export function markSeen(id: string, isSeen = true) {
-  const others = load("localStorage", seenJobs, nothing, isList).filter((other) => other !== id);
-  store("localStorage", seenJobs, isSeen ? [id, ...others].slice(0, 200) : others);
+  const others = load("localStorage", seenJobs, nothing, isList).filter((other) => other !== id && other !== `!${id}`);
+  store("localStorage", seenJobs, [isSeen ? id : `!${id}`, ...others].slice(0, 200));
 }
 
 export type Theme = "dark" | "light";

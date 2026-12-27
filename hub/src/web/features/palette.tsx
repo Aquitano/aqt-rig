@@ -151,14 +151,23 @@ function useEntries(): Array<Entry> {
           refresh();
         }),
     })),
-    ...workload.workers.map(({ machine }) => {
+    ...workload.recipes.map((recipe) => ({
+      key: `send ${recipe.project} ${recipe.label} ${recipe.commit}`,
+      icon: <Send />,
+      kind: "Action" as const,
+      label: `Send ${recipe.project} · ${recipe.label}`,
+      note: `Commit ${recipe.commit.slice(0, 8)} on any free machine`,
+      typed: true,
+      go: () => act(`Sent ${recipe.project} · ${recipe.label}`, () => submit(recipe)),
+    })),
+    ...workload.workers.map(({ machine, pause }) => {
       const held = machine.host.reserved;
       return {
         key: `${held ? "resume" : "pause"} ${machine.name}`,
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
-        note: held ? "" : "Running jobs finish first",
+        note: held ? "" : pause ? "Paused by itself now. This holds it until you resume" : "Running jobs finish first",
         typed: true,
         go: () => act(held ? `${machine.name} takes new jobs again` : `${machine.name} takes no new jobs`, () => reserve(machine)),
       };
@@ -243,7 +252,10 @@ export function Palette({ close }: { close: () => void }) {
       ask(undefined);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      choose(found[current]);
+      // A held key is one press, and a confirmation needs two.
+      if (!event.repeat) {
+        choose(found[current]);
+      }
     }
   };
   return (
@@ -294,7 +306,7 @@ export function Palette({ close }: { close: () => void }) {
                 ask(undefined);
               }
             }}
-            onClick={() => choose(entry)}
+            onClick={(event) => event.detail < 2 && choose(entry)}
           >
             {entry.icon}
             <span className={asked === entry.key ? "amber" : undefined}>{asked === entry.key ? entry.confirm : entry.label}</span>

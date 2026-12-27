@@ -21,6 +21,8 @@ declare module "@tanstack/history" {
 }
 
 const places = (search: Search, key: Panel) => Object.keys(search).indexOf(key);
+/** Which list of jobs is open. Its tabs share one sort order. */
+const queueOf = ({ project, queue }: Search) => project ?? (queue && "");
 const same = (a: Search, b: Search, keys: ReadonlyArray<keyof Search>) => keys.every((key) => a[key] === b[key]);
 
 // One for the page, so moves made together by several filters and panels stay one step.
@@ -62,7 +64,7 @@ export function useNavigation() {
         // The newest panel comes last in the address, so a reload stacks the panels as they were opened.
         const isNew = (key: Panel) => picked[key] !== search[key];
         const order = [...panels].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
-        const found = [...filters.map((key) => [key, pick(key, key !== "jobs" || !!(picked.project ?? picked.queue))]), ...order.map((key) => [key, picked[key]])];
+        const found = [...filters.map((key) => [key, pick(key, key !== "jobs" || (queueOf(picked) !== undefined && queueOf(picked) === queueOf(kept)))]), ...order.map((key) => [key, picked[key]])];
         const next: Search = Object.fromEntries(found.filter(([, value]) => value !== undefined));
         if (page !== from) {
           void router.navigate({ to: paths[page], search: next });

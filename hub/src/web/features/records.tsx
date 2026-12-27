@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useFilter } from "../hub";
 
 /** What a row sorts by. A row without the value has null and comes last either way. */
@@ -50,17 +50,6 @@ export function useSort<T>(
     "",
     (value): value is string => isText(value) && (value === "" || labels.includes(value.replace(/^-/, ""))),
   );
-  const head = (label: string) => {
-    if (!labels.includes(label)) {
-      return label;
-    }
-    return (
-      <button type="button" className="sort" onClick={() => setSort(sort === label ? `-${label}` : sort === `-${label}` ? "" : label)}>
-        {label}
-        <ChevronDown size={14} className={sort === `-${label}` ? "tw:rotate-180" : ""} />
-      </button>
-    );
-  };
   const numbers = (label: string) => {
     const by = columns.find((column) => column.label === label)?.by;
     return !rows.some((row) => isText(by?.(row)));
@@ -68,6 +57,18 @@ export function useSort<T>(
   /** What `aria-sort` says of a column. */
   const sorted = (label: string) =>
     sort.replace(/^-/, "") !== label ? undefined : numbers(label) === sort.startsWith("-") ? "ascending" : "descending";
+  const head = (label: string) => {
+    if (!labels.includes(label)) {
+      return label;
+    }
+    const Way = { ascending: ArrowUp, descending: ArrowDown, none: ChevronsUpDown }[sorted(label) ?? "none"];
+    return (
+      <button type="button" className="sort" onClick={() => setSort(sort === label ? `-${label}` : sort === `-${label}` ? "" : label)}>
+        {label}
+        <Way size={13} />
+      </button>
+    );
+  };
   // A phone shows no column heads to sort by.
   const select = labels.length > 0 && rows.length > 1 && (
     <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>

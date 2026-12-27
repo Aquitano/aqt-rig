@@ -130,7 +130,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
             : `Show latest ${rows.length} ${filter === "Failed" ? "failures" : "calls"}`}
         </button>
       )}
-      {active && <CallDetail call={active} close={() => select(null)} />}
+      {active && <CallDetail key={active.at} call={active} close={() => select(null)} />}
     </section>
   );
 }
