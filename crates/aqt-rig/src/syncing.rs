@@ -13,9 +13,9 @@ use rig_native::doc::Value;
 use rig_state::{Remembered as Saved, WantedRelease, load};
 use rig_status::held_text;
 use rig_sync::{
-    Checkout, Code, Git, Host, Outgoing, RepoPath, Revision, RevisionView, Scope, Setting,
-    SettingState, SharedChange, State, Step, Stopped, SyncSource, Update, Waiting, Why, list,
-    one_line,
+    Checkout, Code, Git, Host, Outgoing, PlansSync, RepoPath, Revision, RevisionView, Scope,
+    Setting, SettingState, SharedChange, State, Step, Stopped, SyncSource, Update, Waiting, Why,
+    list, one_line,
 };
 use rig_tools::{Interrupt, Place};
 
@@ -105,7 +105,8 @@ impl<'s, 'm> Syncing<'s, 'm> {
     }
 
     fn head_pins_the_same(&self) -> bool {
-        let Ok(Checkout::Ready { head: Some(head), .. }) = self.git.checkout() else {
+        let planned = self.git.plan().and_then(|git| git.checkout());
+        let Ok(Checkout::Ready { head: Some(head), .. }) = planned else {
             return false;
         };
         let pinned = self.git.read(&head, &rig_config::RIG_FILE.into()).ok().flatten();

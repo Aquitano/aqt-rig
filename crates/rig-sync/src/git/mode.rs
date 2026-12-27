@@ -74,7 +74,16 @@ impl Mode for Live {
             // owner index behind after this run has already removed the note.
             return Ok(());
         }
-        let args = ["diff-index", "--cached", "--name-only", "-z", "--no-renames", &before, "--"];
+        let args = [
+            "diff-index",
+            "--cached",
+            "--ita-invisible-in-index",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            &before,
+            "--",
+        ];
         let staged = git.run(args)?;
         let staged: HashSet<_> = fields(&staged).collect();
         let paths: Vec<_> = noted.filter(|path| !staged.contains(path)).collect();

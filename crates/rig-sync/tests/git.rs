@@ -419,6 +419,21 @@ fn recording_a_skill_keeps_a_commit_made_by_the_owner_during_the_hook() {
 }
 
 #[test]
+fn recording_an_intent_to_add_skill_catches_up_the_owner_index() {
+    let world = World::new();
+    let path = "skills/own/new.md";
+    write(&world.root.join(path), "v1");
+    git(&world.root, &["add", "-N", "--", path]);
+
+    world.record(Attendance::Unattended).unwrap();
+
+    assert_eq!(world.status(), "");
+    write(&world.root.join(path), "v2");
+    world.record(Attendance::Unattended).unwrap();
+    assert_eq!(git(&world.root, &["show", &format!("HEAD:{path}")]), "v2");
+}
+
+#[test]
 fn recording_a_skill_keeps_owner_staging_from_a_failed_hook() {
     let world = World::new();
     write(&world.root.join(SKILL), "v2");
