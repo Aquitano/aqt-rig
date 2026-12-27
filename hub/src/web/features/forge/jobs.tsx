@@ -221,7 +221,7 @@ function Queue({
         memory={project ?? "queue"}
         list={list}
         project={project}
-        empty={history.isPending || failed ? null : undefined}
+        empty={history.isPending || failed ? null : match ? <p className="empty">No job matches “{match}”.</p> : undefined}
         footer={
           history.isPending ? (
             <p className="more tw:text-muted" role="status">
