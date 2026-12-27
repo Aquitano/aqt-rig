@@ -9,7 +9,7 @@ import { Bars, Bot, Branch, Download, Network, pageIcons, Plus, Prompt, type Ico
 import { ago, standing } from "../shared";
 import skill from "../../../../skills/rig-hub/SKILL.md?raw";
 
-const settingsPages = ["Machine access", "Command line", "Integrations", "Appearance"] as const satisfies ReadonlyArray<Page>;
+const settingsPages = ["Machine access", "CLI", "Integrations", "Appearance"] as const satisfies ReadonlyArray<Page>;
 
 /** The settings, one page per subject, with their own menu beside them. */
 export function Settings() {
@@ -205,7 +205,7 @@ export function CommandLine() {
   const submitters = real?.submitters ?? [];
   return (
     <>
-      <Intro title="Command line">Send, follow and cancel Forge jobs from a terminal, a script or a coding agent.</Intro>
+      <Intro title="CLI">Send, follow and cancel Forge jobs from a terminal, a script or a coding agent.</Intro>
       <Group
         title="Tokens"
         count={submitters.length}
@@ -266,9 +266,7 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
       title={name}
       about={
         <>
-          <span className={status.tone}>
-            <i className="dot" /> {status.label}
-          </span>
+          <i className={`dot ${status.tone}`} /> {status.label}
           <br />
           {state.linked && state.error ? `${state.error} ` : reads}
         </>

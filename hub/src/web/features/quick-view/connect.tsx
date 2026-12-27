@@ -8,7 +8,7 @@ import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
-import { Copy, Download } from "../../ui/icons";
+import { Copy, Download, Monitor } from "../../ui/icons";
 import { BadgeChooser, Code, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
@@ -289,12 +289,14 @@ function Issued({
 
 function Enroll({
   role,
+  cancel,
   busy,
   error,
   create,
   amend,
 }: {
   role: Role;
+  cancel: () => void;
   busy: boolean;
   error: string;
   create: (request: Registration) => void;
@@ -339,7 +341,7 @@ function Enroll({
         {worker ? "Machine ID" : "Submitter ID"}
         <span className="tw:flex tw:items-center tw:gap-2.5">
           {worker &&
-            (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge muted" />)}
+            (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge pending"><Monitor size={18} /></span>)}
           <input
             data-autofocus
             className="tw:flex-1"
@@ -366,7 +368,7 @@ function Enroll({
           ? rule
           : worker
             ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."
-            : "Names this token under Settings › Command line."}
+            : "Names this token under Settings › CLI."}
       </small>
       {worker && (
         <>
@@ -391,6 +393,9 @@ function Enroll({
       {error && <p role="alert">{error}</p>}
       {/* Never disabled, so focus is still on it when the hub refuses the request. */}
       <div className="actions tw:sticky tw:bottom-0 tw:-mx-4 tw:-mb-4 tw:mt-0 tw:border-t tw:border-line tw:bg-surface tw:p-4 tw:md:-mx-6 tw:md:-mb-6 tw:md:px-6 tw:md:pb-6">
+        <button type="button" className="action" onClick={cancel}>
+          Cancel
+        </button>
         <button type="submit" aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
           {busy ? "Creating token" : `Create ${kind} token`}
         </button>
@@ -440,6 +445,7 @@ export function ConnectModal({ role = "Worker", close }: { role?: Role; close: (
       ) : (
         <Enroll
           role={role}
+          cancel={requestClose}
           busy={issue.isPending}
           error={issue.isError ? message(issue.error) : ""}
           create={issue.mutate}

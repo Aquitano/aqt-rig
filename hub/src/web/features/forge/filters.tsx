@@ -1,6 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { Worker } from "../../../domain/work";
-import { Tabs } from "../../ui";
 import { workerStates } from "../words";
 
 export const filters = ["All", "Busy", "Ready", "Paused", "Reserved", "Offline"] as const;
@@ -23,21 +22,16 @@ export function Filters({
   workers,
   filter,
   setFilter,
-  order,
-  setOrder,
 }: {
   workers: ReadonlyArray<Worker>;
   filter: Filter;
   setFilter: (filter: Filter) => void;
-  order: Order;
-  setOrder: (order: Order) => void;
 }) {
   const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Paused: 0, Reserved: 0, Offline: 0 };
   for (const w of workers) {
     counts[w.state]++;
   }
   return (
-    <div className="forge-filters tw:flex tw:items-center tw:justify-between tw:gap-5 tw:py-[11px] tw:max-[760px]:flex-wrap tw:max-[760px]:items-start tw:max-[760px]:gap-1">
       <div
         role="group"
         aria-label="Worker state"
@@ -53,8 +47,6 @@ export function Filters({
             : [],
         )}
       </div>
-      <Tabs label="Worker order" choices={orders} value={order} onChange={setOrder} />
-    </div>
   );
 }
 

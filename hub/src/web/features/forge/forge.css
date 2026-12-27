@@ -5,6 +5,9 @@
 .forge-states button:hover { background: var(--hover); color: var(--text) }
 .forge-states button[aria-pressed=true] { background: var(--current); color: var(--text) }
 .forge-states small { font-size: var(--fs-s); color: inherit; margin-left: 3px }
+.forge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px }
+.forge-toolbar > div:last-child { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto }
+@media (max-width: 760px) { .forge-toolbar > div:last-child { margin-left: 0 } }
 .forge-legend > span { display: flex; align-items: center; gap: 5px }
 .forge-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--muted); margin-right: 3px }
 .forge-legend .dash { border-top-style: dashed }
@@ -45,6 +48,7 @@
 .forge-orbit { width: 47px; height: 47px; flex: none }
 .forge-project > span, .forge-worker-name { min-width: 0; flex: 1 }
 :is(.forge-project, .forge-worker) :is(small, strong) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.forge-worker strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3 }
 :is(.forge-project, .forge-worker) small { margin-top: 2px; font-size: var(--fs-s) }
 .forge-project > i, .forge-worker > i { position: absolute; width: 6px; height: 6px; top: calc(50% - 3px) }
 .forge-project > i { right: -4px }

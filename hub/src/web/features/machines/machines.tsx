@@ -166,6 +166,7 @@ export function Telemetry() {
             <th role="columnheader" aria-label="Machine" aria-sort={column < 0 ? "ascending" : undefined}>
               <button type="button" onClick={() => setSort("")}>
                 Machine
+                <ChevronDown size={14} className="tw:rotate-180" />
               </button>
             </th>
             {columns[mode].map((c, i) => (
@@ -200,7 +201,7 @@ export function Telemetry() {
                   role="cell"
                   key={columns[mode][i]}
                   data-label={columns[mode][i]}
-                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""} ${columns[mode][i] === "GPU" && meter?.value === null ? "tw:max-md:sr-only" : ""}`}
+                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""}`}
                 >
                   {meter ? <Meter text={text} of={of} {...meter} /> : text}
                 </td>

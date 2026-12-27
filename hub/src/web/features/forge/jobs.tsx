@@ -332,6 +332,7 @@ export function JobDialog({ id }: { id: string }) {
       footer={
         <>
           <span className="job-id">
+            Job&nbsp;
             <code title={job.id}>{job.id.slice(0, 8)}</code>
             <CopyButton text={job.id} label="Copy job ID" />
           </span>

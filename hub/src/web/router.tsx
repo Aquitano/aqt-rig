@@ -96,7 +96,7 @@ const routeTree = root.addChildren([
   ]),
   settings.addChildren([
     createRoute({ getParentRoute: inSettings, path: "/", component: pages["Machine access"] }),
-    createRoute({ getParentRoute: inSettings, path: "cli", component: pages["Command line"] }),
+    createRoute({ getParentRoute: inSettings, path: "cli", component: pages.CLI }),
     createRoute({ getParentRoute: inSettings, path: "integrations", component: pages.Integrations }),
     createRoute({ getParentRoute: inSettings, path: "appearance", component: pages.Appearance }),
   ]),

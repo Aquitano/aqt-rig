@@ -13,7 +13,6 @@
   --color-track: var(--track);
   --color-text: var(--text);
   --color-muted: var(--muted);
-  --color-art: var(--art);
   --color-blue: var(--blue);
   --color-bar-blue: var(--bar-blue);
   --color-green: var(--green);
@@ -72,7 +71,7 @@ body:has(dialog[open]) { overflow: hidden }
   --red: #f29589;
   --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --badge-ink: #17191c;
-  --art: #6381a7;
+  --second: #6d727c;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   color-scheme: dark;
   color: var(--text);
@@ -92,9 +91,9 @@ body:has(dialog[open]) { overflow: hidden }
   --meter: transparent;
   --meter-edge: #868c95;
   --badge-ink: #eceef2;
+  --second: #a3a9b4;
   --text: #1d232b;
   --muted: #5e646c;
-  --art: #8ca5c3;
   --blue: #366197;
   --bar-blue: #5884d4;
   --green: #207346;
@@ -138,21 +137,6 @@ code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
 }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .mark { flex-shrink: 0; color: var(--blue) }
-.stacks {
-  container-type: inline-size; display: flex; align-items: center; justify-content: center;
-  width: min(100%, 560px); height: 114px; color: var(--art); pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, currentColor 32%, transparent) .65px, transparent .85px) center / 12px 12px;
-  mask-image: linear-gradient(transparent, black 14%, #000c 57%, transparent 98%),
-    linear-gradient(to right, transparent, black 22%, black 78%, transparent);
-  mask-composite: intersect;
-}
-.stacks svg { width: 126px; min-width: 0; height: 100% }
-@container (width < 440px) {
-  .stacks svg:is(:first-child, :last-child) { display: none }
-}
-@container (width < 236px) {
-  .stacks svg:not(:nth-child(3)) { display: none }
-}
 .turn { animation: turn .5s ease-out }
 @keyframes turn { to { transform: rotate(360deg) } }
 .metrics {
@@ -192,8 +176,10 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 }
 .chart > span { display: flex; align-items: end; gap: 10%; padding-inline: .16%; width: calc(100% / 60) }
 .chart > span.highlight { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 3px 3px 0 0 }
-.chart i { width: 45%; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--bar-green) }
-.chart i + i { background: var(--bar-blue) }
+.dot.first { background: var(--bar-blue) }
+.dot.second { background: var(--second) }
+.chart i { width: 45%; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--bar-blue) }
+.chart i + i { background: var(--second) }
 /* The scale stands beside the bars, level with the lines it names. */
 .plot { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px }
 .plot > .axis { grid-column: 1 }
@@ -217,7 +203,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .fleet { margin-top: 30px }
 .fleet .section-title { justify-content: start; margin-bottom: 14px }
 .fleet .section-title small { color: var(--muted) }
-.fleet .section-title a { margin-left: auto; font-size: var(--fs) }
+.section-title > a.blue { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; font-size: var(--fs) }
 .fleet-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr)); gap: 12px }
 .fleet-cards button { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; transition: background-color .12s ease, border-color .12s ease }
 .fleet-cards button:hover { border-color: var(--track) }
@@ -246,11 +232,10 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .activity { margin-top: 32px }
 .activity > .section-title { justify-content: start; margin-bottom: 14px }
 .activity > .section-title small { color: var(--muted) }
-.activity > .section-title a { margin-left: auto; font-size: var(--fs) }
 .readout > span:has(.spark) { width: 36%; max-width: 110px; margin-left: auto; align-self: center }
 .activity .overview-columns { align-items: start; padding: 0 }
 .activity-none { display: flex; align-items: center; gap: 10px; margin-top: 28px; font-size: var(--fs); color: var(--muted) }
-.queues h3 { font: var(--fs-s)/1.45 Plex, sans-serif; color: var(--muted); padding: 10px 0 9px }
+.queues h3 { display: flex; align-items: center; min-height: 42px; font: var(--fs-s)/1.35 Plex, sans-serif; color: var(--muted) }
 .queues a { display: grid; grid-template-columns: minmax(0, 1fr) auto 72px 14px; align-items: center; gap: 14px; min-height: 38px; font-size: var(--fs) }
 .queues a.more { grid-template-columns: minmax(0, 1fr) 14px; color: var(--muted) }
 .queues a:hover { background: var(--hover) }
@@ -266,7 +251,8 @@ progress { appearance: none; display: block; min-width: 0; width: 100%; height: 
 progress::-webkit-progress-bar { background: none }
 progress::-webkit-progress-value { background: var(--fill, var(--bar-blue)); border-radius: inherit }
 progress::-moz-progress-bar { background: var(--fill, var(--bar-blue)); border-radius: inherit }
-.services { margin: 28px 0 40px; padding-top: 14px; border-top: 1px solid var(--line) }
+.services { margin: 28px 0 40px }
+.services h2 { margin-bottom: 8px }
 .services button { display: flex; align-items: center; gap: 10px; min-height: 38px; font-size: var(--fs) }
 .services svg:first-child { color: var(--blue) }
 .services strong { width: 110px }
@@ -410,6 +396,7 @@ input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
 }
 .badge .engraving { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none }
 .sigil svg { width: 100% }
+.light .badge { border-color: color-mix(in srgb, currentColor 55%, var(--badge-ink)); background-color: color-mix(in srgb, currentColor 20%, var(--badge-ink)) }
 .light :is(.sigil, .badge svg:last-child) { filter: brightness(.63) saturate(1.25) }
 .badge svg:last-child { width: 26px }
 .grid-scroll { overflow-x: auto }

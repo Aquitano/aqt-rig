@@ -101,14 +101,22 @@ export function Forge() {
   if (!workers.length && !jobs.length && !linked) {
     return <NoOffers />;
   }
-  const mapChoice = <Tabs label="Worker map" choices={maps} value={map} onChange={setMap} />;
+  const flowing = map !== "Last hour" && workers.length > 0;
+  const toolbar = (
+    <div className="forge-toolbar">
+      {flowing && <Filters workers={workers} filter={filter} setFilter={setFilter} />}
+      <div>
+        {flowing && <Tabs label="Worker order" choices={orders} value={order} onChange={setOrder} />}
+        <Tabs label="Worker map" choices={maps} value={map} onChange={setMap} />
+      </div>
+    </div>
+  );
   const workerMap = map === "Last hour" ? (
     <LastHour workers={workers} />
   ) : !workers.length ? (
     <NoOffers />
   ) : (
     <>
-      <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />
       {visible.length > 0 ? (
         <Flow workers={visible} inspect={(w) => open(w.machine)} project={(name) => queue("All", name)} />
       ) : (
@@ -168,7 +176,7 @@ export function Forge() {
           <summary>
             Workers and projects · {takerLine}. Nothing runs now.
           </summary>
-          <div className="tw:mt-3">{mapChoice}</div>
+          {toolbar}
           {workerMap}
         </details>
       ) : (
@@ -178,8 +186,8 @@ export function Forge() {
             <small className="tw:mr-auto">
               <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takerLine}
             </small>
-            {mapChoice}
           </div>
+          {toolbar}
           {workerMap}
         </section>
       )}

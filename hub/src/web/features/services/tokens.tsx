@@ -147,7 +147,7 @@ export function Tokens() {
           period={`${recent.length}-day total`}
           dates={recent.map((d) => day(d.date))}
           format={(n) => (n === null ? absent : count(n))}
-          peak={`Peak day · ${count(peak)}`}
+          peak={`Peak day in total · ${count(peak)}`}
           controls={<small>{ago(now, turnstash.at)}</small>}
           caption="Turnstash · Last 14 days"
           detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}

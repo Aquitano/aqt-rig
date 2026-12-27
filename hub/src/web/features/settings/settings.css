@@ -50,7 +50,7 @@
 .themes label:has(:focus-visible) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue), 0 0 0 7px color-mix(in srgb, var(--blue) 35%, transparent) }
 @media (max-width: 540px) {
   /* Runs to the edges of the screen, so a label that does not fit reads as more to scroll to. */
-  .settings > nav { gap: 11px; margin-inline: -15px; padding-inline: 15px }
+  .settings > nav { gap: 20px; margin-inline: -15px; padding-inline: 15px }
   .settings > nav a { font-size: var(--fs-s) }
   .setting-row { gap: 12px }
   .setting-more { padding-left: 0 }

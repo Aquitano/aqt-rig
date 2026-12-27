@@ -38,8 +38,8 @@ export function Rig() {
         open={open}
         columns={[
           { label: "Machine", cell: (m) => <MachineName machine={m} /> },
-          { label: "Rig", cell: (m) => m.version.split(" ", 1)[0] },
-          { label: "Config", cell: (m) => <code>{m.revision}</code> },
+          { label: "Rig", className: (m) => (m.version === absent ? "muted" : ""), cell: (m) => m.version.split(" ", 1)[0] },
+          { label: "Config", className: (m) => (m.revision === absent ? "muted" : ""), cell: (m) => <code>{m.revision}</code> },
           state("Sync", (rig) => named(syncStates, rig.sync)),
           state("Apply", (rig) => named(applyStates, rig.apply)),
           state("Timer", (rig) => named(timerStates, rig.timer)),

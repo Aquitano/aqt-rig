@@ -10,24 +10,14 @@ export function Mark() {
   );
 }
 
-export function Stacks() {
+/** The mark drawn large in lines, for a screen that has nothing else to show. */
+export function Layers() {
   return (
-    <div className="stacks" aria-hidden="true">
-      {[0.32, 0.68, 0.48, 0.68, 0.32].map((opacity, i) => (
-        <svg key={i} viewBox="0 0 126 114" fill="none" opacity={opacity}>
-          <g transform={`translate(63 ${i % 2 ? 33 : 51})`} stroke="currentColor">
-            <path d="M-60-30 0 0l60-30 M-60 30 0 0l60 30" strokeOpacity=".27" />
-            {Array.from({ length: 8 }, (_, layer) => (
-              <path
-                key={layer}
-                d={`M-44 ${layer * 4.5}l44-22 44 22-44 22z`}
-                strokeOpacity={0.95 - layer * 0.095}
-              />
-            ))}
-            <path d="M-10 0 0-5 10 0 0 5z" fill="var(--amber)" stroke="none" />
-          </g>
-        </svg>
-      ))}
-    </div>
+    <svg className="layers" viewBox="0 0 126 92" width="150" height="110" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+      <path d="M63 5l54 27-54 27L9 32z" />
+      <path d="M53 32l10-5 10 5-10 5z" fill="var(--amber)" stroke="none" />
+      <path d="M9 46l54 27 54-27" opacity=".7" />
+      <path d="M9 60l54 27 54-27" opacity=".4" />
+    </svg>
   );
 }

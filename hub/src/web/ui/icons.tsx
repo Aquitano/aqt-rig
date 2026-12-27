@@ -67,7 +67,7 @@ export const pageIcons = {
   Tokens: Bars,
   Traces: Route,
   "Machine access": Monitor,
-  "Command line": Prompt,
+  CLI: Prompt,
   Integrations: Network,
   Appearance: Palette,
 } satisfies Record<Page, Icon>;

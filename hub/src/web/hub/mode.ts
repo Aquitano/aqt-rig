@@ -14,7 +14,7 @@ export const paths = {
   Tokens: "/models/tokens",
   Traces: "/models/traces",
   "Machine access": "/settings",
-  "Command line": "/settings/cli",
+  CLI: "/settings/cli",
   Integrations: "/settings/integrations",
   Appearance: "/settings/appearance",
 } as const;
@@ -33,7 +33,7 @@ export const sectionOf = {
   Tokens: "Models",
   Traces: "Models",
   "Machine access": "Settings",
-  "Command line": "Settings",
+  CLI: "Settings",
   Integrations: "Settings",
   Appearance: "Settings",
 } as const satisfies Record<Page, string>;

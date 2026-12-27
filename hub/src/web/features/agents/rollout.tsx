@@ -15,9 +15,9 @@ export function Rollout({ changes }: { changes: Catalog["changes"] }) {
       {changes.map((change) => (
         <details key={change.number}>
           <summary>
-            <span>
+            <b>
               #{change.number} · {change.path}
-            </span>
+            </b>
             <span className={changeStates[change.state].tone}>
               {changeStates[change.state].label}
               {change.merge && ` · ${change.applied.length} / ${devices.length} applied`}

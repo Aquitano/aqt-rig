@@ -4,6 +4,14 @@ import { useHub, usePreference } from "../hub";
 import { Tabs } from ".";
 import { ago } from "../features/shared";
 
+/** The smallest round step that lets three of them hold `top`. Rates count in 1024s, so theirs is round in the unit shown. */
+function roundStep(top: number, base: number) {
+  const unit = base ** Math.max(0, Math.floor(Math.log(top / 3) / Math.log(base)));
+  const ten = 10 ** Math.floor(Math.log10(top / 3 / unit));
+  const step = [1, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * ten * unit * 3 >= top) ?? 10;
+  return step * ten * unit;
+}
+
 type Pair = readonly [number | null, number | null];
 
 export function Chart({
@@ -18,6 +26,7 @@ export function Chart({
   dates,
   summary,
   period,
+  base = 1000,
 }: {
   title: string;
   labels: [string, string];
@@ -31,16 +40,19 @@ export function Chart({
   summary?: Pair;
   /** What the summary above the bars covers. Without it the summary reads as the latest sample. */
   period?: string;
+  /** How many of one unit make the next: 1000, or 1024 for KiB. */
+  base?: number;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const end = samples.length - 1;
   const index = Math.min(end, hover ?? end);
-  const top = Math.max(1, ...samples.flat().map((n) => n ?? 0));
+  const step = roundStep(Math.max(1, ...samples.flat().map((n) => n ?? 0)), base);
+  const top = 3 * step;
   const when = dates?.[index] ?? (end === index ? "This minute" : `${end - index}m ago`);
   function legend(pair: Pair) {
     return pair.map((n, i) => (
       <span key={labels[i]}>
-        <i className={i ? "dot blue" : "dot green"} />
+        <i className={i ? "dot second" : "dot first"} />
         {labels[i]} <b>{format(n)}</b>
       </span>
     ));
@@ -97,8 +109,8 @@ export function Chart({
               <span>{dates?.[end] ?? "Now"}</span>
             </div>
             <div className="scale" aria-hidden="true">
-              {[1, 2 / 3, 1 / 3].map((part) => (
-                <span key={part}>{format(top * part)}</span>
+              {[3, 2, 1].map((n) => (
+                <span key={n}>{format(n * step)}</span>
               ))}
             </div>
           </div>
@@ -151,8 +163,9 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       labels={["Read", "Write"]}
       samples={samples}
       format={rate}
+      base={1024}
       summary={machine.host.info ? [machine.read, machine.write] : undefined}
-      peak={rates.length ? `Peak minute · ${rate(Math.max(...rates))}` : ""}
+      peak={rates.length ? `Peak minute in total · ${rate(Math.max(...rates))}` : ""}
       caption={choices.length > 1 ? `${machine.name} · Host disk I/O` : undefined}
       detail={detail}
       controls={

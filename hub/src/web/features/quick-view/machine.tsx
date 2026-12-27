@@ -187,7 +187,7 @@ function Forge({ m }: { m: Device }) {
               disabled={reserving.isPending}
               onClick={() => reserving.mutate()}
             >
-              {manual ? "Resume jobs" : "Pause new jobs"}
+              {manual ? "Resume jobs" : hold ? "Keep paused" : "Pause new jobs"}
             </button>
           </>
         )}

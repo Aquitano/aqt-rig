@@ -43,7 +43,7 @@ function rank({ label, note }: Entry, words: ReadonlyArray<string>) {
 function useEntries(): Array<Entry> {
   const { open, devices, jobs, workload, sources, now, refresh, setJobId, setMachineId, setProject, setTraceId } = useHub();
   const [theme, setTheme] = useTheme();
-  const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "Command line", "Integrations", "Appearance"];
+  const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
   const visit = (page: Page) => {
     setJobId(null);
     setMachineId(null);

@@ -25,7 +25,7 @@ import {
 import { Navigation } from "../navigation";
 import { Sidebar } from "../sidebar";
 import { clock } from "../features/time";
-import { Mark, Stacks } from "../ui/brand";
+import { Mark, Layers } from "../ui/brand";
 import { unsaved, useDrafts } from "./drafts";
 
 const shell =
@@ -70,7 +70,7 @@ function Dialogs() {
 function Unreachable({ error, retry }: { error: string; retry: () => void }) {
   return (
     <section className="unavailable" role="alert">
-      <Stacks />
+      <Layers />
       <h2>{error}</h2>
       <p>
         Check that the hub runs, with <code>node dist/server.mjs</code> or its container, and that the address of this page,{" "}

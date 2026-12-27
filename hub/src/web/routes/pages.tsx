@@ -24,7 +24,7 @@ export const pages = {
   Tokens,
   Traces,
   "Machine access": MachineAccess,
-  "Command line": CommandLine,
+  CLI: CommandLine,
   Integrations,
   Appearance,
 } satisfies Record<Page, () => ReactNode>;

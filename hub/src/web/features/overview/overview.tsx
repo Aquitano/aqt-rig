@@ -173,7 +173,7 @@ function Fleet() {
         <h2>Machines</h2>
         {connected.length > 0 && <small>{online}last hour</small>}
         <Link className="blue" to={paths.Telemetry}>
-          All machines
+          All machines <ChevronRight size={14} />
         </Link>
       </div>
       <div className="fleet-cards">
@@ -280,7 +280,7 @@ function Activity() {
         <h2>Activity</h2>
         <small>last hour</small>
         <Link className="blue" to={paths.Forge}>
-          Open Forge
+          Open Forge <ChevronRight size={14} />
         </Link>
       </div>
       <div className="overview-columns">
@@ -340,7 +340,7 @@ function Services() {
             state: health.state,
             tone: health.tone,
             value: traffic?.count ?? router?.data?.models.length ?? "",
-            unit: traffic ? "calls · 1h" : router?.data ? "models" : "",
+            unit: traffic ? "calls in the last hour" : router?.data ? "models" : "",
             info: traffic ? `${traffic.failed} failed` : "",
             time: recent(traffic?.seen ?? router?.at),
             page: "Router",
@@ -355,7 +355,7 @@ function Services() {
             state: turnstash.error ? "Error" : "Ready",
             tone: turnstash.error ? "amber" : "green",
             value: usage ? count(usage.inputTokens + usage.outputTokens) : "",
-            unit: usage ? "tokens · 24h" : "",
+            unit: usage ? "tokens in 24 hours" : "",
             info: "",
             time: recent(turnstash.at),
             page: "Tokens",
@@ -380,7 +380,8 @@ function Services() {
     return null;
   }
   return (
-    <section className="services" aria-label="Services">
+    <section className="services">
+      <h2>Services</h2>
       {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
         <button type="button" key={name} onClick={() => open(page)}>
           <Icon />

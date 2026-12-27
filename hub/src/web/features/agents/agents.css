@@ -6,6 +6,7 @@
 .baseline > button { color: var(--blue); font-weight: 400 }
 .baseline > button:hover { color: var(--text) }
 .rollout summary { overflow-wrap: anywhere }
+.rollout summary b { color: var(--text) }
 .rollout summary > span:last-child { float: right; margin-left: 16px }
 .editor-baseline { overflow-wrap: anywhere }
 .editor-baseline strong { color: var(--text) }
