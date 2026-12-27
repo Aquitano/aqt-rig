@@ -4,12 +4,12 @@ import type { Device } from "../../domain/fleet";
 import { act, mac, requests, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
 import { groupBy, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
-import { Anvil, Clock, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
+import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates } from "./words";
 
-type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; go: () => void };
+type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; go: () => void };
 
 const most = 12;
 
@@ -42,7 +42,7 @@ function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
 }
 
 function useEntries(): Array<Entry> {
-  const { open, visit, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject } = useHub();
+  const { open, visit, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject, setTraceId } = useHub();
   const [theme, setTheme] = useTheme();
   const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
   const waiting = devices.flatMap((machine) =>
@@ -123,12 +123,25 @@ function useEntries(): Array<Entry> {
         setJobId(job.id);
       },
     })),
+    ...(sources.traces?.data?.sessions ?? []).map((session) => ({
+      key: `session ${session.id}`,
+      icon: <Messages />,
+      label: session.projectKey || session.id.slice(0, 10),
+      kind: "Session" as const,
+      note: [session.provider, session.gitBranch, ago(now, Date.parse(session.endedAt))].filter(Boolean).join(" · "),
+      typed: true,
+      go: () => {
+        visit("Traces");
+        setTraceId(session.id);
+      },
+    })),
     ...waiting.map(({ machine, project, tasks }) => ({
       key: `approve ${project} ${machine.name}`,
       icon: <Check size={16} />,
       label: `Approve ${project} on ${machine.name}`,
       kind: "Action" as const,
       note: `Lets it run ${tasks}`,
+      confirm: `Let ${project} run commands on ${machine.name}?`,
       typed: true,
       go: () =>
         act(`${machine.name} takes jobs of ${project} now`, async () => {
@@ -143,7 +156,7 @@ function useEntries(): Array<Entry> {
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
-        note: held ? "Take new jobs again" : "Take no new jobs",
+        note: held ? "" : "Running jobs finish first",
         typed: true,
         go: () => act(held ? `${machine.name} takes new jobs again` : `${machine.name} takes no new jobs`, () => reserve(machine)),
       };
@@ -158,7 +171,7 @@ function useEntries(): Array<Entry> {
       if (job.finished === null) {
         return job.state === "cancelling"
           ? []
-          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, go: () => act(`Cancelled ${name}`, () => cancel(job.id)) }];
+          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => act(`Cancelled ${name}`, () => cancel(job.id)) }];
       }
       // The dashboard cannot send a patch again.
       return job.bytes || !offersAgain(job, devices)
@@ -197,6 +210,8 @@ export function Palette({ close }: { close: () => void }) {
   const list = useRef<HTMLUListElement>(null);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(entries[0]?.key);
+  // The entry that waits for its second Enter.
+  const [asked, ask] = useState<string>();
   const words = wordsOf(query);
   const found = matching(entries, query);
   // The fleet answers every few seconds and can move, add or drop entries. The cursor stays with the entry it was on, and
@@ -206,7 +221,10 @@ export function Palette({ close }: { close: () => void }) {
     list.current?.children[current]?.scrollIntoView({ block: "nearest" });
   }, [current]);
   const choose = (entry?: Entry) => {
-    if (entry) {
+    if (entry?.confirm && asked !== entry.key) {
+      setAt(entry.key);
+      ask(entry.key);
+    } else if (entry) {
       close();
       entry.go();
     }
@@ -220,6 +238,7 @@ export function Palette({ close }: { close: () => void }) {
     if (next !== undefined) {
       event.preventDefault();
       setAt(found[next]?.key);
+      ask(undefined);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       choose(found[current]);
@@ -246,6 +265,7 @@ export function Palette({ close }: { close: () => void }) {
           onChange={(event) => {
             setQuery(event.target.value);
             setAt(matching(entries, event.target.value)[0]?.key);
+            ask(undefined);
           }}
           onKeyDown={press}
         />
@@ -265,21 +285,26 @@ export function Palette({ close }: { close: () => void }) {
             role="option"
             aria-selected={i === current}
             data-group={!words.length && entry.kind !== found[i - 1]?.kind ? `${entry.kind}s` : undefined}
-            onPointerMove={() => i !== current && setAt(entry.key)}
+            onPointerMove={() => {
+              if (i !== current) {
+                setAt(entry.key);
+                ask(undefined);
+              }
+            }}
             onClick={() => choose(entry)}
           >
             {entry.icon}
-            <span>{entry.label}</span>
+            <span className={asked === entry.key ? "amber" : undefined}>{asked === entry.key ? entry.confirm : entry.label}</span>
             <small>
               {entry.tone && <i className={`dot ${entry.tone}`} />}
-              {[words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
+              {asked === entry.key ? "Enter again to confirm" : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
             </small>
           </li>
         ))}
       </ul>
       {!found.length && (
         <p role="status">
-          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions and the newest jobs. Older jobs are in the job queue.
+          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions, and recent jobs and sessions. Older jobs are in the job queue.
         </p>
       )}
     </Dialog>

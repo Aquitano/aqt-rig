@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { osName, percent } from "../../../domain/fleet";
 import { blocked } from "../../../domain/work";
-import { message, useHub } from "../../hub";
+import { mac, message, useHub } from "../../hub";
 import { blocks } from "../words";
 import { Send } from "../../ui/icons";
 import { Badge, CopyButton, Modal } from "../../ui";
@@ -27,10 +27,25 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   });
   return (
     <Modal title="Send a job" close={close}>
-      <p>This submits an advertised Git commit. Use the CLI to include changes from a local checkout.</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (task && !sending.isPending) {
+            sending.mutate();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            event.currentTarget.requestSubmit();
+          }
+        }}
+      >
+      <p>Runs the commit your machines have now. To include changes you have not committed, send the job from the CLI.</p>
       <label className="field">
-        Named job
+        Job
         <select
+          data-autofocus
           value={task ? recipes.indexOf(task) : ""}
           onChange={(event) => {
             setPicked(recipes[Number(event.target.value)]);
@@ -97,15 +112,16 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
           Cancel
         </button>
         <button
-          type="button"
+          type="submit"
           className="action primary"
           disabled={!task || sending.isPending}
-          onClick={() => sending.mutate()}
         >
           <Send size={15} />
           {sending.isPending ? "Submitting…" : target ? `Queue on ${target}` : "Queue job"}
+          <kbd>{mac ? "⌘ Enter" : "Ctrl Enter"}</kbd>
         </button>
       </div>
+      </form>
     </Modal>
   );
 }

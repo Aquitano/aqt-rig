@@ -6,7 +6,7 @@ import { usePreference } from "./preferences";
 /** What opens over a view. Opening one is a step in the history, so Back closes it. */
 const panels = ["job", "machine", "session", "project", "queue"] as const;
 /** How a view shows its lists. A change replaces the address, so Back leaves the view at once. */
-const filters = ["map", "workers", "order", "columns", "sort", "show", "find", "by", "calls"] as const;
+const filters = ["map", "workers", "order", "columns", "sort", "show", "find", "by", "calls", "jobs"] as const;
 export const searchKeys = [...panels, ...filters];
 type Panel = (typeof panels)[number];
 type Filter = (typeof filters)[number];

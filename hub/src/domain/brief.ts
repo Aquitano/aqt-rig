@@ -11,7 +11,7 @@ export function brief(job: JobDetail, { state, system }: { state: string; system
   const fence = "`".repeat(ticks + 1);
   const facts = [
     ["Project", job.project],
-    ["Job", job.task],
+    ["Job", `${job.task}. Its command is in the worker config${job.worker ? ` on ${job.worker}` : ""}.`],
     ["Commit", job.commit + (job.bytes ? " with uncommitted changes sent along" : "")],
     ["Machine", [job.worker ?? "none", system && `(${system})`].filter(Boolean).join(" ")],
     ["Result", [state, job.exitCode !== null && `exit code ${job.exitCode}`].filter(Boolean).join(", ")],
@@ -28,6 +28,23 @@ export function brief(job: JobDetail, { state, system }: { state: string; system
     fence,
     shown.join("\n") || "(none)",
     fence,
+    "",
+  ].join("\n");
+}
+
+type Problem = { label: string; code: string; message: string; next?: string; run?: string };
+
+/** A machine's problems as text for a coding agent. */
+export function machineBrief(name: string, system: string, problems: ReadonlyArray<Problem>) {
+  return [
+    `The machine ${name} (${system}) needs attention. Find the cause of each problem and fix it.`,
+    "Ask before you delete files or need more rights. If the aqt-rig skill is installed, it explains the codes.",
+    ...problems.flatMap(({ label, code, message, next, run }, i) => [
+      "",
+      `${i + 1}. ${label} (${code}): ${message}`,
+      ...(next ? [`   ${next}`] : []),
+      ...(run ? ["", ...run.split("\n").map((line) => `       ${line}`)] : []),
+    ]),
     "",
   ].join("\n");
 }

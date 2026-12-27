@@ -62,6 +62,8 @@ export function useNotice() {
   return notice;
 }
 
+export const closeSearch = () => useSession.setState(({ panel }) => ({ panel: panel === "Search" ? null : panel }));
+
 export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;
 
 // A hub on localhost answers while the machine is offline.

@@ -11,7 +11,7 @@ import { reportStates, type Tone } from "../words";
 import { Copy, Download, Monitor } from "../../ui/icons";
 import { BadgeChooser, Code, download, Glyph, Modal, Tabs } from "../../ui";
 
-const roles = ["Worker", "Submitter"] as const;
+const roles = ["Machine", "CLI"] as const;
 type Role = (typeof roles)[number];
 const setups = ["Rig module", "Manual"] as const;
 
@@ -164,12 +164,12 @@ function Issued({
   return (
     <>
       <h3 ref={heading} tabIndex={-1} className="tw:outline-none">
-        {id} · {worker ? "Worker" : "Submitter"} token created
+        {id} · {worker ? "machine" : "CLI"} token created
       </h3>
       <p>
         Save the token in a private folder outside your repositories. The hub keeps only its hash and cannot show it again.
       </p>
-      {worker && <Tabs choices={setups} value={setup} onChange={setSetup} label="Worker setup" />}
+      {worker && <div className="tw:mb-3"><Tabs choices={setups} value={setup} onChange={setSetup} label="Machine setup" /></div>}
       <div className="tw:flex tw:flex-wrap tw:gap-1.5">
         <button
           type="button"
@@ -343,7 +343,7 @@ function Enroll({
   const [choosing, setChoosing] = useState(false);
   const hint = useId();
   const chooser = useId();
-  const worker = mode === "Worker";
+  const worker = mode === "Machine";
   const kind = worker ? "worker" : "submitter";
   const valid = rigId.test(id);
   const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
@@ -368,11 +368,11 @@ function Enroll({
       />
       <p className="explain">
         {worker
-          ? "The worker sends telemetry. Rig can send reports using the same token. Named jobs are optional."
-          : "A submitter can view, queue and cancel jobs on your fleet. Give each trusted CLI a separate token."}
+          ? "The token lets the machine send its readings and Rig reports. Running jobs on it is optional."
+          : "A CLI token can view, queue and cancel jobs on your fleet. Give each computer or agent its own."}
       </p>
       <label className="field tw:mb-2">
-        {worker ? "Machine ID" : "Submitter ID"}
+        {worker ? "Machine ID" : "Name"}
         <span className="tw:flex tw:items-center tw:gap-2.5">
           {worker &&
             (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge pending"><Monitor size={18} /></span>)}
@@ -431,14 +431,14 @@ function Enroll({
           Cancel
         </button>
         <button type="submit" aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
-          {busy ? "Creating token" : `Create ${kind} token`}
+          {busy ? "Creating token" : `Create ${worker ? "machine" : "CLI"} token`}
         </button>
       </div>
     </form>
   );
 }
 
-export function ConnectModal({ role = "Worker", close }: { role?: Role; close: () => void }) {
+export function ConnectModal({ role = "Machine", close }: { role?: Role; close: () => void }) {
   const { refresh } = useHub();
   const issue = useMutation({ mutationFn: requests.issueClient, onSuccess: refresh });
   const [saved, setSaved] = useState(false);

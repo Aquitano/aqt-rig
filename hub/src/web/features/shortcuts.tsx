@@ -21,8 +21,40 @@ const goes = new Map<string, Page>([
 /** Everything in a view or panel that stands for one thing and opens it. */
 const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button";
 
+const listIn = (scope: Element) => [...scope.querySelectorAll<HTMLElement>(stops)].filter((stop) => stop.checkVisibility());
+
+// The row or card a panel was opened from: the list it is in, its place there and the view.
+let opener: { stop: Element; list: Element; at: number; view: string } | null = null;
+
+const content = () => document.getElementById("content") ?? document.body;
+const view = () => location.hash.split("?", 1)[0];
+
+function remember(event: MouseEvent) {
+  const path = event.composedPath();
+  const stop = listIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
+  if (stop) {
+    const list = stop.closest("dialog") ?? content();
+    opener = { stop, list, at: listIn(list).indexOf(stop), view: view() };
+  }
+}
+
+/** Opens the next entry of the list under a panel in place of the one it shows. */
+function follow(by: 1 | -1, close: () => void) {
+  if (!opener?.list.isConnected || opener.view !== view()) {
+    return;
+  }
+  const list = listIn(opener.list);
+  const now = list.findIndex((stop) => opener?.stop.contains(stop));
+  // Opening a failed job takes its row away, and the one after it then has its place.
+  const next = list[now < 0 ? opener.at + Math.min(by, 0) : now + by];
+  if (next) {
+    close();
+    next.click();
+  }
+}
+
 function step(scope: Element, by: 1 | -1) {
-  const list = [...scope.querySelectorAll<HTMLElement>(stops)].filter((stop) => stop.checkVisibility());
+  const list = listIn(scope);
   const row = document.activeElement?.closest("tr");
   const at = list.findIndex((stop) => stop === document.activeElement || (!!row && row.contains(stop)));
   list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + by))]?.focus();
@@ -33,11 +65,11 @@ let going = -Infinity;
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources } = useHub();
+  const { visit, sources, setJobId, setMachineId } = useHub();
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = [...document.querySelectorAll("dialog[open]")].at(-1);
-      if (event.ctrlKey || event.metaKey || event.altKey || document.activeElement?.matches("input, select, textarea") || (over && !over.matches(".sheet"))) {
+      if (event.ctrlKey || event.metaKey || event.altKey || document.activeElement?.matches("input:not([type=radio], [type=checkbox]), select, textarea") || (over && !over.matches(".sheet"))) {
         return;
       }
       const key = event.key.toLowerCase();
@@ -52,15 +84,38 @@ export function useShortcuts() {
       } else if (key === "?") {
         setPanel("Shortcuts");
       } else if (key === "j" || key === "k") {
-        step(over ?? document.getElementById("content") ?? document.body, key === "j" ? 1 : -1);
+        const by = key === "j" ? 1 : -1;
+        if (over && !over.querySelector("tbody")) {
+          follow(by, () => {
+            setJobId(null);
+            setMachineId(null);
+          });
+        } else {
+          step(over ?? content(), by);
+        }
+      } else if (key === "/") {
+        const field = over ? null : document.querySelector<HTMLElement>("main input[type=search]");
+        if (field) {
+          field.focus();
+        } else {
+          setPanel("Search");
+        }
       } else {
-        return;
+        const button = over?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+        if (!button || event.repeat) {
+          return;
+        }
+        button.click();
       }
       event.preventDefault();
     };
+    window.addEventListener("click", remember, true);
     window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
-  }, [visit, sources]);
+    return () => {
+      window.removeEventListener("click", remember, true);
+      window.removeEventListener("keydown", press);
+    };
+  }, [visit, sources, setJobId, setMachineId]);
 }
 
 /** Models holds only the services the hub links. Every other view is always there. */
@@ -71,9 +126,13 @@ export function Shortcuts({ close }: { close: () => void }) {
   const { sources } = useHub();
   const rows: Array<[string, ...Array<string>]> = [
     ["Search and run actions", mac ? "⌘ K" : "Ctrl K"],
-    ["Next and previous in a list", "J", "K"],
+    ["Next and previous, also while one is open", "J", "K"],
     ["Open it", "Enter"],
     ["Close the panel", "Esc"],
+    ["Filter the list, or search", "/"],
+    ["In a job, run it again", "R"],
+    ["In a machine, pause or resume it", "P"],
+    ["In a panel, copy for agent", "C"],
     ...[...goes].flatMap(([key, page]): Array<[string, string, string]> =>
       reachable(page, sources)
         ? [[`Go to ${page === "Machine access" ? "Settings" : page}`, "G", key.toUpperCase()]]

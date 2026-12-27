@@ -49,7 +49,7 @@ export function Chart({
   const index = Math.min(end, hover ?? end);
   const step = roundStep(Math.max(1, ...samples.flat().map((n) => n ?? 0)), base);
   const top = 3 * step;
-  const when = dates?.[index] ?? (end === index ? "This minute" : `${end - index}m ago`);
+  const when = (dates && (index === end ? `${dates[index]} so far` : dates[index])) ?? (end === index ? "This minute" : `${end - index}m ago`);
   function legend(pair: Sample) {
     return pair.map((n, i) => (
       <span key={labels[i]}>

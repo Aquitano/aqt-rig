@@ -57,7 +57,7 @@ export function Traces() {
           icon={Clock}
           label="Requests"
           value={count(total(sessions, (s) => s.requestCount))}
-          sub={`${usd(total(sessions, (s) => s.costUsd))} API estimate`}
+          sub={`${usd(total(sessions, (s) => s.costUsd))} at API prices`}
         />
       </div>
       <div className="section-title searchable separated">
@@ -97,7 +97,7 @@ export function Traces() {
                 },
               ]
             : []),
-          { label: "API estimate", numeric: true, by: (s) => s.costUsd, cell: (s) => usd(s.costUsd) },
+          { label: "At API prices", numeric: true, by: (s) => s.costUsd, cell: (s) => usd(s.costUsd) },
           {
             label: "Last activity",
             by: (s) => Date.parse(s.endedAt),
@@ -125,7 +125,7 @@ export function Traces() {
               <Detail name="Duration">{duration(selected)}</Detail>
               <Detail name="Messages">{selected.messageCount}</Detail>
               <Detail name="Requests">{selected.requestCount}</Detail>
-              <Detail name="API estimate">{usd(selected.costUsd)}</Detail>
+              <Detail name="At API prices">{usd(selected.costUsd)}</Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
               {data.url && (
                 <div className="actions">

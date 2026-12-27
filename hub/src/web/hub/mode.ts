@@ -45,7 +45,7 @@ for (const page of Object.keys(paths)) {
   }
 }
 // #/models waits for the linked services before it picks a view, and its title is that of the first view while it waits.
-byPath.set("/models", "Router");
+byPath.set("/models", "Tokens");
 
 function isPage(name: string): name is Page {
   return Object.hasOwn(paths, name);

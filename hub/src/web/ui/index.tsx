@@ -284,12 +284,15 @@ export function CopyButton({
   label,
   shown = false,
   className = "icon-btn",
+  shortcut,
 }: {
   text: string;
   label: string;
   /** Write the label next to the icon instead of only naming the button with it. */
   shown?: boolean;
   className?: string;
+  /** The key that presses it while its panel is open. */
+  shortcut?: string;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -307,6 +310,7 @@ export function CopyButton({
     <button
       type="button"
       className={className}
+      data-key={shortcut}
       aria-label={shown ? undefined : name}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
     >

@@ -15,6 +15,7 @@ import {
   paths,
   sectionOf,
   trial,
+  closeSearch,
   useConnection,
   useHub,
   useNotice,
@@ -51,6 +52,9 @@ function Dialogs() {
     select: ({ location: { search } }) => JSON.stringify(Object.entries({ ...search } satisfies Search)),
   });
   const stack: Array<[string, string]> = JSON.parse(opened);
+  // Back and a link leave what the search was opened over. The windows with a form stay until somebody closes them.
+  const address = useRouterState({ select: ({ location }) => location.href });
+  useEffect(() => closeSearch, [address]);
   return (
     <>
       {stack.map(([key, id]) =>
@@ -61,7 +65,7 @@ function Dialogs() {
         ) : null,
       )}
       {panel === "Connect" && <ConnectModal close={() => setPanel(null)} />}
-      {panel === "New CLI token" && <ConnectModal role="Submitter" close={() => setPanel(null)} />}
+      {panel === "New CLI token" && <ConnectModal role="CLI" close={() => setPanel(null)} />}
       {panel === "Send job" && <SendTask close={() => setPanel(null)} />}
       {panel === "Shortcuts" && <Shortcuts close={() => setPanel(null)} />}
       {panel === "Search" && <Palette close={() => setPanel(null)} />}

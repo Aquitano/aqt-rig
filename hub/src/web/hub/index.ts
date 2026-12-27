@@ -4,4 +4,4 @@ export { searchKeys, useFilter, type Search } from "./navigation";
 export { home, mac, pageAt, paths, pilot, sectionOf, trial, type Page } from "./mode";
 export { markSeen, setPreference, usePreference, useSeenJobs, useTheme, type Theme } from "./preferences";
 export { HubProvider, useHub, type Hub, type MachineFinding, type Open } from "./provider";
-export { act, queryClient, setPanel, toggleSearch, useNotice, useConnection, usePanel, type Connection, type Panel } from "./state";
+export { act, closeSearch, queryClient, setPanel, toggleSearch, useNotice, useConnection, usePanel, type Connection, type Panel } from "./state";

@@ -6,8 +6,9 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
 import { hasFailed, offersAgain, overdue, takers, usualRun, type Worker } from "../../../domain/work";
-import { message, markSeen, requests, useHub } from "../../hub";
+import { message, markSeen, requests, useHub, useSeenJobs } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs } from "../../ui";
+import { useSort } from "../records";
 import { blocks, jobStates, waitWord } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
@@ -62,6 +63,19 @@ export function Jobs({
   empty?: ReactNode;
 }) {
   const { setJobId, now, jobs, workload } = useHub();
+  const sort = useSort(
+    list,
+    [
+      { label: "Job", by: (j) => `${j.project} ${j.task}` },
+      { label: "Commit", by: (j) => j.commit },
+      { label: "Machine", by: (j) => j.worker ?? j.pin },
+      { label: "State", by: (j) => jobStates[j.state].label },
+      { label: "Duration", by: (j) => (j.started === null ? null : (j.finished ?? now) - j.started) },
+      { label: "Submitted", by: (j) => j.created },
+    ],
+    "jobs",
+    "jobs",
+  );
   if (!list.length) {
     return (
       <>
@@ -73,19 +87,19 @@ export function Jobs({
   return (
     <>
       <div className="grid-scroll">
+        {sort.select && <div className="table-tools">{sort.select}</div>}
         <table className="jobs">
           <thead>
             <tr>
-              <th>Job</th>
-              <th>Commit</th>
-              <th>Machine</th>
-              <th>State</th>
-              <th className="numeric">Duration</th>
-              <th>Submitted</th>
+              {["Job", "Commit", "Machine", "State", "Duration", "Submitted"].map((label) => (
+                <th key={label} className={label === "Duration" ? "numeric" : undefined} aria-label={label} aria-sort={sort.sorted(label)}>
+                  {sort.head(label)}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {list.map((j) => (
+            {sort.rows.map((j) => (
               <tr key={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
                   <button type="button">
@@ -198,7 +212,7 @@ function Queue({
                 disabled={history.isFetchingNextPage}
                 onClick={() => void history.fetchNextPage()}
               >
-                {history.isFetchingNextPage ? "Loading more jobs…" : "Show more jobs"}
+                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · ${list.length} loaded`}
               </button>
             )
           )
@@ -232,7 +246,7 @@ export function QueueDialog({
   return (
     <Sheet
       title={project ?? "Job queue"}
-      about={project ? "Jobs of this project" : "Jobs of every project, newest first"}
+      about={project ? "Jobs of this project" : "Jobs of every project"}
       close={close}
       wide
       footer={
@@ -301,6 +315,7 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
+  const seen = useSeenJobs().includes(id);
   useEffect(() => {
     if (failed) {
       markSeen(id);
@@ -359,6 +374,14 @@ export function JobDialog({ id }: { id: string }) {
     >
       {alert}
       <JobFacts job={job} />
+      {failed && (
+        <p className="seen">
+          {seen ? "You opened it, so it left Needs attention on this device." : "It stays under Needs attention."}{" "}
+          <button type="button" className="blue" onClick={() => markSeen(id, !seen)}>
+            {seen ? "Keep it there" : "Remove it"}
+          </button>
+        </p>
+      )}
       {job.error && (
         <div className="callout red">
           <Warning size={18} />
@@ -376,6 +399,7 @@ export function JobDialog({ id }: { id: string }) {
               <CopyButton
                 shown
                 className="action tw:ml-auto"
+                shortcut="c"
                 label="Copy for agent"
                 text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system })}
               />
@@ -512,6 +536,7 @@ function RunAgain({ job }: { job: Job }) {
       <button
         type="button"
         className="action primary"
+        data-key="r"
         disabled={reason !== null || again.isPending}
         onClick={() => again.mutate()}
       >

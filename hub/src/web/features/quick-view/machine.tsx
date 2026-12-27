@@ -17,10 +17,11 @@ import {
   usage,
   type Device,
 } from "../../../domain/fleet";
+import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
-import { memoryWarning, presentation } from "../findings";
+import { memoryWarning, presentation, remedy } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, standing } from "../shared";
@@ -45,35 +46,40 @@ import {
 import { Traffic } from "../../ui/chart";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
 import { Palette } from "../../ui/icons";
-import { BadgeChooser, Code, Detail, Fact, Glyph, Pill, Sheet } from "../../ui";
+import { BadgeChooser, Code, CopyButton, Detail, Fact, Glyph, Pill, Sheet } from "../../ui";
 
 function Findings({ m }: { m: Device }) {
   const { now } = useHub();
   const { lastReport, seen } = m.host;
   const aliveAt = lastReport && seen && lastReport.at > seen + 60_000 ? lastReport.at : null;
-  return m.host.findings.map((f, i) => {
-    const { icon: Icon, label } = presentation(f);
-    return (
-      <div key={i} className={`callout ${severities[f.severity].tone}`}>
-        <Icon size={18} />
-        <div>
-          <strong>{label}</strong>
-          {f.since !== undefined && <small>{ago(now, f.since)}</small>}
-          <p>
-            {f.message}
-            {f.code === "offline" && aliveAt !== null && ` The machine still sent a Rig report ${ago(now, aliveAt)}, so only the worker is down.`}
-          </p>
-          {f.guide && <GuideLink href={f.guide} />}
-          {f.check && (
-            <>
-              <small>Run on {m.name}</small>
-              <Code>{f.check}</Code>
-            </>
-          )}
+  const problems = m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding) }));
+  return (
+    <>
+      {problems.map(({ icon: Icon, label, severity, since, message: text, code, guide, next, run }, i) => (
+        <div key={i} className={`callout ${severities[severity].tone}`}>
+          <Icon size={18} />
+          <div>
+            <strong>{label}</strong>
+            {since !== undefined && <small>{ago(now, since)}</small>}
+            <p>
+              {text}
+              {code === "offline" && aliveAt !== null && ` The machine still sent a Rig report ${ago(now, aliveAt)}, so only the worker is down.`}
+            </p>
+            {guide && <GuideLink href={guide} />}
+            {next && (
+              <p className="next">
+                <b>Next{run && ` on ${m.name}`}</b> {next}
+              </p>
+            )}
+            {run && <Code>{run}</Code>}
+          </div>
         </div>
-      </div>
-    );
-  });
+      ))}
+      {problems.length > 0 && (
+        <CopyButton shown className="action for-agent" shortcut="c" label="Copy for agent" text={machineBrief(m.name, m.system, problems)} />
+      )}
+    </>
+  );
 }
 
 function MemoryWarning({ m }: { m: Device }) {
@@ -198,6 +204,7 @@ function Forge({ m }: { m: Device }) {
             <button
               type="button"
               className="action"
+              data-key="p"
               title={manual ? "It takes new jobs again" : "Jobs that already run finish first"}
               aria-disabled={reserving.isPending}
               onClick={() => !reserving.isPending && reserving.mutate()}
@@ -267,6 +274,12 @@ function Projects({ host }: { host: Host }) {
           </button>
         </div>
       ))}
+      {!!host.awaiting?.length && (
+        <p className="explain">
+          Approving lets the project run these jobs on {host.id}. Argus is not told their commands. They are in the worker config
+          on {host.id}.
+        </p>
+      )}
       {change.isError && <p role="alert">{message(change.error)}</p>}
     </>
   );

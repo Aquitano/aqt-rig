@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
@@ -31,7 +32,8 @@ export function useMachines(pool?: ReadonlyArray<Device>) {
     none: only && !wanting.length && <p className="empty">No machine needs attention.</p>,
     toggle: (
       <button type="button" className="chip" aria-pressed={only} onClick={() => setShow(only ? "all" : "attention")}>
-        Needs attention <small>{wanting.length}</small>
+        Needs attention <small>{only ? `${wanting.length} of ${devices.length}` : wanting.length}</small>
+        {only && <X size={13} />}
       </button>
     ),
   };
@@ -151,6 +153,19 @@ export function Search({
           onChange(event.target.value);
         }}
       />
+      {value && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Clear the filter"
+          onClick={() => {
+            onChange("");
+            input.current?.focus();
+          }}
+        >
+          <X size={14} />
+        </button>
+      )}
     </label>
   );
 }

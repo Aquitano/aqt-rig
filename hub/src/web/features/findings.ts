@@ -25,6 +25,40 @@ export function presentation(finding: Finding) {
   };
 }
 
+type Remedy = { next: string; run?: string };
+
+const conflict: Remedy = {
+  next: "Two machines changed the same lines. In the config checkout, merge them and keep what both changed, then sync.",
+  run: "git merge '@{upstream}'\n# edit the files git names, then git add them\ngit commit --no-edit\naqt-rig sync --repo .",
+};
+
+// What Rig's own skill says to do for each code, in skills/aqt-rig/codes.md.
+const remedies = new Map<string, Remedy>([
+  ["apply-failed", { next: "This lists what fails. Fix that, then run aqt-rig apply.", run: "aqt-rig apply --dry-run" }],
+  ["files-unchecked", { next: "This names what is wrong in the config.", run: "aqt-rig validate" }],
+  ["linger-off", { next: "Without this it syncs only while you are logged in.", run: 'sudo loginctl enable-linger "$USER"' }],
+  ["push-held", { next: "Commits wait in the config checkout. Look at them, then push.", run: "git push" }],
+  ["repo-unreadable", { next: "This names what is wrong in the config.", run: "aqt-rig validate" }],
+  ["sync-overdue", { next: "Sync by hand to see why it stopped.", run: "aqt-rig sync" }],
+  ["timer-off", { next: "This syncs it on a schedule again.", run: "aqt-rig timer on" }],
+  ["timer-outdated", { next: "This replaces the old schedule.", run: "aqt-rig timer on" }],
+  ["upgrade-failed", { next: "This shows why, without changing anything. Then run aqt-rig upgrade.", run: "aqt-rig upgrade --dry-run" }],
+]);
+
+/** What to do about a finding. A code nobody wrote a remedy for keeps the command the hub sent. */
+export function remedy({ code, check }: Finding, { free, reserve, sync }: Device): Remedy | null {
+  if (code === "sync-stopped" && sync === "conflict") {
+    return conflict;
+  }
+  if (code === "disk-below-reserve") {
+    return { next: `Free up ${capacity(Math.max(0.1, reserve - free))} and it takes jobs again by itself.` };
+  }
+  if (code === "disk-nearly-full") {
+    return { next: "Free up space before jobs or updates fail." };
+  }
+  return remedies.get(code) ?? (check ? { next: check.includes("--version") ? "Check the version there." : "This shows the details.", run: check } : null);
+}
+
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */
 export const memoryWarning = ({ ram, memory }: Device) => ({
   label: "Memory nearly full",

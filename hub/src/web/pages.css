@@ -148,7 +148,10 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .searchable { margin-bottom: 14px }
 .search { position: relative; color: var(--muted) }
 .search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%) }
-.search input[type=search] { padding: 5px 8px 5px 32px; width: 232px }
+.search .icon-btn { position: absolute; top: 50%; right: 3px; width: 24px; height: 24px; transform: translateY(-50%) }
+.search .icon-btn svg { position: static; transform: none }
+.search input::-webkit-search-cancel-button { display: none }
+.search input[type=search] { padding: 5px 30px 5px 32px; width: 232px }
 .owner summary {
   display: grid; grid-template-columns: 1.4fr 1fr 1fr 16px; align-items: center;
   font-size: 14px; gap: 15px; color: var(--text); padding-block: 12px;

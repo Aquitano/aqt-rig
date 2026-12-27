@@ -11,7 +11,7 @@ const linked = {
   Traces: (sources: Sources) => !!sources.traces,
 } satisfies Partial<Record<Page, (sources: Sources) => boolean>>;
 type View = keyof typeof linked;
-const views: ReadonlyArray<View> = ["Router", "Tokens", "Traces"];
+const views: ReadonlyArray<View> = ["Tokens", "Traces", "Router"];
 
 /** The Models views whose service the hub settings link, in the order the page shows them. */
 export const modelViews = (sources: Sources) => views.filter((view) => linked[view](sources));

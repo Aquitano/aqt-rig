@@ -105,11 +105,9 @@ const nothing: ReadonlyArray<string> = [];
 /** The failed jobs somebody opened in this browser, in any tab, so Overview stops asking for them. */
 export const useSeenJobs = () => useStored("localStorage", seenJobs, nothing, isList)[0];
 
-export function markSeen(id: string) {
-  const seen = load("localStorage", seenJobs, nothing, isList);
-  if (!seen.includes(id)) {
-    store("localStorage", seenJobs, [id, ...seen].slice(0, 200));
-  }
+export function markSeen(id: string, isSeen = true) {
+  const others = load("localStorage", seenJobs, nothing, isList).filter((other) => other !== id);
+  store("localStorage", seenJobs, isSeen ? [id, ...others].slice(0, 200) : others);
 }
 
 export type Theme = "dark" | "light";

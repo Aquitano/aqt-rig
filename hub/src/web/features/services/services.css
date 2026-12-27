@@ -40,10 +40,9 @@
 .session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
 .session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }
 .session-columns .detail { min-height: 38px }
-.session-columns .timeline { max-height: 460px; scrollbar-color: var(--track) transparent; scrollbar-width: thin }
+.session-columns .timeline { max-height: none }
 .session-columns p { font-size: var(--fs-s); margin-top: 6px }
 @media (max-width: 760px) {
-  .session-columns .timeline { max-height: 340px }
 }
 @media (max-width: 470px) {
   .timeline time, .timeline li > span:last-child { font-size: 12px }

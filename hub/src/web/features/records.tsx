@@ -41,7 +41,7 @@ export function useSort<T>(
   rows: ReadonlyArray<T>,
   columns: ReadonlyArray<Sortable<T>>,
   memory: string,
-  param: "sort" | "order" = "sort",
+  param: "sort" | "order" | "jobs" = "sort",
 ) {
   const labels = columns.flatMap(({ label, by }) => (by ? [label] : []));
   const [sort, setSort] = useFilter(

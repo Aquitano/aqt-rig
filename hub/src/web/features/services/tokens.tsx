@@ -21,7 +21,7 @@ function money(costs: ReadonlyArray<Cost>) {
   ).join(" + ");
 }
 
-const charted = ["Tokens", "API estimate"] as const;
+const charted = ["Tokens", "At API prices"] as const;
 const usageBy = ["Models", "Machines", "Projects", "Subscriptions"] as const;
 
 const number = (n: number) => n.toLocaleString();
@@ -71,7 +71,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
         },
         { label: "Sessions", numeric: true, by: (m) => m.conversations, cell: (m) => m.conversations },
         { label: "Last seen", by: (m) => (m.lastSeenAt ? Date.parse(m.lastSeenAt) : null), cell: (m) => (m.lastSeenAt ? ago(now, Date.parse(m.lastSeenAt)) : "Never") },
-        { label: "API estimate", numeric: true, className: "aside", by: (m) => m.costUsd, cell: (m) => usd(m.costUsd) },
+        { label: "At API prices", numeric: true, className: "aside", by: (m) => m.costUsd, cell: (m) => usd(m.costUsd) },
       ]}
     />
   );
@@ -85,14 +85,14 @@ const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Output", numeric: true, by: (m) => m.outputTokens, cell: (m) => number(m.outputTokens) },
   { label: "Cache read", numeric: true, by: (m) => m.cacheReadTokens, cell: (m) => number(m.cacheReadTokens) },
   { label: "Cache write", numeric: true, by: (m) => m.cacheWriteTokens, cell: (m) => number(m.cacheWriteTokens) },
-  { label: "API estimate", numeric: true, className: "aside", by: (m) => m.costUsd, cell: (m) => usd(m.costUsd) },
+  { label: "At API prices", numeric: true, className: "aside", by: (m) => m.costUsd, cell: (m) => usd(m.costUsd) },
 ];
 
 const projectColumns: Array<Column<NonNullable<Turnstash["byProject"]>[number]>> = [
   { label: "Project", by: (p) => p.projectKey, cell: (p) => p.projectKey },
   { label: "Sessions", numeric: true, by: (p) => p.conversations, cell: (p) => p.conversations },
   { label: "Requests", numeric: true, by: (p) => p.requests, cell: (p) => number(p.requests) },
-  { label: "API estimate", numeric: true, className: "aside", by: (p) => p.costUsd, cell: (p) => usd(p.costUsd) },
+  { label: "At API prices", numeric: true, className: "aside", by: (p) => p.costUsd, cell: (p) => usd(p.costUsd) },
 ];
 
 const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[number]>> = [
@@ -103,7 +103,7 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
     numeric: true,
     cell: (s) => money(s.planCosts) || absent,
   },
-  { label: "API equivalent", numeric: true, className: "aside", by: (s) => s.apiUsd, cell: (s) => usd(s.apiUsd) },
+  { label: "At API prices", numeric: true, className: "aside", by: (s) => s.apiUsd, cell: (s) => usd(s.apiUsd) },
 ];
 
 export function Tokens() {
@@ -120,7 +120,7 @@ export function Tokens() {
   const { overall, daily, byMachine, byModel, byProject, subscriptions } = usage;
   const recent = daily.toSorted((a, b) => a.date.localeCompare(b.date)).slice(-14);
   const plans = money(subscriptions?.flatMap((s) => s.planCosts) ?? []);
-  const priced = chart === "API estimate";
+  const priced = chart === "At API prices";
   const peak = Math.max(...recent.map((d) => d.inputTokens + d.outputTokens), 0);
   const ranked = byModel.toSorted((a, b) => b.costUsd - a.costUsd);
   return (
@@ -153,7 +153,7 @@ export function Tokens() {
       </div>
       <div className="overview-columns">
         <Chart
-          title={priced ? "Daily API estimate" : "Daily tokens"}
+          title={priced ? "Daily cost at API prices" : "Daily tokens"}
           labels={priced ? ["At API prices"] : ["Input", "Output"]}
           samples={recent.map((d) => (priced ? [d.costUsd] : [d.inputTokens, d.outputTokens]))}
           summary={
@@ -176,9 +176,9 @@ export function Tokens() {
         />
         <section>
           <div className="section-title">
-            <h2>API estimate by model</h2>
+            <h2>Models at API prices</h2>
             <small>
-              24 hours{overall.unpricedRequests > 0 && ` · ${number(overall.unpricedRequests)} unpriced`}
+              24 hours{overall.unpricedRequests > 0 && ` · ${number(overall.unpricedRequests)} calls without a price`}
             </small>
           </div>
           {ranked.slice(0, 5).map((model, i) => (
@@ -211,8 +211,8 @@ export function Tokens() {
         ))}
       {by === "Subscriptions" && !!subscriptions?.length && (
         <p className="explain">
-          Turnstash prorates your plans over this period. The API equivalent estimates what the same usage would
-          cost at API rates. Each amount keeps its original currency.
+          Turnstash prorates your plans over this period. The amount at API prices is what the same usage would
+          have cost without a plan. Each amount keeps its original currency.
         </p>
       )}
       {by === "Machines" && (
