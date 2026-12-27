@@ -1,10 +1,10 @@
 import type { Finding } from "../../contract";
-import { capacity, percent, type Device } from "../../domain/fleet";
+import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
 import { takers } from "../../domain/work";
 import { useHub, type MachineFinding } from "../hub";
-import { Anvil, Bars, Clock, Network, Pulse, type Icon } from "../ui/icons";
-import { presentation } from "./findings";
+import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
+import { memoryWarning, presentation } from "./findings";
 import { showJobs } from "./forge/forge";
 
 type Issue = {
@@ -77,11 +77,9 @@ export function useIssues(): Array<Issue> {
             {
               key: `memory ${machine.name}`,
               severity: "attention" as const,
-              icon: Pulse,
               machine,
               who: machine.name,
-              label: "Memory nearly full",
-              message: `${percent(machine.ram)} of ${capacity(machine.memory)} in use for the last five minutes.`,
+              ...memoryWarning(machine),
               go: () => open(machine),
             },
           ]

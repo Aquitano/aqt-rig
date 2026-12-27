@@ -20,7 +20,7 @@ import {
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
-import { presentation } from "../findings";
+import { memoryWarning, presentation } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, standing } from "../shared";
@@ -76,6 +76,19 @@ function Findings({ m }: { m: Device }) {
   });
 }
 
+function MemoryWarning({ m }: { m: Device }) {
+  const { icon: Icon, label, message } = memoryWarning(m);
+  return (
+    <div className="callout amber">
+      <Icon size={18} />
+      <div>
+        <strong>{label}</strong>
+        <p>{message}</p>
+      </div>
+    </div>
+  );
+}
+
 function summary(name: string, values: ReadonlyArray<number | null>) {
   const read = values.filter((value) => value !== null);
   return read.length ? `${name} over the last hour, at most ${percent(Math.max(...read))}` : `No ${name} readings in the last hour`;
@@ -106,7 +119,7 @@ function Vitals({ m }: { m: Device }) {
             <span>
               {name} <small>{at === null ? note : minuteLabel(at, minutes)}</small>
             </span>
-            <b>{percent(at === null ? m[of] : series[of][at])}</b>
+            <b className={of === "ram" && m.memoryFull ? "amber" : ""}>{percent(at === null ? m[of] : series[of][at])}</b>
             <Usage values={series[of]} at={at} label={summary(name, series[of])} />
           </div>
         ))}
@@ -445,6 +458,7 @@ export function MachineDialog({ id }: { id: string }) {
         </div>
       )}
       <Findings m={m} />
+          {m.memoryFull && <MemoryWarning m={m} />}
       {m.host.info && (
         <>
           <Vitals m={m} />

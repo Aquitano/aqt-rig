@@ -209,9 +209,11 @@ function Summary() {
   }
   const online = connected.filter((m) => !offline(m)).length;
   const waiting = jobs.filter((job) => job.state === "queued");
-  const held = waiting.filter((job) => takers(job, workers).every(({ block }) => block && block !== "full")).length;
+  const offers = waiting.map((job) => takers(job, workers));
+  const stuck = offers.filter((list) => !list.length).length;
+  const held = offers.filter((list) => list.length && list.every(({ block }) => block && block !== "full")).length;
   // The hub sends only the newest queued jobs of a long queue.
-  const heldLine = `${queued > waiting.length ? "At least " : ""}${held} cannot start now`;
+  const heldLine = [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
   const show = (section: Section) => {
     showJobs(section);
     open("Forge");
@@ -241,7 +243,7 @@ function Summary() {
         label="Queue"
         value={queued}
         unit="waiting"
-        sub={held ? heldLine : queued ? "Waiting for a free slot" : "Nothing waits"}
+        sub={heldLine ? (queued > waiting.length ? `At least ${heldLine}` : heldLine) : queued ? "Waiting for a free slot" : "Nothing waits"}
         chart={<Sparkline values={history.queued} />}
         onClick={() => show("Queued")}
       />

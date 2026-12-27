@@ -1,5 +1,6 @@
 import type { Finding, HubCode } from "../../contract";
-import { Bot, Branch, Database, Monitor, Wrench, type Icon } from "../ui/icons";
+import { capacity, percent, type Device } from "../../domain/fleet";
+import { Bot, Branch, Database, Monitor, Pulse, Wrench, type Icon } from "../ui/icons";
 
 const hub = {
   "report-rejected": { label: "Rig report rejected", icon: Branch },
@@ -23,3 +24,10 @@ export function presentation(finding: Finding) {
     icon: code.startsWith("timer") || code.startsWith("upgrade") ? Wrench : Branch,
   };
 }
+
+/** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */
+export const memoryWarning = ({ ram, memory }: Device) => ({
+  label: "Memory nearly full",
+  icon: Pulse,
+  message: `${percent(ram)} of ${capacity(memory)} in use for the last five minutes.`,
+});

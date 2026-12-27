@@ -43,7 +43,7 @@ export const blocks = {
 export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word {
   const offers = takers(job, workers);
   if (!offers.length) {
-    return word("No machine offers it", "amber");
+    return word(job.pin ? `${job.pin} does not offer it` : "No machine offers it", "amber");
   }
   return word(offers.length === 1 ? `Waits for ${offers[0].worker.machine.name}` : `First free of ${offers.length}`, "muted");
 }

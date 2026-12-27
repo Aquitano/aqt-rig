@@ -71,14 +71,18 @@ export function MachineName({ machine }: { machine: Device }) {
     <button type="button" className="inline">
       <Badge machine={machine} />
       <span className="tw:min-w-0 tw:wrap-anywhere">
-        <span className="tw:line-clamp-2" title={machine.name}>
+        <span className="tw:line-clamp-3" title={machine.name}>
           {machine.name}
         </span>
         <small>
           <i className={`dot ${tone}`} />{" "}
           {label !== "Online" && <span className={tone}>{label}</span>}
-          {label !== "Online" && !quiet && "\u{a0}· "}
-          {!quiet && ago(now, machine.host.seen)}
+          {!quiet && (
+            <span className={label === "Online" || label === "Offline" ? "" : "since"}>
+              {label !== "Online" && " · "}
+              {ago(now, machine.host.seen)}
+            </span>
+          )}
         </small>
       </span>
     </button>

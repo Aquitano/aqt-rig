@@ -40,6 +40,8 @@ dialog .traffic .cursor b { font-size: 13px }
 .machines :is(th, td):not(:first-child) { text-align: right }
 .machines th:first-child { width: 21% }
 .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { text-align: left; padding-right: 28px }
+.machines [data-mode="Resources"] :is(th, td):first-child { padding-right: 12px }
+.row small { white-space: nowrap }
 .machines [data-mode="Resources"] th:nth-child(6) { width: 9% }
 .machines th button { display: inline-flex; align-items: center; gap: 4px }
 .machines th[aria-sort] button { color: var(--text) }
@@ -58,6 +60,7 @@ dialog .traffic .cursor b { font-size: 13px }
 .machines .row button { max-width: 100%; line-height: 1.34 }
 @media (max-width: 960px) {
   .machines .row button { font-size: 14px; gap: 8px }
+  .machines .since { display: none }
   .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { padding-right: 14px }
   .gauge small { font-size: 12px }
 }
@@ -174,6 +177,8 @@ dialog::backdrop { transition: opacity .18s ease-out }
   dialog .grid-scroll table :is(th,td):first-child { background: var(--surface) }
   .grid-scroll table :is(th,td):last-child { padding-left: 6px }
   .searchable, .machines .section-title { flex-wrap: wrap; gap: 12px }
+  .machines .section-title > select { order: -1; margin-left: auto }
+  .machines .section-title > small:first-child { order: -2 }
   .machine-views .section-title { flex-wrap: wrap; gap: 4px 12px }
   .settings section { width: 100% }
   .linked-service { grid-template-columns: minmax(0, 1fr) auto }
