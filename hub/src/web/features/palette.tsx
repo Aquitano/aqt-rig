@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
-import { act, mac, message, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
+import { act, mac, message, queryClient, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
 import { groupBy, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
@@ -56,6 +56,8 @@ async function stop(id: string, name: string, cancel: (id: string) => Promise<vo
       job = await requests.job(id);
     }
     if (job.finished !== null) {
+      // The lists say so by then too.
+      await queryClient.invalidateQueries();
       say(job.state === "cancelled" ? `Cancelled ${name}` : `${name} ended before that: ${jobStates[job.state].label}`);
     }
   } catch (error) {
