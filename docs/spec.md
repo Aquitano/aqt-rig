@@ -48,6 +48,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.
 - An app's object where the profile wants a single value stays, also with a yes or `--overwrite`. You clear it by hand.
 - Only an answer at a terminal, `--overwrite` or `init --replace-in-the-way` replaces what is in the way. Sync and the timer never do.
+- A whole-file change refuses a path whose name leaves no room for its recovery name, and leaves the existing file untouched.
 
 When a line goes from `rig.ts`, its `m.when` stops holding, or the machine takes another profile:
 

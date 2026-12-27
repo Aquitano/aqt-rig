@@ -270,6 +270,18 @@ fn displaced_suffix(path: &Path, marks: Option<&Marks>) -> OsString {
     }
 }
 
+fn recovery_suffix(path: &Path, marks: Option<&Marks>) -> io::Result<OsString> {
+    let suffix = displaced_suffix(path, marks);
+    if suffix.is_empty() {
+        Err(io::Error::new(
+            ErrorKind::InvalidFilename,
+            "the file name leaves no room for a recovery name",
+        ))
+    } else {
+        Ok(suffix)
+    }
+}
+
 /// A file of the owner's that a run moved aside and did not get to deal with, or aqt-rig's own version
 /// that was about to take the owner's place under this name.
 struct Displaced {
@@ -382,7 +394,8 @@ pub fn replace_checked(
             }
         });
     }
-    let suffix = displaced_suffix(path, Some(&Marks::of(new, expected)));
+    let suffix = recovery_suffix(path, Some(&Marks::of(new, expected)))
+        .map_err(failed("name the recovery file"))?;
     let change = Change { path, new, suffix };
     match system::exchange(staged, &change, At::Replaced) {
         Exchange::Displaced(old) => match holds(&old, expected) {
@@ -435,9 +448,10 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
     if !holds(path, Some(expected)).map_err(failed("read"))? {
         return Err(ChangeError::Raced(path.into()));
     }
+    let suffix = recovery_suffix(path, None).map_err(failed("name the recovery file"))?;
     let moved = tempfile::Builder::new()
         .prefix(TEMPORARY)
-        .suffix(&displaced_suffix(path, None))
+        .suffix(&suffix)
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let Some(aside) = unless_missing(moved).map_err(failed("remove"))? else { return Ok(()) };
     let aside = aside.into_temp_path();
