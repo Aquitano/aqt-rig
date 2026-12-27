@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "Cargo.*"
+      - ".cargo/**"
       - "crates/**"
       - "internal/rigts/**"
       - "examples/**"
@@ -138,7 +139,6 @@ jobs:
         shell: bash
         env:
           AQT_RIG_COMMIT: ${{ github.sha }}
-          AQT_RIG_DATE: ${{ github.event.repository.updated_at }}
         run: AQT_RIG_VERSION="$RELEASE_TAG" node scripts/build-rust-release.ts bin/rig "${{ matrix.target }}" bin/argus
       - name: Exercise the Go installer with this archive
         if: matrix.platform == 'linux_amd64'
