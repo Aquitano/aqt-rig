@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
-import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import { agentLabels, device, diskUsed, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { overdue, takers, work } from "../src/domain/work.ts";
 
@@ -335,4 +335,10 @@ await test("a skill Rig skipped for a missing command is listed apart and is no 
   const blocked = inspected(missing, { skill: "review", why: "in-the-way" });
   assert.equal(blocked.label, "Skills differ");
   assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by rig."]);
+});
+
+void test("a disk reads as full only when nothing is free", () => {
+  assert.equal(diskUsed({ free: 61, total: 7300 }), 99);
+  assert.equal(diskUsed({ free: 0, total: 7300 }), 100);
+  assert.equal(diskUsed({ free: 7300, total: 7300 }), 0);
 });

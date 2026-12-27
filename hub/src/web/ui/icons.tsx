@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { Page } from "../hub/mode";
 
 type IconProps = { size?: number; color?: string; className?: string };
 export type Icon = ComponentType<IconProps>;
@@ -51,3 +52,17 @@ export const Download = pixel("M7 1H9V6H12V8H11V9H10V10H9V11H7V10H6V9H5V8H4V6H7Z
 export const Send = pixel("M1 2H4V3H7V4H10V5H13V6H15V10H13V11H10V12H7V13H4V14H1V9H8V7H1Z");
 export const Search = pixel("M4 1H10V2H12V4H13V10H12V11H13V12H14V13H15V15H13V14H12V13H11V12H10V13H4V12H2V10H1V4H2V2H4ZM4 3V4H3V10H4V11H10V10H11V4H10V3Z");
 export const Palette = pixel("M5 1H11V2H13V3H14V5H15V10H14V11H9V13H10V15H5V14H3V13H2V11H1V5H2V3H3V2H5ZM5 4V6H7V4ZM9 4V6H11V4ZM3 7V9H5V7ZM11 7V9H13V7Z");
+
+/** The icon of each view, wherever the dashboard lists the views. */
+export const pageIcons = {
+  Overview: LayoutGrid,
+  Forge: Anvil,
+  Telemetry: Pulse,
+  Rig: Branch,
+  Disk: Database,
+  Agents: Bot,
+  Router: Network,
+  Tokens: Bars,
+  Traces: Route,
+  Settings: Wrench,
+} satisfies Record<Page, Icon>;

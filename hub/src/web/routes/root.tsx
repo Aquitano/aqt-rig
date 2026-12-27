@@ -1,8 +1,11 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { LucideProvider, X } from "lucide-react";
-import { Moon, Refresh, Sun } from "../ui/icons";
+import { Moon, Refresh, Search as Glass, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
+import { SendTask } from "../features/forge/send";
+import { useIssues } from "../features/issues";
+import { Palette, useSearchKey } from "../features/palette";
 import { ConnectModal } from "../features/quick-view/connect";
 import { MachineDialog } from "../features/quick-view/machine";
 import {
@@ -21,6 +24,7 @@ import {
   type Search,
 } from "../hub";
 import { Navigation } from "../navigation";
+import { Sidebar } from "../sidebar";
 import { clock } from "../features/time";
 import { Mark, Stacks } from "../ui/brand";
 import { unsaved, useDrafts } from "./drafts";
@@ -58,7 +62,6 @@ function Dialogs() {
   const stack: Array<[string, string]> = JSON.parse(opened);
   return (
     <>
-      {panel && <ConnectModal close={() => setPanel(null)} />}
       {stack.map(([key, id]) =>
         key === "job" ? (
           <JobDialog key={`job ${id}`} id={id} />
@@ -66,6 +69,9 @@ function Dialogs() {
           <MachineDialog key={`machine ${id}`} id={id} />
         ) : null,
       )}
+      {panel === "Connect" && <ConnectModal close={() => setPanel(null)} />}
+      {panel === "Send job" && <SendTask close={() => setPanel(null)} />}
+      {panel === "Search" && <Palette close={() => setPanel(null)} />}
     </>
   );
 }
@@ -88,7 +94,9 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
-  const { sources, refresh, real, revision } = useHub();
+  const { sources, refresh, real, revision, open } = useHub();
+  const failing = useIssues().filter((issue) => issue.severity === "failing").length;
+  useSearchKey();
   const { connection, stale, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
@@ -97,8 +105,10 @@ function Frame() {
   const state = states[connection];
   const section = sectionOf[page];
   useEffect(() => {
-    document.title = section === page ? `${page} · Argus` : `${page} · ${section} · Argus`;
-  }, [page, section]);
+    const name = section === page ? `${page} · Argus` : `${page} · ${section} · Argus`;
+    // A browser tab in the background still says how much is failing.
+    document.title = failing ? `(${failing}) ${name}` : name;
+  }, [page, section, failing]);
   useEffect(() => {
     if (!dirty) {
       return;
@@ -120,7 +130,8 @@ function Frame() {
       >
         Skip to the view
       </a>
-      <header className="tw:border-b tw:border-line">
+      <Sidebar />
+      <header className="tw:border-b tw:border-line tw:xl:hidden">
         <div
           className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-[clamp(32px,3.2vw,56px)] tw:max-2xl:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
         >
@@ -136,8 +147,8 @@ function Frame() {
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>
-        <div className="tw:grid tw:h-[114px] tw:grid-cols-[auto_minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-md:grid-cols-[minmax(0,1fr)_auto] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
-          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : section}</h1>
+        <div className="tw:grid tw:h-[114px] tw:grid-cols-[auto_minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-md:grid-cols-[minmax(0,1fr)_auto] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
+          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
           <Stacks />
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents tw:md:relative tw:md:isolate tw:md:col-start-3 tw:md:row-start-1 tw:md:before:absolute tw:md:before:inset-[-10px_0_-10px_-32px] tw:md:before:-z-1 tw:md:before:bg-[radial-gradient(ellipse_68%_50%_at_58%_50%,var(--bg)_10%,transparent_100%)] tw:md:before:content-['']">
             <span
@@ -148,6 +159,9 @@ function Frame() {
               {state.label}
             </span>
             <Clock />
+            <button type="button" aria-label="Search" aria-haspopup="dialog" className={`${tool} tw:xl:hidden`} onClick={() => open("Search")}>
+              <Glass />
+            </button>
             <button
               type="button"
               aria-label="Refresh readings"

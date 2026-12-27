@@ -36,6 +36,9 @@ export const total = <T>(list: ReadonlyArray<T>, get: (item: T) => number) =>
 export const count = (n: number) =>
   Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 export const capacity = (gib: number) => (gib >= 1024 ? `${(gib / 1024).toFixed(1)} TiB` : `${+gib.toFixed(1)} GiB`);
+/** How full a volume is in percent. It reads 100 only when nothing is free, so a few GiB on a large disk still show. */
+export const diskUsed = ({ free, total }: { free: number; total: number }) =>
+  free > 0 ? Math.min(99, Math.round(100 - (100 * free) / total)) : 100;
 /** How the dashboard writes a value a machine or service did not send. */
 export const absent = "–";
 export const rate = (kib: number | null) =>

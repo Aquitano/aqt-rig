@@ -1,15 +1,18 @@
-import { capacity, type Device } from "../../../domain/fleet";
+import { capacity, diskUsed, type Device } from "../../../domain/fleet";
 import { useHub } from "../../hub";
+import { Traffic } from "../../ui/chart";
 import { Onboarding } from "../overview/overview";
 import { Records } from "../records";
 import { ago, MachineName } from "../shared";
 
+export const diskLow = (m: Device) =>
+  m.host.findings.some((f) => f.code === "disk-below-reserve" || f.code === "disk-nearly-full");
+
 /** How full the machine's volume is, amber while the hub reports a disk finding for it. */
 export function DiskUse({ machine: m }: { machine: Device }) {
-  const used = 100 - Math.floor((100 * m.free) / m.total);
-  const low = m.host.findings.some((f) => f.code === "disk-below-reserve" || f.code === "disk-nearly-full");
+  const used = diskUsed(m);
   return (
-    <span className={low ? "disk-use amber" : "disk-use"}>
+    <span className={diskLow(m) ? "disk-use amber" : "disk-use"}>
       <progress value={used} max={100} aria-label={`Disk used on ${m.name}`} />
       <b>{used}%</b>
     </span>
@@ -51,9 +54,14 @@ export function Disk() {
       ) : (
         <p className="empty">The worker reports its home volume by default. Waiting for the first reading.</p>
       )}
-      <p className="explain">
-        A worker below its reserve takes no new job. Open a machine for its disk traffic over the last hour.
-      </p>
+      <p className="explain">A worker below its reserve takes no new job.</p>
+      {disks.length > 0 && (
+        <Traffic
+          memory="fleet"
+          choices={disks}
+          initial={disks.find((m) => m.host.findings.some((f) => f.code.startsWith("disk-")))?.name}
+        />
+      )}
     </section>
   );
 }

@@ -102,10 +102,10 @@ export function Search({
   );
 }
 
-/** The views of one page, as links under its title. */
+/** The views of one page, as links under its title on a screen too narrow for the sidebar. */
 export function Views({ label, views }: { label: string; views: ReadonlyArray<Page> }) {
   return (
-    <nav aria-label={label} className="views">
+    <nav aria-label={label} className="views tw:xl:hidden">
       {views.map((view) => (
         <Link key={view} to={paths[view]} activeOptions={{ exact: true, includeSearch: false }}>
           {view}

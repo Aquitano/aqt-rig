@@ -28,7 +28,7 @@ export const workerStates = {
   Offline: word("Offline", "amber"),
 } satisfies Record<WorkerState, Word>;
 
-const pauses = { battery: "on battery", disk: "disk below reserve" } satisfies Record<Pause, string>;
+const pauses = { battery: "on battery", disk: "low disk" } satisfies Record<Pause, string>;
 
 export const blocks = {
   unavailable: "Job unavailable",

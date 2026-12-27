@@ -92,7 +92,8 @@ export function Tabs<T extends string>({
   );
 }
 
-function Dialog({
+/** The base of every window over the page: focus goes in, stays in, and returns to where it came from. */
+export function Dialog({
   className,
   titleId,
   close,

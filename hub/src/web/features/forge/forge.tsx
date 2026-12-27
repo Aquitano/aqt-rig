@@ -137,7 +137,7 @@ export function Forge() {
         />
         <Metric icon={Pulse} label="Slots" value={used} unit={`/ ${slots} busy`} />
         <div className="tw:grid tw:justify-items-end tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
-          <button type="button" className="action primary" onClick={() => setSending({})} disabled={!recipes.length}>
+          <button type="button" className="action primary" onClick={() => open("Send job")} disabled={!recipes.length}>
             <Plus size={16} /> Send job
           </button>
           <small className="tw:text-xs tw:text-muted">
