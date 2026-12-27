@@ -6,6 +6,7 @@ import { JobDialog } from "../features/forge/forge";
 import { SendTask } from "../features/forge/send";
 import { useIssues } from "../features/issues";
 import { Palette, useSearchKey } from "../features/palette";
+import { Shortcuts, useShortcuts } from "../features/shortcuts";
 import { ConnectModal } from "../features/quick-view/connect";
 import { MachineDialog } from "../features/quick-view/machine";
 import {
@@ -16,6 +17,7 @@ import {
   trial,
   useConnection,
   useHub,
+  useNotice,
   usePanel,
   usePreference,
   useTheme,
@@ -61,8 +63,21 @@ function Dialogs() {
       {panel === "Connect" && <ConnectModal close={() => setPanel(null)} />}
       {panel === "New CLI token" && <ConnectModal role="Submitter" close={() => setPanel(null)} />}
       {panel === "Send job" && <SendTask close={() => setPanel(null)} />}
+      {panel === "Shortcuts" && <Shortcuts close={() => setPanel(null)} />}
       {panel === "Search" && <Palette close={() => setPanel(null)} />}
     </>
+  );
+}
+
+/** What an action from the search did. A popover, so it also shows over an open panel. */
+function Notice() {
+  const notice = useNotice();
+  return (
+    notice && (
+      <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
+        {notice.text}
+      </p>
+    )
   );
 }
 
@@ -89,6 +104,7 @@ function Frame() {
   const issues = useIssues();
   const failing = issues.filter((issue) => issue.severity === "failing").length;
   useSearchKey();
+  useShortcuts();
   const { connection, stale, error, sourcesError } = useConnection();
   const [theme] = useTheme();
   const light = theme === "light";
@@ -197,6 +213,7 @@ function Frame() {
         </div>
       </main>
       <Dialogs />
+      <Notice />
     </div>
   );
 }

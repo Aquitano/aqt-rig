@@ -69,7 +69,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
   return (
     <>
       <div className="heat heat-index">
-        <span>{workers.length > 0 && "Worker"}</span>
+        <span>{workers.length > 0 && "Machine"}</span>
         <span className="section-title">
           <span>−60m</span>
           <span>−30m</span>

@@ -12,7 +12,7 @@ import { openLastHour } from "./features/forge/forge";
 import { LoadingServices, modelViews, Models } from "./features/services/models";
 import { Machines } from "./features/machines/machines";
 import { Settings } from "./features/settings/settings";
-import { home, paths, queryClient, type Page, type Search } from "./hub";
+import { home, paths, queryClient, searchKeys, type Page, type Search } from "./hub";
 import { sourcesQuery } from "./hub/state";
 import { pages } from "./routes/pages";
 import { Shell } from "./routes/root";
@@ -35,12 +35,7 @@ function parseSearch(search: string) {
 const root = createRootRoute({
   component: Shell,
   notFoundComponent: () => <Navigate to={paths[home]} replace />,
-  validateSearch: (search): Search => ({
-    job: text(search.job),
-    machine: text(search.machine),
-    session: text(search.session),
-    project: text(search.project),
-  }),
+  validateSearch: (search): Search => Object.fromEntries(searchKeys.map((key) => [key, text(search[key])])),
 });
 const getParentRoute = () => root;
 const view = <const Name extends Page>(name: Name) =>

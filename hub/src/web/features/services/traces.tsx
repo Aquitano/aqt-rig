@@ -1,9 +1,9 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
-import { useHub, usePreference } from "../../hub";
+import { useFilter, useHub } from "../../hub";
 import { Detail, Metric, Sheet } from "../../ui";
-import { Records } from "../records";
+import { isText, Records } from "../records";
 import { ago, Search } from "../shared";
 import { stamp } from "../time";
 import { duration, usd, type Session } from "./format";
@@ -19,7 +19,7 @@ export function Traces() {
     traceId,
     setTraceId,
   } = useHub();
-  const [query, setQuery] = usePreference("traces.search", "");
+  const [query, setQuery] = useFilter("find", "traces.search", "", isText);
   const data = traces?.data;
   if (!data) {
     return <Unavailable name="Turnstash" error={traces?.error} />;
@@ -65,12 +65,14 @@ export function Traces() {
         <Search label="Filter traces" placeholder="Project, machine or agent" value={query} onChange={setQuery} />
       </div>
       <Records
+        memory="traces"
         rows={sessions}
         id={(s) => s.id}
         open={(s) => setTraceId(s.id)}
         columns={[
           {
             label: "Project",
+            by: (s) => s.projectKey,
             cell: (s) => (
               <>
                 <button type="button" aria-haspopup="dialog">
@@ -80,23 +82,25 @@ export function Traces() {
               </>
             ),
           },
-          { label: "Agent", cell: (s) => s.provider },
-          { label: "Machine", cell: machines },
-          { label: "Duration", numeric: true, className: narrowHidden, cell: duration },
-          { label: "Requests", numeric: true, className: narrowHidden, cell: (s) => s.requestCount },
+          { label: "Agent", by: (s) => s.provider, cell: (s) => s.provider },
+          { label: "Machine", by: machines, cell: machines },
+          { label: "Duration", numeric: true, by: (s) => Date.parse(s.endedAt) - Date.parse(s.startedAt), className: narrowHidden, cell: duration },
+          { label: "Requests", numeric: true, by: (s) => s.requestCount, className: narrowHidden, cell: (s) => s.requestCount },
           ...(traffic
             ? [
                 {
                   label: "Proxy calls · 1h",
                   numeric: true,
                   className: narrowHidden,
+                  by: (s: Session) => calls.get(s.id)?.count ?? null,
                   cell: (s: Session) => calls.get(s.id)?.count ?? absent,
                 },
               ]
             : []),
-          { label: "API estimate", numeric: true, cell: (s) => usd(s.costUsd) },
+          { label: "API estimate", numeric: true, by: (s) => s.costUsd, cell: (s) => usd(s.costUsd) },
           {
             label: "Last activity",
+            by: (s) => Date.parse(s.endedAt),
             className: "aside",
             cell: (s) => (
               <>

@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
-import type { Worker } from "../../../domain/work";
+import { isIn, type Worker } from "../../../domain/work";
 import { workerStates } from "../words";
 
 export const filters = ["All", "Busy", "Ready", "Paused", "Reserved", "Offline"] as const;
@@ -8,7 +8,7 @@ export type Filter = (typeof filters)[number];
 export type Order = (typeof orders)[number];
 
 export function arrange(workers: ReadonlyArray<Worker>, filter: Filter, order: Order) {
-  const visible = workers.filter((w) => filter === "All" || w.state === filter);
+  const visible = workers.filter((w) => filter === "All" || isIn(w, filter));
   if (order === "Name") {
     visible.sort((a, b) => a.machine.name.localeCompare(b.machine.name));
   }
@@ -29,12 +29,16 @@ export function Filters({
 }) {
   const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Paused: 0, Reserved: 0, Offline: 0 };
   for (const w of workers) {
-    counts[w.state]++;
+    for (const f of filters) {
+      if (f !== "All" && isIn(w, f)) {
+        counts[f]++;
+      }
+    }
   }
   return (
       <div
         role="group"
-        aria-label="Worker state"
+        aria-label="Machine state"
         className="forge-states tw:flex tw:items-center tw:gap-1 tw:overflow-x-auto tw:whitespace-nowrap tw:max-[760px]:flex-wrap"
       >
         {filters.flatMap((f) =>

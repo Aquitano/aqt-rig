@@ -79,18 +79,28 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
   }
 }
 
-function KeepOrDiscard({ id, stay, discard }: { id: string; stay: () => void; discard: () => void }) {
+function KeepOrDiscard({ client, stay, close }: { client: ClientRef; stay: () => void; close: () => void }) {
+  const { refresh } = useHub();
+  const { id, kind } = client;
+  // Nobody holds this token, and it is new, because the hub refuses a second one for the same ID.
+  const discard = useMutation({
+    mutationFn: () => requests.revoke({ id, kind }),
+    onSuccess: () => {
+      refresh();
+      close();
+    },
+  });
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => keep.current?.focus(), []);
   return (
     <div role="alert" className="tw:mt-5 tw:border-t tw:border-line tw:pt-3">
       <p className="tw:text-amber">
-        This token has not been saved, and the hub cannot show it again. If you discard it, revoke {id} under
-        Settings before you create a new one.
+        This token has not been saved, and the hub cannot show it again. Discarding it also removes {id} from the hub.
       </p>
+      {discard.isError && <p role="alert">{message(discard.error)}</p>}
       <div className="actions tw:mt-0">
-        <button type="button" className="action" onClick={discard}>
-          Discard token
+        <button type="button" className="action" aria-disabled={discard.isPending} onClick={() => !discard.isPending && discard.mutate()}>
+          {discard.isPending ? "Discarding" : "Discard token"}
         </button>
         <button type="button" className="action primary" ref={keep} onClick={stay}>
           Keep open
@@ -107,7 +117,7 @@ function Issued({
   leaving,
   stay,
   requestClose,
-  discard,
+  close,
 }: {
   client: ClientRef & { token: string };
   saved: boolean;
@@ -115,7 +125,7 @@ function Issued({
   leaving: boolean;
   stay: () => void;
   requestClose: () => void;
-  discard: () => void;
+  close: () => void;
 }) {
   const { real, now } = useHub();
   const [copy, setCopy] = useState<"ready" | "copied" | "blocked">("ready");
@@ -268,13 +278,13 @@ function Issued({
       )}
       {leaving ? (
         <KeepOrDiscard
-          id={id}
+          client={client}
           stay={() => {
             stay();
             // The button returns with the next paint. Without this, focus would fall out of the dialog's content.
             requestAnimationFrame(() => done.current?.focus());
           }}
-          discard={discard}
+          close={close}
         />
       ) : (
         <div className="actions">
@@ -440,7 +450,7 @@ export function ConnectModal({ role = "Worker", close }: { role?: Role; close: (
           leaving={leaving && unsaved}
           stay={() => setLeaving(false)}
           requestClose={requestClose}
-          discard={close}
+          close={close}
         />
       ) : (
         <Enroll

@@ -12,7 +12,7 @@ function roundStep(top: number, base: number) {
   return step * ten * unit;
 }
 
-type Pair = readonly [number | null, number | null];
+type Sample = ReadonlyArray<number | null>;
 
 export function Chart({
   title,
@@ -29,15 +29,16 @@ export function Chart({
   base = 1000,
 }: {
   title: string;
-  labels: [string, string];
-  samples: Array<Pair>;
+  /** One or two series. */
+  labels: ReadonlyArray<string>;
+  samples: Array<Sample>;
   format: (n: number | null) => string;
   peak: string;
   caption?: string;
   detail: string;
   controls?: ReactNode;
   dates?: Array<string>;
-  summary?: Pair;
+  summary?: Sample;
   /** What the summary above the bars covers. Without it the summary reads as the latest sample. */
   period?: string;
   /** How many of one unit make the next: 1000, or 1024 for KiB. */
@@ -49,7 +50,7 @@ export function Chart({
   const step = roundStep(Math.max(1, ...samples.flat().map((n) => n ?? 0)), base);
   const top = 3 * step;
   const when = dates?.[index] ?? (end === index ? "This minute" : `${end - index}m ago`);
-  function legend(pair: Pair) {
+  function legend(pair: Sample) {
     return pair.map((n, i) => (
       <span key={labels[i]}>
         <i className={i ? "dot second" : "dot first"} />

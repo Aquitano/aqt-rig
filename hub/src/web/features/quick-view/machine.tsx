@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import type { BadgeChoice, Host, ReportEvent } from "../../../contract";
+import type { BadgeChoice, Host, Job, ReportEvent } from "../../../contract";
 import {
   absent,
   capacity,
@@ -155,10 +155,25 @@ function Vitals({ m }: { m: Device }) {
   );
 }
 
+function Run({ job, children }: { job: Job; children: ReactNode }) {
+  const { setJobId } = useHub();
+  return (
+    <button type="button" className="run" onClick={() => setJobId(job.id)}>
+      <strong>
+        {job.project} · {job.task}
+      </strong>
+      <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
+      {children}
+      <ChevronRight size={14} />
+    </button>
+  );
+}
+
 function Forge({ m }: { m: Device }) {
-  const { workload, reserve, setJobId, now, jobs } = useHub();
+  const { workload, reserve, now, jobs } = useHub();
   const reserving = useMutation({ mutationFn: () => reserve(m) });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
+  const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
   const manual = m.host.reserved;
   const hold = worker && holdOf(worker);
   if (!worker && !m.host.approved?.length && !m.host.awaiting?.length) {
@@ -184,8 +199,8 @@ function Forge({ m }: { m: Device }) {
               type="button"
               className="action"
               title={manual ? "It takes new jobs again" : "Jobs that already run finish first"}
-              disabled={reserving.isPending}
-              onClick={() => reserving.mutate()}
+              aria-disabled={reserving.isPending}
+              onClick={() => !reserving.isPending && reserving.mutate()}
             >
               {manual ? "Resume jobs" : hold ? "Keep paused" : "Pause new jobs"}
             </button>
@@ -195,15 +210,17 @@ function Forge({ m }: { m: Device }) {
       {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
       {!!worker?.assigned.length && <h4>Runs now</h4>}
       {worker?.assigned.map((job) => (
-        <button type="button" key={job.id} className="run" onClick={() => setJobId(job.id)}>
-          <strong>
-            {job.project} · {job.task}
-          </strong>
-          <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
+        <Run key={job.id} job={job}>
           <span className={overdue(job, jobs, now) ? "amber" : ""}>{ran(job, now)}</span>
-          <ChevronRight size={14} />
-        </button>
+        </Run>
       ))}
+      <h4>Last jobs</h4>
+      {past.slice(0, 5).map((job) => (
+        <Run key={job.id} job={job}>
+          <span>{ago(now, job.finished)}</span>
+        </Run>
+      ))}
+      {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are in the job queue.</p>}
       <h4>Projects it takes jobs from</h4>
       <Projects host={m.host} />
     </section>
@@ -243,8 +260,8 @@ function Projects({ host }: { host: Host }) {
             type="button"
             className={approved ? "quiet" : "action primary"}
             aria-label={`${approved ? "Withdraw" : "Approve"} ${project}`}
-            disabled={change.isPending}
-            onClick={() => change.mutate({ project, approved: !approved })}
+            aria-disabled={change.isPending}
+            onClick={() => !change.isPending && change.mutate({ project, approved: !approved })}
           >
             {approved ? "Withdraw" : "Approve"}
           </button>

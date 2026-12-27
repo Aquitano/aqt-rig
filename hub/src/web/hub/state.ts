@@ -1,4 +1,5 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { create } from "zustand";
 import type { BadgeChoice } from "../../contract";
 import { device } from "../../domain/fleet";
@@ -6,11 +7,15 @@ import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
 
 /** What opens over any page without changing the address. */
-export type Panel = "Connect" | "New CLI token" | "Send job" | "Search";
+const panels = ["Connect", "New CLI token", "Send job", "Search", "Shortcuts"] as const;
+export type Panel = (typeof panels)[number];
+export const isPanel = (view: string): view is Panel => panels.some((panel) => panel === view);
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
 type Session = {
   panel: Panel | null;
+  /** What an action from the search did, or why it failed. */
+  notice: { text: string; bad: boolean } | null;
   revision: number;
   /** A badge the operator chose that the hub has not confirmed yet, by machine. It shows at once, in every view. */
   badges: Record<string, { choice: BadgeChoice | null }>;
@@ -19,19 +24,42 @@ type Session = {
 // What this tab holds besides the hub's answers.
 export const useSession = create<Session>(() => ({
   panel: null,
+  notice: null,
   revision: 0,
   badges: {},
 }));
 
 // Connect may hold a token the hub cannot show again, so it stays through Back, Forward and any other move until it
 // is closed in the dialog itself.
-const setPanel = (panel: Panel | null) => useSession.setState({ panel });
+export const setPanel = (panel: Panel | null) => useSession.setState({ panel });
 
 /** Opens the search over any view or panel, or closes it. A window with a form keeps the page, because a jump would discard it. */
 export function toggleSearch() {
   if (!document.querySelector("dialog[open]:not(.sheet, .palette)")) {
     setPanel(useSession.getState().panel === "Search" ? null : "Search");
   }
+}
+
+const say = (text: string, bad: boolean) => useSession.setState({ notice: { text, bad } });
+
+/** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
+export function act(done: string, run: () => Promise<void>) {
+  run().then(
+    () => say(done, false),
+    (error: unknown) => say(message(error), true),
+  );
+}
+
+export function useNotice() {
+  const notice = useSession((state) => state.notice);
+  useEffect(() => {
+    if (!notice) {
+      return;
+    }
+    const timer = setTimeout(() => useSession.setState({ notice: null }), notice.bad ? 9000 : 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  return notice;
 }
 
 export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;

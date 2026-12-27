@@ -5,7 +5,7 @@ import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
 import { Detail, Sheet } from "../../ui";
 import { Records } from "../records";
-import { MachineName } from "../shared";
+import { MachineName, useMachines } from "../shared";
 import { alignments } from "../words";
 
 const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
@@ -100,6 +100,7 @@ const profileOf = (r: Inspection, name: string) => r.profiles.find((p) => agents
 
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
   const { now } = useHub();
+  const listed = useMachines();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
@@ -115,6 +116,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         <h2 className="inline">
           Agent inventory <small>{age(Math.min(...rows.map(elapsed)))}</small>
         </h2>
+        {listed.toggle}
         {profiles.length > 0 && (
           <small>
             {compared
@@ -124,13 +126,15 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         )}
       </div>
       <Records
-        rows={rows}
+        memory="agents"
+        rows={rows.filter((r) => listed.devices.includes(r.machine))}
         id={(r) => r.machine.name}
         open={(r) => select(r.machine.name)}
         columns={[
-          { label: "Machine", cell: (r) => <MachineName machine={r.machine} /> },
+          { label: "Machine", by: (r) => r.machine.name, cell: (r) => <MachineName machine={r.machine} /> },
           {
             label: "Status",
+            by: (r) => r.label,
             className: (r) => r.tone,
             cell: (r) => (
               <>
@@ -141,12 +145,17 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
           },
           ...names.map((name) => ({
             label: name,
+            by: (r: Inspection) => {
+              const profile = profileOf(r, name);
+              return profile ? ["aligned", "unknown", "differs"].indexOf(markOf(profile)) : null;
+            },
             className: (r: Inspection) => (profileOf(r, name) ? "" : "tw:max-md:hidden"),
             cell: (r: Inspection) => <Alignment profile={profileOf(r, name)} />,
           })),
-          { label: "Observed", className: "aside", cell: (r) => age(elapsed(r)) },
+          { label: "Observed", className: "aside", by: (r) => (Number.isFinite(elapsed(r)) ? -elapsed(r) : null), cell: (r) => age(elapsed(r)) },
         ]}
       />
+      {listed.none}
       <Legend />
       {row && <Report row={row} close={() => select("")} />}
       {!compared && (

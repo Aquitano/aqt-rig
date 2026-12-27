@@ -1,11 +1,11 @@
 import type { Finding } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
-import { takers } from "../../domain/work";
-import { useHub, type MachineFinding } from "../hub";
+import { takers, unopened } from "../../domain/work";
+import { useHub, useSeenJobs, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { memoryWarning, presentation } from "./findings";
-import { showJobs } from "./forge/forge";
+import { jobStates } from "./words";
 
 export type Issue = {
   key: string;
@@ -19,9 +19,10 @@ export type Issue = {
   go: () => void;
 };
 
-/** What needs the operator: each machine under its most severe finding, then what the page itself sees in the readings and jobs. */
+/** What needs the operator: each machine under its most severe finding, then failed jobs nobody opened, then what the page itself sees in the readings and the queue. */
 export function useIssues(): Array<Issue> {
-  const { open, devices, findings, sources, now, jobs, workload } = useHub();
+  const { open, visit, setJobId, devices, findings, sources, now, jobs, workload } = useHub();
+  const seen = useSeenJobs();
   const unoffered = jobs.filter((job) => job.state === "queued" && !takers(job, workload.workers).length);
   // The hub sends only the newest queued jobs of a long queue.
   const more = workload.queued > jobs.filter((job) => job.state === "queued").length ? "+" : "";
@@ -63,6 +64,16 @@ export function useIssues(): Array<Issue> {
         go: () => machine && open(machine),
       };
     }),
+    ...unopened(jobs, seen, now).map(({ job, times }) => ({
+      key: `failed ${job.project} ${job.task}`,
+      severity: "attention" as const,
+      icon: Anvil,
+      who: `${job.project} · ${job.task}`,
+      label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
+      message: job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}.`,
+      since: job.finished ?? undefined,
+      go: () => setJobId(job.id),
+    })),
     ...devices.flatMap((machine) => {
       const projects = [...new Set(machine.host.awaiting?.map((offer) => offer.project))];
       return projects.length
@@ -103,10 +114,7 @@ export function useIssues(): Array<Issue> {
             who: "Forge",
             label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
             message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
-            go: () => {
-              showJobs("Queued");
-              open("Forge");
-            },
+            go: () => visit("Forge", "Queued"),
           },
         ]
       : []),

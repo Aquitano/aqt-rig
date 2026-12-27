@@ -1,14 +1,39 @@
+import { useEffect, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
-import { paths, useHub, usePreference, type Page } from "../hub";
+import { paths, useFilter, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
 import { reportStates, severities, type Word } from "./words";
 
-/** A tab choice this browser tab remembers. The first choice is the one a new tab starts with. */
-export function useChoice<const T extends string>(key: string, choices: readonly [T, ...Array<T>]) {
-  return usePreference<T>(key, choices[0], (value): value is T => choices.some((choice) => choice === value));
+/** One of a few tabs. The first is the one a new browser tab starts with, and the address names any other. */
+export function useChoice<const T extends string>(
+  param: Parameters<typeof useFilter>[0],
+  key: string,
+  choices: readonly [T, ...Array<T>],
+) {
+  return useFilter<T>(param, key, choices[0], (value): value is T => choices.some((choice) => choice === value));
+}
+
+const needy = (m: Device) => m.host.findings.length > 0 || m.memoryFull || !!m.host.awaiting?.length;
+const shows = ["all", "attention"] as const;
+
+/** The machines a table of the Machines page lists, with the switch between all of them and those that need somebody. */
+export function useMachines() {
+  const { devices } = useHub();
+  const [show, setShow] = useChoice("show", "machines:show", shows);
+  const wanting = devices.filter(needy);
+  const only = show === "attention";
+  return {
+    devices: only ? wanting : devices,
+    none: only && !wanting.length && <p className="empty">No machine needs attention.</p>,
+    toggle: (
+      <button type="button" className="chip" aria-pressed={only} onClick={() => setShow(only ? "all" : "attention")}>
+        Needs attention <small>{wanting.length}</small>
+      </button>
+    ),
+  };
 }
 
 export const ago = (now: number, at: number | null) => age(at === null ? Infinity : (now - at) / 1000);
@@ -100,14 +125,22 @@ export function Search({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  // The address answers a moment after a key, so the field keeps its own text while somebody types in it.
+  useEffect(() => {
+    if (input.current && input.current !== document.activeElement) {
+      input.current.value = value;
+    }
+  }, [value]);
   return (
     <label className="search">
       <Glass size={15} />
       <input
+        ref={input}
         type="search"
         aria-label={label}
         placeholder={placeholder}
-        value={value}
+        defaultValue={value}
         onChange={(event) => onChange(event.target.value)}
       />
     </label>

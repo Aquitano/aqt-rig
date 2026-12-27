@@ -4,8 +4,9 @@ import { ChevronRight } from "lucide-react";
 import { Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
-import { overdue, takers, usualRun, type Worker } from "../../../domain/work";
-import { message, requests, useHub } from "../../hub";
+import { brief } from "../../../domain/brief";
+import { hasFailed, offersAgain, overdue, takers, usualRun, type Worker } from "../../../domain/work";
+import { message, markSeen, requests, useHub } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs } from "../../ui";
 import { blocks, jobStates, waitWord } from "../words";
 import { elapsed, momentOf, span } from "../time";
@@ -29,7 +30,7 @@ function inSection(job: Job, section: Section) {
     case "Running":
       return job.state === "running" || job.state === "cancelling";
     case "Failed":
-      return job.state === "failed" || job.state === "timed-out" || job.state === "lost";
+      return hasFailed(job);
     case "Queued":
       return job.state === "queued";
     case "Publishing":
@@ -77,7 +78,7 @@ export function Jobs({
             <tr>
               <th>Job</th>
               <th>Commit</th>
-              <th>Worker</th>
+              <th>Machine</th>
               <th>State</th>
               <th className="numeric">Duration</th>
               <th>Submitted</th>
@@ -272,7 +273,7 @@ function append(shown: Output | undefined, next: JobDetail): Output {
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh } = useHub();
+  const { setJobId, cancel, refresh, devices } = useHub();
   const client = useQueryClient();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
@@ -299,6 +300,12 @@ export function JobDialog({ id }: { id: string }) {
       refresh();
     }
   }, [state, refresh]);
+  const failed = !!job && hasFailed(job);
+  useEffect(() => {
+    if (failed) {
+      markSeen(id);
+    }
+  }, [failed, id]);
   useEffect(() => {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
@@ -365,6 +372,14 @@ export function JobDialog({ id }: { id: string }) {
           <div>
             <span>Output</span>
             {job.trimmed && <small>Earlier output was trimmed</small>}
+            {failed && (
+              <CopyButton
+                shown
+                className="action tw:ml-auto"
+                label="Copy for agent"
+                text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system })}
+              />
+            )}
             <CopyButton text={job.log} label="Copy log" />
           </div>
           <pre
@@ -468,22 +483,14 @@ function JobFacts({ job }: { job: Job }) {
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
 function RunAgain({ job }: { job: Job }) {
-  const {
-    devices,
-    submit,
-    workload: { recipes },
-  } = useHub();
+  const { devices, submit } = useHub();
   const again = useMutation({
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
   });
   if (job.finished === null) {
     return null;
   }
-  const pinned = devices.find((m) => m.name === job.pin)?.host;
-  const offered = job.pin
-    ? !!pinned?.approved?.includes(job.project) &&
-      !!pinned.info?.offers.some((o) => o.project === job.project && o.task === job.task)
-    : recipes.some((r) => r.project === job.project && r.label === job.task);
+  const offered = offersAgain(job, devices);
   if (job.bytes) {
     return (
       <>
@@ -497,7 +504,7 @@ function RunAgain({ job }: { job: Job }) {
       </>
     );
   }
-  const reason = offered ? null : job.pin ? `${job.pin} does not offer this job now.` : "No worker offers this job now.";
+  const reason = offered ? null : job.pin ? `${job.pin} does not offer this job now.` : "No machine offers this job now.";
   return (
     <>
       {again.isError && <small role="alert">{message(again.error)}</small>}

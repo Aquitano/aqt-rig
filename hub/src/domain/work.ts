@@ -1,4 +1,4 @@
-import type { HubData, Job } from "../contract/index.ts";
+import { minute, type HubData, type Job } from "../contract/index.ts";
 import { offline, total, type Device } from "./fleet.ts";
 
 export type Recipe = { project: string; label: string; commit: string };
@@ -26,6 +26,20 @@ const busy = (job: Job) => {
   const phase = phaseOf(job);
   return phase === "running" || phase === "publishing";
 };
+
+export const hasFailed = ({ state }: Pick<Job, "state">) => state === "failed" || state === "timed-out" || state === "lost";
+
+/**
+ * The jobs that failed in the last day and nobody opened, newest first, as one entry per project and job with how often
+ * it failed since somebody last looked. `jobs` are the hub's, newest first.
+ */
+export function unopened(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
+  const recent = jobs.filter((job) => hasFailed(job) && now - (job.finished ?? job.created) < 24 * 60 * minute);
+  return Array.from(groupBy(recent, (job) => `${job.project}/${job.task}`).values(), (failures) => {
+    const opened = failures.findIndex((job) => seen.includes(job.id));
+    return { job: failures[0], times: opened < 0 ? failures.length : opened };
+  }).filter(({ times }) => times > 0);
+}
 
 /** Reserved is the operator's hold. Paused is one that ends by itself: on battery, or disk below its reserve. */
 export type WorkerState = "Offline" | "Busy" | "Ready" | "Paused" | "Reserved";
@@ -137,6 +151,12 @@ export function work(
 export type Worker = ReturnType<typeof work>["workers"][number];
 export type ProjectQueue = ReturnType<typeof work>["projects"][number];
 
+/** Whether a worker counts as `state`. A busy one that takes no new job counts as busy and as paused. */
+export function isIn({ state, pause, machine }: Worker, wanted: WorkerState) {
+  const paused = machine.host.reserved ? "Reserved" : pause ? "Paused" : null;
+  return state === wanted || (state === "Busy" && paused === wanted);
+}
+
 /** Why a worker would not take a job now. */
 export type Block = "unavailable" | "offline" | "reserved" | Pause | "full";
 
@@ -152,6 +172,16 @@ export function blocked(worker: Worker, task: Recipe): Block | null {
     return "reserved";
   }
   return pause ?? (free ? null : "full");
+}
+
+/** Whether some machine still offers a finished job, on the machine it was pinned to if it was. */
+export function offersAgain(job: Pick<Job, "project" | "task" | "pin">, devices: ReadonlyArray<Device>) {
+  return devices.some(
+    ({ name, host }) =>
+      (!job.pin || job.pin === name) &&
+      (!job.pin || !!host.approved?.includes(job.project)) &&
+      !!host.info?.offers.some((o) => o.project === job.project && o.task === job.task),
+  );
 }
 
 /** The workers that offer a queued job, each with what keeps it from taking the job now, or null when nothing does. */

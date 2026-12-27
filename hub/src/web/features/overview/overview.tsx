@@ -9,7 +9,6 @@ import { paths, useHub, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
-import { showJobs } from "../forge/forge";
 import { Sparkline, useJobHistory, WorkerLoad } from "../forge/heat";
 import type { Section } from "../forge/jobs";
 import { useIssues } from "../issues";
@@ -200,7 +199,7 @@ function Fleet() {
 
 /** The fleet and its jobs in four figures, each a way into the page behind it. */
 function Summary() {
-  const { open, devices, workload, jobs } = useHub();
+  const { open, visit, devices, workload, jobs } = useHub();
   const { workers, running, publishing, queued, failed, used, slots } = workload;
   const history = useJobHistory();
   const connected = devices.filter((m) => !reportsOnly(m.host));
@@ -214,10 +213,7 @@ function Summary() {
   const held = offers.filter((list) => list.length && list.every(({ block }) => block && block !== "full")).length;
   // The hub sends only the newest queued jobs of a long queue.
   const heldLine = [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
-  const show = (section: Section) => {
-    showJobs(section);
-    open("Forge");
-  };
+  const show = (section: Section) => visit("Forge", section);
   return (
     <section className="metrics" aria-label="Summary">
       <Metric
@@ -290,7 +286,7 @@ function Activity() {
         <div className="queues">
           <h3>Projects</h3>
           {projects.slice(0, listed).map((p) => (
-            <Link key={p.name} to={paths.Forge} search={{ project: p.name }} onClick={() => showJobs("All", false)}>
+            <Link key={p.name} to={paths.Forge} search={{ project: p.name }}>
               <strong>{p.name}</strong>
               <span className={p.active ? "blue" : "muted"}>{p.active} running</span>
               <span className={p.waiting ? "" : "muted"}>{p.waiting} waiting</span>

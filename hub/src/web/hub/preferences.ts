@@ -83,7 +83,7 @@ function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>):
 }
 
 /**
- * useState for a filter, a sort order or a tab choice. The value belongs to this browser tab: it survives a move
+ * useState for a choice such as which machine a chart shows. A filter that a link should carry uses useFilter. The value belongs to this browser tab: it survives a move
  * to another view and back, and a reload, and it never leaves the browser. Not for tokens or anything the hub sent.
  */
 export function usePreference<T>(
@@ -96,6 +96,21 @@ export function usePreference<T>(
 
 /** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
 export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
+
+const isList = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const seenJobs = "seen-jobs";
+const nothing: ReadonlyArray<string> = [];
+
+/** The failed jobs somebody opened in this browser, in any tab, so Overview stops asking for them. */
+export const useSeenJobs = () => useStored("localStorage", seenJobs, nothing, isList)[0];
+
+export function markSeen(id: string) {
+  const seen = load("localStorage", seenJobs, nothing, isList);
+  if (!seen.includes(id)) {
+    store("localStorage", seenJobs, [id, ...seen].slice(0, 200));
+  }
+}
 
 export type Theme = "dark" | "light";
 const isPicked = (value: unknown): value is Theme | null => value === "dark" || value === "light" || value === null;

@@ -1,12 +1,11 @@
-import { Fragment } from "react";
 import { Outlet } from "@tanstack/react-router";
-import { ChevronDown } from "lucide-react";
 import { Plus } from "../../ui/icons";
 import { absent, capacity, diskUsed, offline, percent, rate, rigStatus, usage, type Device } from "../../../domain/fleet";
-import { useHub, usePreference, type Page } from "../../hub";
+import { useHub, type Page } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Tabs } from "../../ui";
-import { ago, MachineName, turnstashId, useChoice, Views } from "../shared";
+import { useSort } from "../records";
+import { ago, MachineName, turnstashId, useChoice, useMachines, Views } from "../shared";
 import { named, syncStates } from "../words";
 import { diskLow } from "./disk";
 
@@ -35,9 +34,6 @@ const columns = {
   Thermals: ["CPU", "GPU", "Fan", "Power"],
 };
 
-/** Power is a phrase such as "Battery · 83%", which has no order. */
-const sortable = (column: string) => column !== "Power";
-
 const temperature = (n: number | null) => (n === null ? absent : `${Math.round(n)} °C`);
 
 type Reading = {
@@ -61,6 +57,8 @@ function percentage(m: Device, of: "cpu" | "ram", now: number, size?: string): R
     meter: value === null ? { value, note: "" } : { value, peak, low, note: `Peak ${percent(peak)}` },
   };
 }
+
+type Row = { machine: Device; readings: Array<Reading> };
 
 const plain = (by: number | null, text: string): Reading => ({ by, text });
 
@@ -115,9 +113,19 @@ function syncWord(m: Device) {
 }
 
 export function Telemetry() {
-  const [mode, setMode] = useChoice("machines:mode", modes);
-  const [sort, setSort] = usePreference(`machines:sort:${mode}`, "");
+  const [mode, setMode] = useChoice("columns", "machines:mode", modes);
   const { devices, now, open, sources } = useHub();
+  const listed = useMachines();
+  const sort = useSort(
+    listed.devices.map((machine) => ({ machine, readings: values(machine, mode, now) })),
+    [
+      { label: "Machine", by: ({ machine }) => machine.name },
+      // Power is a phrase such as "Battery · 83%", which has no order.
+      ...columns[mode].map((label, i) => ({ label, by: label === "Power" ? undefined : ({ readings }: Row) => readings[i].by })),
+      { label: "Rig sync", by: ({ machine }) => machine.syncAt },
+    ],
+    "machines",
+  );
   const showArchive = devices.some((d) => d.host.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
   function lastSeen(machine: Device) {
@@ -134,64 +142,28 @@ export function Telemetry() {
   if (!devices.length) {
     return <Onboarding />;
   }
-  const ascending = sort.startsWith("-");
-  const column = columns[mode].indexOf(sort.replace("-", ""));
-  const rows = devices.map((machine) => ({ machine, readings: values(machine, mode, now) }));
-  if (column >= 0) {
-    rows.sort(({ readings: a }, { readings: b }) => {
-      const [x, y] = [a[column].by, b[column].by];
-      return x === null || y === null ? Number(x === null) - Number(y === null) : ascending ? x - y : y - x;
-    });
-  }
   return (
     <section className="machines">
       <div className="section-title">
-        <small>Newest reading {ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
+        <small className="tw:mr-auto">Newest reading {ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
+        {listed.toggle}
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
-        {/* A phone shows no column heads to sort by. */}
-        <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
-          <option value="">By name</option>
-          {columns[mode].filter(sortable).map((c) => (
-            <Fragment key={c}>
-              <option value={c}>{c}, highest first</option>
-              <option value={`-${c}`}>{c}, lowest first</option>
-            </Fragment>
-          ))}
-        </select>
+        {sort.select}
       </div>
       {/* Mobile grid rows can lose their native table roles in the accessibility tree. */}
       <table role="table" aria-label={`${mode} by machine`} data-mode={mode}>
         <thead role="rowgroup">
           <tr role="row">
-            <th role="columnheader" aria-label="Machine" aria-sort={column < 0 ? "ascending" : undefined}>
-              <button type="button" onClick={() => setSort("")}>
-                Machine
-                <ChevronDown size={14} className="tw:rotate-180" />
-              </button>
-            </th>
-            {columns[mode].map((c, i) => (
-              <th
-                role="columnheader"
-                key={c}
-                aria-label={c}
-                aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}
-              >
-                {sortable(c) ? (
-                  <button type="button" onClick={() => setSort(i === column && !ascending ? `-${c}` : c)}>
-                    {c}
-                    <ChevronDown size={14} className={i === column && ascending ? "tw:rotate-180" : ""} />
-                  </button>
-                ) : (
-                  c
-                )}
+            {["Machine", ...columns[mode], "Rig sync"].map((label) => (
+              <th role="columnheader" key={label} aria-label={label} aria-sort={sort.sorted(label)}>
+                {sort.head(label)}
               </th>
             ))}
-            <th role="columnheader">Rig sync</th>
             {showArchive && <th role="columnheader">Turnstash</th>}
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {rows.map(({ machine: m, readings }) => (
+          {sort.rows.map(({ machine: m, readings }) => (
             <tr role="row" key={m.name} className="row" onClick={() => open(m)}>
               <td role="cell">
                 <MachineName machine={m} />
@@ -219,6 +191,7 @@ export function Telemetry() {
           ))}
         </tbody>
       </table>
+      {listed.none}
       <div className="section-title tw:mt-[22px] tw:max-[760px]:mt-3">
         <small>
           {mode === "Resources" && "The line on a bar is the peak of the last hour. "}A dash means the machine did not

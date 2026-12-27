@@ -15,7 +15,7 @@ const modes = ["", ...charts] as const;
 export function RouterReadings() {
   const { sources, now } = useHub();
   const { router, traffic: t } = sources;
-  const [mode, choose] = useChoice("router.chart", modes);
+  const [mode, choose] = useChoice("columns", "router.chart", modes);
   const { state, tone } = routerHealth(sources, now);
   const show = mode || (t?.count ? "Inference" : "Catalog");
   const catalog = router?.data;

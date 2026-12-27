@@ -1,11 +1,89 @@
 import type { ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useFilter } from "../hub";
+
+/** What a row sorts by. A row without the value has null and comes last either way. */
+type Key = number | string | null;
 
 export type Column<T> = {
   label: string;
   cell: (row: T) => ReactNode;
+  /** Makes the column sortable: numbers start with the highest, names with A. */
+  by?: (row: T) => Key;
   className?: string | ((row: T) => string);
   numeric?: boolean;
 };
+
+type Sortable<T> = { label: string; by?: (row: T) => Key };
+
+export function isText<T>(value: T | string): value is string {
+  return typeof value === "string";
+}
+
+/** The rows in the order the operator picked: a column's label, with a minus in front for the reverse. */
+function arranged<T>(rows: ReadonlyArray<T>, columns: ReadonlyArray<Sortable<T>>, sort: string) {
+  const by = columns.find(({ label }) => label === sort.replace(/^-/, ""))?.by;
+  if (!by) {
+    return rows;
+  }
+  const turn = sort.startsWith("-") ? -1 : 1;
+  return rows.toSorted((a, b) => {
+    const [x, y] = [by(a), by(b)];
+    if (x === null || y === null) {
+      return Number(x === null) - Number(y === null);
+    }
+    return turn * (isText(x) || isText(y) ? String(x).localeCompare(String(y), undefined, { numeric: true }) : y - x);
+  });
+}
+
+/** Sorts a table by its columns. The address names the choice under `param`, and this browser tab remembers it under `memory`. */
+export function useSort<T>(
+  rows: ReadonlyArray<T>,
+  columns: ReadonlyArray<Sortable<T>>,
+  memory: string,
+  param: "sort" | "order" = "sort",
+) {
+  const labels = columns.flatMap(({ label, by }) => (by ? [label] : []));
+  const [sort, setSort] = useFilter(
+    param,
+    `${memory}:sort`,
+    "",
+    (value): value is string => isText(value) && (value === "" || labels.includes(value.replace(/^-/, ""))),
+  );
+  const head = (label: string) => {
+    if (!labels.includes(label)) {
+      return label;
+    }
+    return (
+      <button type="button" className="sort" onClick={() => setSort(sort === label ? `-${label}` : sort === `-${label}` ? "" : label)}>
+        {label}
+        <ChevronDown size={14} className={sort === `-${label}` ? "tw:rotate-180" : ""} />
+      </button>
+    );
+  };
+  const numbers = (label: string) => {
+    const by = columns.find((column) => column.label === label)?.by;
+    return !rows.some((row) => isText(by?.(row)));
+  };
+  /** What `aria-sort` says of a column. */
+  const sorted = (label: string) =>
+    sort.replace(/^-/, "") !== label ? undefined : numbers(label) === sort.startsWith("-") ? "ascending" : "descending";
+  // A phone shows no column heads to sort by.
+  const select = labels.length > 0 && rows.length > 1 && (
+    <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
+      <option value="">Usual order</option>
+      {labels.flatMap((label) => [
+        <option key={label} value={label}>
+          By {label}
+        </option>,
+        <option key={`-${label}`} value={`-${label}`}>
+          By {label}, reversed
+        </option>,
+      ])}
+    </select>
+  );
+  return { rows: arranged(rows, columns, sort), head, sorted, select };
+}
 
 function classOf<T>({ className, numeric }: Column<T>, row: T) {
   const own = typeof className === "function" ? className(row) : className;
@@ -21,26 +99,39 @@ export function Records<T>({
   rows,
   id,
   open,
+  memory,
+  param,
+  tools,
 }: {
   columns: ReadonlyArray<Column<T>>;
   rows: ReadonlyArray<T>;
   id?: (row: T) => string;
   open?: (row: T) => void;
+  /** Where this browser tab remembers the table's sort order. */
+  memory: string;
+  param?: "sort" | "order";
+  /** Controls above the table. */
+  tools?: ReactNode;
 }) {
+  const sort = useSort(rows, columns, memory, param);
   return (
     <div className="tw:overflow-x-auto">
+      <div className="table-tools">
+        {tools}
+        {sort.select}
+      </div>
       <table className="records">
         <thead>
           <tr>
-            {columns.map((column) => (
-              <th key={column.label} className={column.numeric ? "numeric" : undefined}>
-                {column.label}
+            {columns.map(({ label, numeric }) => (
+              <th key={label} className={numeric ? "numeric" : undefined} aria-label={label} aria-sort={sort.sorted(label)}>
+                {sort.head(label)}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, index) => (
+          {sort.rows.map((row, index) => (
             <tr key={id?.(row) ?? index} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (
                 <td key={column.label} data-label={first ? column.label : undefined} className={classOf(column, row)}>

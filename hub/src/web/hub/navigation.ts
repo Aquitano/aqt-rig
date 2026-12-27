@@ -1,15 +1,17 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent } from "react";
 import { pageAt, paths, type Page } from "./mode";
+import { usePreference } from "./preferences";
 
-export type Search = { job?: string; machine?: string; session?: string; project?: string };
-export type Move = {
-  page?: Page;
-  job?: string | null;
-  machine?: string | null;
-  session?: string | null;
-  project?: string | null;
-};
+/** What opens over a view. Opening one is a step in the history, so Back closes it. */
+const panels = ["job", "machine", "session", "project", "queue"] as const;
+/** How a view shows its lists. A change replaces the address, so Back leaves the view at once. */
+const filters = ["map", "workers", "order", "columns", "sort", "show", "find", "by", "calls"] as const;
+export const searchKeys = [...panels, ...filters];
+type Panel = (typeof panels)[number];
+type Filter = (typeof filters)[number];
+export type Search = { [Key in Panel | Filter]?: string };
+export type Move = { page?: Page } & { [Key in Panel | Filter]?: string | null };
 
 declare module "@tanstack/history" {
   interface HistoryState {
@@ -18,9 +20,11 @@ declare module "@tanstack/history" {
   }
 }
 
-const keys = ["job", "machine", "session", "project"] as const;
-const places = (search: Search, key: keyof Search) => Object.keys(search).indexOf(key);
-const same = (a: Search, b: Search) => keys.every((key) => a[key] === b[key]);
+const places = (search: Search, key: Panel) => Object.keys(search).indexOf(key);
+const same = (a: Search, b: Search, keys: ReadonlyArray<keyof Search>) => keys.every((key) => a[key] === b[key]);
+
+// One for the page, so moves made together by several filters and panels stay one step.
+let pending: Move | null = null;
 
 /** What the address names for the views, and the one way to change it. */
 export function useNavigation() {
@@ -28,19 +32,18 @@ export function useNavigation() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state): Search => state.location.search });
   const page = pageAt(pathname);
-  const pending = useRef<Move | null>(null);
 
   // setTraceId("x") followed by open("Traces") is one step in the history, so Back undoes both.
   const move = useCallback(
     (change: Move) => {
-      if (pending.current) {
-        Object.assign(pending.current, change);
+      if (pending) {
+        Object.assign(pending, change);
         return;
       }
-      pending.current = { ...change };
+      pending = { ...change };
       queueMicrotask(() => {
-        const wanted = pending.current ?? {};
-        pending.current = null;
+        const wanted = pending ?? {};
+        pending = null;
         const { pathname, search, state } = router.state.location;
         const from = pageAt(pathname);
         const page = wanted.page ?? from;
@@ -54,27 +57,33 @@ export function useNavigation() {
           machine: pick("machine", true),
           session: pick("session", page === "Traces"),
           project: pick("project", page === "Forge"),
+          queue: pick("queue", page === "Forge"),
         };
         // The newest panel comes last in the address, so a reload stacks the panels as they were opened.
-        const isNew = (key: keyof Search) => picked[key] !== search[key];
-        const order = [...keys].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
-        const next: Search = Object.fromEntries(order.flatMap((key) => (picked[key] === undefined ? [] : [[key, picked[key]]])));
+        const isNew = (key: Panel) => picked[key] !== search[key];
+        const order = [...panels].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
+        const found = [...filters.map((key) => [key, pick(key, true)]), ...order.map((key) => [key, picked[key]])];
+        const next: Search = Object.fromEntries(found.filter(([, value]) => value !== undefined));
         if (page !== from) {
           void router.navigate({ to: paths[page], search: next });
           return;
         }
-        if (same(next, search)) {
+        if (same(next, search, searchKeys)) {
           return;
         }
         // A dialog opened here closes by going back to the entry it was opened from, so Back never reopens it.
         // One that came with the address has no such entry and is replaced, which keeps a pasted link in the app.
         const under = state.under ?? [];
-        const below = under.findLastIndex((entry) => same(entry, next));
+        const moved = !same(next, search, panels);
+        const below = !moved ? -1 : under.findLastIndex((entry) => same(entry, next, panels));
         if (below >= 0) {
           router.history.go(below - under.length);
           return;
         }
-        const opens = keys.some((key) => next[key] !== undefined && next[key] !== search[key]);
+        // Another tab of the open queue is still the same panel.
+        const opens = panels.some(
+          (key) => next[key] !== undefined && next[key] !== search[key] && !(key === "queue" && search.queue),
+        );
         void router.navigate({
           to: paths[page],
           search: next,
@@ -90,6 +99,39 @@ export function useNavigation() {
   return {
     traceId: page === "Traces" ? (search.session ?? null) : null,
     project: page === "Forge" ? (search.project ?? null) : null,
+    queue: page === "Forge" ? (search.queue ?? null) : null,
     move,
   };
+}
+
+/**
+ * useState for a filter, a sort order or a tab of a view. The address names every choice but the first, so a link and
+ * a bookmark show the same list. This browser tab also remembers it for the next visit under `key`.
+ */
+export function useFilter<T extends string>(
+  param: Filter,
+  key: string,
+  initial: T,
+  accepts: (value: unknown) => value is T,
+): [T, (value: T) => void] {
+  const { move } = useNavigation();
+  const named = useRouterState({ select: (state): string | undefined => state.location.search[param] });
+  const [kept, keep] = usePreference(key, initial, accepts);
+  const linked = accepts(named) ? named : undefined;
+  // Only a new address is news here. A choice made in the view is stored and sent to the address together.
+  const follow = useEffectEvent(() => {
+    if (linked !== undefined) {
+      keep(linked);
+    } else if (kept !== initial) {
+      move({ [param]: kept });
+    }
+  });
+  useEffect(() => follow(), [linked, key]);
+  return [
+    linked ?? kept,
+    (value) => {
+      keep(value);
+      move({ [param]: value === initial ? null : value });
+    },
+  ];
 }

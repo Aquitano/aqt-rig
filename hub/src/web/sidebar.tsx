@@ -9,6 +9,17 @@ import { pageIcons, Search, Wrench } from "./ui/icons";
 
 const machines = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
+/** What a view is for, where its name does not say it. */
+const about: Partial<Record<Page, string>> = {
+  Forge: "Builds and tests that run on your machines",
+  Telemetry: "How busy, full and warm each machine is",
+  Rig: "Whether each machine has your latest config",
+  Agents: "Which instructions and skills your coding agents have",
+  Router: "Calls to AI models through CLIProxyAPI",
+  Tokens: "How much you use each AI model, and what it is worth",
+  Traces: "Past sessions of your coding agents",
+};
+
 /** Every view of the dashboard, one click away. A narrow screen shows Navigation and the views under the title instead. */
 export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
   const { open, sources, workload } = useHub();
@@ -18,7 +29,7 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
   const item = (name: Page, note?: ReactNode) => {
     const Icon = pageIcons[name];
     return (
-      <Link key={name} to={paths[name]} activeOptions={{ exact: true, includeSearch: false }} aria-current={page === name ? "page" : undefined}>
+      <Link key={name} to={paths[name]} title={about[name]} activeOptions={{ exact: true, includeSearch: false }} aria-current={page === name ? "page" : undefined}>
         <Icon />
         {name}
         {note}

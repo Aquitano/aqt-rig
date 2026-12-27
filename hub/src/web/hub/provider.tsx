@@ -1,15 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, use, useMemo, type ReactNode } from "react";
 import { useShallow } from "zustand/shallow";
-import type { BadgeChoice, Finding, HubData, Job, Sources, Submission } from "../../contract";
+import type { BadgeChoice, Finding, HubData, Job, JobQuery, Sources, Submission } from "../../contract";
 import { rebadge, type Device } from "../../domain/fleet";
 import { work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
 import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
-import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, useSession, type Panel } from "./state";
+import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, useSession, type Panel } from "./state";
 
+type Section = JobQuery["section"];
 export type Open = (view: Page | Panel | Device) => void;
 /** A finding with the machine it belongs to. */
 export type MachineFinding = Finding & { id: string };
@@ -31,12 +32,17 @@ export type Hub = {
   real: HubData | null;
   traceId: string | null;
   project: string | null;
+  /** The part of the job queue that is open over Forge. */
+  queue: string | null;
   refresh: () => void;
   open: Open;
+  /** Goes to a view and closes what is open over it. */
+  visit: (page: Page, queue?: Section) => void;
   setJobId: (id: string | null) => void;
   setMachineId: (id: string | null) => void;
   setTraceId: (id: string | null) => void;
   setProject: (name: string | null) => void;
+  setQueue: (section: Section | null) => void;
   submit: (recipe: Recipe, pin?: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   reserve: (machine: Device) => Promise<void>;
@@ -48,8 +54,8 @@ const noSources: Sources = { router: null, turnstash: null, traces: null };
 const started = Date.now();
 
 function useHubValue(): Hub {
-  const { revision, badges } = useSession(useShallow(({ panel: _, ...session }) => session));
-  const { traceId, project, move } = useNavigation();
+  const { revision, badges } = useSession(useShallow((state) => ({ revision: state.revision, badges: state.badges })));
+  const { traceId, project, queue, move } = useNavigation();
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
 
@@ -87,7 +93,7 @@ function useHubValue(): Hub {
     const open: Open = (view) => {
       if (typeof view === "object") {
         setMachineId(view.name);
-      } else if (view === "Connect" || view === "New CLI token" || view === "Send job" || view === "Search") {
+      } else if (isPanel(view)) {
         useSession.setState({ panel: view });
       } else {
         move({ page: view });
@@ -100,6 +106,9 @@ function useHubValue(): Hub {
       setMachineId,
       setTraceId: (id: string | null) => move({ session: id }),
       setProject: (name: string | null) => move({ project: name }),
+      setQueue: (section: Section | null) => move({ queue: section }),
+      visit: (page: Page, section?: Section) =>
+        move({ page, job: null, machine: null, session: null, project: null, queue: section ?? null }),
       async submit(recipe: Recipe, pin?: string) {
         const input: Submission = {
           project: recipe.project,
@@ -149,8 +158,8 @@ function useHubValue(): Hub {
   }, [move]);
 
   return useMemo(
-    () => ({ ...actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project }),
-    [actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project],
+    () => ({ ...actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue }),
+    [actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue],
   );
 }
 

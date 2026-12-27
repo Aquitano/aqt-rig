@@ -57,7 +57,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             <CopyButton text={task.commit} label="Copy commit" />
           </div>
           <fieldset className="forge-targets tw:m-0 tw:mt-5 tw:min-w-0 tw:border-0 tw:p-0">
-            <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Worker</legend>
+            <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Machine</legend>
             <label>
               <input type="radio" name="worker" checked={!target} onChange={() => setTarget("")} />
               Automatic

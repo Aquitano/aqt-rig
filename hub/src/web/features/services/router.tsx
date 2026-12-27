@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useHub, usePreference } from "../../hub";
+import { useHub, useFilter } from "../../hub";
 import { Stack } from "../../ui/icons";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
@@ -8,6 +8,7 @@ import { Search } from "../shared";
 import { Unavailable } from "./unavailable";
 import { count } from "../../../domain/fleet";
 import { reportedModels } from "../../../domain/traffic";
+import { isText } from "../records";
 import { success, successTone } from "./format";
 
 const palette = ["var(--bar-blue)", "var(--bar-green)", "#ad9ad8", "#e7b874", "#de9086", "#66b6c8"];
@@ -16,7 +17,7 @@ export function Router() {
   const {
     sources: { router, traffic },
   } = useHub();
-  const [query, setQuery] = usePreference("router.models", "");
+  const [query, setQuery] = useFilter("find", "router.models", "", isText);
   const catalog = router?.data;
   if (!catalog && !traffic) {
     return (

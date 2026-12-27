@@ -3,7 +3,8 @@ import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
 import { agentLabels, device, diskUsed, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
-import { overdue, takers, work } from "../src/domain/work.ts";
+import { brief } from "../src/domain/brief.ts";
+import { isIn, overdue, takers, unopened, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -359,4 +360,34 @@ void test("memory counts as nearly full after five minutes, not after one peak o
   assert.equal(full([97]), false);
   assert.equal(full([96, 96, 97]), false);
   assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
+});
+
+await test("a machine paused by the operator counts as paused while it still runs a job", () => {
+  const host = device(liveHost({ id: "Atlas", reserved: true, info: info({}) }), now);
+  const [busy] = work([host], [job("Atlas", 1, "running")], stats()).workers;
+  assert.deepEqual([isIn(busy, "Busy"), isIn(busy, "Reserved"), isIn(busy, "Paused")], [true, true, false]);
+});
+
+const failed = (created: number, over: Partial<Job> = {}) => ({
+  ...job("Atlas", created, "failed"),
+  finished: created + 1,
+  ...over,
+});
+
+await test("a failed job asks for attention until somebody opens it, and again when it fails anew", () => {
+  const jobs = [failed(now - 1), finished(now - 2), failed(now - 3), failed(now - 4, { task: "Lint" }), failed(1, { task: "Old" })];
+  const later = now + 20 * 3_600_000;
+  const rows = (seen: Array<string>) => unopened(jobs, seen, later).map(({ job: { task, id }, times }) => [task, id, times]);
+  assert.deepEqual(rows([]), [["Go tests", `job-${now - 1}`, 2], ["Lint", `job-${now - 4}`, 1]]);
+  assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
+  assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
+});
+
+await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {
+  const log = [...Array.from({ length: 300 }, (_, i) => `line ${i}`), "````", "FAIL conflict"].join("\n");
+  const text = brief({ ...job("Atlas", 1, "failed"), exitCode: 1, log }, { state: "Failed", system: "Ubuntu 26.04" });
+  assert.match(text, /- Machine: Atlas \(Ubuntu 26\.04\)\n- Result: Failed, exit code 1\n/);
+  assert.match(text, /Last 200 lines/);
+  assert.ok(text.endsWith("\n````\nFAIL conflict\n`````\n"));
+  assert.ok(!text.includes("line 101\n") && text.includes("line 102\n"));
 });

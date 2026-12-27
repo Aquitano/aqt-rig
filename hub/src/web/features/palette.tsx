@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { X } from "lucide-react";
-import { mac, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
+import { Check, Keyboard, Pause, Play, X } from "lucide-react";
+import type { Device } from "../../domain/fleet";
+import { act, mac, requests, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
+import { offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
-import { closeListing, showJobs } from "./forge/forge";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates } from "./words";
 
-type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job"; icon: ReactNode; label: string; note: string; tone?: string; go: () => void };
+type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; go: () => void };
 
 const most = 12;
 
@@ -41,16 +42,15 @@ function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
 }
 
 function useEntries(): Array<Entry> {
-  const { open, devices, jobs, workload, sources, now, refresh, setJobId, setMachineId, setProject, setTraceId } = useHub();
+  const { open, visit, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject } = useHub();
   const [theme, setTheme] = useTheme();
   const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
-  const visit = (page: Page) => {
+  const waiting = devices.flatMap((machine) =>
+    [...new Set(machine.host.awaiting?.map((offer) => offer.project))].map((project) => ({ machine, project })),
+  );
+  const show = (machine: Device) => {
     setJobId(null);
-    setMachineId(null);
-    setProject(null);
-    setTraceId(null);
-    closeListing();
-    open(page);
+    open(machine);
   };
   const light = theme === "light";
   return [
@@ -63,15 +63,13 @@ function useEntries(): Array<Entry> {
         kind: "Machine" as const,
         note: label,
         tone,
-        go: () => {
-          setJobId(null);
-          open(machine);
-        },
+        go: () => show(machine),
       };
     }),
     ...(workload.recipes.length
       ? [{ key: "send", icon: <Send />, kind: "Action" as const, label: "Send job", note: "", go: () => open("Send job") }]
       : []),
+    { key: "queue", icon: <Clock />, kind: "Action", label: "Open job queue", note: "", go: () => visit("Forge", "All") },
     { key: "connect", icon: <Plus />, kind: "Action", label: "Connect machine or CLI", note: "", go: () => open("Connect") },
     { key: "refresh", icon: <Refresh />, kind: "Action", label: "Refresh readings", note: "", go: refresh },
     {
@@ -82,6 +80,7 @@ function useEntries(): Array<Entry> {
       note: "",
       go: () => setTheme(light ? "dark" : "light"),
     },
+    { key: "shortcuts", icon: <Keyboard />, kind: "Action", label: "Keyboard shortcuts", note: "?", go: () => open("Shortcuts") },
     ...views.map((page) => {
       const Icon = pageIcons[page];
       const parent = sectionOf[page] === page ? "" : sectionOf[page];
@@ -94,10 +93,19 @@ function useEntries(): Array<Entry> {
       kind: "Project" as const,
       note: `${project.active} running, ${project.waiting} waiting`,
       go: () => {
-        showJobs("All", false);
         visit("Forge");
         setProject(project.name);
       },
+    })),
+    // Opens the machine, where the operator sees what the project offers before approving it.
+    ...waiting.map(({ machine, project }) => ({
+      key: `waiting ${project} ${machine.name}`,
+      icon: <Anvil />,
+      label: project,
+      kind: "Project" as const,
+      note: `Waits for approval on ${machine.name}`,
+      tone: "amber",
+      go: () => show(machine),
     })),
     ...jobs.map((job) => ({
       key: `job ${job.id}`,
@@ -111,6 +119,56 @@ function useEntries(): Array<Entry> {
         setJobId(job.id);
       },
     })),
+    ...waiting.map(({ machine, project }) => ({
+      key: `approve ${project} ${machine.name}`,
+      icon: <Check size={16} />,
+      label: `Approve ${project} on ${machine.name}`,
+      kind: "Action" as const,
+      note: "",
+      typed: true,
+      go: () =>
+        act(`${machine.name} takes jobs of ${project} now`, async () => {
+          await requests.approve({ id: machine.name, project, approved: true });
+          refresh();
+        }),
+    })),
+    ...workload.workers.map(({ machine }) => {
+      const held = machine.host.reserved;
+      return {
+        key: `pause ${machine.name}`,
+        icon: held ? <Play size={16} /> : <Pause size={16} />,
+        label: `${held ? "Resume" : "Pause"} ${machine.name}`,
+        kind: "Action" as const,
+        note: held ? "Take new jobs again" : "Take no new jobs",
+        typed: true,
+        go: () => act(held ? `${machine.name} takes new jobs again` : `${machine.name} takes no new jobs`, () => reserve(machine)),
+      };
+    }),
+    ...jobs.flatMap((job) => {
+      const name = `${job.project} · ${job.task}`;
+      const common = {
+        kind: "Action" as const,
+        note: [jobStates[job.state].label, job.worker, ago(now, job.created)].filter(Boolean).join(" · "),
+        typed: true,
+      };
+      if (job.finished === null) {
+        return job.state === "cancelling"
+          ? []
+          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, go: () => act(`Cancelled ${name}`, () => cancel(job.id)) }];
+      }
+      // The dashboard cannot send a patch again.
+      return job.bytes || !offersAgain(job, devices)
+        ? []
+        : [
+            {
+              ...common,
+              key: `again ${job.id}`,
+              icon: <Refresh />,
+              label: `Run ${name} again`,
+              go: () => act(`Sent ${name} again`, () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)),
+            },
+          ];
+    }),
   ];
 }
 
@@ -124,6 +182,9 @@ export function Palette({ close }: { close: () => void }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = entries
     .flatMap((entry) => {
+      if (entry.typed && !words.length) {
+        return [];
+      }
       const score = rank(entry, words);
       return score === null ? [] : [{ entry, score }];
     })
@@ -209,7 +270,7 @@ export function Palette({ close }: { close: () => void }) {
       </ul>
       {!found.length && (
         <p role="status">
-          Nothing matches “{query.trim()}”. Finished jobs older than the newest 30 are in Forge’s job queue.
+          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions and the newest jobs. Older jobs are in the job queue.
         </p>
       )}
     </Dialog>

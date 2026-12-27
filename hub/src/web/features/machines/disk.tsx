@@ -3,7 +3,7 @@ import { useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { Onboarding } from "../overview/overview";
 import { Records } from "../records";
-import { ago, MachineName } from "../shared";
+import { ago, MachineName, useMachines } from "../shared";
 
 export const diskLow = (m: Device) =>
   m.host.findings.some((f) => f.code === "disk-below-reserve" || f.code === "disk-nearly-full");
@@ -21,6 +21,7 @@ export function DiskUse({ machine: m }: { machine: Device }) {
 
 export function Disk() {
   const { devices, open, now } = useHub();
+  const listed = useMachines();
   if (!devices.length) {
     return <Onboarding />;
   }
@@ -29,23 +30,29 @@ export function Disk() {
   return (
     <section>
       {disks.length ? (
+        <>
         <Records
-          rows={disks}
+          memory="disk"
+          tools={listed.toggle}
+          rows={listed.devices.filter((m) => m.total > 0)}
           id={(m) => m.name}
           open={open}
           columns={[
-            { label: "Machine", cell: (m) => <MachineName machine={m} /> },
-            { label: "Used", cell: (m) => <DiskUse machine={m} /> },
+            { label: "Machine", by: (m) => m.name, cell: (m) => <MachineName machine={m} /> },
+            { label: "Used", by: diskUsed, cell: (m) => <DiskUse machine={m} /> },
             {
               label: "Free",
+              by: (m) => m.free,
               numeric: true,
               className: (m) => (m.free < m.reserve ? "amber" : ""),
               cell: (m) => `${capacity(m.free)} of ${capacity(m.total)}`,
             },
-            { label: "Reserve", numeric: true, cell: (m) => capacity(m.reserve) },
-            { label: "Observed", className: "aside", cell: (m) => ago(now, m.host.seen) },
+            { label: "Reserve", numeric: true, by: (m) => m.reserve, cell: (m) => capacity(m.reserve) },
+            { label: "Observed", className: "aside", by: (m) => m.host.seen, cell: (m) => ago(now, m.host.seen) },
           ]}
         />
+        {listed.none}
+        </>
       ) : (
         <p className="empty">The worker reports its home volume by default. Waiting for the first reading.</p>
       )}
