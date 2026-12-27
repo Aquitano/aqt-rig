@@ -6,5 +6,7 @@
 !package.json
 !bun.lock
 !skills/rig-hub/SKILL.md
-!observer/go.mod
-!observer/*.go
+!observer/Cargo.toml
+!observer/Cargo.lock
+!observer/src/**
+!observer/build.rs

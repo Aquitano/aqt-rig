@@ -1,0 +1,7 @@
+error[E0451]: fields `settings` and `digest` of struct `rig_worker::Policy` are private
+ --> tests/ui/build_a_policy.rs:4:14
+  |
+4 |     Policy { settings, digest }
+  |              ^^^^^^^^  ^^^^^^ private field
+  |              |
+  |              private field

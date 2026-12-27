@@ -62,4 +62,18 @@ On Windows, `undo: pwsh\`winget uninstall --id JesseDuffield.lazygit --exact\``.
 - Add an `undo` only for what should go from every machine that ran the step.
 - A failed undo fails the run and is tried again on the next one, unless the step's check fails too: then the thing is already gone and the undo counts as done. A step whose check is `unchanged()` or `script()` has no such fallback, so make its undo succeed when the thing is already gone.
 
+For a tool that a package manager installs, `m.tool` is the short form of such a step. One call serves every OS:
+
+```ts
+m.tool("ripgrep", {
+  command: "rg",
+  install: { mise: "ripgrep@14.1.1", brew: "ripgrep", winget: "BurntSushi.ripgrep.MSVC" },
+});
+```
+
+- It is `m.step("ripgrep", { check: onPath("rg"), run })`, so the plan shows a step. Leave `command` out when it is the name. When the command is missing after the install, the step fails and says so.
+- The first manager in the order written that the machine has installs the tool. When that fails the step fails, and no other manager is tried. mise and brew serve Linux and macOS, mise and winget Windows. A profile whose OS none of them serves does not build.
+- `mise use --global` writes the tool into the machine's global mise config. When a profile links that file from the repo, put the tool there and leave out `m.tool`.
+- It does not look at versions: a new version in `install` changes nothing where the command is there. It has no undo, so the tool stays when the line goes. Use `m.step` for either, or for another manager.
+
 A command's text holds no value of the machine. Name a public value in the step's `env`, as `env: { EMAIL: env.GIT_EMAIL }`, and read `"$EMAIL"` in `shell` or `$env:EMAIL` in `pwsh`.

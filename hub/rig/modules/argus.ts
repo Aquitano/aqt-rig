@@ -14,9 +14,9 @@ export function worker(m: Machine) {
       "aqt-rig": {
         repo: "~/code/aqt-rig",
         jobs: {
-          test: { command: ["go", "test", "./..."] },
-          typecheck: { command: ["go", "test", "-run", "^$", "./..."] },
-          build: { command: ["go", "build", "./cmd/aqt-rig"] },
+          test: { command: ["cargo", "test", "--workspace", "--locked"] },
+          typecheck: { command: ["cargo", "check", "--workspace", "--locked"] },
+          build: { command: ["cargo", "build", "--locked", "-p", "aqt-rig"] },
         },
       },
     },

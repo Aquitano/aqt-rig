@@ -1,6 +1,0 @@
-namespace aqt_rig
-
-test "a path that Windows would read as another one is not plain" {
-    for path in ["a/b.ts", ".config/x", "a/..b/console.ts", "nulls/com/lpt10"] { assert is_plain_on_windows(path) }
-    for path in ["a\\..\\b", "C:x", "a/b.ts:stream", "a/.. /b", "a/index.ts.", "a./b", "rig.ts ", "a/NUL.txt", "aux", "con .ts", "x/COM1/y", "lpt9.log"] { assert !is_plain_on_windows(path) }
-}

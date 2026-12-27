@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `claimed`
+ --> tests/ui/write_twice.rs:5:13
+  |
+3 | fn write<S: Store, J: Journal<S::Key, S::Value>>(claimed: Claimed<S, J>) {
+  |                                                  ------- move occurs because `claimed` has type `Claimed<S, J>`, which does not implement the `Copy` trait
+4 |     let _ = claimed.write();
+  |                     ------- `claimed` moved due to this method call
+5 |     let _ = claimed.write();
+  |             ^^^^^^^ value used here after move
+  |
+note: `rig_domain::Claimed::<S, J>::write` takes ownership of the receiver `self`, which moves `claimed`
+ --> src/transaction.rs
+  |
+  |     pub fn write(mut self) -> Result<Written<S, J>, Failure<S::Error, J::Error>> {
+  |                      ^^^^

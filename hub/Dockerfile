@@ -10,10 +10,11 @@ RUN bun run build && mkdir /src/data
 FROM build AS pilot-build
 RUN bun build src/server/pilot.ts --target=node --format=esm --outfile=dist/pilot.mjs --minify
 
-FROM golang:1.26-bookworm AS observer
+FROM rust:1.100.1-bookworm AS observer
 WORKDIR /src
-COPY observer/ ./
-RUN go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o /rig-hub.so .
+COPY observer/Cargo.toml observer/Cargo.lock observer/build.rs ./
+COPY observer/src/ src/
+RUN cargo build --release --locked && cp target/release/librig_hub.so /rig-hub.so
 
 FROM observer AS proxy
 ARG TARGETARCH

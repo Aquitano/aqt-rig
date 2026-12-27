@@ -1,9 +1,9 @@
 /bin/
 /dist/
-/sim/work/
 /aqt-rig
 /aqt-rig.exe
 /argus-worker
 /argus-worker.exe
 /internal/rigts/lib/argus/release.ts
-/.blood/
+
+/target/

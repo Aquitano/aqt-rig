@@ -15,9 +15,9 @@
       "repo": "~/code/aqt-rig",
       "fetch": false,
       "jobs": {
-        "test": { "command": ["go", "test", "./..."], "timeout": 1200 },
-        "typecheck": { "command": ["go", "test", "-run", "^$", "./..."], "timeout": 600 },
-        "build": { "command": ["go", "build", "./cmd/aqt-rig"], "timeout": 600 }
+        "test": { "command": ["cargo", "test", "--workspace", "--locked"], "timeout": 1200 },
+        "typecheck": { "command": ["cargo", "check", "--workspace", "--locked"], "timeout": 600 },
+        "build": { "command": ["cargo", "build", "--locked", "-p", "aqt-rig"], "timeout": 600 }
       }
     }
   }

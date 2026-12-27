@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `withdrawn`
+ --> tests/ui/publish_twice.rs:5:13
+  |
+3 | fn publish(withdrawn: Withdrawn, policy: &Policy, binary: &Digest) {
+  |            --------- move occurs because `withdrawn` has type `Withdrawn`, which does not implement the `Copy` trait
+4 |     let _ = withdrawn.publish(policy, binary);
+  |                       ----------------------- `withdrawn` moved due to this method call
+5 |     let _ = withdrawn.publish(policy, binary);
+  |             ^^^^^^^^^ value used here after move
+  |
+note: `rig_worker::Withdrawn::publish` takes ownership of the receiver `self`, which moves `withdrawn`
+ --> src/activation.rs
+  |
+  |     pub fn publish(self, policy: &Policy, binary: &Digest) -> Result<Generation, ActivationError> {
+  |                    ^^^^

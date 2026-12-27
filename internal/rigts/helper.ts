@@ -88,6 +88,16 @@ export interface Step<O extends OS> {
   readonly strictUndo?: boolean;
 }
 
+/** A command-line tool, and its package for each manager that may install it. */
+export interface Tool {
+  /** The command that is on the tool path once the tool is installed. The name of the call when left out. */
+  readonly command?: string;
+  /** The first of these managers that a machine has installs the tool. mise and brew serve Linux and macOS, mise and winget Windows. mise takes a version, as in "lazygit@0.44.1". */
+  readonly install: { readonly [name in Manager]?: string };
+}
+
+type Manager = "mise" | "brew" | "winget";
+
 type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
 declare const setting: unique symbol;
@@ -203,6 +213,8 @@ interface Common<O extends OS> {
   text(target: HomePath, content: Val<string> | Secret<string>): void;
   /** Runs a command when its check fails. A name is used once in a profile. */
   step(name: string, step: Step<O>): void;
+  /** Installs a tool with a package manager the machine has, unless its command is there. It is a step of that name without an undo, so the tool stays when the call goes. */
+  tool(name: string, tool: Tool): void;
   /** Makes the calls of `body` hold only on a machine where `condition` does. Decided at apply. */
   when(condition: Condition, body: () => void): void;
   /** Declare a module for each possible value of a public string, such as m.arch. Only the matching case applies. */
@@ -398,6 +410,14 @@ export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknow
     }
   });
   return makeRef(where, { fmt: parts });
+}
+
+type PublicJson = Val<string | number | boolean> | null | readonly PublicJson[] | { readonly [name: string]: PublicJson | undefined };
+
+/** Render a whole JSON object after resolving public machine values, including their JSON escaping. */
+export function jsonText(value: { readonly [name: string]: PublicJson | undefined }): Var<string> {
+  if (!value || typeof value !== "object" || Array.isArray(value) || refOf(value)) fail("jsonText() takes an object");
+  return makeRef("jsonText()", { fmt: [encode(value, "jsonText()")] }) as Var<string>;
 }
 
 /** Keeps an app's change to each leaf of value on this machine and reports it, and writes a change of the profile only while the leaf still holds what aqt-rig wrote. Only m.json and m.toml take it, and not inside a list. */
@@ -641,6 +661,56 @@ function envOf(env: unknown, where: string): EncodedObject {
   return out;
 }
 
+// How each manager installs the package that follows without a question.
+const managers: { readonly [name in Manager]: { readonly on: readonly OS[]; readonly run: string } } = {
+  mise: { on: ["linux", "mac", "windows"], run: "mise use --global --yes" },
+  brew: { on: ["linux", "mac"], run: "brew install" },
+  winget: { on: ["windows"], run: "winget install --exact --source winget --accept-source-agreements --accept-package-agreements --id" },
+};
+
+/** The command that installs a tool with the first of its managers that is there. It fails when the tool's command is missing afterwards, or the step would install the tool again on every run. */
+function installWith(install: unknown, command: string, os: OS, where: string): object {
+  if (typeof install !== "object" || install === null || Array.isArray(install)) fail(`${where}: install is an object of package managers and packages, as in { mise: "lazygit@0.44.1", brew: "lazygit" }`);
+  const windows = os === "windows";
+  const quote = (item: string) => windows
+    ? `'${item.replace(/['‘’‚‛]/g, "$&$&")}'`
+    : `'${item.replaceAll("'", "'\\''")}'`;
+  const names: string[] = [];
+  const cases: string[] = [];
+  for (const [name, value] of Object.entries(install)) {
+    if (!Object.hasOwn(managers, name)) fail(`${where}: install takes ${Object.keys(managers).join(", ")}, not ${name}; use m.step for another one`);
+    if (value === undefined) continue;
+    const item = text(value, `${where}: install.${name}`);
+    if (item.startsWith("-")) fail(`${where}: install.${name} is a package, not an option`);
+    const { on, run } = managers[name as Manager];
+    if (!on.includes(os)) continue;
+    names.push(name);
+    cases.push(windows
+      ? `if (Get-Command ${name} -CommandType Application -ErrorAction Ignore) { ${run} ${quote(item)} }`
+      : `if command -v ${name} >/dev/null 2>&1; then ${run} ${quote(item)}`);
+  }
+  if (names.length === 0) fail(`${where}: install names no package manager for a ${os} profile, which has ${Object.entries(managers).filter(([, { on }]) => on.includes(os)).map(([name]) => name).join(" and ")}`);
+  const none = quote(`this machine has none of the package managers it names: ${names.join(", ")}`);
+  const missing = quote(`the package is installed, but the command ${command} is not on the path; name the command it has as command in m.tool`);
+  // A manager can make the folder of its commands, or name it to Windows, only now.
+  return windows
+    ? check({ pwsh: [
+      ...cases.map((line, i) => i === 0 ? line : `else${line}`),
+      `else { [Console]::Error.WriteLine(${none}); exit 1 }`,
+      "if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+      `$env:Path = @($env:Path; 'Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }; "$env:LOCALAPPDATA\\mise\\shims"; "$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links") -join ';'`,
+      `if (!(Get-Command ${quote(command)} -CommandType Application -ErrorAction Ignore)) { [Console]::Error.WriteLine(${missing}); exit 1 }`,
+    ].join("\n") })
+    : check({ shell: [
+      ...cases.map((line, i) => i === 0 ? line : `el${line}`),
+      `else echo ${none} >&2; exit 1`,
+      "fi || exit",
+      "hash -r",
+      `PATH="$PATH:$HOME/.local/share/mise/shims"`,
+      `command -v ${quote(command)} >/dev/null 2>&1 || { echo ${missing} >&2; exit 1; }`,
+    ].join("\n") });
+}
+
 function machine(recorder: Recorder): Machine {
   const { os } = recorder;
   const fact = <T>(name: string) => makeRef(`m.${name}`, { fact: name }) as Var<T>;
@@ -707,6 +777,16 @@ function machine(recorder: Recorder): Machine {
         ...(undo && { undo }),
         ...(step.strictUndo && { strictUndo: true }),
       });
+    },
+    tool(name: unknown, tool: { command?: unknown; install?: unknown }) {
+      const where = `m.tool(${JSON.stringify(name)})`;
+      const key = text(name, "m.tool()");
+      if (typeof tool !== "object" || tool === null) fail(`${where} takes an object with install, as in { install: { mise: "lazygit@0.44.1", brew: "lazygit" } }`);
+      for (const option of Object.keys(tool)) {
+        if (option !== "command" && option !== "install") fail(`${where} takes command and install, not ${option}`);
+      }
+      const command = tool.command === undefined ? key : text(tool.command, `${where}: command`);
+      m.step(key, { check: onPath(command), run: installWith(tool.install, command, os, where) });
     },
     when(condition: unknown, body: unknown) {
       const encoded = typeof condition === "object" && condition !== null ? (condition as { [CONDITION]?: Encoded })[CONDITION] : undefined;

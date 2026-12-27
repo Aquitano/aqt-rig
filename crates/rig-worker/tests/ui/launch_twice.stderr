@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `job`
+ --> tests/ui/launch_twice.rs:8:13
+  |
+6 | fn start(job: Admitted, one: Command, two: Command, limits: Limits) {
+  |          --- move occurs because `job` has type `Admitted`, which does not implement the `Copy` trait
+7 |     let _ = job.launch(one, limits, Streams::default());
+  |             --- value moved here
+8 |     let _ = job.launch(two, limits, Streams::default());
+  |             ^^^ value used here after move

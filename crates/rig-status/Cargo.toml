@@ -1,0 +1,28 @@
+[package]
+name = "rig-status"
+description = "What a machine knows about itself, the verdict on it, and every problem of a config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex-lite = "0.1"
+rig-config = { path = "../rig-config" }
+rig-files = { path = "../rig-files" }
+rig-native = { path = "../rig-native" }
+rig-script = { path = "../rig-script" }
+rig-state = { path = "../rig-state" }
+rig-sync = { path = "../rig-sync" }
+rig-tools = { path = "../rig-tools" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0.24"
+
+[dev-dependencies]
+jsonschema = { version = "0.67.0", default-features = false }
+tempfile.workspace = true
+
+[lints]
+workspace = true

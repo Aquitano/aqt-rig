@@ -1,0 +1,10 @@
+error[E0624]: associated function `own` is private
+ --> tests/ui/admission_from_outside.rs:4:15
+  |
+4 |     Admitted::own(revision)
+  |               ^^^ private associated function
+  |
+ ::: src/trust.rs
+  |
+  |     pub(crate) fn own(revision: Revision) -> Self {
+  |     --------------------------------------------- private associated function defined here

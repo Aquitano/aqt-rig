@@ -1,0 +1,15 @@
+[package]
+name = "rig-yaml"
+description = "Reads YAML into events, or into an error with a line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+granit-parser = { version = "3.1.1", default-features = false, features = ["error_messages", "extended_details", "std"] }
+thiserror = "2.0.24"
+
+[lints]
+workspace = true

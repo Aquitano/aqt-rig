@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/advance_without_admission.rs:4:34
+  |
+4 |     let _ = source.advance(from, incoming);
+  |                    -------       ^^^^^^^^ expected `&Admitted`, found `&Revision`
+  |                    |
+  |                    arguments to this method are incorrect
+  |
+  = note: expected reference `&Admitted`
+             found reference `&Revision`
+note: method defined here
+ --> src/source.rs
+  |
+  |     fn advance(&self, from: &Revision, to: &Admitted) -> Result<Advanced, Self::Error>;
+  |        ^^^^^^^

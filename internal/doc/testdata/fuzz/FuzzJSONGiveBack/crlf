@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("{\r\n\"a\": [1]\r\n}")
-uint8(0)

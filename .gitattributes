@@ -1,3 +1,2 @@
 * text=auto eol=lf
 examples/config-repo/lib/agents/schemas/*.ts linguist-vendored
-blood/vendor/** linguist-vendored
