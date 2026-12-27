@@ -3,7 +3,7 @@ import { gzipSync } from "node:zlib";
 
 const KiB = 1024;
 const artifacts = [
-  { file: "index.html", budget: 268 * KiB },
+  { file: "index.html", budget: 270 * KiB },
   { file: "rig-hub.cjs" },
   { file: "server.mjs" },
   { file: "trial.mjs" },

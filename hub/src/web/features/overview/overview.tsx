@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
-import { takers, unsettled } from "../../../domain/work";
+import { hasFailed, takers, unsettled } from "../../../domain/work";
 import { paths, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
@@ -201,6 +201,8 @@ function Fleet() {
 function Summary() {
   const { open, visit, devices, workload, jobs, now } = useHub();
   const asking = unsettled(jobs, useDismissed(), now).length;
+  // The hub sends only its newest finished jobs, and an older failure among them could still ask.
+  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
   const { workers, running, publishing, queued, failed, used, slots } = workload;
   const history = useJobHistory();
   const connected = devices.filter((m) => !reportsOnly(m.host));
@@ -250,7 +252,7 @@ function Summary() {
         label="Failures"
         value={failed}
         unit="failed"
-        sub={failed && !asking ? "In the last hour, all settled since" : "In the last hour"}
+        sub={failed && known >= failed && !asking ? "In the last hour, all settled since" : "In the last hour"}
         tone={failed ? "red" : undefined}
         onClick={() => show("Failed")}
       />

@@ -8,6 +8,7 @@ import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, S
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates } from "./words";
+import { about } from "../sidebar";
 
 type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
 
@@ -46,23 +47,26 @@ function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
 async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
   try {
     await cancel(id);
-    let job = await requests.job(id);
-    if (job.finished === null) {
-      say(`Cancelling ${name}…`);
-    }
-    // A worker hears of it with its next output, and one that went away is given up on after a while.
-    for (let tries = 0; job.finished === null && tries < 60; tries++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      job = await requests.job(id);
-    }
-    if (job.finished !== null) {
-      // The lists say so by then too.
-      await queryClient.invalidateQueries();
-      say(job.state === "cancelled" ? `Cancelled ${name}` : `${name} ended before that: ${jobStates[job.state].label}`);
-    }
   } catch (error) {
     say(message(error), true);
+    return;
   }
+  // A worker hears of it with its next output. The hub gives up on one that went away after 90 seconds.
+  for (let tries = 0; tries < 100; tries++) {
+    const job = await requests.job(id).catch(() => null);
+    if (job && job.finished !== null) {
+      // The lists say so by then too.
+      await queryClient.invalidateQueries();
+      const { state } = job;
+      say(state === "cancelled" ? `Cancelled ${name}` : state === "lost" ? `Lost ${name}: its worker went away` : `${name} ended before that: ${jobStates[state].label}`);
+      return;
+    }
+    if (!tries) {
+      say(`Cancelling ${name}…`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  say(`${name} was asked to stop and has not answered yet`, true);
 }
 
 function useEntries(): Array<Entry> {
@@ -112,7 +116,7 @@ function useEntries(): Array<Entry> {
     ...views.map((page) => {
       const Icon = pageIcons[page];
       const parent = sectionOf[page] === page ? "" : sectionOf[page];
-      return { key: page, icon: <Icon />, kind: "View" as const, label: page, note: parent, go: () => visit(page) };
+      return { key: page, icon: <Icon />, kind: "View" as const, label: page, note: about[page] ?? parent, go: () => visit(page) };
     }),
     ...workload.projects.map((project) => ({
       key: `project ${project.name}`,

@@ -10,12 +10,13 @@ import { pageIcons, Search, Wrench } from "./ui/icons";
 const machines = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
 /** What a view is for, where its name does not say it. */
-const about: Partial<Record<Page, string>> = {
+export const about: Partial<Record<Page, string>> = {
   Forge: "Builds and tests that run on your machines",
   Telemetry: "How busy, full and warm each machine is",
   Rig: "Whether each machine has your latest config",
   Agents: "Which instructions and skills your coding agents have",
-  Router: "Calls to AI models through CLIProxyAPI",
+  Router: "The AI models your tools reach through CLIProxyAPI",
+  Disk: "Free space, and what each machine reads and writes",
   Tokens: "How much you use each AI model, and what it is worth",
   Traces: "Past sessions of your coding agents",
 };

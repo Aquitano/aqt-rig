@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ChevronRight, CircleDashed } from "lucide-react";
 import { Anvil, Clock, Plus, Pulse, Warning } from "../../ui/icons";
 import { setPreference, useHub } from "../../hub";
@@ -8,7 +8,6 @@ import { arrange, Filters, filters, Legend, orders } from "./filters";
 import { Flow } from "./flow";
 import { LastHour } from "./heat";
 import { Jobs, QueueDialog, sections } from "./jobs";
-import { SendTask } from "./send";
 import { workerStates } from "../words";
 import { Onboarding } from "../overview/overview";
 
@@ -60,7 +59,6 @@ export function Forge() {
   const [order, setOrder] = useChoice("order", "forge.order", orders);
   const [map, setMap] = useChoice("map", mapKey, maps);
   const section = sections.find((name) => name === listed);
-  const [sending, setSending] = useState<{ project?: string } | null>(null);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
   const latest = useMemo(() => jobs.slice(0, recent), [jobs]);
@@ -162,11 +160,10 @@ export function Forge() {
           project={linked}
           section={section ?? "All"}
           setSection={setQueue}
-          send={() => setSending({ project: linked })}
+          send={() => open("Send job")}
           close={closeQueue}
         />
       )}
-      {sending && <SendTask project={sending.project} close={() => setSending(null)} />}
     </>
   );
 }

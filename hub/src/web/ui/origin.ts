@@ -5,7 +5,7 @@
 type Origin = { entries: ReadonlyArray<HTMLElement>; at: number };
 
 /** Everything in a view or panel that stands for one thing and opens it. */
-const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button";
+const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button, .owner > summary";
 
 export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElement>(stops)].filter((entry) => entry.checkVisibility());
 

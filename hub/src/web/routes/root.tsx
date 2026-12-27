@@ -27,7 +27,7 @@ import {
   type Search,
 } from "../hub";
 import { Navigation } from "../navigation";
-import { Sidebar } from "../sidebar";
+import { about, Sidebar } from "../sidebar";
 import { clock } from "../features/time";
 import { Mark, Layers } from "../ui/brand";
 import { unsaved, useDrafts } from "./drafts";
@@ -48,6 +48,8 @@ const states: Record<Connection, { label: string; tone: string }> = {
 // The dialogs read what is open themselves, so opening or closing one leaves the view under it as it was.
 function Dialogs() {
   const [panel, setPanel] = usePanel();
+  // Send job starts with the project whose jobs are open under it.
+  const { project } = useHub();
   // A string, so a change elsewhere in the address does not draw the dialogs again.
   const opened = useRouterState({
     select: ({ location: { search } }) => JSON.stringify(Object.entries({ ...search } satisfies Search)),
@@ -68,7 +70,7 @@ function Dialogs() {
       )}
       {panel === "Connect" && <ConnectModal close={() => setPanel(null)} />}
       {panel === "New CLI token" && <ConnectModal role="CLI" close={() => setPanel(null)} />}
-      {panel === "Send job" && <SendTask close={() => setPanel(null)} />}
+      {panel === "Send job" && <SendTask project={project ?? undefined} close={() => setPanel(null)} />}
       {panel === "Shortcuts" && <Shortcuts close={() => setPanel(null)} />}
       {panel === "Search" && <Palette close={() => setPanel(null)} />}
     </>
@@ -167,6 +169,7 @@ function Frame() {
             <i className="dot" />
             {state.label}
           </span>
+          {about[page] && <p>{about[page]}</p>}
           <div>
             <button type="button" aria-label="Search" aria-haspopup="dialog" className="icon-btn tw:xl:hidden" onClick={() => open("Search")}>
               <Glass />

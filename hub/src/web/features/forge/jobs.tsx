@@ -6,7 +6,7 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
 import { hasFailed, offersAgain, overdue, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { dismiss, message, requests, say, useDismissed, useFilter, useHub } from "../../hub";
+import { dismiss, message, requests, say, setPreference, useDismissed, useFilter, useHub } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { isText, useSort } from "../records";
 import { Search } from "../shared";
@@ -162,7 +162,10 @@ function Queue({
   project?: string;
   snapshot: ReadonlyArray<Job>;
 }) {
-  const [match, setMatch] = useFilter("match", "queue:match", "", isText);
+  const remembered = `queue:${project ?? ""}:match`;
+  const [match, setMatch] = useFilter("match", remembered, "", isText);
+  // The filter ends with its list. The next one can come from a figure such as "1 failed" and must show it.
+  useEffect(() => () => setPreference(remembered, ""), [remembered]);
   const { jobs, real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -278,7 +281,7 @@ export function QueueDialog({
     >
       <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
       <div className="forge-queue">
-        <Queue section={section} project={project} snapshot={snapshot} />
+        <Queue key={project} section={section} project={project} snapshot={snapshot} />
       </div>
     </Sheet>
   );

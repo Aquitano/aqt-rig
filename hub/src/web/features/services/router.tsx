@@ -48,20 +48,8 @@ export function Router() {
   return (
     <>
       <Pilot />
-      {traffic ? (
-        <>
-          <RouterReadings />
-          <RouterCalls data={traffic} />
-        </>
-      ) : (
-        <p className="explain">
-          Argus reads only the list of models so far, not your calls. To see calls, failures and speed, add its plugin to
-          CLIProxyAPI.{" "}
-          <a className="blue tw:whitespace-nowrap" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
-            How to add it
-          </a>
-        </p>
-      )}
+      <RouterReadings />
+      {traffic && <RouterCalls data={traffic} />}
       {models.length > 0 && (
         <>
           <div className="section-title searchable">
@@ -76,7 +64,7 @@ export function Router() {
           {owners.map(({ name, list, shown, calls: used }, i) =>
             shown.length ? (
               <details className="owner" key={name + needle} open={!!needle}>
-                <summary>
+                <summary data-leaves>
                   <span className="inline">
                     <span className="disc" style={{ color: palette[i % palette.length] }}>
                       <Stack />
@@ -113,7 +101,7 @@ export function Router() {
           {!owners.some((owner) => owner.shown.length) && <p className="empty">No models found.</p>}
         </>
       )}
-      {!traffic && <RouterReadings />}
+
     </>
   );
 }

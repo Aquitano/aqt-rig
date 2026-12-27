@@ -31,6 +31,65 @@ export function RouterReadings() {
   const owners = new Set(catalog?.models.map((m) => m.owned_by).filter(Boolean)).size;
   const since = router ? ago(now, router.at) : "";
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
+  const access = (
+    <section>
+      <div className="section-title">
+        <h2>Model access</h2>
+        <small>{since}</small>
+      </div>
+      <p className="explain">
+        CLIProxyAPI passes calls from your tools on to the AI companies, so every tool can use one address.
+        {!t && (
+          <>
+            {" "}
+            Argus reads only its list of models so far. To see calls, failures and speed, add the Argus plugin.{" "}
+            <a className="blue tw:whitespace-nowrap" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
+              How to add it
+            </a>
+          </>
+        )}
+      </p>
+      <div className="provider-title section-title">
+        <h2 className="inline">
+          <Network size={20} className="blue" /> CLIProxyAPI
+        </h2>
+        <span className={`pill ${tone}`}>
+          <i className="dot" />
+          {state}
+        </span>
+      </div>
+      <Detail name="Model list">
+        {catalog
+          ? `${models} models · loads in ${ms(timings.at(-1)?.mean ?? null)}`
+          : (router?.error ?? "Not linked")}
+      </Detail>
+      <Detail name="Call measuring">{t ? observed : "Not linked"}</Detail>
+      {t ? (
+        <>
+          <Detail name="Last call">
+            {t.recent[0] ? ago(now, t.recent[0].at) : "No calls this hour"}
+          </Detail>
+          <Detail name="Events dropped">
+            {t.seen === null ? (
+              absent
+            ) : (
+              <span className={t.dropped ? "amber" : ""}>{t.dropped} since start</span>
+            )}
+          </Detail>
+        </>
+      ) : (
+        <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
+      )}
+      {catalog?.panel && (
+        <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>
+          Manage router <ArrowUpRight size={16} />
+        </a>
+      )}
+    </section>
+  );
+  if (!t) {
+    return <div className="tw:mb-8">{access}</div>;
+  }
   return (
     <>
       {t && (
@@ -83,49 +142,7 @@ export function RouterReadings() {
             detail="P95 · 95th percentile"
           />
         )}
-        <section>
-          <div className="section-title">
-            <h2>Model access</h2>
-            <small>{since}</small>
-          </div>
-          <p className="explain">CLIProxyAPI passes calls from your tools on to the AI companies.</p>
-          <div className="provider-title section-title">
-            <h2 className="inline">
-              <Network size={20} className="blue" /> CLIProxyAPI
-            </h2>
-            <span className={`pill ${tone}`}>
-              <i className="dot" />
-              {state}
-            </span>
-          </div>
-          <Detail name="Model list">
-            {catalog
-              ? `${models} models · loads in ${ms(timings.at(-1)?.mean ?? null)}`
-              : (router?.error ?? "Not linked")}
-          </Detail>
-          <Detail name="Call measuring">{t ? observed : "Not linked"}</Detail>
-          {t ? (
-            <>
-              <Detail name="Last call">
-                {t.recent[0] ? ago(now, t.recent[0].at) : "No calls this hour"}
-              </Detail>
-              <Detail name="Events dropped">
-                {t.seen === null ? (
-                  absent
-                ) : (
-                  <span className={t.dropped ? "amber" : ""}>{t.dropped} since start</span>
-                )}
-              </Detail>
-            </>
-          ) : (
-            <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
-          )}
-          {catalog?.panel && (
-            <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>
-              Manage router <ArrowUpRight size={16} />
-            </a>
-          )}
-        </section>
+        {access}
       </div>
     </>
   );

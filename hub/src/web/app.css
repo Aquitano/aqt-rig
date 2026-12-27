@@ -448,6 +448,7 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 @media (min-width: 1001px) { .bar { top: 9px; margin-top: 9px } }
 .bar > span { display: flex; align-items: center; gap: 7px; font-size: var(--fs-s); transition: color .3s }
 .bar > span .dot { width: 6px; height: 6px }
+.bar > p { margin: 0 0 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); color: var(--muted) }
 .bar > div { display: flex; gap: 2px; margin: 0 -6px 0 auto }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
 .wordmark .mark { width: 22px; height: 22px }
@@ -548,7 +549,8 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   :is(p, .notice) > :is(button, a[href]):not(.icon-btn, .action) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
   .icon-btn { min-width: 40px }
   .issue, .link-row, .services button, .run, .queues a { min-height: 40px }
-  .bar { height: 52px; padding-inline: 18px 8px }
+  .bar { flex-wrap: wrap; row-gap: 0; min-height: 52px; height: auto; padding-inline: 18px 8px }
+  .bar > p { order: 1; flex: 0 0 100%; margin: -8px 0 10px; white-space: normal }
   .bar > div { margin-right: 0 }
   h1 { font-size: 20px; letter-spacing: -.02em }
   h2 { font-size: 17px }

@@ -157,7 +157,9 @@ export function Search({
           const field = event.currentTarget;
           if (event.key === "Enter" || event.key === "ArrowDown") {
             event.preventDefault();
-            entriesIn(field.closest("dialog, main") ?? document.body)[0]?.focus();
+            entriesIn(field.closest("dialog, main") ?? document.body)
+              .find((entry) => field.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING)
+              ?.focus();
           } else if (event.key === "Escape" && field.value) {
             // The first Escape empties the field, and the next one leaves it.
             event.preventDefault();
