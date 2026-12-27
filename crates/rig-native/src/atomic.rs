@@ -280,6 +280,17 @@ fn recovery_suffix(path: &Path, marks: Option<&Marks>) -> io::Result<OsString> {
     }
 }
 
+/// Checks that a whole-file change can name what it moves aside before it changes the path.
+pub fn check_recovery_name(
+    path: &Path,
+    expected: Option<&[u8]>,
+    new: &[u8],
+) -> Result<(), ChangeError> {
+    recovery_suffix(path, Some(&Marks::of(new, expected))).map(|_| ()).map_err(|source| {
+        ChangeError::Failed { doing: "name the recovery file", path: path.into(), source }
+    })
+}
+
 /// A file of the owner's that a run moved aside and did not get to deal with, or aqt-rig's own version
 /// that was about to take the owner's place under this name.
 struct Displaced {
@@ -381,8 +392,8 @@ pub fn replace_checked(
     if !holds(path, expected).map_err(failed("read"))? {
         return Err(raced());
     }
-    let suffix = recovery_suffix(path, Some(&Marks::of(new, expected)))
-        .map_err(failed("name the recovery file"))?;
+    check_recovery_name(path, expected, new)?;
+    let suffix = displaced_suffix(path, Some(&Marks::of(new, expected)));
     let staged =
         stage(path, new, replaced_mode(path)).map_err(failed("write the new version of"))?;
     if !occupied(path).map_err(failed("look at"))? {
