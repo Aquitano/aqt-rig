@@ -34,19 +34,27 @@ const sameRun = (a: Job, b: Job) =>
 const ended = (job: Job) => job.finished ?? job.created;
 
 /**
- * The jobs that failed in the last day and nobody opened, newest first, as one entry per project and job with how often
- * it failed since somebody last looked. A failure that the same commit has passed since is settled. A job sent first can fail last, so the end of each job counts.
+ * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
+ * was opened, when a later failure of the same commit was opened, or when that commit has passed since.
  */
-export function unopened(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
-  const recent = jobs
-    .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute)
-    .filter((job) => !jobs.some((later) => later.state === "succeeded" && sameRun(later, job) && ended(later) > ended(job)))
+export function unsettled(jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) {
+  const settled = (job: Job) =>
+    seen.includes(job.id) ||
+    jobs.some(
+      (later) =>
+        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && seen.includes(later.id))),
+    );
+  return jobs
+    .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute && !settled(job))
     .toSorted((a, b) => ended(b) - ended(a));
-  return Array.from(groupBy(recent, (job) => `${job.project}/${job.task}`).values(), (failures) => {
-    const opened = failures.findIndex((job) => seen.includes(job.id));
-    return { job: failures[0], times: opened < 0 ? failures.length : opened };
-  }).filter(({ times }) => times > 0);
 }
+
+/** Those failures as one entry per project and job, with the newest and how many there are. */
+export const unopened = (jobs: ReadonlyArray<Job>, seen: ReadonlyArray<string>, now: number) =>
+  Array.from(groupBy(unsettled(jobs, seen, now), (job) => `${job.project}/${job.task}`).values(), (failures) => ({
+    job: failures[0],
+    times: failures.length,
+  }));
 
 /** Reserved is the operator's hold. Paused is one that ends by itself: on battery, or disk below its reserve. */
 export type WorkerState = "Offline" | "Busy" | "Ready" | "Paused" | "Reserved";

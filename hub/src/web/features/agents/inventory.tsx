@@ -112,21 +112,18 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
   };
   return (
     <section>
-      <div className="section-title">
-        <h2 className="inline">
-          Agent inventory <small>{age(Math.min(...rows.map(elapsed)))}</small>
-        </h2>
-        {profiles.length > 0 && (
-          <small>
-            {compared
-              ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
-              : "Not compared with a config repository"}
-          </small>
-        )}
-      </div>
       <Records
         memory="agents"
-        tools={listed.toggle}
+        tools={
+          <>
+            {listed.toggle}
+            <small className="tw:ml-auto tw:self-center">
+              {compared
+                ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
+                : "Not compared with a config repository"}
+            </small>
+          </>
+        }
         rows={rows.filter((r) => listed.devices.includes(r.machine))}
         id={(r) => r.machine.name}
         open={(r) => select(r.machine.name)}
@@ -158,12 +155,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
       {listed.none}
       <Legend />
       {row && <Report row={row} close={() => select("")} />}
-      {!compared && (
-        <p className="explain">
-          Rig reports show linked and missing skills. Connect the config repository and report agent directories to
-          compare content.
-        </p>
-      )}
     </section>
   );
 }

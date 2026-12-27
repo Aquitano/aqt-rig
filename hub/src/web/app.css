@@ -357,6 +357,7 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .offer > button { grid-column: 4 }
 .offer .action { padding: 5px 11px; font-size: var(--fs-s) }
 .offer code { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; font: var(--fs-s)/1.4 Plex, sans-serif }
+.quiet[data-asked] { color: var(--red); font-weight: 550 }
 .quiet { color: var(--muted); font-size: var(--fs-s); padding: 5px 0 }
 
 .history { list-style: none; margin: 0 0 14px; padding: 0 }
@@ -449,17 +450,16 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 .find { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
 .find:hover { background: var(--current) }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
-.table-tools { display: flex; gap: 8px }
+.table-tools { display: flex; flex-wrap: wrap; gap: 0 8px }
 .table-tools > * { margin-bottom: 8px }
 .shortcuts { margin: 0 }
 .shortcuts > div { display: flex; align-items: center; min-height: 34px; border-top: 1px solid var(--line); font-size: var(--fs) }
 .shortcuts dd { display: flex; gap: 4px; margin: 0 0 0 auto }
 .sort { vertical-align: middle; display: inline-flex; align-items: center; gap: 4px }
 [aria-sort] .sort { color: var(--text) }
-th:not([aria-sort]) .sort svg { opacity: 0; transition: opacity .12s ease }
+th:not([aria-sort]) .sort svg { opacity: .3; transition: opacity .12s ease }
 .sort:is(:hover, :focus-visible) { color: var(--text) }
 .sort:is(:hover, :focus-visible) svg { opacity: 1 !important }
-@media (hover: none) { th:not([aria-sort]) .sort svg { opacity: .8 } }
 /* The arrow stands on the inner side, so the labels keep the line of their column. */
 :is(.numeric, th:last-child, .machines table:not([data-mode="Resources"]) th:not(:first-child)) .sort { flex-direction: row-reverse }
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: var(--fs-s); white-space: nowrap }
@@ -497,6 +497,9 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.palette li[data-asked] { flex-wrap: wrap; row-gap: 2px }
+.palette li[data-asked] > span:not(.sigil) { flex: 1; max-width: none }
+.palette li[data-asked] > small { flex: 1 0 100%; margin-left: 32px; white-space: normal }
 .palette .search button:not(:focus-visible) { outline: 0 }
 .palette .search .icon-btn { display: none }
 @media (pointer: coarse) {
@@ -568,7 +571,10 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .sheet-body { padding: 16px 16px 28px; gap: 24px }
   .sheet-body .detail { grid-template-columns: 96px minmax(0, 1fr); gap: 12px }
   .sheet > footer { padding: 10px 16px }
-  .facts, .facts.job-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .facts.job-facts { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .job-facts > :first-child { grid-column: 1 / -1 }
+  .facts.job-facts > div { padding-inline: 12px 6px }
   .vitals > div { padding: 12px }
   .vitals.three { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .vitals.three > div:nth-child(3) { grid-column: 1 / -1 }

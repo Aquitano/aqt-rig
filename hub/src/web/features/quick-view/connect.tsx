@@ -349,6 +349,7 @@ function Enroll({
   const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
   return (
     <form
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && valid) {

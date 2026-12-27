@@ -79,7 +79,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", by: (m) => m.modelId, cell: (m) => <b>{m.modelId}</b> },
-  { label: "Route", by: (m) => m.route, cell: (m) => m.route ?? absent },
+  { label: "Sent through", by: (m) => m.route, cell: (m) => m.route ?? absent },
   { label: "Requests", numeric: true, by: (m) => m.requests, cell: (m) => number(m.requests) },
   { label: "Input", numeric: true, by: (m) => m.inputTokens, cell: (m) => number(m.inputTokens) },
   { label: "Output", numeric: true, by: (m) => m.outputTokens, cell: (m) => number(m.outputTokens) },
@@ -99,7 +99,7 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
   { label: "Agent", by: (s) => s.provider, cell: (s) => s.provider },
   { label: "Plans", cell: (s) => s.plans.join(", ") || "No plan" },
   {
-    label: "Prorated plan cost",
+    label: "Your plans cost",
     numeric: true,
     cell: (s) => money(s.planCosts) || absent,
   },
@@ -153,7 +153,7 @@ export function Tokens() {
       </div>
       <div className="overview-columns">
         <Chart
-          title={priced ? "Daily cost at API prices" : "Daily tokens"}
+          title={priced ? "Daily cost" : "Daily tokens"}
           labels={priced ? ["At API prices"] : ["Input", "Output"]}
           samples={recent.map((d) => (priced ? [d.costUsd] : [d.inputTokens, d.outputTokens]))}
           summary={
@@ -171,12 +171,12 @@ export function Tokens() {
               <Tabs label="Daily chart" choices={charted} value={chart} onChange={setChart} />
             </>
           }
-          caption="From Turnstash, which records your coding agents’ sessions"
+          caption="Turnstash, your session archive"
           detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}
         />
         <section>
           <div className="section-title">
-            <h2>Models at API prices</h2>
+            <h2>Cost by model</h2>
             <small>
               24 hours{overall.unpricedRequests > 0 && ` · ${number(overall.unpricedRequests)} calls without a price`}
             </small>

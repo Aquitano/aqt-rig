@@ -20,7 +20,7 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { message, requests, useHub } from "../../hub";
+import { message, requests, say, useHub } from "../../hub";
 import { memoryWarning, presentation, remedy } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
@@ -180,7 +180,13 @@ function Run({ job, children }: { job: Job; children: ReactNode }) {
 
 function Forge({ m }: { m: Device }) {
   const { workload, reserve, now, jobs } = useHub();
-  const reserving = useMutation({ mutationFn: () => reserve(m) });
+  const reserving = useMutation({
+    mutationFn: async () => {
+      await reserve(m);
+      // P works from anywhere in the panel, also where this section is out of sight.
+      say(m.host.reserved ? `${m.name} takes new jobs again` : `${m.name} takes no new jobs`);
+    },
+  });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
   const manual = m.host.reserved;

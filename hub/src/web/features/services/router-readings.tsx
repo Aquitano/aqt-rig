@@ -28,7 +28,7 @@ export function RouterReadings() {
   const minutes = lastHour(now);
   const controls = t ? <Tabs label="Router chart" choices={charts} value={show} onChange={choose} /> : null;
   const models = catalog?.models.length;
-  const owners = new Set(catalog?.models.map((m) => m.owned_by || "Unspecified")).size;
+  const owners = new Set(catalog?.models.map((m) => m.owned_by).filter(Boolean)).size;
   const since = router ? ago(now, router.at) : "";
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   return (
@@ -71,7 +71,7 @@ export function RouterReadings() {
             summary={[mean, peak]}
             peak={`Peak · ${ms(peak)}`}
             format={ms}
-            caption="GET /v1/models"
+            caption="Argus checks the list about once a minute"
             detail={`${checks} successful checks`}
           />
         ) : show === "Calls" ? (
@@ -137,7 +137,7 @@ export function RouterReadings() {
             <>
               <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
               <p className="explain">
-                Argus only loads the model list here. To see calls, their speed and their failures, add the usage observer from the hub README.
+                Argus only loads the model list so far. It can also measure the calls. The README of the hub says how.
               </p>
             </>
           )}

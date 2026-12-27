@@ -54,9 +54,16 @@ const remedies = new Map<string, Remedy>([
 ]);
 
 /** What to do about a finding. A code nobody wrote a remedy for keeps the command the hub sent. */
-export function remedy({ code, check }: Finding, { free, reserve, sync }: Device): Remedy | null {
+export function remedy({ code, check, message }: Finding, { free, reserve, sync }: Device): Remedy | null {
   if (code === "sync-stopped" && sync === "conflict") {
     return conflict;
+  }
+  // An old Rig whose timer holds the path of its binary, as the hub's message says.
+  if (code === "report-rejected" && message.includes("timer off")) {
+    return {
+      next: "These are the steps. Upgrade Rig the way you installed it.",
+      run: "aqt-rig timer off\n# upgrade aqt-rig here\naqt-rig --version\naqt-rig timer on",
+    };
   }
   if (code === "disk-below-reserve") {
     return { next: `Free up ${capacity(Math.max(0.1, reserve - free))} and it takes jobs again by itself.` };

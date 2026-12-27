@@ -96,20 +96,19 @@
   .forge-map > .section-title { flex-wrap: wrap; row-gap: 10px }
   .forge-states button { font-size: var(--fs-s) }
   .forge-states small { font-size: 12px; margin-left: 0 }
-  .forge-flow { grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr); row-gap: 2px }
+  /* A phone has no room for the map, so its two sides stand as lists: the projects as tiles, then one line per machine. */
+  .forge-flow { display: flex; flex-direction: column; gap: 10px }
   .forge-flow h2 { font-size: 15px }
-  .forge-legend i { width: 15px; margin-right: 0 }
-  .forge-legend > span { gap: 3px }
-  .forge-worker, .forge-project { font-size: var(--fs-s); gap: 7px }
-  .forge-worker { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 7px; align-content: center }
-  .forge-worker-load { text-align: left; grid-column: 2; font-size: 12px; min-width: 0 }
-  .forge-worker-load i { width: 4px; height: 4px; margin-right: 4px }
-  .forge-worker small { display: none }
-  .forge-worker .badge { grid-row: span 2; width: 34px; height: 32px }
+  .forge-flow h2:first-child { order: 1 }
+  .forge-nodes:not(:last-child) { order: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .forge-flow h2:nth-child(2) { order: 3; margin-top: 12px }
+  .forge-nodes:last-child { order: 4; grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .forge-ribbons, .forge-legend > span, :is(.forge-worker, .forge-project) > i { display: none }
+  .forge-worker { min-height: 54px; border-top: 1px solid var(--line) }
+  .forge-worker .badge { width: 40px; height: 30px }
   .forge-worker .badge svg:last-child { width: 20px }
-  .forge-orbit { width: 31px; height: 32px }
-  .forge-project { min-height: 60px }
-  .forge-project small { font-size: 12px }
+  .forge-project { min-height: 56px; padding-inline: 10px }
+  .forge-orbit { width: 28px; height: 28px }
   .forge-targets small { font-size: 12px }
   /* Each job is two lines: its name and when it was sent, then its worker, state and duration. Nothing scrolls sideways. */
   .grid-scroll table.jobs, .grid-scroll table.jobs tbody { display: block; white-space: normal }
@@ -125,17 +124,6 @@
   .grid-scroll table.jobs td:nth-child(3) { grid-area: 2 / 1; color: var(--muted); overflow-wrap: anywhere }
   .grid-scroll table.jobs td:nth-child(4) { grid-area: 2 / 2; text-align: right }
   .grid-scroll table.jobs td:last-child { display: block; grid-area: 1 / 3; padding: 0; white-space: nowrap; text-align: right }
-}
-@media (max-width: 520px) {
-  .forge-flow h2 { font-size: var(--fs) }
-  .forge-flow h2 small { display: none }
-  .forge-project { display: block; text-align: center; padding: 4px 5px; min-height: 75px }
-  .forge-project small { font-size: 12px; margin-top: 0 }
-  .forge-project strong { font-size: 12px }
-  .forge-orbit { width: 23px; height: 23px; vertical-align: middle }
-  .forge-flow { grid-template-columns: minmax(0, 30fr) minmax(0, 20fr) minmax(0, 50fr) }
-  .forge-worker-load { font-size: 12px }
-  .forge-worker .badge { width: 28px; height: 27px }
 }
 @media (prefers-reduced-motion: reduce) {
   .forge-project { transition: none }

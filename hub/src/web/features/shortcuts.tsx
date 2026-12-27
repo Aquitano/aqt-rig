@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { Sources } from "../../contract";
 import { mac, sectionOf, setPanel, useHub, type Page } from "../hub";
-import { Modal, returnTo } from "../ui";
+import { beside, Modal, returnTo } from "../ui";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -34,7 +34,10 @@ function remember(event: MouseEvent) {
   const stop = listIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
   if (stop) {
     const list = stop.closest("tbody, section, dialog") ?? content();
-    opener = { stop, list, at: panelsIn(list).indexOf(stop), view: view() };
+    const entries = panelsIn(list);
+    const at = entries.indexOf(stop);
+    opener = { stop, list, at, view: view() };
+    beside([entries[at + 1], entries[at - 1]].filter(Boolean));
   }
 }
 

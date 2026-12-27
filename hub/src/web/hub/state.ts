@@ -40,12 +40,13 @@ export function toggleSearch() {
   }
 }
 
-const say = (text: string, bad: boolean) => useSession.setState({ notice: { text, bad } });
+/** Says for a moment what became of an action whose result may be out of sight. */
+export const say = (text: string, bad = false) => useSession.setState({ notice: { text, bad } });
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
 export function act(done: string, run: () => Promise<void>) {
   run().then(
-    () => say(done, false),
+    () => say(done),
     (error: unknown) => say(message(error), true),
   );
 }

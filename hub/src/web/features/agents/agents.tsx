@@ -91,11 +91,11 @@ export function Agents(props: DraftProps) {
           </p>
         ) : (
           <p className="explain">
-            Link a config repository in{" "}
+            Nothing is compared yet, so the table shows question marks. Link a config repository in{" "}
             <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
               Settings › Integrations
-            </Link>{" "}
-            to review agent files here and propose changes as pull requests.
+            </Link>
+            . Argus then shows which machines have other instructions or skills, and proposes changes as pull requests.
           </p>
         ))
       )}

@@ -382,6 +382,8 @@ await test("a failed job asks for attention until somebody opens it, and again w
   assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
   assert.deepEqual(unopened([finished(now), failed(now - 1)], [], later), []);
+  const other = failed(now - 5, { commit: "0dd" });
+  assert.deepEqual(unopened([failed(now - 1), other], [`job-${now - 1}`], later), [{ job: other, times: 1 }]);
   const slow = { ...failed(now - 9), finished: now };
   assert.equal(unopened([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });

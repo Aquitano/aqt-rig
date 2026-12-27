@@ -5,7 +5,7 @@ import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
-import { hasFailed, offersAgain, overdue, takers, usualRun, type Worker } from "../../../domain/work";
+import { hasFailed, offersAgain, overdue, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { message, markSeen, requests, useHub, useSeenJobs } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs } from "../../ui";
 import { useSort } from "../records";
@@ -291,7 +291,7 @@ function append(shown: Output | undefined, next: JobDetail): Output {
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh, devices } = useHub();
+  const { setJobId, cancel, refresh, devices, jobs, now } = useHub();
   const client = useQueryClient();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
@@ -319,7 +319,10 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
-  const seen = useSeenJobs().includes(id);
+  const opened = useSeenJobs();
+  const seen = opened.includes(id);
+  // Whether it would be under Needs attention had nobody opened it.
+  const asks = unsettled(jobs, opened.filter((other) => other !== id), now).some((other) => other.id === id);
   useEffect(() => {
     if (failed) {
       markSeen(id);
@@ -329,7 +332,8 @@ export function JobDialog({ id }: { id: string }) {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
     }
-  }, [job?.log]);
+    // The line about Needs attention comes a moment later and takes height from the output.
+  }, [job?.log, asks]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
   const alert = problem && (
@@ -378,7 +382,7 @@ export function JobDialog({ id }: { id: string }) {
     >
       {alert}
       <JobFacts job={job} />
-      {failed && (
+      {asks && (
         <p className="seen">
           {seen ? "You opened it, so it left Needs attention on this device." : "It stays under Needs attention."}{" "}
           <button type="button" className="blue" onClick={() => markSeen(id, !seen)}>
@@ -422,7 +426,7 @@ export function JobDialog({ id }: { id: string }) {
             {job.parts.length ? (
               job.parts.map(({ at, text }) => <span key={at}>{text}</span>)
             ) : (
-              <span className="muted">No output yet.</span>
+              <span className="muted">{job.finished === null ? "No output yet." : "It ended without output."}</span>
             )}
           </pre>
         </div>
@@ -508,7 +512,7 @@ function JobFacts({ job }: { job: Job }) {
   const pace = [usual && `usually ${span(usual.median)}`, runs && offer && `limit ${span(offer.timeout * 1000)}`];
   return (
     <div className="facts job-facts">
-      <Fact name="Machine" note={job.pin ? "chosen by the sender" : job.worker ? "picked by Forge" : "Forge picks one"}>
+      <Fact name="Machine" note={job.pin ? "chosen by the sender" : job.worker ? "picked by Forge" : job.finished === null ? "Forge picks one" : "never started"}>
         {machine ? (
           <button type="button" className="inline" onClick={() => setMachineId(machine.name)}>
             <Badge machine={machine} small />

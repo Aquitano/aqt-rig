@@ -173,7 +173,7 @@ function useEntries(): Array<Entry> {
       if (job.finished === null) {
         return job.state === "cancelling"
           ? []
-          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => act(`Cancelled ${name}`, () => cancel(job.id)) }];
+          : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => act(`Cancelling ${name}`, () => cancel(job.id)) }];
       }
       // The dashboard cannot send a patch again.
       return job.bytes || !offersAgain(job, devices)
@@ -286,6 +286,7 @@ export function Palette({ close }: { close: () => void }) {
             id={`${id}${i}`}
             role="option"
             aria-selected={i === current}
+            data-asked={asked === entry.key || undefined}
             data-group={!words.length && entry.kind !== found[i - 1]?.kind ? `${entry.kind}s` : undefined}
             onPointerMove={() => {
               if (i !== current) {

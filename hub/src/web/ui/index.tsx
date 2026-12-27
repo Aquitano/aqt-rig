@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Check, X } from "lucide-react";
 import { Copy, type Icon } from "./icons";
 
-import { useConnection, useHub } from "../hub";
+import { say, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
@@ -99,6 +99,13 @@ export function returnTo(control: HTMLElement) {
   next = control;
 }
 
+let neighbours: ReadonlyArray<HTMLElement> = [];
+
+/** Names the entries beside the one a dialog opens from, for when closing it finds that entry gone from its list. */
+export function beside(entries: ReadonlyArray<HTMLElement>) {
+  neighbours = entries;
+}
+
 /** The base of every window over the page: focus goes in, stays in, and returns to where it came from. */
 export function Dialog({
   className,
@@ -129,7 +136,7 @@ export function Dialog({
       }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
       const below = [...document.querySelectorAll("dialog[open]")].at(-1);
-      const target = below?.querySelector("button") ?? document.getElementById("content");
+      const target = below?.querySelector("button") ?? neighbours.find((entry) => entry.isConnected) ?? document.getElementById("content");
       target?.focus({ preventScroll: true });
     };
   }, []);
@@ -321,7 +328,12 @@ export function CopyButton({
       className={className}
       data-key={shortcut}
       aria-label={shown ? undefined : name}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      onClick={() => void navigator.clipboard.writeText(text).then(() => {
+        setCopied(true);
+        if (shortcut) {
+          say("Copied for an agent");
+        }
+      })}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
       {shown && name}
@@ -361,6 +373,7 @@ export function Twice({ ask, act, busy, className, children, label }: {
     <button
       type="button"
       className={className}
+      data-asked={asked || undefined}
       aria-label={asked ? ask : label}
       aria-disabled={busy}
       onBlur={() => setAsked(false)}
