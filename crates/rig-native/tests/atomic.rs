@@ -228,3 +228,21 @@ fn what_was_moved_away_from_a_path_that_is_left_alone_stays() {
     assert!(told.is_empty(), "{told:?}");
     assert_eq!(names(folder.path()), [aside]);
 }
+
+/// Windows needs two renames. Until what was moved away is back, the new version beside it says that the
+/// change was half done.
+#[test]
+fn a_half_done_change_that_had_to_wait_is_undone_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let aside = ".aqt-rig-tmp-abcdef~.11507a0e2f5e69d5-cba06b5736faf67e.old.worker.json";
+    fs::write(at(".aqt-rig-tmp-abcdef"), "new").unwrap();
+    fs::write(at(aside), "old").unwrap();
+    let later = SystemTime::now() + Duration::from_mins(11);
+    let told = sweep_except(folder.path(), Whose::Owners, later, |_| true);
+    assert!(told.is_empty(), "{told:?}");
+    let told = sweep(folder.path(), Whose::Owners, later);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), ["worker.json"]);
+    assert_eq!(fs::read(at("worker.json")).unwrap(), b"old");
+}

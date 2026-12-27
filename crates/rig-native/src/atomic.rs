@@ -170,14 +170,22 @@ pub fn sweep_except(
     };
     let (displaced, temporary): (Vec<_>, Vec<_>) =
         names.into_iter().partition(|name| is_displaced(name));
-    let mut displaced: Vec<_> =
+    let mut found: Vec<_> =
         displaced.iter().filter_map(|name| Displaced::of(folder, name)).collect();
-    displaced.retain(|one| !leaves(&one.path));
+    found.retain(|one| !leaves(&one.path));
     // Of two for one path, the one that was saved last goes back.
-    displaced.sort_by_key(|one| Reverse(one.saved));
-    let settled = displaced.into_iter().filter_map(|one| one.settle(now).err());
+    found.sort_by_key(|one| Reverse(one.saved));
+    let settled = found.into_iter().filter_map(|one| one.settle(now).err());
     let mut told: Vec<_> = settled.collect();
-    told.extend(temporary.into_iter().filter_map(|name| {
+    // One that is still here needs its other half to say that the change was half done.
+    let is_needed = |name: &OsString| {
+        let other = [name.as_encoded_bytes(), b"~"].concat();
+        displaced.iter().any(|one| {
+            one.as_encoded_bytes().starts_with(&other)
+                && occupied(&folder.join(one)).unwrap_or(true)
+        })
+    };
+    told.extend(temporary.into_iter().filter(|name| !is_needed(name)).filter_map(|name| {
         let path = folder.join(name);
         let removed = remove_left(&path, whose, now);
         removed.map_err(|source| ChangeError::Failed { doing: "remove", path, source }).err()
@@ -253,7 +261,7 @@ fn displaced_suffix(path: &Path, marks: Option<&Marks>) -> OsString {
     let mut suffix = OsString::from(text.unwrap_or_default());
     suffix.push(DISPLACED);
     suffix.push(path.file_name().unwrap_or_default());
-    if TEMPORARY.len() + RANDOM + suffix.len() <= LONGEST_NAME {
+    if TEMPORARY.len() + RANDOM + system::length(&suffix) <= LONGEST_NAME {
         suffix
     } else if marks.is_some() && cfg!(windows) {
         displaced_suffix(path, None)
@@ -673,6 +681,11 @@ mod system {
 
     use super::{At, Change, Exchange, occupied, step, with_suffix};
 
+    /// How much of the longest name a part takes.
+    pub fn length(name: &OsStr) -> usize {
+        name.len()
+    }
+
     fn unsupported(error: Errno) -> bool {
         [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error)
     }
@@ -760,6 +773,11 @@ mod system {
     use super::access::Access;
     use super::{At, Change, Exchange, step};
     use crate::check;
+
+    /// How much of the longest name a part takes.
+    pub fn length(name: &OsStr) -> usize {
+        name.encode_wide().count()
+    }
 
     /// Neither rename replaces anything, where ReplaceFile loses what an app saves between its own two.
     pub fn exchange(staged: TempPath, change: &Change<'_>, at: At) -> Exchange {

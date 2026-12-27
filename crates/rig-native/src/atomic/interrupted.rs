@@ -14,7 +14,9 @@ use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
 use super::steps::{Dead, Fate, NEVER, fates, play};
-use super::{ChangeError, KEPT, Whose, remove_checked, replace_checked, sweep};
+use super::{
+    ChangeError, KEPT, Marks, Whose, displaced_suffix, remove_checked, replace_checked, sweep,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Doing {
@@ -248,4 +250,12 @@ fn a_change_killed_anywhere_loses_no_save_made_anywhere() {
     });
 
     assert!(played > 100, "only {played} fates");
+}
+
+#[test]
+fn a_name_that_leaves_room_says_what_the_change_was_about() {
+    // Windows counts a letter like this as one, and the others count its three bytes.
+    let name = "\u{6f22}".repeat(if cfg!(windows) { 180 } else { 60 });
+    let suffix = displaced_suffix(Path::new(&name), Some(&Marks::of(b"new", Some(b"old"))));
+    assert_eq!(suffix.to_str().unwrap(), format!(".11507a0e2f5e69d5-cba06b5736faf67e.old.{name}"));
 }
