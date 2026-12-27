@@ -446,7 +446,7 @@ function JobFacts({ job }: { job: Job }) {
       </Fact>
       <Fact name="Waited">{elapsed(job.created, job.started ?? job.finished ?? now)}</Fact>
       <Fact
-        name={runs ? "Running for" : "Ran"}
+        name={runs ? "Running for" : "Duration"}
         tone={late ? "amber" : ""}
         note={
           job.exitCode ? (
