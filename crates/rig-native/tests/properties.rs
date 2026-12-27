@@ -3,16 +3,19 @@
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::process::Command;
 
 use fastrand::Rng;
 use rig_domain::Observation;
 use rig_native::doc::{
-    Change, DocError, Format, Leaf, Path, Problem, Value, edit, from_typed, leaves, look, parse,
-    to_typed,
+    Change, DocError, Format, Leaf, Path, Problem, Value, check, edit, from_typed, leaves, look,
+    parse, to_typed, write_gitconfig, write_ini,
 };
 
 const VALUES: u64 = 3_000;
 const FILES: u64 = 1_000;
+/// Each starts git, which is slow on Windows.
+const GIT_FILES: u64 = if cfg!(windows) { 40 } else { 150 };
 
 /// Text that JSON, TOML and Go's writer each escape in their own way.
 const TEXTS: [&str; 14] = [
@@ -271,4 +274,101 @@ fn an_edit_gives_what_the_rule_decided_and_keeps_the_owners_lines() {
         }
     }
     assert!(edited > FILES as usize, "only {edited} files were edited");
+}
+
+/// What stands between the letters of a name or a value, where INI and git each read some in their own way.
+const PIECES: [&str; 20] = [
+    "a",
+    "B",
+    "-",
+    ".",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "\"",
+    "'",
+    "\\",
+    ";",
+    "#",
+    "=",
+    "[",
+    "]",
+    "\0",
+    "\u{feff}",
+    "\u{1f980}",
+    "true",
+];
+
+fn pieces(rng: &mut Rng, most: usize) -> String {
+    (0..rng.usize(..=most)).map(|_| rng.choice(PIECES).unwrap()).collect()
+}
+
+/// The keys and values of a whole file, most of which its format can hold.
+fn whole(rng: &mut Rng, format: Format) -> Value {
+    let mut tree = Value::Object(Vec::new());
+    for name in ["a", "b"] {
+        let last =
+            format!("{name}{}", if rng.u8(..8) == 0 { pieces(rng, 2) } else { String::new() });
+        let mut path = vec!["Main".to_owned(), last];
+        if rng.bool() {
+            path.insert(1, pieces(rng, 3));
+        }
+        if format == Format::Ini {
+            path.drain(..path.len() - rng.usize(1..=2));
+        }
+        let items = if format == Format::Gitconfig { rng.usize(1..=2) } else { 1 };
+        let mut items: Vec<_> = (0..items).map(|_| Value::String(pieces(rng, 3))).collect();
+        let value = if items.len() == 1 { items.remove(0) } else { Value::Array(items) };
+        if !matches!(look(&tree, &Path(path.clone())), Observation::Blocked(_)) {
+            Change { path: Path(path), value: Some(value) }.apply(&mut tree);
+        }
+    }
+    tree
+}
+
+/// `validate` only checks a file, so a problem that the write alone finds stops the next apply instead.
+#[test]
+fn a_whole_file_that_passes_the_check_is_written_and_git_reads_it_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("config");
+    let mut written = 0;
+    for case in 0..FILES {
+        let tree = whole(&mut Rng::with_seed(case), Format::Ini);
+        let (checked, made) = (check(Format::Ini, &tree), write_ini(&leaves(&tree)));
+        assert_eq!(checked.is_ok(), made.is_ok(), "case {case}: {tree:?}: {checked:?}, {made:?}");
+    }
+    for case in 0..GIT_FILES {
+        let tree = whole(&mut Rng::with_seed(case), Format::Gitconfig);
+        let (checked, made) = (check(Format::Gitconfig, &tree), write_gitconfig(&leaves(&tree)));
+        assert_eq!(checked.is_ok(), made.is_ok(), "case {case}: {tree:?}: {checked:?}, {made:?}");
+        let Ok(text) = made else { continue };
+        written += 1;
+        std::fs::write(&file, &text).unwrap();
+        let read =
+            Command::new("git").args(["config", "--list", "-z", "--file"]).arg(&file).output();
+        let read = String::from_utf8(read.unwrap().stdout).unwrap();
+        let mut wanted = String::new();
+        for Leaf { path, value } in leaves(&tree) {
+            // Git writes the section and the name in lower case, and a subsection as it is.
+            let last = path.0.len() - 1;
+            let fold = |(at, key): (usize, &String)| {
+                if at == 0 || at == last { key.to_lowercase() } else { key.clone() }
+            };
+            let name = path.0.iter().enumerate().map(fold).collect::<Vec<_>>().join(".");
+            let items = if let Value::Array(items) = value { items } else { vec![value] };
+            for item in items {
+                let Value::String(item) = item else { unreachable!() };
+                wanted += &format!("{name}\n{item}\0");
+            }
+        }
+        let sorted = |list: &str| {
+            let mut all: Vec<_> = list.split_terminator('\0').map(str::to_owned).collect();
+            // Of two values of one name, the last one counts.
+            all.sort_by_key(|one| one.split('\n').next().map(str::to_owned));
+            all
+        };
+        assert_eq!(sorted(&read), sorted(&wanted), "case {case}: {text:?}");
+    }
+    assert!(written > GIT_FILES / 3, "git read only {written} files");
 }
