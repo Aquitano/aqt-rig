@@ -60,7 +60,6 @@ body:has(dialog[open]) { overflow: hidden }
   --line: #252527;
   --track: #353538;
   --meter: #303030;
-  --meter-edge: #303030;
   --text: #eeeef0;
   --muted: #9c9da1;
   --blue: #98bcfa;
@@ -88,8 +87,7 @@ body:has(dialog[open]) { overflow: hidden }
   --current: #e7e8eb;
   --line: #e5e5e8;
   --track: #d3d6da;
-  --meter: transparent;
-  --meter-edge: #868c95;
+  --meter: #e2e4e9;
   --badge-ink: #eceef2;
   --second: #a3a9b4;
   --text: #1d232b;
@@ -152,9 +150,8 @@ nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .meter { margin-left: auto; align-self: center }
 .meter { display: flex; gap: 3px; height: 22px }
-/* The light theme outlines the empty part, so the empty part and the fill each reach 3:1 against the page. */
-.meter i { width: 6px; background: var(--meter); box-shadow: inset 0 0 0 1px var(--meter-edge); border-radius: 1px }
-.meter i.filled { background: var(--bar-green); box-shadow: none }
+.meter i { width: 6px; background: var(--meter); border-radius: 1px }
+.meter i.filled { background: var(--bar-green) }
 .overview-columns { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(318px, 1fr); gap: clamp(30px, 4vw, 72px); padding: 36px 0 }
 .overview-columns .section-title { min-height: 32px }
 .traffic .section-title small { margin-left: auto }
@@ -208,7 +205,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .fleet-cards button { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; transition: background-color .12s ease, border-color .12s ease }
 .fleet-cards button:hover { border-color: var(--track) }
 .card-title { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px }
-.card-title .badge { grid-row: span 2; width: 45px; height: 31px }
+.card-title .badge { grid-row: span 2; align-self: start; margin-top: 3px; width: 45px; height: 31px }
 .card-title .badge svg:last-child { width: 21px }
 .card-title strong { font-size: 14px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere }
 .card-title small { display: flex; align-items: center; gap: 6px; font-size: var(--fs-s) }
@@ -247,7 +244,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .link-row > svg:first-child { color: var(--amber) }
 .link-row > svg:last-child { color: var(--muted); margin-left: auto }
 .link-row:hover, .services button:hover, .issue:hover, .fleet-cards button:hover, .row:hover { background: var(--hover) }
-progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--meter); box-shadow: inset 0 0 0 1px var(--meter-edge); overflow: hidden; color: var(--fill, var(--bar-blue)) }
+progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--meter); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: none }
 progress::-webkit-progress-value { background: var(--fill, var(--bar-blue)); border-radius: inherit }
 progress::-moz-progress-bar { background: var(--fill, var(--bar-blue)); border-radius: inherit }
@@ -396,7 +393,7 @@ input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
 }
 .badge .engraving { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none }
 .sigil svg { width: 100% }
-.light .badge { border-color: color-mix(in srgb, currentColor 55%, var(--badge-ink)); background-color: color-mix(in srgb, currentColor 20%, var(--badge-ink)) }
+.light .badge { border-color: color-mix(in srgb, currentColor 80%, #5b6e80); background-color: color-mix(in srgb, currentColor 26%, var(--badge-ink)) }
 .light :is(.sigil, .badge svg:last-child) { filter: brightness(.63) saturate(1.25) }
 .badge svg:last-child { width: 26px }
 .grid-scroll { overflow-x: auto }
@@ -459,6 +456,9 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette .search input { flex: 1; min-width: 0; padding: 14px 0; border: 0; background: none; font-size: 15px; outline: 0 }
 .palette ul { flex: 1; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; list-style: none; overscroll-behavior: contain }
 .palette li { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 10px; border-radius: 6px; font-size: var(--fs); cursor: pointer }
+/* The heading of a group hangs above its first entry. It is not read out as part of that entry. */
+.palette li[data-group] { position: relative; margin-top: 30px }
+.palette li[data-group]::before { content: attr(data-group) / ""; position: absolute; left: 10px; bottom: 100%; padding-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: default }
 .palette li[aria-selected=true] { background: var(--current) }
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -472,6 +472,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li > small .dot { width: 6px; height: 6px; margin-right: 6px }
 .palette p { margin: 0; padding: 22px 16px; font-size: var(--fs); color: var(--muted) }
 @media (max-width: 1160px) {
+  .issue { grid-template-columns: 88px minmax(0, 132px) minmax(0, 1fr) 56px 14px }
   .metric-note { font-size: 12px }
 }
 @media (max-width: 1000px) { .bar { padding-inline: 24px } }

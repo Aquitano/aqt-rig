@@ -9,14 +9,10 @@ export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"
       <h2>
         {name} {error ? "could not refresh" : "is not linked"}
       </h2>
-      <p>
-        {error && `${error} `}
-        {error ? "Its settings are under " : "Link it under "}
-        <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
-          Settings › Integrations
-        </Link>
-        .
-      </p>
+      <p>{error ?? "Add it to the hub’s settings file to see its readings here."}</p>
+      <Link className="action" to={paths.Integrations}>
+        Open Integrations
+      </Link>
     </section>
   );
 }

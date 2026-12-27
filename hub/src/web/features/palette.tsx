@@ -8,7 +8,7 @@ import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates } from "./words";
 
-type Entry = { key: string; icon: ReactNode; label: string; note: string; tone?: string; go: () => void };
+type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job"; icon: ReactNode; label: string; note: string; tone?: string; go: () => void };
 
 const most = 12;
 
@@ -30,9 +30,9 @@ export function useSearchKey() {
 }
 
 /** How well an entry answers the words typed: 0 is best, null is not at all. */
-function rank({ label, note }: Entry, words: ReadonlyArray<string>) {
+function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
   const name = label.toLowerCase();
-  const all = `${name} ${note.toLowerCase()}`;
+  const all = `${name} ${kind} ${note}`.toLowerCase();
   if (!words.every((word) => all.includes(word))) {
     return null;
   }
@@ -60,7 +60,8 @@ function useEntries(): Array<Entry> {
         key: `machine ${machine.name}`,
         icon: <Badge machine={machine} small />,
         label: machine.name,
-        note: `Machine · ${label}`,
+        kind: "Machine" as const,
+        note: label,
         tone,
         go: () => {
           setJobId(null);
@@ -69,27 +70,29 @@ function useEntries(): Array<Entry> {
       };
     }),
     ...(workload.recipes.length
-      ? [{ key: "send", icon: <Send />, label: "Send job", note: "Action", go: () => open("Send job") }]
+      ? [{ key: "send", icon: <Send />, kind: "Action" as const, label: "Send job", note: "", go: () => open("Send job") }]
       : []),
-    { key: "connect", icon: <Plus />, label: "Connect machine or CLI", note: "Action", go: () => open("Connect") },
-    { key: "refresh", icon: <Refresh />, label: "Refresh readings", note: "Action", go: refresh },
+    { key: "connect", icon: <Plus />, kind: "Action", label: "Connect machine or CLI", note: "", go: () => open("Connect") },
+    { key: "refresh", icon: <Refresh />, kind: "Action", label: "Refresh readings", note: "", go: refresh },
     {
       key: "theme",
       icon: light ? <Moon /> : <Sun />,
       label: light ? "Use dark theme" : "Use light theme",
-      note: "Action",
+      kind: "Action",
+      note: "",
       go: () => setTheme(light ? "dark" : "light"),
     },
     ...views.map((page) => {
       const Icon = pageIcons[page];
       const parent = sectionOf[page] === page ? "" : sectionOf[page];
-      return { key: page, icon: <Icon />, label: page, note: parent ? `View · ${parent}` : "View", go: () => visit(page) };
+      return { key: page, icon: <Icon />, kind: "View" as const, label: page, note: parent, go: () => visit(page) };
     }),
     ...workload.projects.map((project) => ({
       key: `project ${project.name}`,
       icon: <Anvil />,
       label: project.name,
-      note: `Project · ${project.active} running, ${project.waiting} waiting`,
+      kind: "Project" as const,
+      note: `${project.active} running, ${project.waiting} waiting`,
       go: () => {
         showJobs("All", false);
         visit("Forge");
@@ -100,7 +103,8 @@ function useEntries(): Array<Entry> {
       key: `job ${job.id}`,
       icon: <Clock />,
       label: `${job.project} · ${job.task}`,
-      note: ["Job", jobStates[job.state].label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
+      kind: "Job" as const,
+      note: [jobStates[job.state].label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
       tone: jobStates[job.state].tone,
       go: () => {
         setMachineId(null);
@@ -190,6 +194,7 @@ export function Palette({ close }: { close: () => void }) {
             id={`${id}${i}`}
             role="option"
             aria-selected={i === current}
+            data-group={!words.length && entry.kind !== found[i - 1]?.kind ? `${entry.kind}s` : undefined}
             onPointerMove={() => i !== current && setAt(entry.key)}
             onClick={() => choose(entry)}
           >
@@ -197,7 +202,7 @@ export function Palette({ close }: { close: () => void }) {
             <span>{entry.label}</span>
             <small>
               {entry.tone && <i className={`dot ${entry.tone}`} />}
-              {entry.note}
+              {[words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
             </small>
           </li>
         ))}

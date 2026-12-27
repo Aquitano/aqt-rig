@@ -8,7 +8,7 @@ import { ago } from "../features/shared";
 function roundStep(top: number, base: number) {
   const unit = base ** Math.max(0, Math.floor(Math.log(top / 3) / Math.log(base)));
   const ten = 10 ** Math.floor(Math.log10(top / 3 / unit));
-  const step = [1, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * ten * unit * 3 >= top) ?? 10;
+  const step = [1, 2, 3, 4, 5, 6, 8, 10].find((n) => n * ten * unit * 3 >= top) ?? 10;
   return step * ten * unit;
 }
 
