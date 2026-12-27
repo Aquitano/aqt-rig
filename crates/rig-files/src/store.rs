@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use rig_config::FileFormat;
 use rig_domain::{Content, Observation, Store, WriteError};
-use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked};
-use rig_native::atomic::{KEPT, with_suffix};
+use rig_native::atomic::{ChangeError, KEPT, check_name, keep_copy, with_suffix};
+use rig_native::atomic::{remove_checked, replace_checked};
 use rig_native::doc::{self, Change, Format};
 use rig_native::is_missing;
 use rig_native::links::{Found, Seen, reach};
@@ -168,6 +168,8 @@ impl Job<'_> {
             self.done.removed = true;
             return Ok(());
         };
+        // Before something is cleared away for it.
+        check_name(&self.path).map_err(change_failed)?;
         if fs::metadata(&self.path).is_ok_and(|info| info.is_dir()) {
             self.clear()?;
         }

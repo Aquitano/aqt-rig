@@ -218,7 +218,9 @@ mod tests {
     use windows_sys::Win32::Security::SetFileSecurityW;
 
     use super::super::system::exchange;
-    use super::super::{At, Exchange, keep_copy, replace_checked, stage, write_private};
+    use super::super::{
+        At, Change, Exchange, displaced_suffix, keep_copy, replace_checked, stage, write_private,
+    };
     use super::*;
 
     /// Everyone may read what is new in the folder. Who is logged in may do everything.
@@ -333,7 +335,8 @@ mod tests {
         let staged = stage(&path, b"new", 0o600).unwrap();
         set(&path, "D:P(A;;FA;;;AU)");
         let before = list(&path);
-        let Exchange::Failed { staged, source } = exchange(staged, &path, At::Replaced) else {
+        let change = Change { path: &path, new: b"new", suffix: displaced_suffix(&path, None) };
+        let Exchange::Failed { staged, source } = exchange(staged, &change, At::Replaced) else {
             panic!("the new version took the place of the file")
         };
         assert!(source.to_string().contains("changed in the meantime"), "{source}");

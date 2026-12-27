@@ -48,6 +48,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.
 - An app's object where the profile wants a single value stays, also with a yes or `--overwrite`. You clear it by hand.
 - Only an answer at a terminal, `--overwrite` or `init --replace-in-the-way` replaces what is in the way. Sync and the timer never do.
+- A file whose name is longer than 195 bytes, or 195 UTF-16 code units on Windows, is not written and the run says so. The limit is lower where the file system takes only shorter names. The name it is moved aside under would get too long to bring an app's save back.
 
 When a line goes from `rig.ts`, its `m.when` stops holding, or the machine takes another profile:
 

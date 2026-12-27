@@ -527,3 +527,27 @@ fn a_run_of_a_rollback_makes_no_link_to_a_worker_policy_that_went_meanwhile() {
     assert!(said.contains("alpha: left as it is for the Argus worker"), "{said}");
     assert_eq!(records(), before);
 }
+
+/// What a killed run moved away from a policy goes back too, but not in a rollback.
+#[test]
+fn a_run_of_a_rollback_puts_no_worker_policy_back_that_a_killed_run_moved_away() {
+    let home = two_agents(json!([]));
+    let aside = "home/.config/aqt-rig/.aqt-rig-tmp-abcdef.old.worker.json";
+    home.write(aside, "{}");
+    fs::create_dir_all(home.path("home/.config/argus")).unwrap();
+    let link = home.path("home/.config/argus/worker.json");
+    std::os::unix::fs::symlink("../aqt-rig/worker.json", &link).unwrap();
+    let apply = |extent| {
+        let options = Options {
+            attendance: Attendance::Attended(Attended::default()),
+            extent,
+            dry_run: false,
+        };
+        home.apply_while(&NoCommit::AsHead, options, &mut |_| {}, &Interrupt::default()).1
+    };
+
+    let said = apply(Extent::WithoutSteps);
+    assert!(home.path(aside).exists() && !link.exists(), "{said}");
+    let said = apply(Extent::Everything);
+    assert!(!home.path(aside).exists() && link.exists(), "{said}");
+}

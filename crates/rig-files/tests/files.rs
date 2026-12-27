@@ -87,6 +87,30 @@ fn a_file_with_a_damaged_record_is_left_alone_and_the_error_names_the_record() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_long_directory_link_stays_when_replacement_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    let folder = tempfile::tempdir().unwrap();
+    let run = Run::at(folder.path());
+    let name = "n".repeat(200);
+    let target = format!("~/.app/{name}");
+    let path = run.home.join(".app").join(&name);
+    let real = run.home.join("real");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, &path).unwrap();
+    let run = run.declaring("text", &target, json!("ours\n"));
+
+    let outcome = run.on_files(|mut files, declared| {
+        files.consent = Consent::to(files.questions(declared));
+        files.decide(&declared[0]).apply(&mut |_| {})
+    });
+    assert!(outcome.error().is_some(), "{outcome:?}");
+    assert_eq!(fs::read_link(path).unwrap(), real);
+}
+
 #[test]
 fn a_key_kept_for_another_format_is_not_held() {
     let machine = Machine::new();

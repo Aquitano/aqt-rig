@@ -11,7 +11,7 @@ use rig_config::{
     facts, machine_file, user,
 };
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
-use rig_native::atomic::{Whose, sweep};
+use rig_native::atomic::{ChangeError, Whose, sweep_except};
 use rig_native::joined;
 use rig_native::links::{self, LinkError};
 use rig_native::lock::{Lock, LockError};
@@ -371,13 +371,19 @@ impl Run<'_> {
             // What cannot be looked at cannot be swept either, and that says why.
             (!is_kept_out).then_some(path)
         };
-        let state = self.state.sweep(now.time(), reached);
+        let leaves = |path: &Path| self.leaves(path);
+        let mut told = self.state.sweep(now.time(), reached, leaves);
         // A token can be half written there.
-        let settings = machine_file(home)
-            .parent()
-            .map_or(Ok(()), |folder| sweep(folder, Whose::Owners, now.time()));
-        for error in [state, settings].into_iter().filter_map(Result::err) {
-            let text = format!("a temporary file of a run that was cut off stays: {error}");
+        if let Some(folder) = machine_file(home).parent() {
+            told.extend(sweep_except(folder, Whose::Owners, now.time(), leaves));
+        }
+        for error in told {
+            let text = match error {
+                ChangeError::Stranded { .. } => error.to_string(),
+                ChangeError::Raced(_) | ChangeError::Failed { .. } => {
+                    format!("a temporary file of a run that was cut off stays: {error}")
+                }
+            };
             self.out.say(Level::Warn, "cleanup", text);
         }
     }

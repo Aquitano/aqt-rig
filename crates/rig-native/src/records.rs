@@ -13,7 +13,9 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::{ChangeError, Whose, is_temporary, remove_private, sweep, write_private};
+use crate::atomic::{
+    ChangeError, Whose, is_temporary, remove_private, sweep_except, write_private,
+};
 use crate::lock::{Lock, LockError};
 use crate::{escape_html, hex, if_there};
 
@@ -193,27 +195,26 @@ impl StateFolder {
 
     /// Removes the temporary files of runs that were cut off, in this folder and beside every file that
     /// has records. A write saves the records first, so there is none it does not find. `reached` gives
-    /// the path of a target that aqt-rig may act on.
+    /// the path of a target that aqt-rig may act on, and `leaves` says which paths this run leaves alone.
     pub fn sweep(
         &self,
         now: SystemTime,
         reached: impl Fn(&str) -> Option<PathBuf>,
-    ) -> Result<(), ChangeError> {
+        leaves: impl Fn(&Path) -> bool,
+    ) -> Vec<ChangeError> {
         let folders = ["records", "runs", "revisions"].map(|name| self.0.join(name));
         let own = [self.0.clone()].into_iter().chain(folders);
-        let mut swept = Ok(());
-        for folder in own {
-            swept = swept.and(sweep(&folder, Whose::Ours, now));
-        }
+        let mut told: Vec<_> =
+            own.flat_map(|folder| sweep_except(&folder, Whose::Ours, now, &leaves)).collect();
         // A record that does not read is told where it is needed.
         let stores = self.all_records().unwrap_or_default().read;
         let files = stores.iter().filter_map(|store| reached(&store.target));
         let folders: BTreeSet<_> =
             files.filter_map(|file| file.parent().map(Path::to_path_buf)).collect();
         for folder in &folders {
-            swept = swept.and(sweep(folder, Whose::Owners, now));
+            told.extend(sweep_except(folder, Whose::Owners, now, &leaves));
         }
-        swept
+        told
     }
 
     fn listed(&self, path: &Path) -> Result<Option<StoreRecords>, StateError> {

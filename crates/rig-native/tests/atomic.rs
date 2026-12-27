@@ -6,7 +6,9 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rig_native::atomic::{ChangeError, Whose, keep_copy, remove_checked, replace_checked, sweep};
+use rig_native::atomic::{
+    ChangeError, Whose, keep_copy, remove_checked, replace_checked, sweep, sweep_except,
+};
 
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
@@ -149,8 +151,10 @@ fn a_file_that_was_moved_aside_goes_back_when_nothing_took_its_place() {
         fs::File::options().write(true).open(aside).unwrap().set_modified(saved).unwrap();
     }
     let later = SystemTime::now() + Duration::from_mins(11);
-    sweep(folder.path(), Whose::Owners, later).unwrap();
-    sweep(folder.path(), Whose::Owners, later).unwrap();
+    let told = sweep(folder.path(), Whose::Owners, later);
+    assert!(told.iter().all(|one| matches!(one, ChangeError::Stranded { .. })), "{told:?}");
+    assert_eq!(told.len(), 3, "each that was kept beside its path is told");
+    assert!(sweep(folder.path(), Whose::Owners, later).is_empty());
     assert_eq!(names(folder.path()).len(), 7);
     assert_eq!(fs::read(at("taken.json.pre-aqt-rig")).unwrap(), b"original");
     assert_eq!(fs::read(at("taken.json.pre-aqt-rig-2")).unwrap(), b"earlier");
@@ -174,12 +178,74 @@ fn only_what_a_run_that_was_cut_off_left_is_swept() {
         fs::create_dir_all(folder.path().join(".aqt-rig-tmp-folder")).unwrap();
     };
     fill();
-    sweep(folder.path(), Whose::Ours, SystemTime::now()).unwrap();
+    assert!(sweep(folder.path(), Whose::Ours, SystemTime::now()).is_empty());
     assert_eq!(names(folder.path()).len(), 5, "a run that goes on may still write there");
     let later = SystemTime::now() + Duration::from_mins(11);
-    sweep(folder.path(), Whose::Owners, later).unwrap();
+    assert!(sweep(folder.path(), Whose::Owners, later).is_empty());
     assert_eq!(names(folder.path()), [&[".aqt-rig-tmp-folder"], &all[1..]].concat());
     fill();
-    sweep(folder.path(), Whose::Ours, later).unwrap();
+    assert!(sweep(folder.path(), Whose::Ours, later).is_empty());
     assert_eq!(names(folder.path()), &all[2..]);
+}
+
+#[test]
+fn a_file_whose_name_gets_too_long_beside_its_path_is_never_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let longest = folder.path().join("n".repeat(195));
+    replace_checked(&longest, None, b"one").unwrap();
+    replace_checked(&longest, Some(b"one"), b"two").unwrap();
+    assert_eq!(fs::read(&longest).unwrap(), b"two");
+    remove_checked(&longest, b"two").unwrap();
+    let longer = folder.path().join("n".repeat(196));
+    assert!(replace_checked(&longer, None, b"one").is_err());
+    // An earlier release could make it, and it still can be given back.
+    fs::write(&longer, "one").unwrap();
+    remove_checked(&longer, b"one").unwrap();
+    assert!(names(folder.path()).is_empty());
+}
+
+/// An app that runs as another user may save a file that this one can only move.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_goes_back_all_the_same() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let marks = "0123456789abcdef-0123456789abcdef";
+    let aside = folder.path().join(format!(".aqt-rig-tmp-abcdef.{marks}.old.settings.json"));
+    fs::write(&aside, "mine").unwrap();
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o000)).unwrap();
+    let told = sweep(folder.path(), Whose::Owners, SystemTime::now());
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), ["settings.json"]);
+}
+
+/// A rollback changes no policy of the Argus worker, also not one that a killed run left half changed.
+#[test]
+fn what_was_moved_away_from_a_path_that_is_left_alone_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let aside = ".aqt-rig-tmp-abcdef.old.worker.json";
+    fs::write(folder.path().join(aside), "mine").unwrap();
+    let later = SystemTime::now() + Duration::from_mins(11);
+    let leaves = |path: &Path| path.ends_with("worker.json");
+    let told = sweep_except(folder.path(), Whose::Owners, later, leaves);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), [aside]);
+}
+
+/// Windows needs two renames. Until what was moved away is back, the new version beside it says that the
+/// change was half done.
+#[test]
+fn a_half_done_change_that_had_to_wait_is_undone_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let aside = ".aqt-rig-tmp-abcdef~.11507a0e2f5e69d5-cba06b5736faf67e.old.worker.json";
+    fs::write(at(".aqt-rig-tmp-abcdef"), "new").unwrap();
+    fs::write(at(aside), "old").unwrap();
+    let later = SystemTime::now() + Duration::from_mins(11);
+    let told = sweep_except(folder.path(), Whose::Owners, later, |_| true);
+    assert!(told.is_empty(), "{told:?}");
+    let told = sweep(folder.path(), Whose::Owners, later);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names(folder.path()), ["worker.json"]);
+    assert_eq!(fs::read(at("worker.json")).unwrap(), b"old");
 }
