@@ -263,8 +263,6 @@ fn displaced_suffix(path: &Path, marks: Option<&Marks>) -> OsString {
     suffix.push(path.file_name().unwrap_or_default());
     if TEMPORARY.len() + RANDOM + system::length(&suffix) <= LONGEST_NAME {
         suffix
-    } else if marks.is_some() && cfg!(windows) {
-        displaced_suffix(path, None)
     } else {
         OsString::new()
     }
@@ -383,6 +381,8 @@ pub fn replace_checked(
     if !holds(path, expected).map_err(failed("read"))? {
         return Err(raced());
     }
+    let suffix = recovery_suffix(path, Some(&Marks::of(new, expected)))
+        .map_err(failed("name the recovery file"))?;
     let staged =
         stage(path, new, replaced_mode(path)).map_err(failed("write the new version of"))?;
     if !occupied(path).map_err(failed("look at"))? {
@@ -394,8 +394,6 @@ pub fn replace_checked(
             }
         });
     }
-    let suffix = recovery_suffix(path, Some(&Marks::of(new, expected)))
-        .map_err(failed("name the recovery file"))?;
     let change = Change { path, new, suffix };
     match system::exchange(staged, &change, At::Replaced) {
         Exchange::Displaced(old) => match holds(&old, expected) {

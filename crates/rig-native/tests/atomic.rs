@@ -193,16 +193,15 @@ fn a_file_with_the_longest_name_is_made_changed_and_removed() {
     let folder = tempfile::tempdir().unwrap();
     for length in [190, 200, 220, 255] {
         let path = folder.path().join("n".repeat(length));
-        replace_checked(&path, None, b"one").unwrap();
-        let changed = replace_checked(&path, Some(b"one"), b"two");
         if length <= 195 {
+            replace_checked(&path, None, b"one").unwrap();
+            let changed = replace_checked(&path, Some(b"one"), b"two");
             changed.unwrap();
             assert_eq!(fs::read(&path).unwrap(), b"two");
             remove_checked(&path, b"two").unwrap();
         } else {
-            assert!(changed.is_err(), "{length}");
-            assert_eq!(fs::read(&path).unwrap(), b"one");
-            fs::remove_file(&path).unwrap();
+            assert!(replace_checked(&path, None, b"one").is_err(), "{length}");
+            assert!(!path.exists(), "{length}");
         }
         assert!(names(folder.path()).is_empty(), "{length}");
     }
