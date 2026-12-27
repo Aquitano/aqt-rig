@@ -11,7 +11,7 @@ use rig_config::{
     facts, machine_file, user,
 };
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
-use rig_native::atomic::{ChangeError, Whose, sweep};
+use rig_native::atomic::{ChangeError, Whose, sweep_except};
 use rig_native::joined;
 use rig_native::links::{self, LinkError};
 use rig_native::lock::{Lock, LockError};
@@ -371,10 +371,11 @@ impl Run<'_> {
             // What cannot be looked at cannot be swept either, and that says why.
             (!is_kept_out).then_some(path)
         };
-        let mut told = self.state.sweep(now.time(), reached, |path| self.leaves(path));
+        let leaves = |path: &Path| self.leaves(path);
+        let mut told = self.state.sweep(now.time(), reached, leaves);
         // A token can be half written there.
         if let Some(folder) = machine_file(home).parent() {
-            told.extend(sweep(folder, Whose::Owners, now.time()));
+            told.extend(sweep_except(folder, Whose::Owners, now.time(), leaves));
         }
         for error in told {
             let text = match error {

@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::atomic::{
-    ChangeError, Whose, is_temporary, remove_private, sweep, sweep_except, write_private,
+    ChangeError, Whose, is_temporary, remove_private, sweep_except, write_private,
 };
 use crate::lock::{Lock, LockError};
 use crate::{escape_html, hex, if_there};
@@ -204,7 +204,8 @@ impl StateFolder {
     ) -> Vec<ChangeError> {
         let folders = ["records", "runs", "revisions"].map(|name| self.0.join(name));
         let own = [self.0.clone()].into_iter().chain(folders);
-        let mut told: Vec<_> = own.flat_map(|folder| sweep(&folder, Whose::Ours, now)).collect();
+        let mut told: Vec<_> =
+            own.flat_map(|folder| sweep_except(&folder, Whose::Ours, now, &leaves)).collect();
         // A record that does not read is told where it is needed.
         let stores = self.all_records().unwrap_or_default().read;
         let files = stores.iter().filter_map(|store| reached(&store.target));

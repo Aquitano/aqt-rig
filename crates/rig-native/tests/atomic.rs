@@ -189,22 +189,15 @@ fn only_what_a_run_that_was_cut_off_left_is_swept() {
 }
 
 #[test]
-fn a_file_with_the_longest_name_is_made_changed_and_removed() {
+fn a_file_whose_name_gets_too_long_beside_its_path_is_never_made() {
     let folder = tempfile::tempdir().unwrap();
-    for length in [190, 200, 220, 255] {
-        let path = folder.path().join("n".repeat(length));
-        if length <= 195 {
-            replace_checked(&path, None, b"one").unwrap();
-            let changed = replace_checked(&path, Some(b"one"), b"two");
-            changed.unwrap();
-            assert_eq!(fs::read(&path).unwrap(), b"two");
-            remove_checked(&path, b"two").unwrap();
-        } else {
-            assert!(replace_checked(&path, None, b"one").is_err(), "{length}");
-            assert!(!path.exists(), "{length}");
-        }
-        assert!(names(folder.path()).is_empty(), "{length}");
-    }
+    let longest = folder.path().join("n".repeat(195));
+    replace_checked(&longest, None, b"one").unwrap();
+    replace_checked(&longest, Some(b"one"), b"two").unwrap();
+    assert_eq!(fs::read(&longest).unwrap(), b"two");
+    remove_checked(&longest, b"two").unwrap();
+    assert!(replace_checked(&folder.path().join("n".repeat(196)), None, b"one").is_err());
+    assert!(names(folder.path()).is_empty());
 }
 
 /// An app that runs as another user may save a file that this one can only move.

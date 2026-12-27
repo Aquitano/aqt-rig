@@ -250,45 +250,27 @@ impl Marks {
     }
 }
 
-/// Ends the temporary name of what was at `path`, so a sweep knows where it belongs. It is empty for a name
-/// that would get too long: then a run that is killed right after a change loses what an app saved right
-/// before it.
+/// Ends the temporary name of what was at `path`, so a sweep knows where it belongs.
 fn displaced_suffix(path: &Path, marks: Option<&Marks>) -> OsString {
-    const LONGEST_NAME: usize = 255;
-    // What comes before it: six random characters, and what `system::aside_of` adds to them.
-    const RANDOM: usize = 6 + 2;
     let text = marks.map(|Marks { new, expected }| format!(".{new}-{expected}"));
     let mut suffix = OsString::from(text.unwrap_or_default());
     suffix.push(DISPLACED);
     suffix.push(path.file_name().unwrap_or_default());
+    suffix
+}
+
+/// Refuses a path whose name gets too long with what [`displaced_suffix`] and the random part add. A save
+/// moved aside without them would be lost when the run is killed.
+pub fn check_name(path: &Path) -> Result<(), ChangeError> {
+    const LONGEST_NAME: usize = 255;
+    // Six random characters, and what `system::aside_of` adds to them.
+    const RANDOM: usize = 6 + 2;
+    let suffix = displaced_suffix(path, Some(&Marks::of(b"", None)));
     if TEMPORARY.len() + RANDOM + system::length(&suffix) <= LONGEST_NAME {
-        suffix
-    } else {
-        OsString::new()
+        return Ok(());
     }
-}
-
-fn recovery_suffix(path: &Path, marks: Option<&Marks>) -> io::Result<OsString> {
-    let suffix = displaced_suffix(path, marks);
-    if suffix.is_empty() {
-        Err(io::Error::new(
-            ErrorKind::InvalidFilename,
-            "the file name leaves no room for a recovery name",
-        ))
-    } else {
-        Ok(suffix)
-    }
-}
-
-/// Checks that a whole-file change can name what it moves aside before it changes the path.
-pub fn check_recovery_name(
-    path: &Path,
-    expected: Option<&[u8]>,
-    new: &[u8],
-) -> Result<(), ChangeError> {
-    recovery_suffix(path, Some(&Marks::of(new, expected))).map(|_| ()).map_err(|source| {
-        ChangeError::Failed { doing: "name the recovery file", path: path.into(), source }
-    })
+    let source = io::Error::new(ErrorKind::InvalidFilename, "its name is too long");
+    Err(ChangeError::Failed { doing: "change", path: path.into(), source })
 }
 
 /// A file of the owner's that a run moved aside and did not get to deal with, or aqt-rig's own version
@@ -388,12 +370,11 @@ pub fn replace_checked(
 ) -> Result<(), ChangeError> {
     let failed = |doing| move |source| ChangeError::Failed { doing, path: path.into(), source };
     let raced = || ChangeError::Raced(path.into());
+    check_name(path)?;
     make_private_folder(folder_of(path)).map_err(failed("create the folder of"))?;
     if !holds(path, expected).map_err(failed("read"))? {
         return Err(raced());
     }
-    check_recovery_name(path, expected, new)?;
-    let suffix = displaced_suffix(path, Some(&Marks::of(new, expected)));
     let staged =
         stage(path, new, replaced_mode(path)).map_err(failed("write the new version of"))?;
     if !occupied(path).map_err(failed("look at"))? {
@@ -405,6 +386,7 @@ pub fn replace_checked(
             }
         });
     }
+    let suffix = displaced_suffix(path, Some(&Marks::of(new, expected)));
     let change = Change { path, new, suffix };
     match system::exchange(staged, &change, At::Replaced) {
         Exchange::Displaced(old) => match holds(&old, expected) {
@@ -457,10 +439,10 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
     if !holds(path, Some(expected)).map_err(failed("read"))? {
         return Err(ChangeError::Raced(path.into()));
     }
-    let suffix = recovery_suffix(path, None).map_err(failed("name the recovery file"))?;
+    check_name(path)?;
     let moved = tempfile::Builder::new()
         .prefix(TEMPORARY)
-        .suffix(&suffix)
+        .suffix(&displaced_suffix(path, None))
         .make_in(folder_of(path), |aside| system::move_aside(path, aside));
     let Some(aside) = unless_missing(moved).map_err(failed("remove"))? else { return Ok(()) };
     let aside = aside.into_temp_path();
@@ -716,8 +698,6 @@ mod system {
     pub fn exchange(staged: TempPath, change: &Change<'_>, _: At) -> Exchange {
         let staged = match named_aside(staged, &change.suffix) {
             Ok(staged) => staged,
-            // Some file systems take only shorter names. The swap goes on without the help.
-            Err((staged, source)) if source.kind() == ErrorKind::InvalidFilename => staged,
             Err((staged, source)) => return Exchange::Failed { staged, source },
         };
         match rename_with(&staged, change.path, RenameFlags::EXCHANGE) {
