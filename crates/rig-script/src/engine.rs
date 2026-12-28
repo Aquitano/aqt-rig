@@ -236,7 +236,7 @@ fn frames(graph: &Graph, stack: &str) -> Vec<Frame> {
                 let mut parts = text.rsplitn(3, ':');
                 let (column, line, file) =
                     (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?);
-                Some((file.to_owned(), graph.own(file)?.source_position(line, column)?))
+                Some((file.to_owned(), graph.own(file)?.source_position(line, column)))
             };
             let inside = line.strip_suffix(')').unwrap_or(line);
             let starts = line.match_indices(" (").map(|(at, _)| (at, at + 2));
