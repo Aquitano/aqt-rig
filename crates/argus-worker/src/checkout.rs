@@ -232,26 +232,27 @@ pub fn remove(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Follows no link, so it changes nothing outside `folder`.
+/// Follows no link, so it changes nothing outside `folder`. On Unix it leaves the files alone: removing
+/// one takes rights to its folder only, and a file can share its mode with another place through a hard
+/// link, as the packages of pnpm do.
 fn make_writable(folder: &Path) {
-    allow_removal(folder, true);
+    allow_removal(folder);
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => make_writable(&entry.path()),
-            Ok(kind) if kind.is_file() => allow_removal(&entry.path(), false),
+            Ok(kind) if cfg!(windows) && kind.is_file() => allow_removal(&entry.path()),
             Ok(_) | Err(_) => {}
         }
     }
 }
 
 #[cfg(unix)]
-fn allow_removal(path: &Path, is_folder: bool) {
-    let mode = if is_folder { 0o700 } else { 0o600 };
-    let _ = fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode));
+fn allow_removal(path: &Path) {
+    let _ = fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700));
 }
 
 #[cfg(windows)]
-fn allow_removal(path: &Path, _: bool) {
+fn allow_removal(path: &Path) {
     if let Ok(info) = fs::metadata(path) {
         let mut permissions = info.permissions();
         #[expect(clippy::permissions_set_readonly_false, reason = "Windows has no mode to widen")]
@@ -264,6 +265,28 @@ fn allow_removal(path: &Path, _: bool) {
 mod tests {
     use super::upstream_url;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_job_folder_leaves_the_mode_of_a_hard_linked_file() -> std::io::Result<()> {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir()?;
+        let (store, job) = (root.path().join("store"), root.path().join("job"));
+        let sealed = job.join("modcache");
+        fs::create_dir_all(&sealed)?;
+        fs::write(&store, "program")?;
+        fs::set_permissions(&store, Permissions::from_mode(0o755))?;
+        fs::hard_link(&store, job.join("program"))?;
+        fs::hard_link(&store, sealed.join("program"))?;
+        fs::set_permissions(&sealed, Permissions::from_mode(0o500))?;
+
+        super::remove(&job)?;
+        assert!(!job.exists());
+        assert_eq!(fs::metadata(&store)?.permissions().mode() & 0o777, 0o755);
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[test]
