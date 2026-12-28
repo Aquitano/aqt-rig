@@ -46,8 +46,8 @@ export type Hub = {
   setProject: (name: string | null) => void;
   setQueue: (section: Section | null) => void;
   /** Opens the new job and gives its ID. */
-  submit: (recipe: Recipe, pin?: string | null) => Promise<string>;
-  cancel: (id: string) => Promise<Job["state"]>;
+  submit: (recipe: Recipe, pin?: string | null, /** An unfinished job it takes the place of. */ replaces?: string) => Promise<string>;
+  cancel: (id: string) => Promise<void>;
   /** Pauses a machine or lifts the pause, and tells what holds from then on. */
   reserve: (machine: Device) => Promise<string>;
   /** Shows the choice at once and saves it. Null returns the machine to its automatic badge. */
@@ -124,17 +124,16 @@ function useHubValue(): Hub {
       setQueue: (section: Section | null) => move({ queue: section }),
       visit: (page: Page, section?: Section) =>
         move({ page, job: null, machine: null, session: null, project: null, queue: section ?? null }),
-      async submit({ project, task, commit }: Recipe, pin?: string | null) {
-        const result = await requests.submit({ project, task, commit, patch: "", pin: pin ?? undefined });
+      async submit({ project, task, commit }: Recipe, pin?: string | null, replaces?: string) {
+        const result = await requests.submit({ project, task, commit, patch: "", pin: pin ?? undefined, replaces });
         setJobId(result.id);
         refresh();
         return result.id;
       },
       async cancel(id: string) {
-        const { state } = await requests.cancel(id);
+        await requests.cancel(id);
         hideNotice(id);
         refresh();
-        return state;
       },
       async reserve(machine: Device) {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });

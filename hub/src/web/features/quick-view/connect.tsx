@@ -4,7 +4,7 @@ import { Check, ChevronDown, CircleCheck, CircleDashed } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
 import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
-import { message, queryClient, requests, say, useHub } from "../../hub";
+import { hideNotice, HubError, message, queryClient, requests, say, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
@@ -149,19 +149,24 @@ function Issued({
   const used = worker && !saved && !!host?.seen;
   const discard = useMutation({
     mutationFn: async () => {
-      // Asked anew, because the last poll can be older than another token for this ID.
-      const isReplaced = worker && !saved && (await requests.fleet()).hosts.some((h) => h.id === id && h.seen);
-      if (!isReplaced) {
-        await requests.revoke({ id, kind });
-        // Said only once the page knows, so no list still shows it.
-        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
-      }
-      return isReplaced;
+      const done = await requests.revoke({ id, kind, token }).then(
+        () => `Discarded the token of ${id}`,
+        (error: unknown) => {
+          if (error instanceof HubError && error.status === 409) {
+            return error.message;
+          }
+          throw error;
+        },
+      );
+      // Said only once the page knows, so no list still shows it.
+      await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      return done;
     },
-    onSuccess: (isReplaced) => {
+    onSuccess: (done) => {
       refresh();
       close();
-      say(isReplaced ? `${id} keeps its newer token` : `Discarded the token of ${id}`);
+      hideNotice(id);
+      say(done);
     },
   });
 

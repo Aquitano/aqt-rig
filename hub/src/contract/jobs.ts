@@ -10,7 +10,7 @@ const patch = Schema.String.check(Schema.isBase64(), Schema.isMaxLength(4 * Math
 );
 const request = { ...target, patch, pin: Schema.optional(machineId) };
 
-export const submission = strict(record(request));
+export const submission = strict(record({ ...request, replaces: Schema.optional(uuid) }));
 export const assignment = record({ ...request, id: uuid });
 export type Submission = typeof submission.Type;
 export type Assignment = typeof assignment.Type;

@@ -93,7 +93,8 @@ export const badge = record({ icon: digit, color: digit });
 export type BadgeChoice = typeof badge.Type;
 
 const clientFields = { id: machineId, kind: Schema.Literals(["worker", "submitter"]) };
-export const clientRef = record(clientFields);
+/** Naming the token revokes only that one, not another issued for the same ID since. */
+export const clientRef = record({ ...clientFields, token: Schema.optional(Schema.String) });
 export type ClientRef = typeof clientRef.Type;
 export const registration = record({ ...clientFields, badge: Schema.optional(badge) });
 export type Registration = typeof registration.Type;
