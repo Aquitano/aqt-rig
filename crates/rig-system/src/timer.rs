@@ -1,7 +1,7 @@
 //! The job that keeps a machine in step without anyone watching: sync at the interval of `rig.yaml`.
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -276,10 +276,6 @@ impl<'a> Timer<'a> {
     /// replaces ExecStart makes it. Such a job keeps its command when the file is written again.
     pub fn is_overridden(&self, job: &Job) -> Result<bool> {
         let Some(name) = self.name() else { return Ok(false) };
-        match self.scheduler {
-            Scheduler::Systemd { .. } => {}
-            Scheduler::Launchd { .. } | Scheduler::WindowsTasks { .. } => return Ok(false),
-        }
         let Some(binary) = self.written_binary(name, job) else { return Ok(false) };
         let job = Job { binary, ..job.clone() };
         Ok(!self.command_matches(name, &job)?)

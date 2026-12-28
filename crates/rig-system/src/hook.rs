@@ -13,6 +13,7 @@ use rig_native::if_there;
 use rig_native::links::{LinkError, canonical, resolve, within};
 use rig_script::is_data_file;
 use rig_sync::{RepoPath, SKILL_FILE};
+use rig_tools::SCHEMA;
 
 use crate::commits::{Change, CommitError, Commits, Entry, Kind};
 
@@ -41,8 +42,6 @@ exit "$code"
 
 /// What an owner's own pre-push hook needs to check pushes too.
 pub const HOOK_LINE: &str = r#"aqt-rig hook pre-push "$@" || exit 1"#;
-
-const SCHEMA_FILE: &str = ".env.schema";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookPlace {
@@ -279,7 +278,7 @@ fn check(
     let Some(data) = commits.contents([rig])?.remove(&rig.object) else {
         return Ok(Err(Refusal::NoContent { commit: short() }));
     };
-    if let Some(refused) = not_a_file(SCHEMA_FILE) {
+    if let Some(refused) = not_a_file(SCHEMA) {
         return Ok(Err(refused));
     }
     let (_, problems) = Rig::parse(&data);
@@ -387,7 +386,7 @@ fn is_input(path: &RepoPath) -> bool {
         .strip_prefix(PREFERENCES_FOLDER)
         .and_then(|rest| rest.strip_prefix('/')?.split('/').next())
         .is_some_and(|name| name.ends_with(".json"));
-    folder(RIG_FILE) || folder(SCHEMA_FILE) || is_script || is_data_file(&name) || is_preference
+    folder(RIG_FILE) || folder(SCHEMA) || is_script || is_data_file(&name) || is_preference
 }
 
 fn skill_folders(entries: &[Entry]) -> HashSet<RepoPath> {

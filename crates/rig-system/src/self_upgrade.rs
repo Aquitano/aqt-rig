@@ -70,9 +70,8 @@ pub struct Installed {
 }
 
 /// One entry of `mise ls`.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default)]
-#[derive(Default)]
 struct Listed {
     version: String,
     install_path: PathBuf,
@@ -135,19 +134,14 @@ impl SelfUpgrade<'_> {
         let _held = self.lock(release, pin)?;
         let named = format!("{TOOL}@{release}");
         let mut listed = self.listed()?;
-        let mut chosen = choose(&listed, release, pin);
-        let binary = match self.place(&listed, &chosen)? {
-            Place::Installed(path) => path,
-            Place::Absent(_) => {
-                self.mise(&["install", &named]).map_err(mise_failed)?;
-                // The owner may have chosen another release during the download.
-                listed = self.listed()?;
-                chosen = choose(&listed, release, pin);
-                match self.place(&listed, &chosen)? {
-                    Place::Installed(path) => path,
-                    Place::Absent(_) => return Err(SelfUpgradeError::NotListed(release.clone())),
-                }
-            }
+        if matches!(self.place(&listed, &choose(&listed, release, pin))?, Place::Absent(_)) {
+            self.mise(&["install", &named]).map_err(mise_failed)?;
+            listed = self.listed()?;
+        }
+        // The owner may have chosen another release during the download.
+        let chosen = choose(&listed, release, pin);
+        let Place::Installed(binary) = self.place(&listed, &chosen)? else {
+            return Err(SelfUpgradeError::NotListed(release.clone()));
         };
         self.confirm(&binary, &chosen)?;
         // A job on macOS comes here on every run, since it cannot move itself to the new binary.

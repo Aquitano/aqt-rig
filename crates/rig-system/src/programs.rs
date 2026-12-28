@@ -95,7 +95,6 @@ pub(crate) fn text_of(limit: Duration) -> String {
     let seconds = limit.as_secs();
     let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (hours, minutes) {
-        _ if seconds == 0 => format!("{}ms", limit.as_millis()),
         (0, 0) => format!("{rest}s"),
         (0, _) => format!("{minutes}m{rest}s"),
         (_, _) => format!("{hours}h{minutes}m{rest}s"),

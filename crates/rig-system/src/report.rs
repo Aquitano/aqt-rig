@@ -1,7 +1,7 @@
 //! Sends the status of this machine to the URL that `machine.yaml` names, once after each run.
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
