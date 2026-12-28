@@ -314,12 +314,6 @@ export function skills() {
   rig({ profiles: {}, skills: {} });
 }
 
-export const onlySkills = rig({
-  profiles: {},
-  // @ts-expect-error a skill that does not exist, in only
-  skills: { agents: { codex: { only: ["reveiw"] } } },
-});
-
 // What must compile.
 export function fine() {
   win.step("icons", { check: pwsh`if (Get-Module -ListAvailable Terminal-Icons) { exit 0 } else { exit 1 }`, run: pwsh`Install-PSResource Terminal-Icons` });

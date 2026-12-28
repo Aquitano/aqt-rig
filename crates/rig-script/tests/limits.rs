@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use rig_script::{BuildError, Built, Limits, Reason, evaluate};
 
@@ -255,25 +255,20 @@ fn nothing_leads_to_the_clock() {
         "return new Date(undefined);",
         "return Date.prototype.getTime.call(Object.create(Date.prototype));",
         "return new Proxy(Date, {})();",
-        "return [Error.captureStackTrace, Error.stackTraceLimit, Error.prepareStackTrace].join() || \"nothing\";",
+        "return Error.captureStackTrace ?? Error.stackTraceLimit ?? Error.prepareStackTrace ?? \"nothing\";",
         "return performance.now();",
         "return Math.random();",
         "const { random } = Math; return random();",
         "return import.meta.now ?? \"nothing\";",
     ];
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
-    let year = 1970 + now / 31_556_952_000;
     for attempt in attempts {
         let top = format!(
             "let seen: any;\nconst found = await (async () => {{ try {{ return String(await (async () => {{ {attempt} }})()); }} catch (error) {{ return `refused: ${{error}}`; }} }})();"
         );
         let found = text(&top, "found");
         println!("{found}");
-        assert!(
-            !found.contains(&year.to_string()) && !found.contains(&(now / 100_000_000).to_string()),
-            "{attempt} gave {found}"
-        );
-        assert!(!found.contains("0."), "{attempt} gave {found}");
+        let harmless = ["undefined", "nothing", "Invalid Date"].contains(&found.as_str());
+        assert!(harmless || found.starts_with("refused: "), "{attempt} gave {found}");
     }
 }
 
