@@ -253,10 +253,13 @@ export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, wo
 export const heldUp = (job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) =>
   takers(job, workers).every(({ block }) => block && block !== "full");
 
-/** Whether a project offers jobs and no worker would take any of them now. */
-export function isHeld(project: string, { workers, recipes }: { workers: ReadonlyArray<Worker>; recipes: ReadonlyArray<Recipe> }) {
-  const own = recipes.filter((recipe) => recipe.project === project);
-  return own.length > 0 && own.every(({ label, commit }) => heldUp({ project, task: label, commit, pin: null }, workers));
+/** What keeps each machine that offers a project's jobs from them, or null while one of the machines would take a job. */
+export function holders(project: string, { workers, recipes }: { workers: ReadonlyArray<Worker>; recipes: ReadonlyArray<Recipe> }) {
+  const offers = recipes.flatMap(({ label, commit, ...recipe }) =>
+    recipe.project === project ? takers({ project, task: label, commit, pin: null }, workers) : [],
+  );
+  const held = offers.flatMap(({ worker, block }) => (block && block !== "full" ? [[worker.machine.name, block] as const] : []));
+  return offers.length && held.length === offers.length ? new Map(held) : null;
 }
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];

@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, hung, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismissedSince, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
@@ -54,8 +54,9 @@ function Ago({ at }: { at: number }) {
   return ago(useHub().now, at);
 }
 
-// From waiting to lost, so sorting starts with what went wrong.
+// What is under way comes first, then what went wrong.
 const states = Object.keys(jobStates);
+const rankOf = (job: Job) => states.indexOf(job.state) + (job.finished === null ? states.length : 0);
 
 const none = <p className="empty">No jobs in this view.</p>;
 
@@ -84,7 +85,7 @@ export function Jobs({
       { label: "Job", by: (j) => `${j.project} ${j.task}` },
       { label: "Commit", by: (j) => j.commit },
       { label: "Machine", by: (j) => j.worker ?? j.pin },
-      { label: "State", by: (j) => states.indexOf(j.state) },
+      { label: "State", by: rankOf },
       { label: "Duration", by: (j) => (j.started === null ? null : (j.finished ?? now) - j.started) },
       { label: "Submitted", by: (j) => j.created },
     ],
@@ -308,15 +309,9 @@ export function QueueDialog({
   send: () => void;
   close: () => void;
 }) {
-  const {
-    jobs,
-    workload,
-  } = useHub();
+  const { jobs, workload, setMachineId } = useHub();
   const { recipes } = workload;
-  const offerers = (project: string) => {
-    const own = recipes.filter((recipe) => recipe.project === project);
-    return [...new Set(own.flatMap(({ label, commit }) => takers({ project, task: label, commit, pin: null }, workload.workers).map(({ worker }) => worker.machine.name)))].join(" or ");
-  };
+  const held = project ? holders(project, workload) : null;
   const snapshot = useMemo(
     () => jobs.filter((j) => (!project || j.project === project) && inSection(j, section)),
     [jobs, project, section],
@@ -324,7 +319,16 @@ export function QueueDialog({
   return (
     <Sheet
       title={project ?? "All jobs"}
-      about={!project ? "Of every project" : isHeld(project, workload) ? `Runs on ${offerers(project)}, paused or away now` : "Jobs of this project"}
+      about={!project ? "Of every project" : held ? (
+        <>
+          Runs only on{" "}
+          {[...held].map(([name, block]) => (
+            <button type="button" key={name} className="amber" onClick={() => setMachineId(name)}>
+              {name} ({blocks[block].toLowerCase()}) <ChevronRight size={12} />
+            </button>
+          ))}
+        </>
+      ) : "Jobs of this project"}
       close={close}
       wide
       footer={
@@ -422,7 +426,11 @@ export function JobDialog({ id }: { id: string }) {
   const stuck = usual && `Runs that passed took about ${span(usual.median)}, so this one probably hung. Read where the output stops, then run it again.`;
   const known = !!job && usualRun(job, jobs, 1) !== null;
   const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.${known ? "" : " No recent run passed that shows how long it takes."}` : "";
-  const next = job && !rerun && !passed && (stuck ?? advice.get(job.state)?.concat(limit));
+  const next =
+    job &&
+    !rerun &&
+    !passed &&
+    (pass ? "A newer commit passed, so this is probably fixed. If it is, dismiss it. If that was another branch, fix this one too." : (stuck ?? advice.get(job.state)?.concat(limit)));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -484,7 +492,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {!rerun && (
             // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
-            <RunAgain job={job} quiet={!!newest} meant={() => performance.now() - ended.current > 1500} />
+            <RunAgain job={job} quiet={!!newest || !!pass} meant={() => performance.now() - ended.current > 1500} />
           )}
           {/* It keeps its place and its meaning when that run ends. */}
           {newest && (
@@ -529,7 +537,7 @@ export function JobDialog({ id }: { id: string }) {
           {asks && (
             <li>
               {off ? "Dismissed on this device." : `Under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
-              <button type="button" className="action" data-key="e" onClick={() => dismiss(id, !off)}>
+              <button type="button" className={pass && !off && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
                 {off ? "Undo" : "Dismiss"}
               </button>
             </li>
@@ -609,7 +617,7 @@ export function JobDialog({ id }: { id: string }) {
             {job.parts.length ? (
               job.parts.map(({ at, text }) => <span key={at}>{text}</span>)
             ) : (
-              <span className="muted">{job.finished === null ? "No output yet." : "It ended without output."}</span>
+              <span className="muted">{job.finished === null ? "No output yet." : job.started === null ? "It never started." : "It ended without output."}</span>
             )}
           </pre>
         </div>

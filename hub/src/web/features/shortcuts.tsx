@@ -42,14 +42,23 @@ export function useShortcuts() {
   const onRow = useEffectEvent((key: string, row: HTMLElement, scope: Element) => {
     const id = row.dataset.opens;
     const machine = workload.workers.find((worker) => worker.machine.name === id)?.machine;
-    if (key === "p" && machine && !location.hash.startsWith(`#${paths.Agents}`)) {
-      act(() => reserve(machine), () => reserve(flipped(machine)));
+    if (key === "p" && devices.some(({ name }) => name === id) && !location.hash.startsWith(`#${paths.Agents}`)) {
+      if (machine) {
+        act(() => reserve(machine), () => reserve(flipped(machine)));
+      } else {
+        say(`${id} takes no jobs, so there is nothing to pause`);
+      }
+    }
+    if ((key === "r" || key === "e") && devices.some(({ name }) => name === id)) {
+      say(`${key.toUpperCase()} works on jobs, not on machines`);
     }
     const job = jobs.find((job) => job.id === id);
     if (!job) {
       return;
     }
-    if (key === "r" && job.finished !== null && !job.bytes && offersAgain(job, devices)) {
+    if (key === "r" && (job.finished === null || job.bytes || !offersAgain(job, devices))) {
+      say(job.finished === null ? "It has not ended yet" : job.bytes ? "It included local changes. Run it again from your checkout" : "No machine offers this job now");
+    } else if (key === "r") {
       const rerun = rerunOf(job, jobs);
       if (rerun) {
         noteRow(row);

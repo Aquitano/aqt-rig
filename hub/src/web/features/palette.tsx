@@ -17,7 +17,7 @@ import { about } from "../sidebar";
 type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
 
 const most = 12;
-const again = window.matchMedia("(pointer: coarse)").matches ? "Tap again to confirm" : "Enter again to confirm";
+const again = window.matchMedia("(pointer: coarse)").matches ? "Tap\u00a0again\u00a0to\u00a0confirm" : "Enter\u00a0again\u00a0to\u00a0confirm";
 
 /** Opens and closes the search with Ctrl K, or ⌘ K on a Mac, where Ctrl K edits text. */
 export function useSearchKey() {
@@ -448,6 +448,7 @@ export function Palette({ close }: { close: () => void }) {
             role="option"
             aria-selected={i === current}
             data-asked={asked === entry.key || undefined}
+            data-long={entry.kind === "Problem" || undefined}
             data-group={!words.length && entry.kind !== found[i - 1]?.kind ? `${entry.kind}s` : undefined}
             onPointerMove={() => {
               if (i !== current) {

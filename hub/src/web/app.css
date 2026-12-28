@@ -366,10 +366,12 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .offer > strong { overflow-wrap: anywhere }
 .offer > span:nth-child(2) { display: flex; flex-wrap: wrap; gap: 6px }
 .offer > .twice { grid-column: 4 }
-.twice { display: inline-flex; align-items: center; gap: 12px }
+/* "Keep as is" comes where the button was, so a second press on the same spot changes nothing. */
+.twice { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 12px }
+.twice > .quiet:not(:only-child, [data-asked]) { min-width: 86px }
 .choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px }
 .choices:has([data-asked]) > .action { display: none }
-.callout .twice { flex-direction: row-reverse }
+.callout .twice { flex-direction: row }
 .callout .twice .quiet { margin-top: 10px; color: var(--text) }
 .offer .action { padding: 5px 11px; font-size: var(--fs-s) }
 .offer code { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; font: var(--fs-s)/1.4 Plex, sans-serif }
@@ -497,7 +499,7 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
   body:has(dialog.sheet[open]:not(.wide)) .toast { inset: 13px 656px auto auto; max-width: min(560px, 100vw - 668px - var(--side)); transform: none }
 }
 @media (min-width: 1300px) {
-  body:has(dialog.sheet.wide[open]):not(:has(dialog.sheet[open]:not(.wide))) .toast { inset: 13px 916px auto auto; max-width: max(240px, 100vw - 928px - var(--side)); transform: none }
+  body:has(dialog.sheet.wide[open]):not(:has(dialog.sheet[open]:not(.wide))) .toast { inset: 13px 916px auto auto; max-width: calc(100vw - 928px); transform: none }
 }
 .table-tools { display: flex; flex-wrap: wrap; gap: 0 8px }
 .table-tools > * { margin-bottom: 8px }
@@ -553,10 +555,11 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li[aria-selected=true] { background: var(--current) }
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; text-align: right }
-.palette li[data-asked] { flex-wrap: wrap; row-gap: 2px }
-.palette li[data-asked] > span:not(.sigil) { flex: 1; max-width: none }
-.palette li[data-asked] > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
+.palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* A sentence stands under its title. */
+.palette li:is([data-asked], [data-long]) { flex-wrap: wrap; row-gap: 2px; padding-block: 7px }
+.palette li:is([data-asked], [data-long]) > span:not(.sigil) { flex: 1; max-width: none }
+.palette li:is([data-asked], [data-long]) > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
 .palette .search button:not(:focus-visible) { outline: 0 }
 .palette .search .icon-btn { display: none }
 @media (pointer: coarse) {

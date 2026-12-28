@@ -14,10 +14,10 @@ import {
 } from "react";
 import type { Job } from "../../../contract";
 import { percent } from "../../../domain/fleet";
-import { blocked, groupBy, isHeld, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
+import { blocked, groupBy, holders, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
-import { holdOf, workerWord } from "../words";
+import { blocks, holdOf, workerWord } from "../words";
 
 const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
 // Curves are laid out on a square of this size and stretched over the measured column, so the fan keeps its proportions.
@@ -62,6 +62,7 @@ export function links(
     return load;
   });
   return projects.flatMap((p, row) => {
+    const held = holders(p.name, { workers, recipes });
     const pins = new Set(p.pins);
     const start = colors[row % colors.length];
     return workers.flatMap((w, target) => {
@@ -87,7 +88,7 @@ export function links(
       if (pins.has(name) || awaited.has(`${p.name}\n${name}`)) {
         return [link("waiting", 1)];
       }
-      return offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
+      return held?.has(name) || offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
     });
   });
 }
@@ -375,10 +376,13 @@ export function Flow({
         Machines <small>{workers.length}</small>
       </h2>
       <div className="forge-nodes">
-        {projects.map((p, i) => (
+        {projects.map((p, i) => {
+          const held = holders(p.name, workload);
+          return (
           <button
             type="button"
             key={p.name}
+            title={held ? `Runs only on ${Array.from(held, ([name, block]) => `${name}: ${blocks[block]}`).join(", ")}` : undefined}
             className="forge-project"
             onClick={() => project(p.name)}
             {...highlight(projectKey(p.name))}
@@ -388,12 +392,13 @@ export function Flow({
               <strong>{p.name}</strong>
               <small>
                 {p.active ? `${p.active} active · ` : ""}
-                {!p.active && isHeld(p.name, workload) ? <span className="amber">{p.waiting ? `${p.waiting} waiting, held` : "Cannot run now"}</span> : `${p.waiting} waiting`}
+                {held && !p.active ? <span className="amber">{p.waiting ? `${p.waiting} waiting, held` : "Cannot run now"}</span> : `${p.waiting} waiting`}
               </small>
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />
           </button>
-        ))}
+          );
+        })}
         {!projects.length && <p className="tw:text-(length:--fs) tw:text-muted">No jobs are advertised or queued.</p>}
       </div>
       <div className="forge-ribbons" ref={area}>
