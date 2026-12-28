@@ -22,10 +22,11 @@ on:
 permissions:
   contents: read
 
-# A push to a pull request or to main ends the run of the push before it. Each tag has a group of its own.
+# A push to a pull request ends the run of the push before it. On main a run always ends by itself, and of
+# the merges since then only the newest waits, which has the others in it. Each tag has a group of its own.
 concurrency:
   group: release-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.12.0' }}
