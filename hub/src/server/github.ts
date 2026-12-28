@@ -76,7 +76,7 @@ function allowed(path: string) {
       "common/agents/claude/settings.json.template",
     ].includes(path) ||
     /^common\/agents\/agent\/[\w-][\w.-]*\.md$/.test(path) ||
-    /^common\/agents\/skills\/[\w-][\w.-]*\/SKILL\.md$/.test(path)
+    /^common\/agents\/skills\/(?:[\w-][\w.-]*\/){1,2}SKILL\.md$/.test(path)
   );
 }
 
@@ -106,8 +106,14 @@ export const github = Effect.fnUntraced(function* (
       if (entries.truncated) {
         return yield* new Upstream({ message: "GitHub returned an incomplete config tree" });
       }
+      const paths = new Set(entries.tree.map((f) => f.path));
+      // Rig looks for skills in a group folder, but not inside a skill.
+      const inSkill = (path: string) => {
+        const group = /^(common\/agents\/skills\/[^/]+)\/[^/]+\/SKILL\.md$/.exec(path)?.[1];
+        return !!group && paths.has(`${group}/SKILL.md`);
+      };
       return entries.tree
-        .filter((f) => f.type === "blob" && f.mode === "100644" && allowed(f.path))
+        .filter((f) => f.type === "blob" && f.mode === "100644" && allowed(f.path) && !inSkill(f.path))
         .map(({ path, sha }): RepoFile => ({ path, sha }));
     }),
     { capacity: 4, timeToLive: immutable },

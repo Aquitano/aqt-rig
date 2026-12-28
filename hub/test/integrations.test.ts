@@ -87,6 +87,8 @@ await test("a hub without the proxy secret refuses an operator request that a pr
   assert.equal((await request("/api/submit/offers", { authorization: submitter, Via: "1.1 proxy" })).status, 200);
 });
 
+const skill = (name: string) => `common/agents/skills/${name}/SKILL.md`;
+
 await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
@@ -120,7 +122,7 @@ await test("config edits reject stale diffs and create a review branch without u
       case `/git/trees/${tree}`:
         return Response.json({
           truncated: false,
-          tree: [path, ".env"].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+          tree: [path, ".env", skill("one"), skill("one/example"), skill("group/two"), skill("group/two/example")].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
         });
       case `/git/blobs/${blob}`:
         return Response.json({ encoding: "base64", content: Buffer.from("before").toString("base64") });
@@ -149,7 +151,10 @@ await test("config edits reject stale diffs and create a review branch without u
   });
   const repo = Effect.runSync(github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost"));
   const propose = (input: Parameters<typeof repo.propose>[0]) => Effect.runPromise(repo.propose(input));
-  assert.deepEqual((await Effect.runPromise(repo.catalog())).files, [{ path, sha: blob }]);
+  assert.deepEqual(
+    (await Effect.runPromise(repo.catalog())).files.map((file) => file.path),
+    [path, skill("one"), skill("group/two")],
+  );
   await assert.rejects(propose({ base: tree, path, text: "after" }), /config changed/);
   await assert.rejects(propose({ base, path: ".env", text: "after" }), /Unknown config/);
   assert.equal(writes.length, 0);

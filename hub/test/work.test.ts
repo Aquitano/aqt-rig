@@ -320,6 +320,20 @@ await test("a machine that links the folder Codex and OpenCode share shows both 
   assert.equal(label, "Skills differ");
 });
 
+await test("a skill in a group folder is compared under its own name", () => {
+  const machine = device(liveHost({ agents: ["Claude"] }), now);
+  const [same, changed] = ["a", "b"].map((digit) => digit.repeat(40));
+  const paths = ["AGENTS.md", "skills/one/SKILL.md", "skills/group/two/SKILL.md"].map((path) => `common/agents/${path}`);
+  const catalog = { repo: "me/rig", base: same, files: paths.map((path) => ({ path, sha: same })), changes: [] };
+  const label = (two: string) => {
+    const skills = [{ name: "~/.claude/skills", linked: 2, blocked: false, not_linked: [] }];
+    const found = [{ name: "one", hash: same }, { name: "two", hash: two }];
+    const inventory = [{ agent: "Claude", instructions: same, skills: found }];
+    return inspect(machine, { id: "atlas", inventory, skills }, catalog).label;
+  };
+  assert.deepEqual([label(same), label(changed)], ["In sync", "Skills differ"]);
+});
+
 await test("a skill Rig skipped for a missing command is listed apart and is no difference", () => {
   const machine = device(liveHost({ agents: ["Claude"] }), now);
   const missing = { skill: "deploy", why: "command-missing", command: "kubectl" };
