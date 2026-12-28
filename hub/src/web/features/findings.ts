@@ -126,7 +126,7 @@ export function memoryWarning({ host, ram, memory, os, reserved }: Device, now: 
     icon: Pulse,
     message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? " for the last hour" : ""}.`,
     since: since ?? undefined,
-    age: "Over 1h",
+    age: "Over 1h ago",
     next: `${run ? "This lists what uses the most. Close what you do not need" : "Close what uses the most memory"}${reserved ? "." : ", or pause new jobs until it recovers."}`,
     run,
   };

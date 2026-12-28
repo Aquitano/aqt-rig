@@ -57,6 +57,10 @@ export const unsettled = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<str
     )
     .toSorted((a, b) => ended(b) - ended(a));
 
+/** The newest run that repeats a failed job, whatever became of it. */
+export const newestRun = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.filter((later) => later.created > job.created && sameRun(later, job)).toSorted((a, b) => b.created - a.created).at(0);
+
 /** The run that repeats a failed job now, if one is under way. */
 export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.finished === null && later.created > job.created && sameRun(later, job));

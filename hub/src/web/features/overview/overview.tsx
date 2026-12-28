@@ -14,7 +14,7 @@ import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
 import { Sparkline, useJobHistory, WorkerLoad } from "../forge/heat";
 import type { Section } from "../forge/jobs";
 import { useIssues } from "../issues";
-import { ago, standing } from "../shared";
+import { ago, Since, standing } from "../shared";
 import { DiskUse } from "../machines/disk";
 import { holdOf, named, reportStates, severities, syncStates, type Word } from "../words";
 
@@ -69,7 +69,7 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, leaves, opens, failed, go }, i) => (
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, finding, leaves, opens, failed, go }, i) => (
         <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={opens} onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
@@ -82,7 +82,7 @@ function Attention() {
           <span>
             <b>{label}</b> {message} {failed && opens && <ErrorLine id={opens} />}
           </span>
-          <small>{since === undefined ? age : ago(now, since)}</small>
+          <small>{machine && finding ? <Since m={machine} of={finding} /> : since === undefined ? age : ago(now, since)}</small>
           <ChevronRight size={14} />
         </button>
       ))}
@@ -220,13 +220,23 @@ function Fleet() {
   );
 }
 
-/** The fleet and its jobs in four figures, each a way into the page behind it. */
-function Summary() {
-  const { open, visit, devices, workload, jobs, now } = useHub();
+/** The failures of the last hour as Overview and Forge show them: red until each one has passed since or was dismissed. */
+export function useFailures() {
+  const { workload, jobs, now } = useHub();
   const asking = unsettled(jobs, useDismissed(), now).length;
   // The hub sends only its newest finished jobs, and an older failure among them could still ask.
   const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
-  const { workers, running, publishing, queued, failed, used, slots } = workload;
+  const { failed } = workload;
+  const settled = known >= failed && !asking;
+  const red = failed > 0 && !settled;
+  return { failed, settled: failed > 0 && settled, color: red ? "var(--red)" : undefined, tone: red ? "red" : undefined };
+}
+
+/** The fleet and its jobs in four figures, each a way into the page behind it. */
+function Summary() {
+  const { open, visit, devices, workload, jobs } = useHub();
+  const failures = useFailures();
+  const { workers, running, publishing, queued, used, slots } = workload;
   const history = useJobHistory();
   const connected = devices.filter((m) => !reportsOnly(m.host));
   if (!connected.length || !workers.length) {
@@ -271,12 +281,12 @@ function Summary() {
       />
       <Metric
         icon={Warning}
-        color={failed ? "var(--red)" : undefined}
+        color={failures.color}
         label="Failures"
-        value={failed}
+        value={failures.failed}
         unit="failed"
-        sub={failed && known >= failed && !asking ? "In the last hour, all settled since" : "In the last hour"}
-        tone={failed ? "red" : undefined}
+        sub={failures.settled ? "In the last hour, all settled since" : "In the last hour"}
+        tone={failures.tone}
         onClick={() => show("Failed")}
       />
     </section>

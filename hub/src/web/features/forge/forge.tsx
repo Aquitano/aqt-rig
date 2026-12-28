@@ -9,7 +9,7 @@ import { Flow } from "./flow";
 import { LastHour } from "./heat";
 import { Jobs, QueueDialog, sections } from "./jobs";
 import { workerStates } from "../words";
-import { Onboarding } from "../overview/overview";
+import { Onboarding, useFailures } from "../overview/overview";
 
 export { JobDialog } from "./jobs";
 
@@ -54,7 +54,8 @@ function NoOffers() {
 
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject, queue: listed, setQueue } = useHub();
-  const { workers, running, publishing, queued, failed, slots, used, recipes } = workload;
+  const { workers, running, publishing, queued, slots, used, recipes } = workload;
+  const failures = useFailures();
   const [filter, setFilter] = useChoice("workers", "forge.filter", filters);
   const [order, setOrder] = useChoice("order", "forge.order", orders);
   const [map, setMap] = useChoice("map", mapKey, maps);
@@ -114,15 +115,15 @@ export function Forge() {
         <Metric icon={Clock} label="Queue" value={queued} unit="waiting" onClick={() => setQueue("Queued")} />
         <Metric
           icon={Warning}
-          color={failed ? "var(--red)" : undefined}
+          color={failures.color}
           label="Last hour"
-          value={failed}
-          unit="failed"
-          tone={failed ? "red" : undefined}
+          value={failures.failed}
+          unit={failures.settled ? "failed, all settled" : "failed"}
+          tone={failures.tone}
           onClick={() => setQueue("Failed")}
         />
         <Metric icon={Pulse} label="Slots" value={used} unit={`/ ${slots} busy`} />
-        <div className="tw:grid tw:justify-items-end tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
+        <div className="tw:grid tw:justify-items-center tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
           <button type="button" className="action primary" onClick={() => open("Send job")} disabled={!recipes.length}>
             <Plus size={16} /> Send job
           </button>

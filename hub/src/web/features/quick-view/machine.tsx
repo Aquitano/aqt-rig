@@ -25,7 +25,7 @@ import { act, dismiss, flipped, message, offerOf, requests, say, useHub } from "
 import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
-import { ago, GuideLink, reportLine, standing } from "../shared";
+import { ago, GuideLink, reportLine, reportQuery, seen, Since, standing } from "../shared";
 import { span, stamp } from "../time";
 import {
   applyStates,
@@ -53,17 +53,17 @@ function Findings({ m }: { m: Device }) {
   const { now } = useHub();
   const aliveAt = aliveSince(m.host);
   const problems = [
-    ...m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding), message: cause(finding) })),
-    ...(m.memoryFull ? [{ guide: undefined, ...memoryWarning(m, now) }] : []),
+    ...m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding), message: cause(finding), age: <Since m={m} of={finding} /> })),
+    ...(m.memoryFull ? [memoryWarning(m, now)].map((full) => ({ ...full, guide: undefined, age: full.since === undefined ? full.age : ago(now, full.since) })) : []),
   ];
   return (
     <>
-      {problems.map(({ icon: Icon, label, severity, since, message: text, code, guide, next, run }, i) => (
+      {problems.map(({ icon: Icon, label, severity, age, message: text, code, guide, next, run }, i) => (
         <div key={i} className={`callout ${severities[severity].tone}`}>
           <Icon size={18} />
           <div>
             <strong>{label}</strong>
-            {since !== undefined && <small>{ago(now, since)}</small>}
+            <small>{age}</small>
             <p>
               {text}
               {code === "offline" && aliveAt !== null && ` The machine still sent a Rig report ${ago(now, aliveAt)}, so only the worker is down.`}
@@ -253,6 +253,7 @@ const Tasks = ({ offers }: { offers: NonNullable<Host["info"]>["offers"] }) => (
 
 /** The projects that wait for the operator, among the machine's problems, because nothing of theirs runs until then. */
 function Awaiting({ host }: { host: Host }) {
+  const { now } = useHub();
   const change = useApproval(host.id);
   const waiting = [...groupBy(host.awaiting ?? [], (o) => o.project)];
   return waiting.map(([project, offers]) => (
@@ -260,6 +261,7 @@ function Awaiting({ host }: { host: Host }) {
       <Anvil size={18} />
       <div>
         <strong>{project} waits for approval</strong>
+        <small>{seen(now, host.seen)}</small>
         <p>
           {host.id} offers its {offers.length === 1 ? "job" : "jobs"} {offers.map((o) => o.task).join(", ")}. Approving lets the
           project run commands there.
@@ -355,8 +357,7 @@ function Rig({ m }: { m: Device }) {
   const { now } = useHub();
   // The whole report is fetched when the machine opens, and again only after a new one arrived.
   const detail = useQuery({
-    queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
-    queryFn: ({ signal }) => requests.host(m.name, signal),
+    ...reportQuery(m),
     placeholderData: (previous) => (previous?.id === m.name ? previous : undefined),
   });
   const report = detail.data?.report ?? null;

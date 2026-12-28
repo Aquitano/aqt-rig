@@ -187,7 +187,8 @@ export function Telemetry() {
                 className={`numeric ${syncWord(m).tone}`}
               >
                 {syncWord(m).tone && syncWord(m).label && <span className="tw:block">{syncWord(m).label}</span>}
-                {(m.syncAt !== null || !syncWord(m).label) && ago(now, m.syncAt)}
+                {/* The time of a sync that did not work would read as the age of the problem. */}
+                {!(syncWord(m).tone && syncWord(m).label) && ago(now, m.syncAt)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>

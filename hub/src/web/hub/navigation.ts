@@ -22,12 +22,15 @@ declare module "@tanstack/history" {
     under?: Array<Search>;
     /** Whether this entry stands for a window that is not in the address, such as the search. */
     window?: boolean;
+    /** Whether a link from another view opened the panel, so closing it leads back there. */
+    entered?: boolean;
   }
 }
 
 const places = (search: Search, key: Panel) => Object.keys(search).indexOf(key);
 /** Which list of jobs is open. Its tabs share one sort order. */
 const queueOf = ({ project, queue }: Search) => project ?? (queue && "");
+const isOpen = (search: Search) => panels.some((key) => search[key] !== undefined);
 const same = (a: Search, b: Search, keys: ReadonlyArray<keyof Search>) => keys.every((key) => a[key] === b[key]);
 
 // One for the page, so moves made together by several filters and panels stay one step.
@@ -74,13 +77,17 @@ export function useNavigation() {
         // What a window leads to takes the place of its own entry.
         const over = !!state.window;
         if (page !== from) {
-          void router.navigate({ to: paths[page], search: next, replace: over });
+          void router.navigate({ to: paths[page], search: next, replace: over, state: { entered: isOpen(next) } });
           return;
         }
         if (same(next, search, searchKeys)) {
           if (over && !useSession.getState().panel) {
             router.history.back();
           }
+          return;
+        }
+        if (state.entered && !isOpen(next)) {
+          router.history.back();
           return;
         }
         // A dialog opened here closes by going back to the entry it was opened from, so Back never reopens it.
@@ -101,7 +108,7 @@ export function useNavigation() {
           search: next,
           replace: !opens || over,
           resetScroll: false,
-          state: { under: opens ? [...under, search] : under },
+          state: { under: opens ? [...under, search] : under, entered: !opens && state.entered },
         });
       });
     },
@@ -122,9 +129,11 @@ export function useBackCloses(panel: string | null) {
   const { move } = useNavigation();
   const inHistory = useRouterState({ select: (state) => !!state.location.state.window });
   const had = useRef(false);
+  // The browser goes back a moment after it was asked to. A window opened in between is a new one and gets its own entry.
+  const leaving = useRef(false);
   useEffect(() => {
     if (panel && !inHistory) {
-      if (had.current) {
+      if (had.current && !leaving.current) {
         [...document.querySelectorAll("dialog[open]")].at(-1)?.dispatchEvent(new Event("cancel", { cancelable: true }));
       }
       // A window can ask before it closes, and then it is still there.
@@ -133,7 +142,11 @@ export function useBackCloses(panel: string | null) {
         void router.navigate({ href, state: { under: state.under, window: true }, resetScroll: false });
       }
     } else if (!panel && inHistory) {
+      leaving.current = true;
       move({});
+    }
+    if (!inHistory) {
+      leaving.current = false;
     }
     had.current = !!panel && inHistory;
   }, [panel, inHistory, router, move]);

@@ -4,7 +4,7 @@ import { Copy, type Icon } from "./icons";
 
 import { carryNotice, say, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
-import { heir, takeOrigin } from "./origin";
+import { heir, takeOrigin, placeOf } from "./origin";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
 
@@ -110,6 +110,7 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
+  const mark = useRef<HTMLStyleElement>(null);
   // A layout effect cleans up while the dialog is still in the document. Only then does close() return focus to
   // the control that opened it.
   useLayoutEffect(() => {
@@ -122,6 +123,11 @@ export function Dialog({
         over.close();
         over.showModal();
       }
+    }
+    // Marks its entry in the list behind it, also when J and K go on.
+    const own = placeOf(dialog) ?? dialog.dataset.shows;
+    if (own && mark.current) {
+      mark.current.textContent = `[data-opens="${CSS.escape(own)}"] { --marked: var(--blue); background: var(--current) }`;
     }
     const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? dialog;
     (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
@@ -166,8 +172,7 @@ export function Dialog({
       }}
     >
       {children}
-      {/* Marks the entry it shows in the list behind it, also when J and K go on. */}
-      {shows && <style>{`[data-opens="${CSS.escape(shows)}"] { background: var(--current); box-shadow: inset 3px 0 0 var(--blue) }`}</style>}
+      <style ref={mark} />
     </dialog>
   );
 }

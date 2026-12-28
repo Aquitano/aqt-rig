@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
+import type { Finding, HostDetail } from "../../contract";
 import type { Worker } from "../../domain/work";
-import { paths, useFilter, useForgotten, useHub, type Page } from "../hub";
+import { paths, requests, useFilter, useForgotten, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
 import { reportStates, severities, type Word } from "./words";
@@ -44,6 +46,34 @@ export function useMachines(pool?: ReadonlyArray<Device>) {
 }
 
 export const ago = (now: number, at: number | null) => age(at === null ? Infinity : (now - at) / 1000);
+
+/** Stands for the age of a problem nobody knows the start of: whether it is so now, or when that was last seen. */
+export const seen = (now: number, at: number | null) => (at !== null && now - at < 60_000 ? "Now" : `Seen ${ago(now, at)}`);
+
+/** The machine's whole report, read when it is needed and again only after a new one arrived. */
+export const reportQuery = (m: Device) =>
+  queryOptions({
+    queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
+    queryFn: ({ signal }) => requests.host(m.name, signal),
+  });
+
+/** Since when a report says that a finding lasts, or null. */
+function startIn(report: HostDetail["report"], code: string) {
+  if (!report || !("health" in report)) {
+    return null;
+  }
+  const at = code.startsWith("sync") ? report.sync.last_ok_at : code === "upgrade-failed" ? report.upgrade.at : code === "apply-failed" ? report.apply.at : null;
+  return at ? Date.parse(at) : null;
+}
+
+/** How long a problem of a machine lasts, the same on Overview and in its panel. */
+export function Since({ m, of }: { m: Device; of: Finding }) {
+  const { now } = useHub();
+  const rig = of.source === "rig";
+  const { data } = useQuery({ ...reportQuery(m), enabled: rig && of.since === undefined });
+  const start = of.since ?? (rig && data ? startIn(data.report, of.code) : null);
+  return start === null ? seen(now, (rig ? m.host.lastReport?.at : m.host.seen) ?? null) : ago(now, start);
+}
 
 /** Where a machine's rig reports stand, with how long ago the hub last heard of one. */
 export function reportLine(report: ReportState, now: number) {

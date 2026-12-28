@@ -6,7 +6,7 @@ import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
-import { ago } from "./shared";
+import { seen } from "./shared";
 import { jobStates } from "./words";
 
 export type Issue = {
@@ -18,6 +18,8 @@ export type Issue = {
   label: string;
   message: string;
   since?: number;
+  /** The finding it stands for, which knows its own age. */
+  finding?: Finding;
   /** Stands for the age where nobody knows since when. */
   age?: string;
   /** The machine or job it opens. */
@@ -77,9 +79,7 @@ export function useIssues(): Array<Issue> {
         message: [cause(top), rest.length && `Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.`]
           .filter(Boolean)
           .join(" "),
-        since: top.since,
-        // Nobody may know since when. Then the last report or heartbeat is the last time it was so.
-        age: machine && `Seen ${ago(now, (top.source === "rig" ? machine.host.lastReport?.at : machine.host.seen) ?? null)}`,
+        finding: top,
         go: () => machine && open(machine),
       };
     }),
@@ -107,7 +107,7 @@ export function useIssues(): Array<Issue> {
               opens: machine.name,
               who: machine.name,
               label: "Waits for approval",
-              age: `Seen ${ago(now, machine.host.seen)}`,
+              age: seen(now, machine.host.seen),
               message: `It offers jobs for ${projects.join(", ")}. Open it to approve them.`,
               go: () => open(machine),
             },
@@ -154,7 +154,7 @@ export function useIssues(): Array<Issue> {
               who: name,
               label: issue,
               message: "",
-              age: at ? `Seen ${ago(now, at)}` : undefined,
+              age: at ? seen(now, at) : undefined,
               leaves: true,
               go: () => open(page),
             },

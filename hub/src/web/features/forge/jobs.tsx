@@ -4,9 +4,10 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismissedSince, hasFailed, heldUp, newestRun, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
+import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
 import { ago, Search } from "../shared";
 import { blocks, jobStates, waitWord } from "../words";
@@ -143,7 +144,7 @@ export function Jobs({
         </table>
       </div>
       {sort.waits && (
-        <p className="more muted">
+        <p className="held more muted">
           <Held panel={!limit} />
         </p>
       )}
@@ -197,6 +198,7 @@ function Queue({
   const [match, setMatch] = useFilter("match", remembered, "", isText);
   // The filter ends with its list. The next one can come from a figure such as "1 failed" and must show it.
   useForgotten(remembered);
+  useForgotten(`jobs:${project ?? "queue"}:sort`);
   const { jobs, real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -256,7 +258,7 @@ function Queue({
         list={list}
         project={project}
         empty={history.isPending || failed ? null : match ? (
-          <p className="empty">{deeper ? "Looking through older jobs…" : `No job matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
+          <p className="empty">{deeper ? "Looking through older jobs…" : `No job${section === "All" ? "" : ` under ${section}`} matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
         ) : undefined}
         footer={
           history.isPending ? (
@@ -372,6 +374,11 @@ export function JobDialog({ id }: { id: string }) {
   const follow = useRef(true);
   const job = detail.data;
   const close = () => setJobId(null);
+  // Another run of the same job keeps the place in the list, so J goes on from it.
+  const goTo = (button: Element, run: string) => {
+    keepPlace(button);
+    setJobId(run);
+  };
 
   const state = job?.state;
   const shown = useRef(state);
@@ -387,13 +394,7 @@ export function JobDialog({ id }: { id: string }) {
   const failed = !!job && hasFailed(job);
   const rerun = failed ? rerunOf(job, jobs) : undefined;
   const passed = failed ? passedSince(job, jobs) : undefined;
-  // Run again also comes back in the place of Open the new run, once that one ended.
-  const reruns = !!rerun;
-  useEffect(() => {
-    if (reruns) {
-      return () => void (ended.current = performance.now());
-    }
-  }, [reruns]);
+  const newest = failed ? newestRun(job, jobs) : undefined;
   const next = job && !rerun && !passed && advice.get(job.state);
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
@@ -407,8 +408,8 @@ export function JobDialog({ id }: { id: string }) {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
     }
-    // The lines about Needs attention take height from the output.
-  }, [job?.log, asks, rerun?.id]);
+    // The lines about what became of the job take height from its output.
+  }, [job?.log, asks, rerun?.id, passed?.id, stood?.id, others.length]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
   const alert = problem && (
@@ -453,13 +454,15 @@ export function JobDialog({ id }: { id: string }) {
               {job.state === "cancelling" ? "Cancelling…" : "Cancel job"}
             </Twice>
           )}
-          {rerun ? (
-            <button type="button" className="action primary" data-key="r" onClick={() => setJobId(rerun.id)}>
-              Open the new run
-            </button>
-          ) : (
+          {!rerun && (
             // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
-            <RunAgain job={job} meant={() => performance.now() - ended.current > 1500} />
+            <RunAgain job={job} quiet={!!newest} meant={() => performance.now() - ended.current > 1500} />
+          )}
+          {/* It keeps its place and its meaning when that run ends. */}
+          {newest && (
+            <button type="button" className="action primary" data-key={rerun ? "r" : undefined} aria-label="Open the newest run" onClick={(event) => goTo(event.currentTarget, newest.id)}>
+              Newest run
+            </button>
           )}
         </>
       }
@@ -472,9 +475,11 @@ export function JobDialog({ id }: { id: string }) {
           {passed && (
             <li>
               This commit passed {ago(now, passed.finished)}.
-              <button type="button" className="action" onClick={() => setJobId(passed.id)}>
-                Open that run
-              </button>
+              {passed !== newest && (
+                <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, passed.id)}>
+                  Open that run
+                </button>
+              )}
             </li>
           )}
           {asks && (
@@ -488,7 +493,7 @@ export function JobDialog({ id }: { id: string }) {
           {stood && (
             <li>
               You dismissed a later failure of this commit.
-              <button type="button" className="action" onClick={() => setJobId(stood.id)}>
+              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, stood.id)}>
                 Open that run
               </button>
             </li>
@@ -498,7 +503,7 @@ export function JobDialog({ id }: { id: string }) {
               Also failed
               <span>
                 {others.slice(0, 3).map((other) => (
-                  <button type="button" className="blue" key={other.id} onClick={() => setJobId(other.id)}>
+                  <button type="button" className="blue" key={other.id} onClick={(event) => goTo(event.currentTarget, other.id)}>
                     {other.commit.slice(0, 8)}, {ago(now, other.created)}
                   </button>
                 ))}
@@ -691,7 +696,7 @@ function JobFacts({ job }: { job: Job }) {
 }
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
-function RunAgain({ job, meant }: { job: Job; meant: () => boolean }) {
+function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
   const { devices, submit } = useHub();
   const sending = useMutation({
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
@@ -720,10 +725,15 @@ function RunAgain({ job, meant }: { job: Job; meant: () => boolean }) {
       {reason && <small>{reason}</small>}
       <button
         type="button"
-        className="action primary"
+        className={quiet ? "action" : "action primary"}
         data-key="r"
         disabled={reason !== null || sending.isPending}
-        onClick={() => meant() && sending.mutate()}
+        onClick={(event) => {
+          if (meant()) {
+            keepPlace(event.currentTarget);
+            sending.mutate();
+          }
+        }}
       >
         Run again
       </button>

@@ -77,6 +77,18 @@ function near({ entries, at }: Origin, by: 1 | -1) {
   return by > 0 ? entries.findIndex((entry, i) => i > at && next(entry)) : entries.findLastIndex((entry, i) => i < at && next(entry));
 }
 
+/** The next dialog takes the place of the one around `inside` in its list, as a new run does of the job it repeats. */
+export function keepPlace(inside: Element) {
+  const dialog = inside.closest<HTMLElement>("dialog");
+  pressed = (dialog && originOf(dialog)) ?? null;
+}
+
+/** What the entry opens that a dialog belongs to. */
+export function placeOf(dialog: HTMLElement) {
+  const origin = originOf(dialog);
+  return origin && opens(origin.entries[origin.at]);
+}
+
 /** Where focus goes when a dialog closes: to its own entry, or to the next one when that left the list. */
 export function heir(dialog: HTMLElement) {
   const origin = originOf(dialog);
