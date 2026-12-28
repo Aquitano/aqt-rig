@@ -720,6 +720,7 @@ fn Test_s93_marked_link_an_app_replaced_travels() {
     a.sync();
     assert_eq!((a.live("rc"), a.read("config")), ("draft".into(), "initial".into()));
 
+    assert!(!a.expect(&["status"], 0).contains("in the way"));
     age(&rc);
     a.expect(&["sync", "--dry-run"], 0);
     assert!(!is_link(&rc));
@@ -755,6 +756,45 @@ fn Test_s94_replaced_link_never_undoes_another_machine() {
     b.sync();
     assert!(is_link(&rc));
     assert_eq!(b.live("rc"), "here again");
+}
+
+#[test]
+fn Test_s98_replaced_link_never_overwrites_a_draft() {
+    let m = Machine::single(MARK);
+    m.apply();
+    m.put("config", "draft of the owner");
+    m.sync();
+    let rc = m.home.join("rc");
+    app_replaces(&rc, "app");
+    age(&rc);
+    m.sync();
+    assert_eq!((m.live("rc"), m.read("config")), ("app".into(), "draft of the owner".into()));
+    age(&m.repo.join("config"));
+    m.sync();
+    m.sync();
+    assert_eq!(m.read("config"), "app");
+    assert!(m.git(&["log", "-p"]).contains("+draft of the owner"));
+}
+
+#[test]
+fn Test_s99_replaced_link_that_is_no_longer_declared_stays() {
+    let (a, b) = Machine::pair(MARK);
+    a.apply();
+    b.apply();
+    let rc = a.home.join("rc");
+    app_replaces(&rc, "mine");
+    age(&rc);
+    a.put("other", "other");
+    a.declare(&MARK.replace("\"config\"", "\"other\""));
+    a.publish();
+    a.sync();
+    a.sync();
+    assert_eq!((a.live("rc"), a.read("config")), ("mine".into(), "initial".into()));
+    a.declare("");
+    a.publish();
+    a.sync();
+    b.sync();
+    assert_eq!((a.live("rc"), b.read("config")), ("mine".into(), "initial".into()));
 }
 
 #[test]

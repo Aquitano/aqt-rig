@@ -112,11 +112,13 @@ where
     let scheduled = !problems.is_empty() || !managers.is_empty();
     let Decided { choice, files, skills, replaced } = config;
     let mut apply = Apply::new(state.apply.as_ref(), repo, home);
-    for path in replaced {
-        if !apply.in_the_way.contains(&path) {
-            apply.in_the_way.push(path);
-        }
-    }
+    // What is there now counts, and not what the last apply met.
+    let in_place = own_paths(&state.links);
+    apply.in_the_way.retain(|path| {
+        !in_place.contains(path) && !replaced.iter().any(|(replaced, _)| replaced == path)
+    });
+    let needs_a_person = replaced.into_iter().filter(|(_, needs_a_person)| *needs_a_person);
+    apply.in_the_way.extend(needs_a_person.map(|(path, _)| path));
     Ok(Facts {
         machine: Machine {
             name: request.hostname.into(),
@@ -255,8 +257,9 @@ struct Decided {
     choice: Result<Option<Choice>, String>,
     files: Result<Vec<FileDifference>, String>,
     skills: Result<Vec<Agent>, String>,
-    /// The links that something real took the place of since, but for what the next sync takes back.
-    replaced: Vec<PathBuf>,
+    /// The links that something real took the place of, and whether a person has to look: sync takes back
+    /// the others.
+    replaced: Vec<(PathBuf, bool)>,
 }
 
 impl Decided {
@@ -274,13 +277,17 @@ impl Decided {
                 )
             }
         };
-        let marks = config.shared().map(|shared| shared.marks).unwrap_or_default();
-        let links = state.replaced_links(&request.place.repo.path).into_iter();
-        let replaced = links.filter(|link| {
-            link.how == Replaced::Diverged
-                || !marks.iter().any(|mark| link.source.is_or_is_in(mark))
+        let Place { home, repo, .. } = request.place;
+        let chosen = choice.as_ref().ok().and_then(Option::as_ref);
+        let plan = chosen.and_then(|choice| config.plan(&choice.profile, request.os).ok());
+        let links = state.replaced_links(&repo.path).into_iter();
+        let replaced = links.map(|link| {
+            let is_file = matches!(link.how, Replaced::Same | Replaced::Newer);
+            let is_shared =
+                plan.as_ref().is_some_and(|plan| link.is_shared(plan, home, &repo.path));
+            (links::clean(&link.record.path), !(is_file && is_shared))
         });
-        let replaced = replaced.map(|link| link.record.path.clone()).collect();
+        let replaced = replaced.collect();
         Self { choice, files, skills, replaced }
     }
 }

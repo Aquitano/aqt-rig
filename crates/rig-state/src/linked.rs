@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use rig_config::{CallKind, Plan, expand_home};
 use rig_native::hex;
-use rig_native::links::{canonical, is_link, same_place, still_made};
+use rig_native::links::{canonical, clean, is_link, reach, same_place, still_made};
 use rig_native::records::LinkRecord;
 use rig_sync::RepoPath;
 use sha2::{Digest, Sha256};
@@ -22,6 +23,8 @@ pub enum Replaced {
     Newer,
     /// The repo's file changed too, or nothing tells that it did not.
     Diverged,
+    /// One of the two is a folder, or anything else that is no file.
+    NoFile,
 }
 
 pub struct ReplacedLink<'a> {
@@ -29,6 +32,23 @@ pub struct ReplacedLink<'a> {
     /// The file of the repo the link led to.
     pub source: RepoPath,
     pub how: Replaced,
+}
+
+impl ReplacedLink<'_> {
+    /// Whether sync may take the file here into the repo: the profile declares this very link with
+    /// `sync: true`, and aqt-rig may put a link there.
+    pub fn is_shared(&self, plan: &Plan, home: &Path, repo: &Path) -> bool {
+        let path = clean(&self.record.path);
+        let is_declared = plan.calls.iter().any(|call| match &call.kind {
+            CallKind::Link(link) => {
+                link.sync
+                    && RepoPath::from(link.source.as_str()) == self.source
+                    && clean(&expand_home(Path::new(&link.target), home)) == path
+            }
+            CallKind::File(_) | CallKind::Step(_) | CallKind::Clean(_) => false,
+        });
+        is_declared && reach(&path, home, home, repo).is_ok()
+    }
 }
 
 impl State {
@@ -70,7 +90,7 @@ impl State {
         }
         let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
         if !found.is_file() || !is_file(source) {
-            return Some(Replaced::Diverged);
+            return Some(Replaced::NoFile);
         }
         let (live, kept) = (fs::read(path).ok()?, fs::read(source).ok()?);
         Some(self.compare_content(record, &live, &kept))
@@ -85,6 +105,15 @@ impl State {
             Replaced::Newer
         } else {
             Replaced::Diverged
+        }
+    }
+}
+
+impl State {
+    /// Remembers that the repo's file of a link holds `data` now, before the link is back.
+    pub fn note_content(&mut self, record: &LinkRecord, data: &[u8]) {
+        if let Some(path) = record.path.to_str() {
+            self.linked.insert(path.to_owned(), content_hash(data));
         }
     }
 }

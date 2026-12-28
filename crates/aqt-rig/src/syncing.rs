@@ -10,7 +10,7 @@ use rig_config::{
 };
 use rig_files::{AppChanged, SettingsError};
 use rig_native::doc::Value;
-use rig_state::{Remembered as Saved, WantedRelease, load};
+use rig_state::{Remembered as Saved, State as Kept, WantedRelease, load, update};
 use rig_status::held_text;
 use rig_sync::{
     Checkout, Code, Git, Host, Outgoing, PlansSync, RepoPath, Revision, RevisionView, Scope,
@@ -237,11 +237,37 @@ impl Host for Syncing<'_, '_> {
         Scope::read(self.repo(), shared.skill_folders, shared.marks).map_err(|error| failed(&error))
     }
 
-    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
-        let now = self.session.now().time();
-        let take =
-            TakeBack { place: &self.place, marks: &scope.marks, now, is_preview: self.dry_run };
-        for (target, source, became) in take.run().map_err(|error| failed(&error))? {
+    fn take_back(&mut self) -> Result<(), Stopped> {
+        let folder = self.session.state();
+        if !self.dry_run {
+            update(&folder, Kept::note_linked).map_err(|error| failed(&error))?;
+        }
+        let state = load(&folder).map_err(|error| failed(&error))?;
+        // The records say what this machine links only while the last apply was of this commit.
+        let head = self.git.head().map_err(|error| failed(&error))?;
+        let last = state.apply.as_ref().and_then(Saved::read);
+        let is_current = last.is_some_and(|last| {
+            last.head == head && last.error.is_none() && last.held_back.is_empty()
+        });
+        if !is_current || state.replaced_links(&self.place.repo.path).is_empty() {
+            return Ok(());
+        }
+        let os = self.session.os();
+        let plan = self.config.as_ref().and_then(|config| {
+            let choice = config.choose_profile(&self.remembered, os).ok()??;
+            config.plan(&choice.profile, os).ok()
+        });
+        // The apply says why there is no plan.
+        let Some(plan) = plan else { return Ok(()) };
+        let changes = self.git.local_changes().map_err(|error| failed(&error))?;
+        let take = TakeBack {
+            place: &self.place,
+            plan: &plan,
+            is_draft: &|path| changes.iter().any(|change| change.path == *path),
+            now: self.session.now().time(),
+            is_preview: self.dry_run,
+        };
+        for (target, source, became) in take.run(&state) {
             tell_taken(&mut self.session.screen, &target, &source, became, self.dry_run);
         }
         Ok(())
@@ -345,9 +371,11 @@ fn tell_taken(
             screen.ok("link", format!("{was} that holds what {source} does; {would}linked again"));
         }
         TakenBack::Waits => {
-            screen.info("link", format!("{was} within the quiet period; a later sync takes it"));
+            let why = "it or the repo's file changed a moment ago, so a later sync takes it";
+            screen.info("link", format!("{was}; {why}"));
         }
         TakenBack::Diverged => screen.warn("link", format!("{was}, and {source} may have changed since; both are kept. To keep the app's, copy it over {source}, and the next sync links it again")),
+        TakenBack::NoFile => screen.warn("link", format!("{target}: something that is no single file replaced the link, and both are kept; merge it into {source}, move it away, and run aqt-rig apply")),
         TakenBack::Failed(why) => screen.warn("link", format!("{was}, which stays: {why}")),
     }
 }

@@ -74,8 +74,8 @@ pub trait Host {
     /// Reads what the config says about skills and marks.
     fn scope(&mut self) -> Result<Scope, Stopped>;
     /// Brings changes that apps saved beside a marked file into the repo, before sync looks for what
-    /// to commit.
-    fn take_back(&mut self, _: &Scope) -> Result<(), Stopped> {
+    /// to commit. It comes after [`Host::scope`].
+    fn take_back(&mut self) -> Result<(), Stopped> {
         Ok(())
     }
     /// Whether this release may use the repo at a revision with this `rig.yaml`.
@@ -199,8 +199,8 @@ impl<H: Host, S: SyncSource> Host for Previewed<'_, H, S> {
         self.host.scope()
     }
 
-    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
-        self.host.take_back(scope)
+    fn take_back(&mut self) -> Result<(), Stopped> {
+        self.host.take_back()
     }
 
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped> {
@@ -236,7 +236,7 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
         };
         self.report.local_only = remote.is_none();
         let scope = self.steps.host(H::scope)?;
-        self.steps.host(|host| host.take_back(&scope))?;
+        self.steps.host(H::take_back)?;
         let head = self.commit(&scope, head)?;
         if remote.is_none() {
             self.steps.tell(Step::StaysLocal);

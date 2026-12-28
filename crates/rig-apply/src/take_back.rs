@@ -5,10 +5,11 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
+use rig_config::Plan;
 use rig_native::atomic::{ChangeError, replace_checked};
-use rig_native::links::{self, Action, Found, Input, LinkError, Want, display, in_home};
+use rig_native::links::{self, Action, Found, Input, LinkError, Want, display};
 use rig_native::records::{LinkRecord, StateError, StateFolder};
-use rig_state::{Replaced, State, load, update};
+use rig_state::{Replaced, State, update};
 use rig_sync::{QUIET, RepoPath};
 use rig_tools::Place;
 
@@ -19,17 +20,21 @@ pub enum TakenBack {
     Taken,
     /// Both held the same, and the link is back.
     LinkedAgain,
-    /// It changed within the quiet period.
+    /// It changed within the quiet period, or the repo's file has a change that is not committed yet.
     Waits,
     /// Nothing changed, since the repo's file may have a change that this one lacks.
     Diverged,
+    /// One of the two is a folder, which nothing here merges.
+    NoFile,
     Failed(String),
 }
 
 pub struct TakeBack<'a> {
     pub place: &'a Place,
-    /// What sync may commit by itself. Any other link stays replaced until someone decides.
-    pub marks: &'a [RepoPath],
+    /// What the profile of this machine declares.
+    pub plan: &'a Plan,
+    /// Whether a file of the repo has a change that is not committed. Taking the app's file would lose it.
+    pub is_draft: &'a dyn Fn(&RepoPath) -> bool,
     pub now: SystemTime,
     pub is_preview: bool,
 }
@@ -40,43 +45,39 @@ enum Failure {
     Link(#[from] LinkError),
     #[error(transparent)]
     Change(#[from] ChangeError),
+    #[error(transparent)]
+    State(#[from] StateError),
     #[error("read it: {0}")]
     Read(#[from] std::io::Error),
 }
 
 impl TakeBack<'_> {
-    /// Looks at every replaced link of a marked file. Each comes with its target and its file in the
-    /// repo.
-    pub fn run(&self) -> Result<Vec<(String, RepoPath, TakenBack)>, StateError> {
+    /// Looks at every replaced link that the profile marks with `sync: true`. Each comes with its target
+    /// and its file in the repo.
+    pub fn run(&self, state: &State) -> Vec<(String, RepoPath, TakenBack)> {
         let Place { home, repo, .. } = self.place;
-        let folder = StateFolder::of(home);
-        if !self.is_preview {
-            update(&folder, State::note_linked)?;
-        }
-        let state = load(&folder)?;
         let mut done = Vec::new();
         for replaced in state.replaced_links(&repo.path) {
             let path = &replaced.record.path;
-            let is_marked = self.marks.iter().any(|mark| replaced.source.is_or_is_in(mark));
-            if !is_marked || !in_home(path, home).unwrap_or(false) {
+            if !replaced.is_shared(self.plan, home, &repo.path) {
                 continue;
             }
+            let loses_draft = replaced.how == Replaced::Newer && (self.is_draft)(&replaced.source);
+            let waits = loses_draft || !self.is_quiet(path);
             let became = match replaced.how {
+                Replaced::NoFile => TakenBack::NoFile,
                 Replaced::Diverged => TakenBack::Diverged,
-                Replaced::Same | Replaced::Newer if !self.is_quiet(path) => TakenBack::Waits,
+                Replaced::Same | Replaced::Newer if waits => TakenBack::Waits,
                 Replaced::Same if self.is_preview => TakenBack::LinkedAgain,
                 Replaced::Newer if self.is_preview => TakenBack::Taken,
                 Replaced::Same | Replaced::Newer => {
-                    let took = self.take(&state, replaced.record, &replaced.source);
+                    let took = self.take(state, replaced.record, &replaced.source);
                     took.unwrap_or_else(|failure| TakenBack::Failed(failure.to_string()))
                 }
             };
             done.push((display(path, home), replaced.source, became));
         }
-        if !self.is_preview && !done.is_empty() {
-            update(&folder, State::note_linked)?;
-        }
-        Ok(done)
+        done
     }
 
     fn is_quiet(&self, path: &Path) -> bool {
@@ -109,9 +110,9 @@ impl TakeBack<'_> {
             recorded: std::slice::from_ref(record),
             skills: false,
         })?;
-        let Some(entry) = plan.entries.first_mut() else { return Ok(TakenBack::Diverged) };
+        let Some(entry) = plan.entries.first_mut() else { return Ok(TakenBack::Waits) };
         if !matches!(entry.action, Action::InTheWay(Found::RealFile)) {
-            return Ok(TakenBack::Diverged);
+            return Ok(TakenBack::Waits);
         }
         entry.action = Action::Relink;
         for entry in &plan.entries {
@@ -120,10 +121,11 @@ impl TakeBack<'_> {
         let changed_at = fs::metadata(&record.path)?.modified()?;
         let (live, kept) = (fs::read(&record.path)?, fs::read(&record.source)?);
         let took = match state.compare_content(record, &live, &kept) {
-            Replaced::Diverged => return Ok(TakenBack::Diverged),
+            Replaced::Diverged | Replaced::NoFile => return Ok(TakenBack::Diverged),
             Replaced::Same => TakenBack::LinkedAgain,
             Replaced::Newer => {
                 replace_checked(&record.source, Some(&kept), &live)?;
+                update(&StateFolder::of(home), |state| state.note_content(record, &live))?;
                 // The quiet period counts from the app's save. Without this it only starts over.
                 let written = fs::File::options().write(true).open(&record.source);
                 let _ = written.and_then(|file| file.set_modified(changed_at));
@@ -133,6 +135,10 @@ impl TakeBack<'_> {
         for outcome in plan.execute(false) {
             if let Some(error) = outcome.error() {
                 return Ok(TakenBack::Failed(error.to_string()));
+            }
+            // The app saved once more, and the next sync takes that.
+            if matches!(outcome.entry.action, Action::InTheWay(_)) {
+                return Ok(TakenBack::Waits);
             }
         }
         Ok(took)
