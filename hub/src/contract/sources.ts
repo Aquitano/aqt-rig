@@ -14,10 +14,8 @@ const usage = {
   costUsd: Schema.Finite,
 };
 const statsFields = {
-  generatedAt: Schema.String,
   overall: record({
     ...usage,
-    reasoningTokens: Schema.Finite,
     unpricedRequests: Schema.Finite,
     conversations: Schema.Finite,
   }),

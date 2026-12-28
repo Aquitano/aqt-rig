@@ -326,10 +326,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
       r.body ->> '$.sync.last_attempt_at' AS syncAt, r.body ->> '$.apply.state' AS apply,
       r.body ->> '$.timer.state' AS timer, r.body ->> '$.upgrade.state' AS upgrade,
       r.body ->> '$.health.verdict' AS verdict,
-      (SELECT json_group_array(json_object(
-          'severity', CASE value ->> 'severity' WHEN 'failing' THEN 'failing' ELSE 'attention' END,
-          'code', coalesce(value ->> 'code', ''), 'message', coalesce(value ->> 'message', '')))
-        FROM json_each(r.body, '$.health.findings') WHERE type='object') AS reported,
+      r.body -> '$.health.findings' AS reported,
       (SELECT json_group_array(value ->> 'name') FROM json_each(r.body, '$.skills.agents')
         WHERE type='object' AND value ->> 'name' IS NOT NULL) AS folders
       FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,

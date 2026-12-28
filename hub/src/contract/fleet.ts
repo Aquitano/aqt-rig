@@ -5,13 +5,7 @@ import { job } from "./jobs.ts";
 import { heartbeat, inventory, offer } from "./worker.ts";
 
 export type { Status };
-export type Report =
-  | Status
-  | {
-      schema_version: number;
-      machine: Pick<Status["machine"], "id" | "aqt_rig_version">;
-      error: string;
-    };
+export type Report = Status | typeof failed.Type;
 
 export const events = Schema.Literals(["init", "sync", "apply", "upgrade"]);
 export const reportSource = Schema.Literals(["scheduled", "manual"]);
@@ -31,33 +25,18 @@ export const skillAgents = rows({
 });
 const displayed = Schema.Struct({
   schema_version: Schema.Number,
-  machine: Schema.Struct({
-    ...machine,
-    profile: Schema.String,
-    os: Schema.String,
-    aqt_rig_pin: Schema.String,
-    aqt_rig_pin_verdict: Schema.String,
-  }),
+  machine: Schema.Struct({ ...machine, aqt_rig_pin: Schema.String, aqt_rig_pin_verdict: Schema.String }),
   repo: Schema.Struct({ head: Schema.String, branch: Schema.String, unpushed: Schema.Number, behind: Schema.Number }),
-  sync: Schema.Struct({
-    state: Schema.String,
-    last_attempt_at: Schema.NullOr(Schema.String),
-    reason: Schema.NullOr(Schema.Struct({ message: Schema.String })),
-  }),
+  sync: Schema.Struct({ state: Schema.String, last_ok_at: Schema.NullOr(Schema.String) }),
   waiting: Schema.Struct({ files: rows({ path: Schema.String, why: Schema.String }) }),
   apply: Schema.Struct({ state: Schema.String, head: Schema.String }),
   files: Schema.Struct({ differ: rows({ path: Schema.String, difference: Schema.String }) }),
-  skills: Schema.Struct({ agents: skillAgents }),
   upgrade: Schema.Struct({
-    state: Schema.String,
+    at: Schema.NullOr(Schema.String),
     managers: rows({ manager: Schema.String, outcome: Schema.String, message: Schema.optional(Schema.String) }),
   }),
-  timer: Schema.Struct({ state: Schema.String }),
   extensions: Schema.Struct({ failed: rows({ name: Schema.String, error: Schema.String }) }),
-  health: Schema.Struct({
-    verdict,
-    findings: rows({ severity: Schema.optional(severity), code: Schema.String, message: Schema.String }),
-  }),
+  health: Schema.ObjectKeyword,
 });
 const readable = Schema.is(Schema.Union([displayed, failed]));
 
@@ -67,15 +46,14 @@ export const report = Schema.declare<Report>((value): value is Report => readabl
   expected: "a rig report",
 });
 
-const reportEventFields = {
+export const reportEvent = record({
   at: Schema.Finite,
   event: events,
   source: reportSource,
   verdict,
   summary: Schema.String,
   head: Schema.String,
-};
-export const reportEvent = record(reportEventFields);
+});
 export type ReportEvent = typeof reportEvent.Type;
 
 export const schemaVersion = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }));

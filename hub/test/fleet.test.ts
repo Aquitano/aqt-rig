@@ -609,7 +609,7 @@ await test("an oversized request and an unknown API route answer with a JSON err
   assert.deepEqual([page.status, await page.text()], [404, "404 Not Found"]);
 });
 
-type Health = { verdict: string; findings: Array<{ severity?: string; code: string; message: string }> | null };
+type Health = { verdict: string; findings: Array<{ severity: string; code: string; message: string }> | null };
 const status = (id: string, health: Health, timer = "on") => ({
   schema_version: 8,
   machine: { id, aqt_rig_version: "0.9.0", profile: "lin", os: "linux" },
@@ -620,7 +620,7 @@ const status = (id: string, health: Health, timer = "on") => ({
   skills: { agents: null },
   health,
 });
-// A body as the hub stored it, which may predate the current schema. Only the fields the poll reads are set.
+// A body as the hub stored it. Only the fields the poll reads are set.
 const keep = (store: ReturnType<typeof hub>["store"], id: string, at: number, body: ReturnType<typeof status>) =>
   store.db
     .prepare("INSERT INTO reports (id, event, body) VALUES (?,?,?)")
@@ -634,7 +634,6 @@ await test("a Rig finding keeps its own severity next to a different verdict", a
   store.heartbeat("atlas", beat(commit));
   const findings = [
     { severity: "attention", code: "timer-off", message: "The timer is off." },
-    { code: "linger-off", message: "A report from before severities." },
     { severity: "failing", code: "sync-stopped", message: "The sync stopped on a conflict." },
   ];
   keep(store, "atlas", time.now, status("atlas", { verdict: "failing", findings }));
@@ -646,7 +645,6 @@ await test("a Rig finding keeps its own severity next to a different verdict", a
     [
       ["rig", "sync-stopped", "failing", "The sync stopped on a conflict."],
       ["rig", "timer-off", "attention", "The timer is off."],
-      ["rig", "linger-off", "attention", "A report from before severities."],
     ],
   );
 });

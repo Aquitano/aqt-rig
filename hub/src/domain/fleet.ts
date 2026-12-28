@@ -11,15 +11,13 @@ import {
 } from "../contract/index.ts";
 import { autoBadge, badgeOf, colors } from "./identity.ts";
 
-const skillFolders = {
-  "~/.agents/skills": ["Codex", "OpenCode"],
-  "~/.claude/skills": ["Claude"],
-  "~/.config/opencode/skills": ["OpenCode"],
-  "~/.cursor/skills": ["Cursor"],
-  "~/.pi/agent/skills": ["Pi"],
-} as const;
-export type Agent = (typeof skillFolders)[keyof typeof skillFolders][number];
-const agentsByFolder = new Map<string, ReadonlyArray<Agent>>(Object.entries(skillFolders));
+const agentsByFolder = new Map([
+  ["~/.agents/skills", ["Codex", "OpenCode"]],
+  ["~/.claude/skills", ["Claude"]],
+  ["~/.config/opencode/skills", ["OpenCode"]],
+  ["~/.cursor/skills", ["Cursor"]],
+  ["~/.pi/agent/skills", ["Pi"]],
+]);
 
 export type OS = Status["machine"]["os"] | "unknown";
 export const osName = { linux: "Linux", mac: "macOS", windows: "Windows", unknown: "Unknown" } satisfies Record<
@@ -194,8 +192,6 @@ export function device(host: Host, now: number) {
     revision: s?.head.slice(0, 8) || absent,
     version: host.rig?.version || absent,
     sync: s?.sync ?? "never",
-    timer: s?.timer ?? "unknown",
-    upgrade: s?.upgrade ?? "never",
     slots: info?.offers.length ? info.slots : 0,
     reserved: host.reserved || !!(info?.sample.battery && !info.onBattery),
     agents: host.agents,
@@ -265,14 +261,13 @@ export const fleetReport = (hosts: ReadonlyArray<Reporting>, now: number) =>
 type Advice = { message: string; check?: string; guide?: string };
 
 /** Why the hub refused the latest report and what to do on the machine, or on the hub when the sender is newer. */
-export function rejectionAdvice(rejection: ReportRejection, id: string, expected?: number): Advice {
+export function rejectionAdvice(rejection: ReportRejection, id: string, expected: number): Advice {
   const sender = rejection.version ? `Rig ${rejection.version}` : "Rig";
   switch (rejection.reason) {
     case "schema": {
       const sent = rejection.schema;
-      if (sent === undefined || expected === undefined) {
-        const wants = expected === undefined ? "" : ` Argus expects schema ${expected}.`;
-        return { message: `${sender} sent a schema Argus cannot read.${wants}`, check: "aqt-rig --version" };
+      if (sent === undefined) {
+        return { message: `${sender} sent a schema Argus cannot read. Argus expects schema ${expected}.`, check: "aqt-rig --version" };
       }
       if (sent === expected) {
         return {
@@ -339,7 +334,7 @@ export type Facts = Pick<Host, "id" | "seen" | "info" | "interval" | "rig" | "la
 };
 
 /** A machine's findings at `now`: the hub's own in a fixed order, then the report's, failing ones first. */
-export function issues(facts: Facts, now: number, reportSchema?: number): Array<Finding> {
+export function issues(facts: Facts, now: number, reportSchema: number): Array<Finding> {
   const { id, seen, info, rig, lastReport } = facts;
   const found: Array<Finding> = [];
   const add = (code: HubCode, details: Advice & { since?: number }) =>

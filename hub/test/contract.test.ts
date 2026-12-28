@@ -213,8 +213,6 @@ await test("the fleet keeps hub codes closed and a machine's report checks the f
     assert.equal(validReport(report), true);
     assert.equal(shown(report), true);
   }
-  const beforeSeverities = { health: { verdict: "attention", findings: [{ code: "linger-off", message: "" }] } };
-  assert.equal(shown(Object.assign({}, built(schema.oneOf[0], true), beforeSeverities)), true);
   for (const unreadable of [
     { files: undefined },
     { files: { differ: {} } },
@@ -222,8 +220,7 @@ await test("the fleet keeps hub codes closed and a machine's report checks the f
     { waiting: { files: [null] } },
     { extensions: null },
     { extensions: { failed: [{ name: "audit" }] } },
-    { upgrade: { state: "ok", managers: "none" } },
-    { skills: { agents: [{ name: "~/.claude/skills", linked: 1, blocked: false, not_linked: {} }] } },
+    { upgrade: { at: null, managers: "none" } },
   ]) {
     assert.equal(shown(Object.assign({}, built(schema.oneOf[0], true), unreadable)), false, JSON.stringify(unreadable));
   }
