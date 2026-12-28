@@ -29,9 +29,37 @@ export const useSession = create<Session>(() => ({
   badges: {},
 }));
 
+// What was asked for while the browser goes back. That takes it a moment, and the step would take a window or an
+// address from in between back too.
+let waiting: Array<() => void> | null = null;
+
+/** Goes back in the history, and lets what is asked for meanwhile wait until the page shows the result. */
+export function goBack(history: { go: (steps: number) => void }, steps = 1) {
+  waiting ??= [];
+  history.go(-steps);
+  setTimeout(arrived, 500);
+}
+
+/** The page shows where the browser went. */
+export function arrived() {
+  const asked = waiting;
+  waiting = null;
+  asked?.forEach((run) => run());
+}
+
+/** Whether `run` waits for a step back. */
+export function waits(run: () => void) {
+  waiting?.push(run);
+  return waiting !== null;
+}
+
 // Connect may hold a token the hub cannot show again, so it asks before Back closes it, and stays through any other move.
 // What an earlier action said would read as an answer to the next one.
-export const setPanel = (panel: Panel | null) => useSession.setState(panel ? { panel, notice: null } : { panel });
+export function setPanel(panel: Panel | null) {
+  if (!panel || !waits(() => setPanel(panel))) {
+    useSession.setState(panel ? { panel, notice: null } : { panel });
+  }
+}
 
 /** Opens the search over any view or panel, or closes it. A window with a form keeps the page, because a jump would discard it. */
 export function toggleSearch() {

@@ -9,7 +9,7 @@ import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
 import { offerOf, useDismissed } from "./preferences";
-import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, useSession, type Panel } from "./state";
+import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, setPanel, useSession, type Panel } from "./state";
 
 type Section = JobQuery["section"];
 export type Open = (view: Page | Panel | Device) => void;
@@ -98,7 +98,7 @@ function useHubValue(): Hub {
       if (typeof view === "object") {
         setMachineId(view.name);
       } else if (isPanel(view)) {
-        useSession.setState({ panel: view });
+        setPanel(view);
       } else {
         move({ page: view });
       }

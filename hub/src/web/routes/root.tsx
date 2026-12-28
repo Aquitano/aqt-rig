@@ -15,6 +15,7 @@ import {
   pageAt,
   paths,
   sectionOf,
+  arrived,
   trial,
   undoNotice,
   closeSearch,
@@ -59,7 +60,10 @@ function Dialogs() {
   const stack: Array<[string, string]> = JSON.parse(opened);
   // Back and a link leave what the search was opened over. The windows with a form stay until somebody closes them.
   const address = useRouterState({ select: ({ location }) => location.href });
-  useEffect(() => closeSearch, [address]);
+  useEffect(() => {
+    arrived();
+    return closeSearch;
+  }, [address]);
   useBackCloses(panel);
   return (
     <>
