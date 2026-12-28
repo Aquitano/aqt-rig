@@ -31,6 +31,7 @@
 /* The name needs the room more than the number of requests, which the session itself shows. */
 @media (min-width: 761px) and (max-width: 1160px) {
   .steady th:first-child { width: 38% }
+  .steady .sort { white-space: nowrap }
   .steady :is(th, td):nth-child(5) { display: none }
 }
 .records .row:has(button:focus-visible) { background: var(--hover) }
