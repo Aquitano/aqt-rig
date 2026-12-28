@@ -264,6 +264,7 @@ function useEntries(): Array<Entry> {
             refresh();
             return ignored ? `${project} is not approved on ${machine.name}` : `${project} waits for approval on ${machine.name} again`;
           },
+          offerOf(machine.name, project),
         ),
     })),
     ...workload.recipes.map((recipe) => ({
@@ -285,7 +286,7 @@ function useEntries(): Array<Entry> {
         kind: "Action" as const,
         note: held ? "" : pause ? "Already paused by itself. This keeps it so" : "Running jobs finish first",
         typed: true,
-        go: () => act(() => reserve(machine), () => reserve(flipped(machine))),
+        go: () => act(() => reserve(machine), () => reserve(flipped(machine)), machine.name),
       };
     }),
     ...jobs.filter((job, i) => job.finished === null || i < 60).flatMap((job) => {
@@ -338,6 +339,7 @@ function useEntries(): Array<Entry> {
               refresh();
               return `${machine.name} takes jobs of ${project} again. Cancelled ones stay cancelled`;
             },
+            offerOf(machine.name, project),
           ),
       })),
     ),

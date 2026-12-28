@@ -169,7 +169,7 @@ function Forge({ m }: { m: Device }) {
   const { workload, reserve, now, jobs } = useHub();
   const reserving = useMutation({
     // P works from anywhere in the panel, also where this section is out of sight.
-    mutationFn: async () => say(await reserve(m), false, () => act(() => reserve(flipped(m)))),
+    mutationFn: async () => say(await reserve(m), false, () => act(() => reserve(flipped(m)), undefined, m.name), m.name),
   });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
@@ -239,14 +239,13 @@ function useApproval(id: string) {
       // A project just withdrawn is a decision made, not one that waits.
       dismiss(offerOf(id, project), !approved);
       refresh();
-      say(approved ? `Approved ${project} on ${id}` : withdrawn(id, project), false, () =>
-        act(async () => {
-          await requests.approve({ id, project, approved: !approved });
-          dismiss(offerOf(id, project), false);
-          refresh();
-          return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again. Cancelled ones stay cancelled`;
-        }),
-      );
+      const undo = async () => {
+        await requests.approve({ id, project, approved: !approved });
+        dismiss(offerOf(id, project), false);
+        refresh();
+        return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again. Cancelled ones stay cancelled`;
+      };
+      say(approved ? `Approved ${project} on ${id}` : withdrawn(id, project), false, () => act(undo, undefined, offerOf(id, project)), offerOf(id, project));
     },
   });
 }
@@ -297,7 +296,7 @@ function Awaiting({ host }: { host: Host }) {
             // The button goes, so the focus moves to the title of the panel, as when it opens.
             event.currentTarget.closest("dialog")?.querySelector("h2")?.focus({ preventScroll: true });
             dismiss(offerOf(host.id, project));
-            say(`Ignored ${project} on ${host.id}`, false, () => dismiss(offerOf(host.id, project), false));
+            say(`Ignored ${project} on ${host.id}`, false, () => dismiss(offerOf(host.id, project), false), offerOf(host.id, project));
           }}
         >
           Ignore

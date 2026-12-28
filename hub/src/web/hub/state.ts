@@ -12,7 +12,7 @@ export type Panel = (typeof panels)[number];
 export const isPanel = (view: string): view is Panel => panels.some((panel) => panel === view);
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
-export type Notice = { text: string; bad: boolean; undo?: () => void; until: number };
+export type Notice = { text: string; bad: boolean; undo?: () => void; /** What it is about. A later message about the same takes its place. */ about: string; until: number };
 
 type Session = {
   panel: Panel | null;
@@ -77,9 +77,9 @@ export function toggleSearch() {
 }
 
 /** Says for a moment what became of an action whose result may be out of sight. */
-export const say = (text: string, bad = false, undo?: () => void) =>
+export const say = (text: string, bad = false, undo?: () => void, about = text) =>
   useSession.setState({
-    notices: [...undoable().filter((notice) => notice.text !== text).slice(-2), { text, bad, undo, until: Date.now() + (bad || undo ? 9000 : 4000) }],
+    notices: [...undoable().filter((notice) => notice.about !== about).slice(-2), { text, bad, undo, about, until: Date.now() + (bad || undo ? 9000 : 4000) }],
   });
 
 /** Shows the messages again once a panel opened or closed, because their buttons must lie in the topmost one. */
@@ -92,9 +92,9 @@ export function undoNotice(notice: Notice) {
 }
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
-export function act(run: () => Promise<string>, undo?: () => Promise<string>) {
+export function act(run: () => Promise<string>, undo?: () => Promise<string>, about?: string) {
   run().then(
-    (done) => say(done, false, undo && (() => act(undo))),
+    (done) => say(done, false, undo && (() => act(undo, undefined, about)), about),
     (error: unknown) => say(message(error), true),
   );
 }

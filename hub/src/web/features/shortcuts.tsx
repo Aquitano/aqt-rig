@@ -44,7 +44,7 @@ export function useShortcuts() {
     const machine = workload.workers.find((worker) => worker.machine.name === id)?.machine;
     if (key === "p" && devices.some(({ name }) => name === id) && !location.hash.startsWith(`#${paths.Agents}`)) {
       if (machine) {
-        act(() => reserve(machine), () => reserve(flipped(machine)));
+        act(() => reserve(machine), () => reserve(flipped(machine)), machine.name);
       } else {
         say(`${id} takes no jobs, so there is nothing to pause`);
       }
@@ -97,7 +97,7 @@ export function useShortcuts() {
         step(scope, -1);
       }
       dismiss(job.id);
-      say(`Dismissed ${job.project} · ${job.task}`, false, () => dismiss(job.id, false));
+      say(`Dismissed ${job.project} · ${job.task}`, false, () => dismiss(job.id, false), job.id);
     }
   });
   useEffect(() => {
