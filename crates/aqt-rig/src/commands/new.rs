@@ -238,7 +238,7 @@ fn other_profile(remembered: &Remembered, config: &Config, os: Os) -> Option<Oth
 /// chose, so it works from any folder of this shell.
 enum NextSteps {
     /// The preview and the setup, each with what it does.
-    Copy { commands: [(String, String); 2] },
+    Copy { commands: [(String, String); 2], home: String },
     /// A path holds a line break, which a printed command would change.
     ByHand { and_home: &'static str },
 }
@@ -282,7 +282,7 @@ impl NextSteps {
             format!("aqt-rig init{flags}{profile}{no_timer}"),
             format!("sets this machine up{instead}{does}"),
         );
-        Self::Copy { commands: [preview, set_up] }
+        Self::Copy { commands: [preview, set_up], home }
     }
 
     fn lines(&self) -> Vec<String> {
@@ -290,7 +290,7 @@ impl NextSteps {
             Self::ByHand { and_home } => vec![format!(
                 "a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo{and_home}"
             )],
-            Self::Copy { commands } => {
+            Self::Copy { commands, .. } => {
                 let width = commands.iter().map(|(command, _)| command.chars().count()).max();
                 let width = width.unwrap_or_default();
                 let line = |(command, does): &(String, String)| format!("{command:width$}  {does}");
@@ -308,10 +308,15 @@ impl NextSteps {
 
 /// What to paste into a coding agent that sets up or migrates the config, which the skill explains.
 /// README.md shows it for `~/.dotfiles`.
-fn agent_prompt(repo: &Path) -> String {
+fn agent_prompt(repo: &Path, home: &str) -> String {
     let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+    let home = if home.is_empty() {
+        String::new()
+    } else {
+        format!(" Add{home} to every aqt-rig command.")
+    };
     format!(
-        "Set up my config with aqt-rig in {}, and migrate the dotfiles I have. Run `aqt-rig skill print`{shell} first and follow it.",
+        "Set up my config with aqt-rig in {}, and migrate the dotfiles I have. Run `aqt-rig skill print`{shell} first and follow it.{home}",
         repo.display()
     )
 }
@@ -340,8 +345,8 @@ impl Outcome for Started {
         for (at, line) in next.lines().into_iter().enumerate() {
             screen.info(if at == 0 { "next" } else { "" }, line);
         }
-        if let NextSteps::Copy { .. } = next {
-            let prompt = agent_prompt(repo);
+        if let NextSteps::Copy { home, .. } = next {
+            let prompt = agent_prompt(repo, home);
             screen.info("agent", format!("or paste this into a coding agent:\n{prompt}"));
         }
     }

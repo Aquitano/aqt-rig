@@ -6,7 +6,7 @@ use std::process::Command;
 
 fn completed(words: &[&str]) -> String {
     let script = r#"
-source /dev/stdin <<< "$("$PROGRAM" completion bash)"
+eval "$("$PROGRAM" completion bash)"
 COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1))
 "$(complete -p aqt-rig | sed -E 's/.*-F ([^ ]+).*/\1/')" aqt-rig "${@: -1}" "${@: -2:1}"
 echo "${COMPREPLY[*]}""#;
@@ -27,5 +27,7 @@ fn bash_completes_commands_flags_and_words() {
     assert_eq!(completed(&["aqt-rig", "module", "a"]), "add");
     assert_eq!(completed(&["aqt-rig", "self-upgrade", "--dry"]), "--dry-run");
     assert_eq!(completed(&["aqt-rig", "timer", "of"]), "off");
+    assert_eq!(completed(&["aqt-rig", "new", "--skill", ""]), "local global none");
+    assert_eq!(completed(&["aqt-rig", "sync", "--sch"]), "", "a hidden flag");
     assert_eq!(completed(&["aqt-rig", "ho"]), "", "a hidden command");
 }

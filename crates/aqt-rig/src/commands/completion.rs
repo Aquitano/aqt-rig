@@ -15,7 +15,7 @@ impl Command for Completion {
     const DETAILS: &'static str = "Print the script that lets a shell complete aqt-rig with Tab
 
 Add the line for your shell to the file it reads when it starts:
-  bash        ~/.bashrc                   source <(aqt-rig completion bash)
+  bash        ~/.bashrc                   eval \"$(aqt-rig completion bash)\"
   zsh         ~/.zshrc, after compinit    source <(aqt-rig completion zsh)
   fish        ~/.config/fish/config.fish  aqt-rig completion fish | source
   powershell  $PROFILE                    aqt-rig completion powershell | Out-String | Invoke-Expression";

@@ -61,7 +61,15 @@ curl https://mise.run | sh
 ~/.local/bin/mise exec -- aqt-rig init <git-url>
 ```
 
-[Activate mise](https://mise.jdx.dev/getting-started.html) in your shell to run `aqt-rig` by its name. On Windows, install mise with `winget install jdx.mise` first. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
+[Activate mise](https://mise.jdx.dev/getting-started.html) in your shell to run `aqt-rig` by its name. On Windows:
+
+```powershell
+winget install jdx.mise
+mise use -g --pin github:Aquitano/aqt-rig@latest
+mise exec -- aqt-rig init <git-url>
+```
+
+`init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
 
 For help migrating existing dotfiles, use the [setup prompt for a coding agent](#setup-with-a-coding-agent).
 

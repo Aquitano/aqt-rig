@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::builder::{OsStringValueParser, Str, TypedValueParser};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Arg, ArgAction, ArgMatches};
+use clap::{Arg, ArgAction, ArgMatches, ValueHint};
 use rig_apply::Level;
 use serde_json::json;
 
@@ -142,15 +142,25 @@ impl Entry {
 }
 
 impl Entry {
-    /// The command as a shell completes it.
+    /// The command as a shell completes it, without what the help hides.
     fn completed(&self) -> clap::Command {
-        let command = (self.define)(clap::Command::new(self.name())).about(self.about);
+        let defined = (self.define)(clap::Command::new(self.name()));
+        let flags = flags_of(&defined).into_iter().filter(|arg| !arg.is_hide_set()).cloned();
+        let flags = flags.map(|arg| match arg.get_long().map_or(&[][..], words_of) {
+            [] if arg.get_action().takes_values() => arg.value_hint(ValueHint::Other),
+            [] => arg,
+            words => arg.value_parser(words.to_vec()),
+        });
+        let command = clap::Command::new(self.name()).about(self.about).args(flags);
         let command = command.disable_help_subcommand(true);
+        let operand = Arg::new(OPERANDS);
         let command = match self.operands {
-            Operands::OneOf(words) => command.arg(Arg::new(OPERANDS).value_parser(words.to_vec())),
             Operands::None => command,
+            Operands::OneOf(words) => command.arg(operand.value_parser(words.to_vec())),
             Operands::Exactly(_) | Operands::AtMost(_) | Operands::Between(..) | Operands::Any => {
-                command.arg(Arg::new(OPERANDS).num_args(0..).value_hint(clap::ValueHint::AnyPath))
+                let takes_paths = matches!(self.name(), "new" | "init" | "diff" | "why");
+                let hint = if takes_paths { ValueHint::AnyPath } else { ValueHint::Other };
+                command.arg(operand.num_args(0..).value_hint(hint))
             }
         };
         let shown = self.children.iter().filter(|child| !child.is_hidden);
@@ -158,10 +168,22 @@ impl Entry {
     }
 }
 
+/// What a flag takes, where that is one of a few words.
+fn words_of(flag: &str) -> &'static [&'static str] {
+    match flag {
+        "agents" => &crate::example::AGENTS,
+        "skill" => &["local", "global", "none"],
+        "upgrade" => &["none", "mise", "brew-formulae", "all"],
+        "install-tools" => &["ask", "auto", "never"],
+        _ => &[],
+    }
+}
+
 /// The whole command line for a script that completes it.
 pub fn completed() -> clap::Command {
     let global = |arg: Arg| arg.global(true);
-    <Flags as clap::Args>::augment_args(ROOT.completed()).mut_args(global)
+    let version = Arg::new(VERSION).long(VERSION).short('v').action(ArgAction::SetTrue);
+    <Flags as clap::Args>::augment_args(ROOT.completed()).mut_args(global).arg(version)
 }
 
 const OPERANDS: &str = "operands";
