@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, hung, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismissedSince, hasFailed, heldUp, hung, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
@@ -410,6 +410,7 @@ export function JobDialog({ id }: { id: string }) {
   const passed = failed ? passedSince(job, jobs) : undefined;
   const newest = failed ? newestRun(job, jobs) : undefined;
   const pass = failed && !passed ? overtakenBy(job, jobs) : undefined;
+  const before = failed && !passed ? passedBefore(job, jobs) : undefined;
   // R opens the new run while there is one and sends another right after it ended.
   const reruns = !!rerun;
   useEffect(() => {
@@ -434,7 +435,7 @@ export function JobDialog({ id }: { id: string }) {
       log.current.scrollTop = log.current.scrollHeight;
     }
     // The lines about what became of the job take height from its output.
-  }, [job?.log, asks, rerun?.id, passed?.id, pass?.id, stood?.id, others.length]);
+  }, [job?.log, asks, rerun?.id, passed?.id, pass?.id, before?.id, stood?.id, others.length]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
   const alert = problem && (
@@ -495,7 +496,7 @@ export function JobDialog({ id }: { id: string }) {
     >
       {alert}
       <JobFacts job={job} />
-      {failed && (rerun || passed || pass || asks || stood) && (
+      {failed && (rerun || passed || before || pass || asks || stood) && (
         <ul className="stands">
           {rerun && <li>{again(rerun, now)}</li>}
           {passed && (
@@ -506,6 +507,14 @@ export function JobDialog({ id }: { id: string }) {
                   Open that run
                 </button>
               )}
+            </li>
+          )}
+          {before && (
+            <li>
+              This commit passed before, {ago(now, before.finished)} on {before.worker}. The cause may be random, or the machine.
+              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, before.id)}>
+                Open that run
+              </button>
             </li>
           )}
           {pass && (
@@ -578,6 +587,7 @@ export function JobDialog({ id }: { id: string }) {
                 label="Copy for agent"
                 text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed,
                   notes: [
+                    before ? `The same commit passed before on ${before.worker}, so the cause may be random, such as a race, or the machine.` : "",
                     pass ? `A newer commit of the same job, ${pass.commit}, passed, so check first whether the cause is already fixed there.` : "",
                     usual ? `It usually takes ${span(usual.median)}, so it probably hung.` : "",
                   ].filter(Boolean),
@@ -677,12 +687,16 @@ function Wait({ job }: { job: Job }) {
           <ChevronRight size={14} />
         </button>
       ))}
-      {offers.length > 0 && move && (
+      {offers.length > 0 && heldUp(job, workload.workers) && (
         <div className="callout amber tw:mt-3">
           <Clock size={18} />
           <div>
-            <p>It starts once {job.pin} takes jobs again. After a day it is cancelled.</p>
-            {move}
+            <p>It starts once {offers.map(({ worker }) => worker.machine.name).join(" or ")} takes jobs again. After a day it is cancelled.</p>
+            {move || (
+              <p className="next">
+                <b>Next</b> Open the machine above to see what holds it, or cancel this job.
+              </p>
+            )}
           </div>
         </div>
       )}

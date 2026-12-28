@@ -388,7 +388,7 @@ export function Flow({
               <strong>{p.name}</strong>
               <small>
                 {p.active ? `${p.active} active · ` : ""}
-                {!p.active && !p.waiting && isHeld(p.name, workload) ? <span className="amber">Cannot run now</span> : `${p.waiting} waiting`}
+                {!p.active && isHeld(p.name, workload) ? <span className="amber">{p.waiting ? `${p.waiting} waiting, held` : "Cannot run now"}</span> : `${p.waiting} waiting`}
               </small>
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />
