@@ -282,6 +282,35 @@ fn a_step_gets_no_secret() {
     );
 }
 
+/// Varlock calls a value sensitive as long as one it is built from has none, whatever the schema says.
+#[test]
+fn a_value_built_from_an_unset_public_one_waits_for_it() {
+    let step = rig_config::Step {
+        name: "x".into(),
+        env: [(
+            "U".into(),
+            rig_config::Data::Reference(rig_config::Reference::Env {
+                name: "URL".into(),
+                or: None,
+            })
+            .into(),
+        )]
+        .into(),
+        check: bash("true"),
+        run: bash("true"),
+        undo: None,
+    };
+    for (is_sensitive, waits) in [("false", true), ("true", false)] {
+        let printed = format!(
+            r#"{{"config":{{"BAD":{{"isSensitive":{is_sensitive}}},"HOST":{{"isSensitive":true}},"URL":{{"isSensitive":true}}}},
+              "errors":{{"configItems":{{"BAD":"Value is required but is currently empty","HOST":"Dependency BAD is invalid","URL":"Dependency HOST is invalid"}}}}}}"#
+        );
+        let withheld =
+            Step::fill(&step, &values(&Scratch::new(), &printed).known, None).unwrap_err();
+        assert_eq!(matches!(&withheld, rig_config::Withheld::Waits(_)), waits, "{withheld:?}");
+    }
+}
+
 /// A folder outside a checkout has nothing to ignore. When git fails in one, nobody knows.
 #[test]
 fn a_git_that_fails_does_not_say_that_the_values_file_is_ignored() {
