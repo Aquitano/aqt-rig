@@ -397,3 +397,49 @@ fn a_check_that_a_signal_ended_says_nothing_about_its_step() {
     assert!(matches!(ran, Outcome::CheckFailed(StepError::Cut(_))), "{ran:?}");
     assert!(!scratch.repo().join("ran").exists());
 }
+
+#[test]
+fn on_path_passes_without_a_shell_and_only_where_the_shell_passes() {
+    let scratch = Scratch::new();
+    let started = scratch.root.path().join("started");
+    let shell = format!("#!/bin/sh\n: > '{}'\nexec /bin/bash \"$@\"\n", started.display());
+    scratch.write("bin/bash", &shell);
+    for (name, mode) in [("runs", 0o755), ("others", 0o641), ("nobody", 0o644)] {
+        let path = scratch.write(&format!("bin/{name}"), "#!/bin/sh\n");
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    scratch.write("bin/folder/tool", "#!/bin/sh\n");
+    scratch.write("repo/near/relative", "#!/bin/sh\n");
+    let bin = scratch.root.path().join("bin");
+    symlink("runs", bin.join("link")).unwrap();
+    symlink("/no/such/file", bin.join("broken")).unwrap();
+    let place = scratch.place(&[("PATH", &format!("{}:near", bin.display()))]);
+    let passes = |check: &Action| {
+        let step = Step { check, run: &bash("exit 9"), env: Env::new(), last_hash: None };
+        let (http, writers) = (&no_http(), Writers::Own);
+        let done = Runner { place: &place, http, limits: NONE, writers }.run(&step, true);
+        matches!(done, Outcome::Present)
+    };
+    for (name, asks) in [
+        ("runs", false),
+        ("others", false),
+        ("link", false),
+        ("nobody", true),
+        ("folder", true),
+        ("broken", true),
+        ("missing", true),
+        ("", true),
+        ("relative", true),
+        ("near/relative", true),
+        ("folder/tool", true),
+        ("/bin/sh", true),
+        ("/no/such/file", true),
+        ("cd", true),
+        ("if", true),
+    ] {
+        let shell = passes(&bash(&format!("command -v '{name}'")));
+        fs::remove_file(&started).unwrap();
+        assert_eq!(passes(&Action::OnPath(name.into())), shell, "{name}");
+        assert_eq!(fs::remove_file(&started).is_ok(), asks, "{name}");
+    }
+}

@@ -314,6 +314,12 @@ impl Runner<'_> {
                 Why::NotALink(path.clone()),
             ),
             Action::Exists(path) => looked(info(path).is_ok(), Why::DoesNotExist(path.clone())),
+            // `has_command` takes any absolute path as found, and on Windows it and bash disagree.
+            Action::OnPath(name)
+                if cfg!(unix) && !name.contains('/') && self.place.has_command(name) =>
+            {
+                Ok(Checked::Passed)
+            }
             Action::OnPath(name) => {
                 match self.command(
                     &on_path(name),
