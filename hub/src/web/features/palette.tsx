@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
+import type { Finding } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { act, dismiss, flipped, mac, message, offerOf, queryClient, requests, say, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page } from "../hub";
 import { groupBy, hasFailed, heldUp, offersAgain, pauseOf } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
 import { stateOf } from "./forge/jobs";
+import { cause, presentation } from "./findings";
 import { useIssues } from "./issues";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
@@ -90,6 +92,8 @@ const alsoCalled: Partial<Record<Page, string>> = {
   Appearance: "settings theme dark light color",
 };
 
+const codeWords = ({ code }: Finding) => (code.startsWith("disk") ? `${code} full space storage` : code);
+
 /** What a second Enter must confirm before a job goes to machines that take none now. */
 function warnOf(job: { project: string; task: string; commit: string; pin: string | null }, workers: Parameters<typeof heldUp>[1]) {
   return heldUp(job, workers)
@@ -101,7 +105,7 @@ function warnOf(job: { project: string; task: string; commit: string; pin: strin
 }
 
 function useEntries(): Array<Entry> {
-  const { open, visit, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject, setTraceId } = useHub();
+  const { open, visit, findings, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject, setTraceId } = useHub();
   const [theme, setTheme] = useTheme();
   const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
   const waiting = devices.flatMap((machine) =>
@@ -120,13 +124,13 @@ function useEntries(): Array<Entry> {
   const issues = useIssues();
   const dismissed = useDismissed();
   return [
-    ...issues.map(({ key, icon: Icon, who, label, message: text, severity, go }) => ({
+    ...issues.map(({ key, icon: Icon, who, label, message: text, severity, finding, go }) => ({
       key: `problem ${key}`,
       icon: <Icon />,
       label: `${who}: ${label}`,
       kind: "Problem" as const,
       note: text,
-      words: severities[severity].label,
+      words: `${severities[severity].label} ${finding ? codeWords(finding) : ""}`,
       tone: severities[severity].tone,
       typed: true,
       go: () => {
@@ -135,6 +139,26 @@ function useEntries(): Array<Entry> {
         go();
       },
     })),
+    // Overview lists a machine under its worst problem. Here each of the others is found by its own words.
+    ...findings
+      .filter((finding) => !issues.some((issue) => issue.finding === finding))
+      .map((finding) => {
+        const { icon: Icon, label } = presentation(finding);
+        return {
+          key: `finding ${finding.id} ${finding.code}`,
+          icon: <Icon />,
+          label: `${finding.id}: ${label}`,
+          kind: "Problem" as const,
+          note: cause(finding),
+          words: `${severities[finding.severity].label} ${codeWords(finding)}`,
+          tone: severities[finding.severity].tone,
+          typed: true,
+          go: () => {
+            setJobId(null);
+            setMachineId(finding.id);
+          },
+        };
+      }),
     ...devices.map((machine) => {
       const { label, tone } = standing(machine);
       return {
@@ -189,7 +213,7 @@ function useEntries(): Array<Entry> {
       tone: "amber",
       go: () => show(machine),
     })),
-    ...jobs.map((job) => ({
+    ...jobs.map((job, i) => ({
       key: `job ${job.id}`,
       icon: <Clock />,
       label: `${job.project} · ${job.task}`,
@@ -197,6 +221,7 @@ function useEntries(): Array<Entry> {
       words: hasFailed(job) ? "failed" : undefined,
       note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
       tone: stateOf(job, jobs, dismissed).tone,
+      typed: i >= 30,
       go: () => {
         setMachineId(null);
         setJobId(job.id);
@@ -224,32 +249,20 @@ function useEntries(): Array<Entry> {
       warning: "Argus does not know the commands.",
       typed: true,
       go: () =>
-        act(async () => {
-          await requests.approve({ id: machine.name, project, approved: true });
-          dismiss(offerOf(machine.name, project), false);
-          refresh();
-          return `Approved ${project} on ${machine.name}`;
-        }),
-    })),
-    ...devices.flatMap((machine) =>
-      (machine.host.approved ?? []).map((project) => ({
-        key: `withdraw ${project} ${machine.name}`,
-        icon: <X size={16} />,
-        label: `Withdraw ${project} from ${machine.name}`,
-        kind: "Action" as const,
-        note: "It takes no more of its jobs",
-        confirm: `Withdraw ${project} from ${machine.name}?`,
-        warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
-        typed: true,
-        go: () =>
-          act(async () => {
-            await requests.approve({ id: machine.name, project, approved: false });
-            dismiss(offerOf(machine.name, project));
+        act(
+          async () => {
+            await requests.approve({ id: machine.name, project, approved: true });
+            dismiss(offerOf(machine.name, project), false);
             refresh();
-            return `${machine.name} takes no more jobs of ${project}`;
-          }),
-      })),
-    ),
+            return `Approved ${project} on ${machine.name}`;
+          },
+          async () => {
+            await requests.approve({ id: machine.name, project, approved: false });
+            refresh();
+            return `${project} waits for approval on ${machine.name} again`;
+          },
+        ),
+    })),
     ...workload.recipes.map((recipe) => ({
       key: `send ${recipe.project} ${recipe.label} ${recipe.commit}`,
       icon: <Send />,
@@ -272,7 +285,7 @@ function useEntries(): Array<Entry> {
         go: () => act(() => reserve(machine), () => reserve(flipped(machine))),
       };
     }),
-    ...jobs.flatMap((job) => {
+    ...jobs.filter((job, i) => job.finished === null || i < 60).flatMap((job) => {
       const name = `${job.project} · ${job.task}`;
       const common = {
         kind: "Action" as const,
@@ -298,6 +311,25 @@ function useEntries(): Array<Entry> {
             },
           ];
     }),
+    ...devices.flatMap((machine) =>
+      (machine.host.approved ?? []).map((project) => ({
+        key: `withdraw ${project} ${machine.name}`,
+        icon: <X size={16} />,
+        label: `Withdraw ${project} from ${machine.name}`,
+        kind: "Action" as const,
+        note: "It takes no more of its jobs",
+        confirm: `Withdraw ${project} from ${machine.name}?`,
+        warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
+        typed: true,
+        go: () =>
+          act(async () => {
+            await requests.approve({ id: machine.name, project, approved: false });
+            dismiss(offerOf(machine.name, project));
+            refresh();
+            return `${machine.name} takes no more jobs of ${project}`;
+          }),
+      })),
+    ),
   ];
 }
 
@@ -305,14 +337,20 @@ const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boole
 
 function matching(entries: ReadonlyArray<Entry>, query: string) {
   const words = wordsOf(query);
-  return entries
+  const all = entries
     .flatMap((entry) => {
       const score = entry.typed && !words.length ? null : rank(entry, words);
       return score === null ? [] : [{ entry, score }];
     })
     .toSorted((a, b) => a.score - b.score)
-    .slice(0, words.length ? most : entries.length)
     .map(({ entry }) => entry);
+  if (!words.length) {
+    return { found: all, more: 0 };
+  }
+  // A project has many jobs and sessions, and they would leave no room for what one can do.
+  const count = { Job: 0, Session: 0 };
+  const found = all.filter(({ kind }) => (kind !== "Job" && kind !== "Session") || ++count[kind] <= 4).slice(0, most);
+  return { found, more: all.length - found.length };
 }
 
 /** Finds a view, machine, project, job or action by typing, and opens it with the keyboard alone. */
@@ -325,7 +363,7 @@ export function Palette({ close }: { close: () => void }) {
   // The entry that waits for its second Enter.
   const [asked, ask] = useState<string>();
   const words = wordsOf(query);
-  const found = matching(entries, query);
+  const { found, more } = matching(entries, query);
   // The fleet answers every few seconds and can move, add or drop entries. The cursor stays with the entry it was on, and
   // when that is gone nothing is chosen, so Enter never runs an action nobody read.
   const current = found.findIndex((entry) => entry.key === at);
@@ -379,7 +417,7 @@ export function Palette({ close }: { close: () => void }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setAt(matching(entries, event.target.value)[0]?.key);
+            setAt(matching(entries, event.target.value).found[0]?.key);
             ask(undefined);
           }}
           onKeyDown={press}
@@ -418,6 +456,7 @@ export function Palette({ close }: { close: () => void }) {
           </li>
         ))}
       </ul>
+      {more > 0 && <p className="more">{more} more. Type another word to narrow it down.</p>}
       {!found.length && (
         <p role="status">
           Nothing matches “{query.trim()}”. The search knows problems, machines, projects, views, actions, and recent jobs and sessions. Older jobs are under All jobs in Forge.
