@@ -1,6 +1,6 @@
 //! Which instructions and skills the agents of this machine have, by their Git blob hashes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,6 @@ use rig_worker::Agent;
 use rig_worker::protocol::{Inventory, Skill, label};
 use sha1::{Digest, Sha1};
 
-use crate::Log;
 use crate::host::Allowed;
 
 const MOST_SKILLS: usize = 2500;
@@ -30,13 +29,13 @@ pub enum InventoryError {
 pub fn observe(
     agents: &BTreeMap<String, Agent>,
     allowed: &Allowed,
-    log: &Log,
+    troubles: &mut BTreeSet<String>,
 ) -> Result<Vec<Inventory>, InventoryError> {
     let of = |(id, agent): (&String, &Agent)| {
         Ok(Inventory {
             agent: id.clone(),
             instructions: blob(&agent.instructions, allowed)?,
-            skills: skills(id, &agent.skills, allowed, log)?,
+            skills: skills(id, &agent.skills, allowed, troubles)?,
         })
     };
     agents.iter().map(of).collect()
@@ -46,7 +45,7 @@ fn skills(
     agent: &str,
     folder: &Path,
     allowed: &Allowed,
-    log: &Log,
+    troubles: &mut BTreeSet<String>,
 ) -> Result<Vec<Skill>, InventoryError> {
     let failed = |source| InventoryError::Read { path: folder.into(), source };
     let Some(entries) = if_there(fs::read_dir(folder)).map_err(failed)? else {
@@ -62,7 +61,7 @@ fn skills(
         let Some(hash) = blob(&entry.path().join("SKILL.md"), allowed)? else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if !label(&name).fits {
-            log(&format!(
+            troubles.insert(format!(
                 "skip skill {name:?} of {agent}: the hub takes a name of 1 to 200 characters"
             ));
             continue;

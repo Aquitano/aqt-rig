@@ -14,11 +14,11 @@ use rig_tools::Interrupt;
 use rig_worker::protocol::{Completion, Outcome};
 use rig_worker::{Admitted, LaunchError, Refused};
 
-use crate::Log;
 use crate::checkout::{CheckoutError, JobFolder};
 use crate::host::{Allowed, GitError, Host};
 use crate::hub::Hub;
 use crate::output::{Sender, Tail};
+use crate::{Lasting, Log};
 
 const SEND_OUTPUT: Duration = Duration::from_millis(400);
 
@@ -63,10 +63,10 @@ pub fn perform(attempt: Attempt, hub: &Hub, host: &Host, interrupt: &Interrupt, 
             let sender = &mut sender;
             let sends =
                 thread::Builder::new().name("output".into()).spawn_scoped(scope, move || {
+                    let mut trouble = Lasting::default();
                     while ended.recv_timeout(SEND_OUTPUT) == Err(RecvTimeoutError::Timeout) {
-                        if let Err(error) = sender.send_some() {
-                            log(&error.to_string());
-                        }
+                        let error = sender.send_some().err();
+                        trouble.now(error.map(|error| error.to_string()), log);
                     }
                 });
             if let Err(error) = sends {

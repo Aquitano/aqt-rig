@@ -129,7 +129,7 @@ A worker token authorizes three kinds of data. They arrive separately, and a mac
 | Data | Sender | Timing |
 | --- | --- | --- |
 | Heartbeat | Worker | Every five seconds. It carries the readings, the slot count, the IDs of running jobs and the advertised jobs. The hub shows a worker as offline 45 seconds after the last one. |
-| Advertised jobs | Worker | The worker scans each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason. |
+| Advertised jobs | Worker | The worker scans each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason once, and again after a restart, a config change or when the trouble returns. |
 | Rig report | `aqt-rig` | After init, sync, apply and upgrade, once the machine has the report flags below. The worker process plays no part in it. |
 
 A submitter token belongs to a CLI or an agent and not to a machine. It can list advertised jobs and queue, read and cancel jobs. It cannot send heartbeats or reports, and a worker token cannot queue jobs. The hub accepts a worker token only under `/api/worker/` and a submitter token only under `/api/submit/`.
