@@ -221,9 +221,7 @@ fn read_status(output: &[u8]) -> (Seen, Vec<LocalChange>) {
             Some(b'?') => 1,
             Some(_) | None => continue,
         };
-        let Some(path) = entry.splitn(fields_before_path + 1, |b| *b == b' ').last() else {
-            continue;
-        };
+        let path = entry.splitn(fields_before_path + 1, |b| *b == b' ').last().unwrap_or_default();
         let is_new = fields_before_path == 1;
         let staged = !is_new && entry.get(2) != Some(&b'.');
         let list = if is_new { &mut new } else { &mut tracked };
