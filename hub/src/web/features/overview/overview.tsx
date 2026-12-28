@@ -259,7 +259,7 @@ function Summary() {
   }
   const online = connected.filter((m) => !offline(m)).length;
   // The hub sends only the newest queued jobs of a long queue.
-  const heldLine = standstill(jobs, workers);
+  const heldLine = standstill(jobs, workers, queued);
   const show = (section: Section) => visit("Forge", section);
   return (
     <section className="metrics" aria-label="Summary">
@@ -286,7 +286,7 @@ function Summary() {
         label="Queue"
         value={queued}
         unit="waiting"
-        sub={heldLine ? (queued > jobs.filter((job) => job.state === "queued").length ? `At least ${heldLine}` : heldLine) : queued ? "Waiting for a free slot" : "Nothing waits"}
+        sub={heldLine ? heldLine.replace(/^a/, "A") : queued ? "Waiting for a free slot" : "Nothing waits"}
         chart={<Sparkline values={history.queued} />}
         onClick={() => show("Queued")}
       />

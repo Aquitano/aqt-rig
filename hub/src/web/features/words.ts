@@ -39,12 +39,14 @@ export const blocks = {
   full: "All slots in use",
 } satisfies Record<Block, string>;
 
-/** Queued jobs that nothing would start now: no machine offers them, or each one that does is paused or away. */
-export function standstill(jobs: ReadonlyArray<Job>, workers: ReadonlyArray<Worker>) {
-  const waiting = jobs.filter((job) => job.state === "queued" && heldUp(job, workers));
+/** Queued jobs that nothing would start now: no machine offers them, or each one that does is paused or away. Of a long queue only the newest are known. */
+export function standstill(jobs: ReadonlyArray<Job>, workers: ReadonlyArray<Worker>, total: number) {
+  const known = jobs.filter((job) => job.state === "queued");
+  const waiting = known.filter((job) => heldUp(job, workers));
   const stuck = waiting.filter((job) => !takers(job, workers).length).length;
   const held = waiting.length - stuck;
-  return [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
+  const text = [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
+  return text && total > known.length ? `at least ${text}` : text;
 }
 
 /** A queued job's wait in a few words, for a list. */

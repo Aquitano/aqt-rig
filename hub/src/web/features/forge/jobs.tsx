@@ -680,7 +680,7 @@ function Wait({ job }: { job: Job }) {
       const sentTo = await submit(recipe);
       const undo = async () => {
         if ((await requests.job(sentTo)).finished !== null) {
-          throw new Error(`It already ran, so it was not sent to ${job.pin} again.`);
+          throw new Error(`It already ended, so it was not sent to ${job.pin} again.`);
         }
         await submit(recipe, job.pin ?? undefined);
         await cancel(sentTo);

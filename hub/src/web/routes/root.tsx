@@ -128,7 +128,8 @@ function Notices() {
         }
       }}
     >
-      {notices.map((notice) => (
+      {/* The newest on top, so it moves none of the others. */}
+      {notices.toReversed().map((notice) => (
         <div key={notice.about} className={notice.bad ? "red" : undefined}>
           <span>{notice.text}</span>
           {notice.undo && (

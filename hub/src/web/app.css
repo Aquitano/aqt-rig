@@ -500,7 +500,7 @@ body:has(dialog.sheet[open]) .toast { bottom: 84px }
 }
 /* Beside the page, in the empty part of the sidebar, a message covers nothing, with or without a panel. */
 @media (min-width: 1001px) {
-  .toast, body:has(dialog.sheet[open]) .toast { inset: auto auto 84px 10px; transform: none; width: calc(var(--side) - 20px); padding: 9px 11px }
+  .toast, body:has(dialog.sheet[open]) .toast { inset: auto auto 84px 10px; transform: none; width: calc(var(--side) - 20px); max-height: max(84px, 100dvh - 530px); padding: 9px 11px }
   .toast div { flex-wrap: wrap }
   .toast div + div { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line) }
   .toast span { flex: 1 0 100%; overflow-wrap: anywhere }

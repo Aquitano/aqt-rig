@@ -101,10 +101,12 @@ function useHubValue(): Hub {
       void queryClient.invalidateQueries();
     };
     const setJobId = (id: string | null) => move({ job: id });
-    const setMachineId = (id: string | null) => move({ machine: id });
+    const setMachineId = (id: string | null) => {
+      useSession.setState({ lead: null });
+      move({ machine: id });
+    };
     const open: Open = (view) => {
       if (typeof view === "object") {
-        useSession.setState({ lead: null });
         setMachineId(view.name);
       } else if (isPanel(view)) {
         setPanel(view);
