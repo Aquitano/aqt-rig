@@ -14,7 +14,7 @@ import {
 } from "react";
 import type { Job } from "../../../contract";
 import { percent } from "../../../domain/fleet";
-import { blocked, groupBy, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
+import { blocked, groupBy, isHeld, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
 import { holdOf, workerWord } from "../words";
@@ -325,8 +325,9 @@ export function Flow({
 }) {
   const {
     jobs,
-    workload: { projects, recipes },
+    workload,
   } = useHub();
+  const { projects, recipes } = workload;
   const [pointed, setFocus] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const { width, height } = useSize(area);
@@ -387,7 +388,7 @@ export function Flow({
               <strong>{p.name}</strong>
               <small>
                 {p.active ? `${p.active} active · ` : ""}
-                {p.waiting} waiting
+                {!p.active && !p.waiting && isHeld(p.name, workload) ? <span className="amber">No machine takes it now</span> : `${p.waiting} waiting`}
               </small>
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />

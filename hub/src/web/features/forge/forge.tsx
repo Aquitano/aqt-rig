@@ -118,9 +118,9 @@ export function Forge() {
         <Metric
           icon={Warning}
           color={failures.color}
-          label="Last hour"
-          value={failures.failed}
-          unit={failures.settled ? "failed, all settled" : "failed"}
+          label="Failures"
+          value={failures.open}
+          unit="open"
           tone={failures.tone}
           onClick={() => setQueue("Failed")}
         />

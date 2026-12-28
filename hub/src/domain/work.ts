@@ -37,13 +37,19 @@ const ended = (job: Job) => job.finished ?? job.created;
 export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
 
-/** The later failure of a failed job's commit that somebody dismissed, which settles the earlier ones too. */
+const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task;
+
+/** The later failure of the same job that somebody dismissed, which settles the earlier ones too, whatever their commit. */
 export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>
-  jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameRun(later, job) && dismissed.includes(later.id));
+  jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameJob(later, job) && dismissed.includes(later.id));
+
+/** The newest pass of the same job on a commit sent after a failed one. It may be another branch, so it settles nothing. */
+export const overtakenBy = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.state === "succeeded" && later.created > job.created && sameJob(later, job) && later.commit !== job.commit);
 
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
- * or a later failure of the same commit was dismissed, or when that commit has passed since.
+ * or a later failure of the same job was dismissed, or when that commit has passed since.
  */
 export const unsettled = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
   jobs
@@ -226,6 +232,12 @@ export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, wo
 /** Whether no worker would take a job now or once a slot is free: each one that offers it is paused, reserved or away. */
 export const heldUp = (job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) =>
   takers(job, workers).every(({ block }) => block && block !== "full");
+
+/** Whether a project offers jobs and no worker would take any of them now. */
+export function isHeld(project: string, { workers, recipes }: { workers: ReadonlyArray<Worker>; recipes: ReadonlyArray<Recipe> }) {
+  const own = recipes.filter((recipe) => recipe.project === project);
+  return own.length > 0 && own.every(({ label, commit }) => heldUp({ project, task: label, commit, pin: null }, workers));
+}
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 

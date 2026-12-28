@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
 import { firstError } from "../../../domain/brief";
-import { hasFailed, takers, unsettled } from "../../../domain/work";
+import { failures, overtakenBy, takers, unsettled } from "../../../domain/work";
 import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
@@ -223,19 +223,15 @@ function Fleet() {
 /** The failures of the last hour as Overview and Forge show them: red until each one has passed since or was dismissed. */
 export function useFailures() {
   const { workload, jobs, now } = useHub();
-  const asking = unsettled(jobs, useDismissed(), now).length;
-  // Only the newest finished jobs are known, and an older failure could still ask.
-  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
-  const { failed } = workload;
-  const settled = known >= failed && !asking;
-  const red = failed > 0 && !settled;
-  return { failed, settled: failed > 0 && settled, color: red ? "var(--red)" : undefined, tone: red ? "red" : undefined };
+  const asking = failures(jobs, useDismissed(), now);
+  const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length ? "amber" : undefined;
+  return { open: asking.length, failed: workload.failed, color: tone && `var(--${tone})`, tone };
 }
 
 /** The fleet and its jobs in four figures, each a way into the page behind it. */
 function Summary() {
   const { open, visit, devices, workload, jobs } = useHub();
-  const failures = useFailures();
+  const failing = useFailures();
   const { workers, running, publishing, queued, used, slots } = workload;
   const history = useJobHistory();
   const connected = devices.filter((m) => !reportsOnly(m.host));
@@ -281,12 +277,12 @@ function Summary() {
       />
       <Metric
         icon={Warning}
-        color={failures.color}
+        color={failing.color}
         label="Failures"
-        value={failures.failed}
-        unit="failed"
-        sub={failures.settled ? "In the last hour, all settled since" : "In the last hour"}
-        tone={failures.tone}
+        value={failing.open}
+        unit="open"
+        sub={`${failing.failed || "None"} failed in the last hour`}
+        tone={failing.tone}
         onClick={() => show("Failed")}
       />
     </section>

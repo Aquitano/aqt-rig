@@ -1,12 +1,12 @@
 import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
-import { failures, rerunOf, takers } from "../../domain/work";
+import { failures, overtakenBy, rerunOf, takers } from "../../domain/work";
 import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
-import { seen } from "./shared";
+import { ago, seen } from "./shared";
 import { jobStates } from "./words";
 
 export type Issue = {
@@ -60,9 +60,10 @@ export function useIssues(): Array<Issue> {
     { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens", at: sources.turnstash?.at },
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces", at: sources.traces?.at },
   ] as const;
-  const rerun = (job: Job) => {
+  const since = (job: Job) => {
     const run = rerunOf(job, jobs);
-    return run ? again(run, now) : "";
+    const pass = overtakenBy(job, jobs);
+    return run ? again(run, now) : pass ? `Newer commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.created)}.` : "";
   };
   const byMachine = Map.groupBy(findings, (f) => f.id);
   const issues: Array<Issue> = [
@@ -85,12 +86,12 @@ export function useIssues(): Array<Issue> {
     }),
     ...failures(jobs, dismissed, now).map(({ job, times }) => ({
       key: `failed ${job.project} ${job.task}`,
-      severity: "failing" as const,
+      severity: overtakenBy(job, jobs) ? ("attention" as const) : ("failing" as const),
       icon: Anvil,
       who: `${job.project} · ${job.task}`,
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
-      message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), rerun(job)].join(" "),
-      since: job.finished ?? undefined,
+      message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), since(job)].join(" "),
+      since: job.created,
       opens: job.id,
       failed: job.state === "failed",
       go: () => setJobId(job.id),

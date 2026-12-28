@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, newestRun, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismissedSince, hasFailed, heldUp, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
@@ -306,8 +306,9 @@ export function QueueDialog({
 }) {
   const {
     jobs,
-    workload: { recipes },
+    workload,
   } = useHub();
+  const { recipes } = workload;
   const snapshot = useMemo(
     () => jobs.filter((j) => (!project || j.project === project) && inSection(j, section)),
     [jobs, project, section],
@@ -315,7 +316,7 @@ export function QueueDialog({
   return (
     <Sheet
       title={project ?? "All jobs"}
-      about={project ? "Jobs of this project" : "Of every project"}
+      about={!project ? "Of every project" : isHeld(project, workload) ? "Every machine that offers its jobs is paused or away" : "Jobs of this project"}
       close={close}
       wide
       footer={
@@ -400,6 +401,7 @@ export function JobDialog({ id }: { id: string }) {
   const rerun = failed ? rerunOf(job, jobs) : undefined;
   const passed = failed ? passedSince(job, jobs) : undefined;
   const newest = failed ? newestRun(job, jobs) : undefined;
+  const pass = failed && !passed ? overtakenBy(job, jobs) : undefined;
   // R opens the new run while there is one and sends another right after it ended.
   const reruns = !!rerun;
   useEffect(() => {
@@ -407,7 +409,9 @@ export function JobDialog({ id }: { id: string }) {
       return () => void (ended.current = performance.now());
     }
   }, [reruns]);
-  const next = job && !rerun && !passed && advice.get(job.state);
+  const usual = job?.state === "timed-out" ? usualRun(job, jobs) : null;
+  const hung = usual && `It usually takes ${span(usual.median)}, so it probably hung. Read where the output stops, then run it again.`;
+  const next = job && !rerun && !passed && (hung ?? advice.get(job.state));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -421,7 +425,7 @@ export function JobDialog({ id }: { id: string }) {
       log.current.scrollTop = log.current.scrollHeight;
     }
     // The lines about what became of the job take height from its output.
-  }, [job?.log, asks, rerun?.id, passed?.id, stood?.id, others.length]);
+  }, [job?.log, asks, rerun?.id, passed?.id, pass?.id, stood?.id, others.length]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
   const alert = problem && (
@@ -441,11 +445,12 @@ export function JobDialog({ id }: { id: string }) {
       </Sheet>
     );
   }
+  const stands = stateOf(job, jobs, dismissed);
   return (
     <Sheet
       shows={id}
       title={`${job.project} · ${job.task}`}
-      status={<Pill tone={jobStates[job.state].tone}>{jobStates[job.state].label}</Pill>}
+      status={<Pill tone={stands.tone}>{stands.label}</Pill>}
       about={<JobTimes job={job} />}
       close={close}
       footer={
@@ -481,7 +486,7 @@ export function JobDialog({ id }: { id: string }) {
     >
       {alert}
       <JobFacts job={job} />
-      {failed && (rerun || passed || asks || stood) && (
+      {failed && (rerun || passed || pass || asks || stood) && (
         <ul className="stands">
           {rerun && <li>{again(rerun, now)}</li>}
           {passed && (
@@ -494,9 +499,17 @@ export function JobDialog({ id }: { id: string }) {
               )}
             </li>
           )}
+          {pass && (
+            <li>
+              Newer commit {pass.commit.slice(0, 8)} passed {ago(now, pass.created)}.
+              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, pass.id)}>
+                Open that run
+              </button>
+            </li>
+          )}
           {asks && (
             <li>
-              {off ? "Dismissed on this device." : "Under Needs attention until this commit passes."}
+              {off ? "Dismissed on this device." : "Under Needs attention for a day, or until this commit passes."}
               <button type="button" className="action" data-key="e" onClick={() => dismiss(id, !off)}>
                 {off ? "Undo" : "Dismiss"}
               </button>
@@ -504,7 +517,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {stood && (
             <li>
-              You dismissed a later failure of this commit.
+              You dismissed a later failure of this job.
               <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, stood.id)}>
                 Open that run
               </button>

@@ -4,7 +4,7 @@ import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/cont
 import { agentLabels, device, diskUsed, eventful, fleetReport, fullSince, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { brief, firstError } from "../src/domain/brief.ts";
-import { isIn, heldUp, overdue, takers, failures, work } from "../src/domain/work.ts";
+import { isIn, heldUp, overdue, overtakenBy, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -389,7 +389,10 @@ await test("a failed job asks for attention until somebody dismisses it, and aga
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
   assert.deepEqual(failures([finished(now), failed(now - 1)], [], later), []);
   const other = failed(now - 5, { commit: "0dd" });
-  assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), [{ job: other, times: 1 }]);
+  assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), []);
+  assert.deepEqual(failures([failed(now - 1), other], [other.id], later), [{ job: failed(now - 1), times: 1 }]);
+  assert.equal(overtakenBy(other, [failed(now - 1), finished(now - 3), other])?.id, `job-${now - 3}`);
+  assert.equal(overtakenBy(other, [finished(now - 9), other]), undefined);
   const slow = { ...failed(now - 9), finished: now };
   assert.equal(failures([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });
