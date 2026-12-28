@@ -164,18 +164,26 @@ impl Tools<'_> {
         // Never --agent, which redacts the values, and never its other output, which shows the first
         // characters of sensitive ones.
         let args = ["load", "--format", "json-full", "--skip-cache"];
-        Ok(Some(self.load_first(&args, hide).and_then(|ran| self.read(ran))))
+        let printed = |ran: &Ran| {
+            serde_json::from_slice::<Printed<'_>>(&ran.stdout).is_ok_and(|p| p.config.is_some())
+        };
+        Ok(Some(self.run_first(&args, hide, printed).and_then(|ran| self.read(ran))))
     }
 
-    /// The first Varlock on the path is not asked for its version when it prints the values, which
+    /// The first Varlock on the path is not asked for its version when it does what `args` say, which
     /// is an answer too. A shim of mise without a version is passed over as it would be there.
-    fn load_first(&self, args: &[&str], hide: &[String]) -> Result<Ran, Unread> {
+    fn run_first(
+        &self,
+        args: &[&str],
+        hide: &[String],
+        is_done: impl Fn(&Ran) -> bool,
+    ) -> Result<Ran, Unread> {
         if !self.place.repo.is_chosen() {
             return Err(Unread::NotChosen);
         }
         let Some(first) = self.unasked_varlock() else { return self.run_varlock(args, hide) };
         let ran = self.run_this_varlock(&first, args, hide);
-        if serde_json::from_slice::<Printed<'_>>(&ran.stdout).is_ok_and(|p| p.config.is_some()) {
+        if is_done(&ran) {
             self.trust_varlock(first);
             return Ok(ran);
         }
@@ -211,7 +219,8 @@ impl Tools<'_> {
 
     /// Has Varlock write the types that the schema in `folder`, a slash path of the repo, asks for.
     pub fn codegen(&self, folder: &str) -> Result<(), CodegenError> {
-        let ran = self.run_varlock(&["codegen", "--path", folder], &[])?;
+        let ran =
+            self.run_first(&["codegen", "--path", folder], &[], |ran| ran.failure.is_none())?;
         match &ran.failure {
             None => Ok(()),
             Some(_) if ran.is_refused_by_mise() => {

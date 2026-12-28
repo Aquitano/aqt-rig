@@ -317,6 +317,35 @@ fn varlock_is_asked_for_its_version_once_and_looked_for_again_when_there_was_non
 }
 
 #[test]
+fn codegen_asks_for_a_version_only_when_it_failed() {
+    let scratch = Scratch::new();
+    let started = scratch.root.path().join("started");
+    let path = ["one", "two"].map(|dir| scratch.root.path().join(dir).display().to_string());
+    let place = scratch.place(&[("PATH", &format!("{}:/usr/bin:/bin", path.join(":")))]);
+    let varlock = |dir: &str, version: &str, codegen: &str| {
+        let script = format!(
+            "#!/bin/sh\necho {dir} $1 >> '{}'\n[ $1 = codegen ] && {{ {codegen}; }}\n{version}\n",
+            started.display()
+        );
+        scratch.write(&format!("{dir}/varlock"), &script);
+    };
+    let shim = "echo 'mise ERROR No version is set for shim: varlock' >&2; exit 1";
+    let failed = "varlock codegen failed for .env.schema (exit status 3); run varlock codegen in the repo to see why";
+    varlock("two", "echo 1.25.0", "exit 0");
+    for (version, codegen, result, starts) in [
+        ("echo 1.25.0", "exit 0", Ok(()), "one codegen\n"),
+        (shim, shim, Ok(()), "one codegen\ntwo --version\ntwo codegen\n"),
+        ("exit 1", "exit 1", Ok(()), "one codegen\none --version\ntwo --version\ntwo codegen\n"),
+        ("echo 1.25.0", "exit 3", Err(failed.into()), "one codegen\none --version\n"),
+    ] {
+        varlock("one", version, codegen);
+        let ran = Tools::new(&place).codegen("types/").map_err(|error| error.to_string());
+        assert_eq!((ran, fs::read_to_string(&started).unwrap()), (result, starts.into()));
+        fs::remove_file(&started).unwrap();
+    }
+}
+
+#[test]
 fn the_types_are_checked_with_the_pinned_version_only() {
     let scratch = Scratch::new();
     let path = ["old", "new"].map(|dir| scratch.root.path().join(dir).display().to_string());
