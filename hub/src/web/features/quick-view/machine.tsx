@@ -30,6 +30,7 @@ import { span, stamp } from "../time";
 import {
   applyStates,
   holdOf,
+  jobName,
   managerOutcomes,
   named,
   pinVerdicts,
@@ -37,6 +38,7 @@ import {
   reportSources,
   reportStates,
   severities,
+  spoken,
   syncStates,
   timerStates,
   upgradeStates,
@@ -155,9 +157,7 @@ function Run({ job, children }: { job: Job; children: ReactNode }) {
   const { label, tone } = stateOf(job, jobs, useDismissed());
   return (
     <button type="button" className="run" data-opens={job.id} onClick={() => setJobId(job.id)}>
-      <strong>
-        {job.project} · {job.task}
-      </strong>
+      <strong>{jobName(job)}</strong>
       <span className={tone}>{label}</span>
       {children}
       <ChevronRight size={14} />
@@ -174,7 +174,7 @@ function Forge({ m }: { m: Device }) {
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
   const manual = m.host.reserved;
-  const hold = worker && holdOf(worker);
+  const hold = worker && holdOf(m);
   if (!worker && !m.host.approved?.length && !m.host.awaiting?.length && !m.ignored.length) {
     return (
       <section>
@@ -228,26 +228,33 @@ function Forge({ m }: { m: Device }) {
   );
 }
 
-/** The hub keeps the approval. That nobody wants to be asked again is known only here. */
-export const withdrawn = (id: string, project: string) => `${id} takes no more jobs of ${project}. Other devices list it as waiting for approval`;
+/**
+ * Lets a machine take a project's jobs, or no more of them, and says so with an Undo. The hub keeps the approval. That
+ * nobody wants to be asked again is known only here, and Undo gives that back to a project that was `ignored`.
+ */
+export async function decide({ id, project, approved, ignored = false }: { id: string; project: string; approved: boolean; ignored?: boolean }, refresh: () => void) {
+  const offer = offerOf(id, project);
+  const set = async (wanted: boolean, quiet: boolean) => {
+    await requests.approve({ id, project, approved: wanted });
+    dismiss(offer, quiet);
+    refresh();
+  };
+  // A project just withdrawn is a decision made, not one that waits.
+  await set(approved, !approved);
+  const undo = async () => {
+    await set(!approved, ignored);
+    if (!approved) {
+      return `${id} takes jobs of ${project} again. Cancelled ones stay cancelled`;
+    }
+    return ignored ? `${project} is not approved on ${id}` : `${project} waits for approval on ${id} again`;
+  };
+  const done = approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}. Other devices list it as waiting for approval`;
+  say(done, false, () => act(undo, undefined, offer), offer);
+}
 
 function useApproval(id: string) {
   const { refresh } = useHub();
-  return useMutation({
-    mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id, ...input }),
-    onSuccess: (_, { project, approved }) => {
-      // A project just withdrawn is a decision made, not one that waits.
-      dismiss(offerOf(id, project), !approved);
-      refresh();
-      const undo = async () => {
-        await requests.approve({ id, project, approved: !approved });
-        dismiss(offerOf(id, project), false);
-        refresh();
-        return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again. Cancelled ones stay cancelled`;
-      };
-      say(approved ? `Approved ${project} on ${id}` : withdrawn(id, project), false, () => act(undo, undefined, offerOf(id, project)), offerOf(id, project));
-    },
-  });
+  return useMutation({ mutationFn: (input: { project: string; approved: boolean }) => decide({ id, ...input }, refresh) });
 }
 
 const Tasks = ({ offers }: { offers: NonNullable<Host["info"]>["offers"] }) => (
@@ -359,9 +366,6 @@ function distance({ unpushed, behind }: { unpushed: number; behind: number }) {
   const parts = [unpushed && `${unpushed} to push`, behind && `${behind} to pull`].filter(Boolean);
   return parts.length ? { label: parts.join(", "), tone: "amber" } : { label: "None waiting", tone: "" };
 }
-
-/** A code from a report, such as `not-linked`, as words. */
-const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " ");
 
 function Rig({ m }: { m: Device }) {
   const { now } = useHub();

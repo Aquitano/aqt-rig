@@ -5,13 +5,14 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import type { Device } from "../../../domain/fleet";
+import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, sameJob, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { act, dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
 import { ago, Search } from "../shared";
-import { blocks, jobStates, waitWord, type Word } from "../words";
+import { blocks, jobName, jobStates, waitWord, type Word } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
 // A job sends its last output for a moment only, and All has it too.
@@ -117,11 +118,9 @@ export function Jobs({
         <table className="jobs">
           <thead>
             <tr>
-              {["Job", "Commit", "Machine", "State", "Duration", "Submitted"].map((label) => (
-                <th key={label} className={label === "Duration" ? "numeric" : undefined} aria-label={label} aria-sort={sort.sorted(label)}>
-                  {sort.head(label)}
-                </th>
-              ))}
+              {["Job", "Commit", "Machine", "State", "Duration", "Submitted"].map((label) =>
+                sort.head(label, { className: label === "Duration" ? "numeric" : undefined }),
+              )}
             </tr>
           </thead>
           <tbody ref={sort.body}>
@@ -129,7 +128,7 @@ export function Jobs({
               <tr key={j.id} data-opens={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
                   <button type="button">
-                    {project ? j.task : `${j.project} · ${j.task}`}
+                    {project ? j.task : jobName(j)}
                   </button>
                 </td>
                 <td>
@@ -154,14 +153,13 @@ export function Jobs({
           </tbody>
         </table>
       </div>
-      {sort.waits && !fresh && (
+      {(sort.waits || fresh > 0) && (
         <p className={limit ? "held apart muted" : "held more muted"}>
-          <Held panel={!limit} />
-        </p>
-      )}
-      {fresh > 0 && (
-        <p className={limit ? "held apart muted" : "held more muted"}>
-          {fresh} new {fresh === 1 ? "job" : "jobs"}, {cut ? "listed once the mouse leaves" : "at the end until the mouse leaves"}
+          {fresh ? (
+            `${fresh} new ${fresh === 1 ? "job" : "jobs"}, ${cut ? "listed once the mouse leaves" : "at the end until the mouse leaves"}`
+          ) : (
+            <Held panel={!limit} />
+          )}
         </p>
       )}
       {footer}
@@ -172,14 +170,17 @@ export function Jobs({
 /** A job's state, and for a failure whether it still matters. */
 export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>): Word & { why?: string } {
   const { label, tone } = jobStates[job.state];
-  const settled =
-    hasFailed(job) &&
-    (passedSince(job, jobs) ? "passed since" : (dismissed.includes(job.id) || dismissedSince(job, jobs, dismissed)) && "dismissed");
-  if (settled) {
-    return { label: `${label} · ${settled}`, tone: "muted" };
+  if (!hasFailed(job)) {
+    return { label, tone };
+  }
+  if (passedSince(job, jobs)) {
+    return { label: `${label} · passed since`, tone: "muted" };
+  }
+  if (dismissed.includes(job.id) || dismissedSince(job, jobs, dismissed)) {
+    return { label: `${label} · dismissed`, tone: "muted" };
   }
   // Amber as under Needs attention, once another commit has passed.
-  return hasFailed(job) && overtakenBy(job, jobs) ? { label: `${label} · newer passed`, tone: "amber", why: "A newer commit passed" } : { label, tone };
+  return overtakenBy(job, jobs) ? { label: `${label} · newer passed`, tone: "amber", why: "A newer commit passed" } : { label, tone };
 }
 
 function State({ job }: { job: Job }) {
@@ -242,7 +243,7 @@ function Queue({
   );
   const failed = history.isError && !history.isFetching;
   // An order, and a filter that finds nothing, go on to older jobs than the ones loaded, up to a few hundred.
-  const { hasNextPage, isFetching, fetchNextPage } = history;
+  const { hasNextPage, isFetching, isFetchingNextPage, fetchNextPage } = history;
   const sorted = useRouterState({ select: ({ location }) => !!location.search.jobs });
   const deeper = (sorted || (!!match && !list.length)) && hasNextPage && loaded.length < 300 && !failed;
   useEffect(() => {
@@ -259,6 +260,35 @@ function Queue({
     settled.current = moved;
     void client.invalidateQueries({ queryKey: jobKeys.queues });
   }, [moved, isFetching, deeper, client]);
+
+  const noMatch = `No job${section === "All" ? "" : ` under ${section}`} matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`;
+  const empty = match ? <p className="empty">{deeper ? "Looking through older jobs…" : noMatch}</p> : undefined;
+  const footer = () => {
+    if (history.isPending) {
+      return (
+        <p className="more tw:text-muted" role="status">
+          Loading the job history…
+        </p>
+      );
+    }
+    if (failed) {
+      return null;
+    }
+    if (hasNextPage) {
+      return (
+        <button type="button" className="more blue tw:w-full" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+          {isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · filter and order cover the ${loaded.length} loaded`}
+        </button>
+      );
+    }
+    return (
+      list.length > 0 && (
+        <p className="more muted">
+          {match ? `${list.length} of ${loaded.length} jobs` : `That is all, ${loaded.length} ${loaded.length === 1 ? "job" : "jobs"}`}
+        </p>
+      )
+    );
+  };
   return (
     <div aria-busy={history.isPending}>
       {failed && (
@@ -281,31 +311,9 @@ function Queue({
         memory={project ?? "queue"}
         list={list}
         project={project}
-        filling={deeper || history.isFetchingNextPage}
-        empty={history.isPending || failed ? null : match ? (
-          <p className="empty">{deeper ? "Looking through older jobs…" : `No job${section === "All" ? "" : ` under ${section}`} matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
-        ) : undefined}
-        footer={
-          history.isPending ? (
-            <p className="more tw:text-muted" role="status">
-              Loading the job history…
-            </p>
-          ) : (
-            !failed &&
-            (!history.hasNextPage ? (
-              list.length > 0 && <p className="more muted">{match ? `${list.length} of ${loaded.length} jobs` : `That is all, ${loaded.length} ${loaded.length === 1 ? "job" : "jobs"}`}</p>
-            ) : (
-              <button
-                type="button"
-                className="more blue tw:w-full"
-                disabled={history.isFetchingNextPage}
-                onClick={() => void history.fetchNextPage()}
-              >
-                {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · filter and order cover the ${loaded.length} loaded`}
-              </button>
-            ))
-          )
-        }
+        filling={deeper || isFetchingNextPage}
+        empty={history.isPending || failed ? null : empty}
+        footer={footer()}
       />
     </div>
   );
@@ -372,6 +380,19 @@ const advice = new Map<Job["state"], string>([
   ["lost", "Its worker went away while it ran. Check the machine, then run it again."],
 ]);
 
+/** What to do about a failed job that has not passed and does not run again: `pass` is of a newer commit, `before` of its own. */
+function nextStep(job: Job, jobs: ReadonlyArray<Job>, devices: ReadonlyArray<Device>, { pass, before, outdated, isStuck }: { pass?: Job; before?: Job; outdated: boolean; isStuck: boolean }) {
+  if (pass) {
+    return `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`;
+  }
+  if (before && job.state === "failed") {
+    return !failedToo(job, jobs) && offersAgain(job, devices)
+      ? "Run it again first, because this commit passed before. If it fails again, give it to an agent with Copy for agent."
+      : "Compare its output with the run that passed. Copy for agent tells an agent about both.";
+  }
+  return isStuck ? "It probably hung. Read where the output stops, then run it again." : advice.get(job.state);
+}
+
 type Output = JobDetail & { trimmed: boolean; parts: ReadonlyArray<{ at: number; text: string }> };
 
 // Each poll asks only for the output after the last one. A reply that starts past it follows a trim on the hub. The
@@ -413,6 +434,11 @@ export function JobDialog({ id }: { id: string }) {
     keepPlace(button);
     setJobId(run);
   };
+  const openRun = ({ id: run }: Job) => (
+    <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, run)}>
+      Open that run
+    </button>
+  );
 
   const state = job?.state;
   const shown = useRef(state);
@@ -439,7 +465,6 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [reruns]);
   const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
-  const stuck = usual && "It probably hung. Read where the output stops, then run it again.";
   const passes = job?.state === "timed-out" ? usualRun(job, jobs, 1) : null;
   const limit =
     job?.state === "timed-out" &&
@@ -452,19 +477,9 @@ export function JobDialog({ id }: { id: string }) {
   const asks = asking.some((other) => other.id === id);
   // A newer commit passed, and the failure is still listed.
   const outdated = !!pass && asks && !off;
-  const next =
-    job &&
-    !rerun &&
-    !passed &&
-    (pass
-      ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
-      : before && job.state === "failed" && !failedToo(job, jobs) && offersAgain(job, devices)
-        ? "Run it again first, because this commit passed before. If it fails again, give it to an agent with Copy for agent."
-        : before && job.state === "failed"
-          ? "Compare its output with the run that passed. Copy for agent tells an agent about both."
-          : (stuck ?? advice.get(job.state)));
+  const next = job && !rerun && !passed && nextStep(job, jobs, devices, { pass, before, outdated, isStuck: !!usual });
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
-  const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
+  const others = job && asks ? asking.filter((other) => other.id !== id && sameJob(other, job)) : [];
   useEffect(() => {
     if (log.current && follow.current) {
       log.current.scrollTop = log.current.scrollHeight;
@@ -493,86 +508,76 @@ export function JobDialog({ id }: { id: string }) {
   const stands = stateOf(job, jobs, dismissed);
   // An error that still matters stands first. Else what became of the job since does.
   const fate = failed && (rerun || passed || before || pass || asks || stood) && (
-        <ul key="fate" className="stands">
-          {rerun && <li>{again(rerun, now)}</li>}
-          {passed && (
-            <li>
-              This commit passed {ago(now, passed.finished)}.
-              {passed !== newest && (
-                <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, passed.id)}>
-                  Open that run
-                </button>
-              )}
-            </li>
-          )}
-          {before && (
-            <li>
-              This commit passed before, {ago(now, before.finished)} on {before.worker}. The cause may be random{before.worker !== job.worker && `, or ${job.worker}`}.
-              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, before.id)}>
-                Open that run
+    <ul key="fate" className="stands">
+      {rerun && <li>{again(rerun, now)}</li>}
+      {passed && (
+        <li>
+          This commit passed {ago(now, passed.finished)}.
+          {passed !== newest && openRun(passed)}
+        </li>
+      )}
+      {before && (
+        <li>
+          This commit passed before, {ago(now, before.finished)} on {before.worker}. The cause may be random{before.worker !== job.worker && `, or ${job.worker}`}.
+          {openRun(before)}
+        </li>
+      )}
+      {pass && (
+        <li>
+          Commit {pass.commit.slice(0, 8)} passed {ago(now, pass.finished)}.
+          {openRun(pass)}
+        </li>
+      )}
+      {asks && (
+        <li>
+          {off ? "Dismissed on this device." : `${outdated ? "Still under" : "Under"} Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
+          <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
+            {off ? "Undo" : "Dismiss"}
+          </button>
+        </li>
+      )}
+      {stood && (
+        <li>
+          You dismissed a later failure of this job.
+          {openRun(stood)}
+        </li>
+      )}
+      {others.length > 0 && (
+        <li>
+          Also failed
+          <span>
+            {others.slice(0, 3).map((other) => (
+              <button type="button" className="blue" key={other.id} onClick={(event) => goTo(event.currentTarget, other.id)}>
+                {other.commit.slice(0, 8)}, {ago(now, other.finished)}
               </button>
-            </li>
-          )}
-          {pass && (
-            <li>
-              Commit {pass.commit.slice(0, 8)} passed {ago(now, pass.finished)}.
-              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, pass.id)}>
-                Open that run
-              </button>
-            </li>
-          )}
-          {asks && (
-            <li>
-              {off ? "Dismissed on this device." : `${outdated ? "Still under" : "Under"} Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
-              <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
-                {off ? "Undo" : "Dismiss"}
-              </button>
-            </li>
-          )}
-          {stood && (
-            <li>
-              You dismissed a later failure of this job.
-              <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, stood.id)}>
-                Open that run
-              </button>
-            </li>
-          )}
-          {others.length > 0 && (
-            <li>
-              Also failed
-              <span>
-                {others.slice(0, 3).map((other) => (
-                  <button type="button" className="blue" key={other.id} onClick={(event) => goTo(event.currentTarget, other.id)}>
-                    {other.commit.slice(0, 8)}, {ago(now, other.finished)}
-                  </button>
-                ))}
-              </span>
-            </li>
-          )}
-        </ul>
-      );
+            ))}
+          </span>
+        </li>
+      )}
+    </ul>
+  );
   const fault = (failed || job.error) && (
-        <div key="fault" className={`callout ${failed ? stands.tone : "amber"}`}>
-          <Warning size={18} />
-          <div>
-            <p>
-              {job.error?.replace(/\.?$/, ".") ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
-              {limit}
-              {culprit && " The first line that reads like an error:"}
-            </p>
-            {culprit && <Code>{culprit}</Code>}
-            {next && (
-              <p className="next">
-                <b>Next</b> {next}
-              </p>
-            )}
-          </div>
-        </div>
-      );
+    <div key="fault" className={`callout ${failed ? stands.tone : "amber"}`}>
+      <Warning size={18} />
+      <div>
+        <p>
+          {job.error?.replace(/\.?$/, ".") ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
+          {limit}
+          {culprit && " The first line that reads like an error:"}
+        </p>
+        {culprit && <Code>{culprit}</Code>}
+        {next && (
+          <p className="next">
+            <b>Next</b> {next}
+          </p>
+        )}
+      </div>
+    </div>
+  );
   return (
     <Sheet
       shows={id}
-      title={`${job.project} · ${job.task}`}
+      title={jobName(job)}
       status={<Pill tone={stands.tone}>{stands.label}</Pill>}
       about={<JobTimes job={job} />}
       close={close}
@@ -676,13 +681,12 @@ function Wait({ job }: { job: Job }) {
         throw new Error("It no longer waits, so it was not sent again.");
       }
       // Sent first, so a hub that refuses the new job leaves the old one in the queue.
-      const recipe = { project: job.project, label: job.task, commit: job.commit };
-      const sentTo = await submit(recipe);
+      const sentTo = await submit(job);
       const undo = async () => {
         if ((await requests.job(sentTo)).finished !== null) {
           throw new Error(`It already ended, so it was not sent to ${job.pin} again.`);
         }
-        await submit(recipe, job.pin ?? undefined);
+        await submit(job, job.pin);
         await cancel(sentTo);
         return `It waits for ${job.pin} again`;
       };
@@ -757,7 +761,7 @@ function JobFacts({ job }: { job: Job }) {
   const usual = usualRun(job, jobs);
   const name = job.worker ?? job.pin;
   const machine = devices.find((m) => m.name === name);
-  const offer = machine?.host.info?.offers.find((o) => o.project === job.project && o.task === job.task);
+  const offer = machine?.host.info?.offers.find((offer) => sameJob(offer, job));
   const runs = job.finished === null && job.started !== null;
   const late = overdue(job, jobs, now);
   const pace = [usual && `usually ${span(usual.median)}`, runs && offer && `limit ${span(offer.timeout * 1000)}`];
@@ -835,8 +839,8 @@ export const sent = (name: string, submitted: Promise<string>, cancel: (id: stri
 function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
   const { devices, submit, cancel } = useHub();
   const sending = useMutation({
-    mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
-    onSuccess: (id) => saySent(`${job.project} · ${job.task}`, id, cancel),
+    mutationFn: () => submit(job, job.pin),
+    onSuccess: (id) => saySent(jobName(job), id, cancel),
   });
   if (job.finished === null) {
     return <button type="button" hidden data-key="r" onClick={() => say("It has not ended yet")} />;

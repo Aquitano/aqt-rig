@@ -1,4 +1,4 @@
-/** The Layers mark, with the gold tile of the artwork in the header at its top. `layers.svg` is the same mark as a favicon. */
+/** The Layers mark, with a gold tile at its top. `layers.svg` is the same mark as a favicon. */
 export function Mark() {
   return (
     <svg className="mark" viewBox="0 0 32 32" width="32" height="32" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">

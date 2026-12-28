@@ -50,15 +50,18 @@ function sameKind<T>(value: unknown, initial: T): value is T {
 }
 
 // The first initial value for a key stands for its lifetime, as with useState.
+function read<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): T {
+  const id = `${area}/${key}`;
+  if (!values.has(id)) {
+    values.set(id, load(area, key, initial, accepts));
+  }
+  const value = values.get(id);
+  return accepts(value) ? value : initial;
+}
+
 function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): [T, Dispatch<SetStateAction<T>>] {
   const id = `${area}/${key}`;
-  const read = () => {
-    if (!values.has(id)) {
-      values.set(id, load(area, key, initial, accepts));
-    }
-    const value = values.get(id);
-    return accepts(value) ? value : initial;
-  };
+  const current = () => read(area, key, initial, accepts);
   const value = useSyncExternalStore(
     useCallback(
       (listener) => {
@@ -68,12 +71,12 @@ function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>):
       },
       [id],
     ),
-    read,
+    current,
   );
   return [
     value,
     (next) => {
-      const previous = read();
+      const previous = current();
       const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
       if (!Object.is(value, previous)) {
         store(area, key, value);
@@ -95,11 +98,8 @@ export function usePreference<T>(
 }
 
 /** Reads a usePreference value outside a view. */
-export function getPreference<T>(key: string, initial: T) {
-  const accepts = (value: unknown): value is T => sameKind(value, initial);
-  const now = values.get(`sessionStorage/${key}`);
-  return accepts(now) ? now : load("sessionStorage", key, initial, accepts);
-}
+export const getPreference = <T>(key: string, initial: T) =>
+  read("sessionStorage", key, initial, (value): value is T => sameKind(value, initial));
 
 /** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
 export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
@@ -118,8 +118,7 @@ const nothing: ReadonlyArray<string> = [];
 export const useDismissed = () => useStored("localStorage", dismissed, nothing, isList)[0];
 
 export function dismiss(id: string, off = true) {
-  const now = values.get(`localStorage/${dismissed}`);
-  const others = (isList(now) ? now : load("localStorage", dismissed, nothing, isList)).filter((other) => other !== id);
+  const others = read("localStorage", dismissed, nothing, isList).filter((other) => other !== id);
   store("localStorage", dismissed, off ? [id, ...others].slice(0, 1000) : others);
 }
 

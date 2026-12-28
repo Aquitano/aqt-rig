@@ -2,12 +2,12 @@ import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
 import { failures, overtakenBy, passedBefore, rerunOf, takers } from "../../domain/work";
-import { useHub, useDismissed, useSession, type MachineFinding } from "../hub";
+import { useHub, useDismissed, useSession, type Hub, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
 import { ago, seen } from "./shared";
-import { jobStates } from "./words";
+import { jobName, jobStates } from "./words";
 
 export type Issue = {
   key: string;
@@ -33,6 +33,31 @@ export type Issue = {
   go: () => void;
 };
 
+/** What is wrong with the router, or null. */
+function routerIssue({ router, traffic }: Hub["sources"], { tone, state }: ReturnType<typeof routerHealth>) {
+  if (router?.error) {
+    return router.error;
+  }
+  if (tone !== "amber") {
+    return null;
+  }
+  return traffic?.failed && state === "Some failed" ? `${traffic.failed} of ${traffic.count} calls failed` : state;
+}
+
+/** What became of a failed job's commit elsewhere, or of the job itself. */
+function sinceThen(job: Job, jobs: ReadonlyArray<Job>, now: number) {
+  const run = rerunOf(job, jobs);
+  if (run) {
+    return again(run, now);
+  }
+  const pass = overtakenBy(job, jobs);
+  if (pass) {
+    return `Commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.finished)}.`;
+  }
+  const before = passedBefore(job, jobs);
+  return before ? `The same commit passed before on ${before.worker}.` : "";
+}
+
 /** What needs the operator: each machine under its most severe finding, then failed jobs nobody dismissed, then what the page itself sees in the readings and the queue. */
 export function useIssues(): Array<Issue> {
   const { open, visit, setJobId, devices, findings, sources, now, jobs, workload } = useHub();
@@ -42,35 +67,21 @@ export function useIssues(): Array<Issue> {
   const more = workload.queued > jobs.filter((job) => job.state === "queued").length ? "+" : "";
   const reasons = [
     ...new Set(
-      unoffered.map(({ project, task, pin }) =>
-        pin ? `${project} · ${task} is pinned to ${pin}, which does not offer it.` : `No machine offers ${project} · ${task}.`,
+      unoffered.map((job) =>
+        job.pin ? `${jobName(job)} is pinned to ${job.pin}, which does not offer it.` : `No machine offers ${jobName(job)}.`,
       ),
     ),
   ];
-  const health = routerHealth(sources, now);
   const { traffic } = sources;
-  const routerIssue =
-    sources.router?.error ??
-    (health.tone === "amber"
-      ? traffic?.failed && health.state === "Some failed"
-        ? `${traffic.failed} of ${traffic.count} calls failed`
-        : health.state
-      : null);
   const services = [
-    { name: "CLIProxyAPI", issue: routerIssue, icon: Network, page: "Router", at: sources.router?.at },
+    { name: "CLIProxyAPI", issue: routerIssue(sources, routerHealth(sources, now)), icon: Network, page: "Router", at: sources.router?.at },
     { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router", at: traffic?.seen },
     { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens", at: sources.turnstash?.at },
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces", at: sources.traces?.at },
   ] as const;
-  const since = (job: Job) => {
-    const run = rerunOf(job, jobs);
-    const pass = overtakenBy(job, jobs);
-    const before = passedBefore(job, jobs);
-    return run ? again(run, now) : pass ? `Commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.finished)}.` : before ? `The same commit passed before on ${before.worker}.` : "";
-  };
   const byMachine = Map.groupBy(findings, (f) => f.id);
   const issues: Array<Issue> = [
-    ...Array.from(byMachine, ([id, [top, ...rest]]: [string, Array<MachineFinding>]) => {
+    ...Array.from(byMachine, ([id, [top, ...rest]]: [string, Array<MachineFinding>]): Issue => {
       const machine = devices.find((m) => m.name === id);
       return {
         key: id,
@@ -87,54 +98,45 @@ export function useIssues(): Array<Issue> {
         go: () => machine && open(machine),
       };
     }),
-    ...failures(jobs, dismissed, now).map(({ job, times }) => ({
+    ...failures(jobs, dismissed, now).map(({ job, times }): Issue => ({
       key: `failed ${job.project} ${job.task}`,
-      severity: overtakenBy(job, jobs) ? ("attention" as const) : ("failing" as const),
+      severity: overtakenBy(job, jobs) ? "attention" : "failing",
       icon: Anvil,
-      who: `${job.project} · ${job.task}`,
+      who: jobName(job),
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
-      message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), since(job)].join(" "),
+      message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), sinceThen(job, jobs, now)].join(" "),
       since: job.finished ?? undefined,
       opens: job.id,
       failed: job.state === "failed",
       go: () => setJobId(job.id),
     })),
-    ...devices.flatMap((machine) => {
-      const projects = [...new Set(machine.host.awaiting?.map((offer) => offer.project))];
-      return projects.length
-        ? [
-            {
-              key: `approve ${machine.name}`,
-              severity: "attention" as const,
-              icon: Anvil,
-              machine,
-              opens: machine.name,
-              who: machine.name,
-              label: "Waits for approval",
-              age: seen(now, machine.host.seen),
-              message: `It offers jobs for ${projects.join(", ")}.`,
-              go: () => {
-                open(machine);
-                useSession.setState({ lead: machine.name });
-              },
-            },
-          ]
-        : [];
-    }),
-    ...devices.flatMap((machine) =>
-      machine.memoryFull
-        ? [
-            {
-              key: `memory ${machine.name}`,
-              machine,
-              opens: machine.name,
-              who: machine.name,
-              ...memoryWarning(machine, now),
-              go: () => open(machine),
-            },
-          ]
-        : [],
-    ),
+    ...devices
+      .filter(({ host }) => host.awaiting?.length)
+      .map((machine): Issue => ({
+        key: `approve ${machine.name}`,
+        severity: "attention",
+        icon: Anvil,
+        machine,
+        opens: machine.name,
+        who: machine.name,
+        label: "Waits for approval",
+        age: seen(now, machine.host.seen),
+        message: `It offers jobs for ${[...new Set(machine.host.awaiting?.map((offer) => offer.project))].join(", ")}.`,
+        go: () => {
+          open(machine);
+          useSession.setState({ lead: machine.name });
+        },
+      })),
+    ...devices
+      .filter(({ memoryFull }) => memoryFull)
+      .map((machine): Issue => ({
+        key: `memory ${machine.name}`,
+        machine,
+        opens: machine.name,
+        who: machine.name,
+        ...memoryWarning(machine, now),
+        go: () => open(machine),
+      })),
     ...(unoffered.length
       ? [
           {

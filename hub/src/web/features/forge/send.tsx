@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { osName, percent } from "../../../domain/fleet";
-import { blocked, heldUp } from "../../../domain/work";
+import { blocked, heldUp, sameJob } from "../../../domain/work";
 import { mac, message, useHub } from "../../hub";
-import { blocks } from "../words";
+import { blocks, jobName } from "../words";
 import { saySent } from "./jobs";
 import { Send } from "../../ui/icons";
 import { Badge, CopyButton, Modal } from "../../ui";
@@ -16,15 +16,13 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   } = useHub();
   const [picked, setPicked] = useState(() => recipes.find((r) => r.project === project) ?? recipes[0]);
   const [target, setTarget] = useState("");
-  const task = recipes.find(
-    (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
-  );
+  const task = recipes.find((r) => picked && sameJob(r, picked) && r.commit === picked.commit);
   // Whether every machine that could take it takes no jobs at all now. A full one frees a slot by itself.
-  const waits = !!task && heldUp({ project: task.project, task: task.label, commit: task.commit, pin: target || null }, workers);
+  const waits = !!task && heldUp({ ...task, pin: target }, workers);
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
-        saySent(`${task.project} · ${task.label}`, await submit(task, target || undefined), cancel);
+        saySent(jobName(task), await submit(task, target || null), cancel);
       }
     },
     onSuccess: close,
@@ -63,8 +61,8 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             </option>
           )}
           {recipes.map((r, i) => (
-            <option value={i} key={`${r.project}/${r.label}/${r.commit}`}>
-              {r.project} · {r.label} · {r.commit.slice(0, 8)}
+            <option value={i} key={`${r.project}/${r.task}/${r.commit}`}>
+              {r.project} · {r.task} · {r.commit.slice(0, 8)}
             </option>
           ))}
         </select>
@@ -85,9 +83,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             {workers.map((w) => {
               const reason = blocked(w, task);
               const m = w.machine;
-              const offered = m.host.info?.offers.some(
-                (o) => o.project === task.project && o.task === task.label && o.head === task.commit,
-              );
+              const offered = m.host.info?.offers.some((offer) => sameJob(offer, task) && offer.head === task.commit);
               return (
                 <label key={m.name}>
                   <input
@@ -101,9 +97,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   {m.name}
                   <small>
                     {!offered
-                      ? m.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)
-                        ? "Has another commit"
-                        : "Does not offer this job"
+                      ? reason === "unavailable" ? "Does not offer this job" : "Has another commit"
                       : reason ? blocks[reason] : `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`}
                   </small>
                 </label>

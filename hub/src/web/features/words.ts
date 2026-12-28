@@ -1,12 +1,18 @@
 import type { Change, Finding, Job, ReportEvent, Status, Timeline } from "../../contract";
-import type { ReportState } from "../../domain/fleet";
-import { heldUp, takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
+import type { Device, ReportState } from "../../domain/fleet";
+import { heldUp, pauseOf, takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
 
 /** A CSS class that colours a word by what it means. The empty tone is plain text. */
 export type Tone = "green" | "blue" | "amber" | "red" | "muted" | "";
 export type Word = { label: string; tone: Tone };
 
 const word = (label: string, tone: Tone = ""): Word => ({ label, tone });
+
+/** A code such as `not-linked`, as words. */
+export const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " ");
+
+/** How the page names a job everywhere. */
+export const jobName = ({ project, task }: Pick<Job, "project" | "task">) => `${project} · ${task}`;
 
 export const jobStates = {
   queued: word("Queued", "muted"),
@@ -70,11 +76,12 @@ export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): W
   return state === "Paused" && pause ? word(blocks[pause], tone) : word(label, tone);
 }
 
-/** What keeps a busy worker from new jobs once its current ones end, such as "Paused · on battery". */
-export function holdOf({ machine, pause }: Pick<Worker, "machine" | "pause">): Word | null {
+/** What keeps a machine from new jobs also once its current ones end, such as "Paused · on battery". */
+export function holdOf(machine: Device): Word | null {
   if (machine.host.reserved) {
     return workerStates.Reserved;
   }
+  const pause = pauseOf(machine);
   return pause ? word(blocks[pause], workerStates.Paused.tone) : null;
 }
 
@@ -181,5 +188,5 @@ export const alignments = {
  */
 export function named(words: Partial<Record<string, Word>>, value: string): Word {
   const known = Object.hasOwn(words, value) ? words[value] : undefined;
-  return known ?? word(value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "));
+  return known ?? word(spoken(value));
 }

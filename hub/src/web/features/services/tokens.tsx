@@ -201,7 +201,15 @@ export function Tokens() {
         <Tabs label="Group usage" choices={usageBy} value={by} onChange={setBy} />
       </div>
       {by === "Models" && <Records memory="tokens" rows={ranked} columns={modelColumns} />}
-      {by === "Machines" && <Machines machines={byMachine} />}
+      {by === "Machines" && (
+        <>
+          <Machines machines={byMachine} />
+          <p className="explain">
+            To link a machine, set <code>turnstashId</code> in its worker config to the ID under its name here. Last seen is when
+            Turnstash last heard from it. A session used on two machines counts on both.
+          </p>
+        </>
+      )}
       {by === "Projects" &&
         (byProject?.length ? (
           <Records memory="tokens" rows={byProject.toSorted((a, b) => b.costUsd - a.costUsd)} columns={projectColumns} />
@@ -210,21 +218,15 @@ export function Tokens() {
         ))}
       {by === "Plans" &&
         (subscriptions?.length ? (
-          <Records memory="tokens" rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
+          <>
+            <Records memory="tokens" rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
+            <p className="explain">
+              What your plans cost is their price for this period only. Each amount keeps its original currency.
+            </p>
+          </>
         ) : (
           <p className="empty">No subscription data. Set up plans in Turnstash to compare costs.</p>
         ))}
-      {by === "Plans" && !!subscriptions?.length && (
-        <p className="explain">
-          What your plans cost is their price for this period only. Each amount keeps its original currency.
-        </p>
-      )}
-      {by === "Machines" && (
-        <p className="explain">
-          To link a machine, set <code>turnstashId</code> in its worker config to the ID under its name here. Last seen is when
-          Turnstash last heard from it. A session used on two machines counts on both.
-        </p>
-      )}
     </>
   );
 }

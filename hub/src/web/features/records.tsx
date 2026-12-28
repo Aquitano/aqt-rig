@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useFilter } from "../hub";
 
@@ -96,26 +96,20 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => Order, rows: ReadonlyArra
       }
     };
     table.current = node;
-    node.addEventListener("keydown", key);
-    node.addEventListener("focusin", enter);
-    node.addEventListener("focusout", leave);
-    node.addEventListener("pointermove", over);
-    node.addEventListener("pointerleave", away);
-    window.addEventListener("keydown", away, true);
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", up, true);
+    const mounted = new AbortController();
+    const { signal } = mounted;
+    node.addEventListener("keydown", key, { signal });
+    node.addEventListener("focusin", enter, { signal });
+    node.addEventListener("focusout", leave, { signal });
+    node.addEventListener("pointermove", over, { signal });
+    node.addEventListener("pointerleave", away, { signal });
+    window.addEventListener("keydown", away, { signal, capture: true });
+    window.addEventListener("pointerdown", down, { signal, capture: true });
+    window.addEventListener("pointerup", up, { signal, capture: true });
+    window.addEventListener("pointercancel", up, { signal, capture: true });
     return () => {
       table.current = null;
-      node.removeEventListener("keydown", key);
-      node.removeEventListener("focusin", enter);
-      node.removeEventListener("focusout", leave);
-      node.removeEventListener("pointermove", over);
-      node.removeEventListener("pointerleave", away);
-      window.removeEventListener("keydown", away, true);
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", up, true);
+      mounted.abort();
       // Rows that are gone send no pointerleave.
       point(null);
     };
@@ -144,19 +138,22 @@ export function useSort<T>(
     const { by, low } = columns.find((column) => column.label === label) ?? {};
     return !low && !rows.some((row) => isText(by?.(row)));
   };
-  /** What `aria-sort` says of a column. */
-  const sorted = (label: string) =>
-    sort.replace(/^-/, "") !== label ? undefined : falls(label) === sort.startsWith("-") ? "ascending" : "descending";
-  const head = (label: string) => {
-    if (!labels.includes(label)) {
-      return label;
-    }
-    const Way = { ascending: ArrowUp, descending: ArrowDown, none: ChevronsUpDown }[sorted(label) ?? "none"];
+  const wayOf = (label: string) => (falls(label) === sort.startsWith("-") ? "ascending" : "descending");
+  /** The head cell of a column, with the button that sorts by it. */
+  const head = (label: string, props?: ComponentProps<"th">) => {
+    const way = sort.replace(/^-/, "") === label ? wayOf(label) : undefined;
+    const Way = { ascending: ArrowUp, descending: ArrowDown, none: ChevronsUpDown }[way ?? "none"];
     return (
-      <button type="button" className="sort" onClick={() => setSort(sort === label ? `-${label}` : sort === `-${label}` ? "" : label)}>
-        {label}
-        <Way size={13} />
-      </button>
+      <th key={label} {...props} aria-label={label} aria-sort={way}>
+        {labels.includes(label) ? (
+          <button type="button" className="sort" onClick={() => setSort(sort === label ? `-${label}` : sort === `-${label}` ? "" : label)}>
+            {label}
+            <Way size={13} />
+          </button>
+        ) : (
+          label
+        )}
+      </th>
     );
   };
   // A phone shows no column heads to sort by.
@@ -184,7 +181,7 @@ export function useSort<T>(
   const waits = selected && steady.some((row, i) => row !== now[i]);
   /** The rows that came since the mouse is over the table and stand last until it leaves, each with its place after that. */
   const late = pointed ? now.flatMap((row, at) => (place(row, at) === Infinity ? [{ row, at }] : [])) : [];
-  return { rows: steady, body, head, sorted, select, waits, late };
+  return { rows: steady, body, head, select, waits, late };
 }
 
 /** Says that a table waits with its order. In a panel Escape closes the panel. */
@@ -236,11 +233,7 @@ export function Records<T>({
       <table className={steady ? "records steady" : "records"}>
         <thead>
           <tr>
-            {columns.map(({ label, numeric }) => (
-              <th key={label} className={numeric ? "numeric" : undefined} aria-label={label} aria-sort={sort.sorted(label)}>
-                {sort.head(label)}
-              </th>
-            ))}
+            {columns.map(({ label, numeric }) => sort.head(label, { className: numeric ? "numeric" : undefined }))}
           </tr>
         </thead>
         <tbody ref={sort.body}>

@@ -79,7 +79,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
       </div>
       {workers.map((w) => {
         const { machine: m, assigned, state } = w;
-        const note = state === "Busy" ? holdOf(w) : state === "Ready" ? null : workerWord(w);
+        const note = state === "Busy" ? holdOf(m) : state === "Ready" ? null : workerWord(w);
         const data = minutes(m.host, now).map((reading) => reading?.busy);
         return (
           <button type="button" key={m.name} className="heat" onClick={() => open(m)}>

@@ -1,7 +1,10 @@
 import { minute, type HubData, type Job } from "../contract/index.ts";
 import { offline, total, type Device } from "./fleet.ts";
 
-export type Recipe = { project: string; label: string; commit: string };
+type Task = Pick<Job, "project" | "task">;
+export type Recipe = Task & Pick<Job, "commit">;
+/** A task, and the one machine that may run it if the sender chose one. */
+type PinnedTask = Task & Partial<Pick<Job, "pin">>;
 
 type Phase = "running" | "publishing" | "queued";
 
@@ -29,9 +32,10 @@ const busy = (job: Job) => {
 
 export const hasFailed = ({ state }: Pick<Job, "state">) => state === "failed" || state === "timed-out" || state === "lost";
 
+export const sameJob = (a: Task, b: Task) => a.project === b.project && a.task === b.task;
+
 /** Whether two jobs ran the same code. Of a patch only the size is known, so a job with one is like no other. */
-const sameRun = (a: Job, b: Job) =>
-  a.project === b.project && a.task === b.task && a.commit === b.commit && !a.bytes && !b.bytes;
+export const sameRun = (a: Job, b: Job) => sameJob(a, b) && a.commit === b.commit && !a.bytes && !b.bytes;
 const ended = (job: Job) => job.finished ?? job.created;
 
 /** The run that passed on the commit of a failed job after it. */
@@ -40,8 +44,6 @@ export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
 
 /** Whether another run of a failed job's commit failed too, so one more says little. */
 export const failedToo = (job: Job, jobs: ReadonlyArray<Job>) => jobs.some((other) => other.id !== job.id && hasFailed(other) && sameRun(other, job));
-
-const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task;
 
 /** The newest run that passed on the commit of a failed job before it, which hints at a random cause or at the machine. */
 export const passedBefore = (job: Job, jobs: ReadonlyArray<Job>) =>
@@ -129,10 +131,7 @@ function workerState(machine: Device, assigned: number): WorkerState {
 function offered(devices: ReadonlyArray<Device>) {
   const recipes = devices
     .flatMap((machine) => machine.host.info?.offers ?? [])
-    .map((o): [string, Recipe] => [
-      `${o.project}/${o.task}/${o.head}`,
-      { project: o.project, label: o.task, commit: o.head },
-    ]);
+    .map(({ project, task, head }): [string, Recipe] => [`${project}/${task}/${head}`, { project, task, commit: head }]);
   return [...new Map(recipes).values()];
 }
 
@@ -220,9 +219,9 @@ export function isIn({ state, pause, machine }: Worker, wanted: WorkerState) {
 /** Why a worker would not take a job now. */
 export type Block = "unavailable" | "offline" | "reserved" | Pause | "full";
 
-export function blocked(worker: Worker, task: Recipe): Block | null {
+export function blocked(worker: Worker, task: Task): Block | null {
   const { machine, free, state, pause } = worker;
-  if (!machine.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)) {
+  if (!machine.host.info?.offers.some((offer) => sameJob(offer, task))) {
     return "unavailable";
   }
   if (state === "Offline") {
@@ -235,32 +234,28 @@ export function blocked(worker: Worker, task: Recipe): Block | null {
 }
 
 /** Whether some machine still offers a finished job, on the machine it was pinned to if it was. */
-export function offersAgain(job: Pick<Job, "project" | "task" | "pin">, devices: ReadonlyArray<Device>) {
-  return devices.some(
+export const offersAgain = (job: PinnedTask, devices: ReadonlyArray<Device>) =>
+  devices.some(
     ({ name, host }) =>
-      (!job.pin || job.pin === name) &&
-      (!job.pin || !!host.approved?.includes(job.project)) &&
-      !!host.info?.offers.some((o) => o.project === job.project && o.task === job.task),
+      (!job.pin || (job.pin === name && host.approved?.includes(job.project))) &&
+      host.info?.offers.some((offer) => sameJob(offer, job)),
   );
-}
 
 /** The workers that offer a queued job, each with what keeps it from taking the job now, or null when nothing does. */
-export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) {
-  return workers.flatMap((worker) => {
-    const block = blocked(worker, { project: job.project, label: job.task, commit: job.commit });
-    return block === "unavailable" || (job.pin !== null && job.pin !== worker.machine.name) ? [] : [{ worker, block }];
+export const takers = (job: PinnedTask, workers: ReadonlyArray<Worker>) =>
+  workers.flatMap((worker) => {
+    const block = blocked(worker, job);
+    const isWanted = !job.pin || job.pin === worker.machine.name;
+    return isWanted && block !== "unavailable" ? [{ worker, block }] : [];
   });
-}
 
 /** Whether no worker would take a job now or once a slot is free: each one that offers it is paused, reserved or away. */
-export const heldUp = (job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) =>
+export const heldUp = (job: PinnedTask, workers: ReadonlyArray<Worker>) =>
   takers(job, workers).every(({ block }) => block && block !== "full");
 
 /** What keeps each machine that offers a project's jobs from them, or null while one of the machines would take a job. */
 export function holders(project: string, { workers, recipes }: { workers: ReadonlyArray<Worker>; recipes: ReadonlyArray<Recipe> }) {
-  const offers = recipes.flatMap(({ label, commit, ...recipe }) =>
-    recipe.project === project ? takers({ project, task: label, commit, pin: null }, workers) : [],
-  );
+  const offers = recipes.filter((recipe) => recipe.project === project).flatMap((recipe) => takers(recipe, workers));
   const held = offers.flatMap(({ worker, block }) => (block && block !== "full" ? [[worker.machine.name, block] as const] : []));
   return offers.length && held.length === offers.length ? new Map(held) : null;
 }
@@ -268,12 +263,10 @@ export function holders(project: string, { workers, recipes }: { workers: Readon
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 
 /** How long the last ten successful runs of a job took in milliseconds, with the newest job first in `jobs`, or null with fewer than `least` to go by. */
-export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>, least = 3) {
+export function usualRun(job: Task, jobs: ReadonlyArray<Job>, least = 3) {
   const runs = jobs
     .flatMap((j) =>
-      j.state === "succeeded" && j.project === job.project && j.task === job.task && j.started !== null && j.finished !== null
-        ? [j.finished - j.started]
-        : [],
+      j.state === "succeeded" && sameJob(j, job) && j.started !== null && j.finished !== null ? [j.finished - j.started] : [],
     )
     .slice(0, 10)
     .toSorted((a, b) => a - b);

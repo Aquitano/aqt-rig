@@ -170,7 +170,7 @@ function Slots({ machine }: { machine: Device }) {
   if (!worker || worker.state === "Offline") {
     return null;
   }
-  const hold = holdOf(worker);
+  const hold = holdOf(worker.machine);
   return hold ? (
     <span className={hold.tone}>{hold.label}</span>
   ) : (
@@ -244,7 +244,7 @@ export function useFailures() {
   const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && (real?.at ?? now) - job.finished < 3_600_000).length;
   const more = known < workload.failed;
   const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length || more ? "amber" : undefined;
-  return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, color: tone && `var(--${tone})`, tone };
+  return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, tone };
 }
 
 /** The fleet and its jobs in four figures, each a way into the page behind it. */
@@ -292,7 +292,6 @@ function Summary() {
       />
       <Metric
         icon={Warning}
-        color={failing.color}
         label="Failures"
         value={failing.open}
         unit="open"

@@ -412,7 +412,7 @@ export function Flow({
         {workers.map((w) => {
           const { machine: m, assigned, state } = w;
           const { label, tone } = workerWord(w);
-          const hold = holdOf(w);
+          const hold = holdOf(m);
           const names = [...new Set(assigned.map((r) => r.project))].join(", ");
           return (
             <button

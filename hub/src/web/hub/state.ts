@@ -12,7 +12,7 @@ export type Panel = (typeof panels)[number];
 export const isPanel = (view: string): view is Panel => panels.some((panel) => panel === view);
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
-export type Notice = { text: string; bad: boolean; undo?: () => void; /** What it is about. A later message about the same takes its place. */ about: string; until: number };
+type Notice = { text: string; bad: boolean; undo?: () => void; /** What it is about. A later message about the same takes its place. */ about: string; until: number };
 
 type Session = {
   panel: Panel | null;
@@ -72,6 +72,12 @@ export function setPanel(panel: Panel | null) {
   }
 }
 
+/** The window or panel on top of the others. The document has them in the order they were opened. */
+export const topDialog = () => [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
+
+/** Asks a window to close, as Escape does. One with a form can refuse. */
+export const askToClose = (dialog?: Element) => dialog?.dispatchEvent(new Event("cancel", { cancelable: true }));
+
 /** Opens the search over any view or panel, or closes it. A window with a form keeps the page, because a jump would discard it. */
 export function toggleSearch() {
   if (!document.querySelector("dialog[open]:not(.sheet, .palette)")) {
@@ -88,16 +94,8 @@ export const say = (text: string, bad = false, undo?: () => void, about = text) 
 /** Shows the messages again once a panel opened or closed, because they must lie in the topmost one to be seen and pressed. */
 export const carryNotice = () => useSession.setState(({ notices }) => (notices.length ? { notices: [...notices] } : {}));
 
-export const hideNotice = (notice: Notice) => useSession.setState(({ notices }) => ({ notices: notices.filter((other) => other !== notice) }));
-
-/** Takes away the message about something that is settled, such as the Undo of a job that was cancelled. */
-export const hideAbout = (about: string) => useSession.setState(({ notices }) => ({ notices: notices.filter((notice) => notice.about !== about) }));
-
-/** Takes back what a message tells of, and the message with it. */
-export function undoNotice(notice: Notice) {
-  hideNotice(notice);
-  notice.undo?.();
-}
+/** Takes away the message about something, also when that is settled, such as the Undo of a job that was cancelled. */
+export const hideNotice = (about: string) => useSession.setState(({ notices }) => ({ notices: notices.filter((notice) => notice.about !== about) }));
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
 export function act(run: () => Promise<string>, undo?: () => Promise<string>, about?: string) {
@@ -122,8 +120,6 @@ export function useNotices() {
 }
 
 export const closeSearch = () => useSession.setState(({ panel }) => ({ panel: panel === "Search" ? null : panel }));
-
-export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;
 
 // A hub on localhost answers while the machine is offline.
 // Logs, job pages and timelines no view shows any more are dropped after five minutes.
@@ -192,11 +188,11 @@ export const sourcesQuery = queryOptions({
   refetchInterval: poll,
 });
 
-/** Whether the hub answers, and why not. Only the frame shows it, so the views do not render again when it changes. */
 /** The hub answered before but not the latest poll, so every view shows the last snapshot. */
 export const isBehind = (fleet: { data?: unknown; isError: boolean; failureCount: number }) =>
   fleet.data !== undefined && (fleet.isError || fleet.failureCount > 0);
 
+/** Whether the hub answers, and why not. Only the frame shows it, so the views do not render again when it changes. */
 export function useConnection() {
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);

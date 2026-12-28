@@ -117,7 +117,6 @@ export function Forge() {
         <Metric icon={Clock} label="Queue" value={queued} unit="waiting" onClick={() => setQueue("Queued")} />
         <Metric
           icon={Warning}
-          color={failures.color}
           label="Failures"
           value={failures.open}
           unit="open"

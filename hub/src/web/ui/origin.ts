@@ -1,10 +1,17 @@
-import { getPreference, setPreference } from "../hub";
+import { askToClose, getPreference, setPreference } from "../hub";
 
 /**
  * The entry of a list that a dialog was opened from. J and K go on from it, and closing the dialog goes back to it.
  * The entries keep the order they had then, because a list can sort by a value that moves.
  */
-type Origin = { entries: ReadonlyArray<HTMLElement>; at: number; /** Found by the address. The list may still be loading, so it is read again until somebody goes on from it. */ found?: boolean; /** Gone on from after that. What loads later still comes after the others. */ grows?: boolean };
+type Origin = {
+  entries: ReadonlyArray<HTMLElement>;
+  at: number;
+  /** Found by the address. The list may still be loading, so it is read again until somebody goes on from it. */
+  found?: boolean;
+  /** Gone on from after that. What loads later still comes after the others. */
+  grows?: boolean;
+};
 
 /** Everything in a view or panel that stands for one thing and opens it. */
 const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button, .owner > summary";
@@ -13,6 +20,8 @@ export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElem
 
 /** Without those that lead to another view, which open no panel. */
 const listedIn = (list: Element) => entriesIn(list).filter((entry) => !entry.dataset.leaves);
+
+const listOf = (entry?: HTMLElement) => entry?.closest("tbody, section, dialog");
 
 const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
 
@@ -45,7 +54,7 @@ export const noteRow = (row: Element) => note((other) => other === row);
 
 function note(isPressed: (row: Element) => boolean) {
   const entry = entriesIn(document.body).find((one) => isPressed(one.closest("tr") ?? one));
-  const list = entry?.closest("tbody, section, dialog");
+  const list = listOf(entry);
   const entries = list ? listedIn(list) : [];
   pressed = entry && entries.includes(entry) ? { entries, at: entries.indexOf(entry) } : null;
 }
@@ -69,7 +78,7 @@ export function takeOrigin(dialog: Element) {
 function originOf(dialog: HTMLElement): Origin | undefined {
   const known = origins.get(dialog);
   if (known?.grows) {
-    const list = known.entries[known.at]?.closest("tbody, section, dialog");
+    const list = listOf(known.entries[known.at]);
     const later = list?.isConnected ? listedIn(list).filter((entry) => !known.entries.includes(entry)) : [];
     known.entries = [...known.entries, ...later];
   }
@@ -82,7 +91,7 @@ function originOf(dialog: HTMLElement): Origin | undefined {
   }
   const same = alike(dialog, shows);
   const entry = same[getPreference(`opened:${shows}`, 0)] ?? same[0];
-  const list = entry?.closest("tbody, section, dialog");
+  const list = listOf(entry);
   if (!entry || !list) {
     return;
   }
@@ -130,8 +139,7 @@ function before(dialog: HTMLElement): Origin | undefined {
   if (origins.has(dialog) || !dialog.dataset.shows || entriesIn(dialog).length) {
     return;
   }
-  const [first] = under(dialog);
-  const list = first?.closest("tbody, section, dialog");
+  const list = listOf(under(dialog)[0]);
   return list ? { entries: listedIn(list), at: -1 } : undefined;
 }
 
@@ -143,8 +151,8 @@ export function follow(dialog: HTMLElement, by: 1 | -1) {
   const origin = originOf(dialog) ?? before(dialog);
   const at = origin ? near(dialog, origin, by) : -1;
   if (origin && at >= 0) {
-    // What Escape does. A panel under this one stays.
-    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    // A panel under this one stays.
+    askToClose(dialog);
     origin.entries[at].click();
     pressed = goneOn(origin, at);
   }

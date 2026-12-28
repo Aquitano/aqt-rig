@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Finding, HostDetail } from "../../contract";
-import { pauseOf, type Worker } from "../../domain/work";
+import type { Worker } from "../../domain/work";
 import { paths, requests, useFilter, useForgotten, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
@@ -126,17 +126,20 @@ export function standing(m: Device): Word {
 
 /** A worker the hub would hand a new job to right now. */
 export const accepting = (w: Worker) =>
-  w.state !== "Offline" && w.free > 0 && !w.machine.reserved && w.machine.free >= w.machine.reserve;
+  w.state !== "Offline" && w.free > 0 && !holdOf(w.machine);
 
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
+
+/** What keeps a machine from new jobs, or null for one that is offline or offers none. */
+export const holdNow = (machine: Device) => (machine.slots && !offline(machine) ? holdOf(machine) : null);
 
 /** The first cell of a machine's row in every Machines view: its badge, its name and when its worker last answered. */
 export function MachineName({ machine }: { machine: Device }) {
   const { now } = useHub();
   const { label, tone } = standing(machine);
   const quiet = reportsOnly(machine.host);
-  const hold = machine.slots && !offline(machine) ? holdOf({ machine, pause: pauseOf(machine) }) : null;
+  const hold = holdNow(machine);
   return (
     <button type="button" className="inline">
       <Badge machine={machine} />

@@ -107,9 +107,16 @@ function Meter({ value, peak, low, note, text, of }: NonNullable<Reading["meter"
   );
 }
 
-function syncWord(m: Device) {
+/** How long ago the machine synced, or the state of a sync that did not work, whose time would read as the age of the problem. */
+function SyncCell({ m }: { m: Device }) {
+  const { now } = useHub();
   const rig = rigStatus(m.host);
-  return rig ? named(syncStates, rig.sync) : { label: "", tone: "muted" as const };
+  const sync = rig && named(syncStates, rig.sync);
+  return (
+    <td role="cell" data-label="Rig sync" className={`numeric ${sync ? sync.tone : "muted"}`}>
+      {sync?.tone ? <span className="tw:block">{sync.label}</span> : ago(now, m.syncAt)}
+    </td>
+  );
 }
 
 export function Telemetry() {
@@ -157,11 +164,7 @@ export function Telemetry() {
       <table role="table" aria-label={`${mode} by machine`} data-mode={mode}>
         <thead role="rowgroup">
           <tr role="row">
-            {["Machine", ...columns[mode], "Rig sync"].map((label) => (
-              <th role="columnheader" key={label} aria-label={label} aria-sort={sort.sorted(label)}>
-                {sort.head(label)}
-              </th>
-            ))}
+            {["Machine", ...columns[mode], "Rig sync"].map((label) => sort.head(label, { role: "columnheader" }))}
             {showArchive && <th role="columnheader">Turnstash</th>}
           </tr>
         </thead>
@@ -181,15 +184,7 @@ export function Telemetry() {
                   {meter ? <Meter text={text} of={of} {...meter} /> : text}
                 </td>
               ))}
-              <td
-                role="cell"
-                data-label="Rig sync"
-                className={`numeric ${syncWord(m).tone}`}
-              >
-                {syncWord(m).tone && syncWord(m).label && <span className="tw:block">{syncWord(m).label}</span>}
-                {/* The time of a sync that did not work would read as the age of the problem. */}
-                {!(syncWord(m).tone && syncWord(m).label) && ago(now, m.syncAt)}
-              </td>
+              <SyncCell m={m} />
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>
           ))}

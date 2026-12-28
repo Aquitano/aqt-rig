@@ -1,6 +1,7 @@
 import type { Finding, Host, HubCode } from "../../contract";
 import { absent, capacity, fullSince, percent, type Device } from "../../domain/fleet";
 import { Bot, Branch, Database, Monitor, Pulse, Wrench, type Icon } from "../ui/icons";
+import { spoken } from "./words";
 
 const hub = {
   "report-rejected": { label: "Rig report rejected", icon: Branch },
@@ -20,7 +21,7 @@ export function presentation(finding: Finding) {
   }
   const { code } = finding;
   return {
-    label: code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " "),
+    label: spoken(code),
     icon: code.startsWith("timer") || code.startsWith("upgrade") ? Wrench : Branch,
   };
 }

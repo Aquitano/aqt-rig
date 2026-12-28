@@ -2,7 +2,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { pageAt, paths, type Page } from "./mode";
 import { usePreference } from "./preferences";
-import { arrived, goBack, useSession, waits } from "./state";
+import { arrived, askToClose, goBack, topDialog, useSession, waits } from "./state";
 
 /** What opens over a view. Opening one is a step in the history, so Back closes it. */
 const panels = ["job", "machine", "session", "project", "queue"] as const;
@@ -75,8 +75,13 @@ export function useNavigation() {
         // The newest panel comes last in the address, so a reload stacks the panels as they were opened.
         const isNew = (key: Panel) => picked[key] !== search[key];
         const order = [...panels].sort((a, b) => Number(isNew(a)) - Number(isNew(b)) || places(search, a) - places(search, b));
-        const found = [...filters.map((key) => [key, pick(key, !ofQueue.includes(key) || (queueOf(picked) !== undefined && queueOf(picked) === queueOf(kept)))]), ...order.map((key) => [key, picked[key]])];
-        const next: Search = Object.fromEntries(found.filter(([, value]) => value !== undefined));
+        const queue = queueOf(picked);
+        const keepsQueue = queue !== undefined && queue === queueOf(kept);
+        const shown = [
+          ...filters.map((key) => [key, pick(key, keepsQueue || !ofQueue.includes(key))]),
+          ...order.map((key) => [key, picked[key]]),
+        ];
+        const next: Search = Object.fromEntries(shown.filter(([, value]) => value !== undefined));
         // What a window leads to takes the place of its own entry.
         const over = !!state.window;
         if (page !== from) {
@@ -136,7 +141,7 @@ export function useBackCloses(panel: string | null) {
   useEffect(() => {
     if (panel && !inHistory) {
       if (had.current) {
-        [...document.querySelectorAll("dialog[open]")].at(-1)?.dispatchEvent(new Event("cancel", { cancelable: true }));
+        askToClose(topDialog());
       }
       // A window can ask before it closes, and then it is still there.
       if (useSession.getState().panel) {

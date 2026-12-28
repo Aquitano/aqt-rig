@@ -12,21 +12,22 @@ import { ConnectModal } from "../features/quick-view/connect";
 import { MachineDialog } from "../features/quick-view/machine";
 import {
   HubProvider,
+  arrived,
+  closeSearch,
+  hideNotice,
+  message,
   pageAt,
   paths,
   sectionOf,
-  arrived,
+  setPanel,
+  topDialog,
   trial,
-  message,
-  hideNotice,
-  undoNotice,
-  closeSearch,
   useBackCloses,
   useConnection,
   useHub,
   useNotices,
-  usePanel,
   usePreference,
+  useSession,
   useTheme,
   type Connection,
   type Search,
@@ -52,7 +53,7 @@ const states: Record<Connection, { label: string; tone: string }> = {
 
 // The dialogs read what is open themselves, so opening or closing one leaves the view under it as it was.
 function Dialogs() {
-  const [panel, setPanel] = usePanel();
+  const panel = useSession((state) => state.panel);
   // Send job starts with the project whose jobs are open under it.
   const { project } = useHub();
   // A string, so a change elsewhere in the address does not draw the dialogs again.
@@ -134,10 +135,18 @@ function Notices() {
           <span>{notice.text}</span>
           {notice.undo && (
             <>
-              <button type="button" onClick={() => press(() => undoNotice(notice))}>
+              <button
+                type="button"
+                onClick={() =>
+                  press(() => {
+                    hideNotice(notice.about);
+                    notice.undo?.();
+                  })
+                }
+              >
                 Undo
               </button>
-              <button type="button" aria-label="Hide this message" onClick={() => press(() => hideNotice(notice))}>
+              <button type="button" aria-label="Hide this message" onClick={() => press(() => hideNotice(notice.about))}>
                 <X size={14} />
               </button>
             </>
@@ -147,7 +156,7 @@ function Notices() {
     </div>
   );
   // The browser lets nobody press what lies outside an open panel, so there the buttons go into it.
-  const over = [...document.querySelectorAll("dialog[open]")].at(-1);
+  const over = topDialog();
   return over ? createPortal(texts, over) : texts;
 }
 

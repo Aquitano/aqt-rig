@@ -2,7 +2,7 @@ import { ArrowUpRight } from "lucide-react";
 import { absent, count, lastHour, total } from "../../../domain/fleet";
 import { routerHealth } from "../../../domain/traffic";
 import { useHub } from "../../hub";
-import { Detail, Metric, Tabs } from "../../ui";
+import { Detail, Metric, Pill, Tabs } from "../../ui";
 import { Network } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
@@ -26,7 +26,6 @@ export function RouterReadings() {
   const mean = checks ? Math.round(total(timings, (x) => x.mean * x.checks) / checks) : null;
   const peak = checks ? Math.max(...timings.map((x) => x.peak)) : null;
   const minutes = lastHour(now);
-  const controls = t ? <Tabs label="Router chart" choices={charts} value={show} onChange={choose} /> : null;
   const models = catalog?.models.length;
   const owners = new Set(catalog?.models.map((m) => m.owned_by).filter(Boolean)).size;
   const from = !owners ? "companies not named" : `${owners} ${owners === 1 ? "company" : "companies"}${catalog?.models.some((m) => !m.owned_by) ? " and one not named" : ""}`;
@@ -39,10 +38,7 @@ export function RouterReadings() {
           <Network size={20} className="blue" /> CLIProxyAPI
         </h2>
         <small className="tw:mr-auto">{since}</small>
-        <span className={`pill ${tone}`}>
-          <i className="dot" />
-          {state}
-        </span>
+        <Pill tone={tone}>{state}</Pill>
       </div>
       <p className="explain">
         It passes calls from your tools on to the AI companies, so every tool can use one address.
@@ -88,20 +84,19 @@ export function RouterReadings() {
   if (!t) {
     return <div className="tw:mb-8">{access}</div>;
   }
+  const controls = <Tabs label="Router chart" choices={charts} value={show} onChange={choose} />;
   return (
     <>
-      {t && (
-        <div className="metrics">
-          <Metric
-            label="Models"
-            value={models ?? absent}
-            sub={catalog ? `From ${from}` : "The list did not load"}
-          />
-          <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
-          <Metric label="Success" value={<span className={successTone(t)}>{success(t)}</span>} sub={`${t.failed} failed`} />
-          <Metric label="First token" value={ms(t.first)} sub={`Median · ${t.streams} ${t.streams === 1 ? "stream" : "streams"}`} />
-        </div>
-      )}
+      <div className="metrics">
+        <Metric
+          label="Models"
+          value={models ?? absent}
+          sub={catalog ? `From ${from}` : "The list did not load"}
+        />
+        <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
+        <Metric label="Success" value={<span className={successTone(t)}>{success(t)}</span>} sub={`${t.failed} failed`} />
+        <Metric label="First token" value={ms(t.first)} sub={`Median · ${t.streams} ${t.streams === 1 ? "stream" : "streams"}`} />
+      </div>
       <div className="overview-columns router-columns">
         {show === "Model list" ? (
           <Chart
@@ -121,7 +116,7 @@ export function RouterReadings() {
             controls={controls}
             labels={["Calls", "Failed"]}
             samples={minutes.map((at) => [requests.get(at)?.count ?? null, requests.get(at)?.failed ?? null])}
-            summary={[t?.count ?? null, t?.failed ?? null]}
+            summary={[t.count, t.failed]}
             peak="Per minute"
             format={(n) => (n === null ? absent : count(n))}
             caption="Calls to the model companies"
@@ -133,7 +128,7 @@ export function RouterReadings() {
             controls={controls}
             labels={["Median", "P95"]}
             samples={minutes.map((at) => [requests.get(at)?.p50 ?? null, requests.get(at)?.p95 ?? null])}
-            summary={[t?.p50 ?? null, t?.p95 ?? null]}
+            summary={[t.p50, t.p95]}
             peak="Per minute"
             format={ms}
             caption="Successful calls"

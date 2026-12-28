@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Check, X } from "lucide-react";
 import { Copy, type Icon } from "./icons";
 
-import { carryNotice, say, useConnection, useHub } from "../hub";
+import { carryNotice, say, topDialog, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
 import { heir, takeOrigin, placeOf } from "./origin";
 
@@ -26,7 +26,6 @@ export function Metric({
   sub,
   chart,
   onClick,
-  color,
   tone,
 }: {
   icon?: Icon;
@@ -36,14 +35,13 @@ export function Metric({
   sub?: string;
   chart?: ReactNode;
   onClick?: () => void;
-  color?: string;
-  /** The colour class of the number, when the number itself is good or bad news. */
+  /** The colour of the icon and the number, when the number itself is good or bad news. */
   tone?: string;
 }) {
   const content = (
     <>
       <span className="metric-name" title={label}>
-        {Icon && <Icon size={16} color={color ?? "var(--blue)"} />}
+        {Icon && <Icon size={16} color={`var(--${tone ?? "blue"})`} />}
         <span className="tw:min-w-0 tw:truncate">{label}</span>
       </span>
       <span className="readout">
@@ -123,7 +121,7 @@ export function Dialog({
         over.showModal();
       }
     }
-    const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? dialog;
+    const top = topDialog() ?? dialog;
     (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
     carryNotice();
     return () => {
@@ -139,7 +137,7 @@ export function Dialog({
         return;
       }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
-      const below = [...document.querySelectorAll("dialog[open]")].at(-1);
+      const below = topDialog();
       const near = heir(dialog);
       const target = near && near.closest("dialog") === (below ?? null) ? near : (below?.querySelector("button") ?? document.getElementById("content"));
       target?.focus({ preventScroll: true });
