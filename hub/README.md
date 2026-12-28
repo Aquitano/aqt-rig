@@ -260,6 +260,6 @@ The dashboard uses TanStack Router with hash history. A page address looks like 
 
 Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature CSS files sit in a lower cascade layer, so a `tw:` utility on the same element wins.
 
-Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 278 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
+Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 280 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
 
 The header and favicon share the Layers icon from AQT Pixelserife 08, in the dashboard's blue and gold. [brand.tsx](src/web/ui/brand.tsx) draws it for the sidebar and the header of a narrow screen, where it follows the chosen theme, and [layers.svg](src/web/ui/layers.svg) is the favicon.

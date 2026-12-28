@@ -59,7 +59,7 @@ export function waits(run: () => void) {
 }
 
 /** The messages whose action can still be undone. The next message must not take that away. */
-const undoable = () => useSession.getState().notices.filter(({ undo, until }) => undo && until > Date.now());
+const undoable = () => useSession.getState().notices.filter(({ undo }) => undo);
 
 // Connect may hold a token the hub cannot show again, so it asks before Back closes it, and stays through any other move.
 // What an earlier action said would read as an answer to the next one.
@@ -107,8 +107,9 @@ export function useNotices() {
     if (!notices.length) {
       return;
     }
-    const next = Math.min(...notices.map(({ until }) => until));
-    const timer = setTimeout(() => useSession.setState({ notices: notices.filter(({ until }) => until > next) }), next - Date.now());
+    // They leave together. One that left alone would move the Undo of another under the pointer.
+    const last = Math.max(...notices.map(({ until }) => until));
+    const timer = setTimeout(() => useSession.setState({ notices: [] }), last - Date.now());
     return () => clearTimeout(timer);
   }, [notices]);
   return notices;

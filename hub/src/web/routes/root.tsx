@@ -89,9 +89,17 @@ function Dialogs() {
 function Notices() {
   const notices = useNotices();
   const box = useRef<HTMLDivElement>(null);
+  const moved = useRef(0);
+  const from = useRef<Element | null>(null);
+  // The button goes with its message, so the focus returns to where it was.
+  const leave = (then: () => void) => {
+    then();
+    [...document.querySelectorAll<HTMLElement>("button, a, input, [tabindex]")].find((one) => one === from.current)?.focus({ preventScroll: true });
+  };
   // Only a popover that opens lies over the panels opened before it, so it opens again with each change. A window that
   // closes as another opens takes the messages out of the page for a moment, until carryNotice moves them.
   useLayoutEffect(() => {
+    moved.current = performance.now();
     if (box.current?.isConnected) {
       box.current.hidePopover();
       box.current.showPopover();
@@ -101,16 +109,27 @@ function Notices() {
     return null;
   }
   const texts = (
-    <div ref={box} popover="manual" role="status" className="toast">
+    <div
+      ref={box}
+      popover="manual"
+      role="status"
+      className="toast"
+      onFocus={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) {
+          from.current = relatedTarget;
+        }
+      }}
+    >
       {notices.map((notice) => (
         <div key={notice.about} className={notice.bad ? "red" : undefined}>
           {notice.text}
           {notice.undo && (
             <>
-              <button type="button" onClick={() => undoNotice(notice)}>
+              {/* A press right after the messages moved was meant for what stood there before. */}
+              <button type="button" onClick={() => performance.now() - moved.current > 400 && leave(() => undoNotice(notice))}>
                 Undo
               </button>
-              <button type="button" aria-label="Hide this message" onClick={() => hideNotice(notice)}>
+              <button type="button" aria-label="Hide this message" onClick={() => leave(() => hideNotice(notice))}>
                 <X size={14} />
               </button>
             </>

@@ -5,8 +5,8 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
+import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
@@ -97,9 +97,11 @@ export function Jobs({
     memory === "recent" ? "sort" : "jobs",
     filling,
   );
-  // Older jobs that were just read come late too. They are not new.
-  const newest = Math.max(...list.flatMap((j) => (sort.late.some(({ row }) => row === j) ? [] : [j.created])));
-  const fresh = sort.late.filter(({ row, at }) => row.created > newest && at < (limit ?? Infinity)).length;
+  // Older jobs that were just read come late too. New is only one sent or ended after all the others.
+  const known = list.filter((j) => !sort.late.some(({ row }) => row === j));
+  const [lastSent, lastEnded] = [Math.max(...known.map((j) => j.created)), Math.max(...known.map((j) => j.finished ?? 0))];
+  const cut = !!limit && list.length > limit;
+  const fresh = sort.late.filter(({ row, at }) => (row.created > lastSent || (row.finished ?? 0) > lastEnded) && (!cut || at < limit)).length;
   if (!list.length) {
     return (
       <>
@@ -159,7 +161,7 @@ export function Jobs({
       )}
       {fresh > 0 && (
         <p className="held more muted">
-          {fresh} new {fresh === 1 ? "job" : "jobs"}, {limit ? "listed once the mouse leaves" : "at the end until the mouse leaves"}
+          {fresh} new {fresh === 1 ? "job" : "jobs"}, {cut ? "listed once the mouse leaves" : "at the end until the mouse leaves"}
         </p>
       )}
       {footer}
@@ -455,7 +457,7 @@ export function JobDialog({ id }: { id: string }) {
     !passed &&
     (pass
       ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
-      : before && job.state === "failed"
+      : before && job.state === "failed" && !failedToo(job, jobs) && offersAgain(job, devices)
         ? "Run it again first, because this commit passed before. If it fails again, give it to an agent with Copy for agent."
         : (stuck ?? advice.get(job.state)));
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
@@ -780,10 +782,47 @@ function JobFacts({ job }: { job: Job }) {
 }
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
+/** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
+export async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
+  try {
+    await cancel(id);
+  } catch (error) {
+    say(message(error), true);
+    return;
+  }
+  // A worker hears of it with its next output. The hub gives up on one that went away after 90 seconds.
+  for (let tries = 0; tries < 100; tries++) {
+    const job = await requests.job(id).catch(() => null);
+    if (job && job.finished !== null) {
+      // The lists say so by then too.
+      await queryClient.invalidateQueries();
+      const { state } = job;
+      say(state === "cancelled" ? `Cancelled ${name}` : state === "lost" ? `Lost ${name}: its worker went away` : `${name} ended before that: ${jobStates[state].label}`);
+      return;
+    }
+    if (!tries) {
+      say(`Cancelling ${name}…`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  say(`${name} was asked to stop and has not answered yet`, true);
+}
+
+/** Says that a job was sent. Its Undo cancels it. */
+export const saySent = (name: string, id: string, cancel: (id: string) => Promise<void>) => say(`Sent ${name}`, false, () => void stop(id, name, cancel), id);
+
+/** The same for a job sent from where nothing else says why it failed. */
+export const sent = (name: string, submitted: Promise<string>, cancel: (id: string) => Promise<void>) =>
+  submitted.then(
+    (id) => saySent(name, id, cancel),
+    (error: unknown) => say(message(error), true),
+  );
+
 function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
-  const { devices, submit } = useHub();
+  const { devices, submit, cancel } = useHub();
   const sending = useMutation({
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
+    onSuccess: (id) => saySent(`${job.project} · ${job.task}`, id, cancel),
   });
   if (job.finished === null) {
     return <button type="button" hidden data-key="r" onClick={() => say("It has not ended yet")} />;

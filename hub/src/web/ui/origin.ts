@@ -4,7 +4,7 @@ import { getPreference, setPreference } from "../hub";
  * The entry of a list that a dialog was opened from. J and K go on from it, and closing the dialog goes back to it.
  * The entries keep the order they had then, because a list can sort by a value that moves.
  */
-type Origin = { entries: ReadonlyArray<HTMLElement>; at: number };
+type Origin = { entries: ReadonlyArray<HTMLElement>; at: number; /** Found by the address. The list may still be loading, so it is read again each time. */ found?: boolean };
 
 /** Everything in a view or panel that stands for one thing and opens it. */
 const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button, .owner > summary";
@@ -15,7 +15,10 @@ const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")
 
 /** The entries of the panel or the view a dialog lies over. */
 function under(dialog: Element) {
-  const panel = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
+  // The document has them in order. One that opens or closes just now is not among them.
+  const open = [...document.querySelectorAll("dialog[open]")];
+  const at = open.indexOf(dialog);
+  const panel = at < 0 ? open.at(-1) : open[at - 1];
   return entriesIn(panel ?? document.getElementById("content") ?? document.body);
 }
 
@@ -63,7 +66,7 @@ export function takeOrigin(dialog: Element) {
 /** The entry a dialog was opened from. One that came with the address or a reload has the entry that would open it. */
 function originOf(dialog: HTMLElement): Origin | undefined {
   const known = origins.get(dialog);
-  if (known) {
+  if (known && !(known.found && known.entries[known.at]?.isConnected)) {
     return known.entries.some((entry) => entry.isConnected) ? known : undefined;
   }
   const { shows } = dialog.dataset;
@@ -77,7 +80,7 @@ function originOf(dialog: HTMLElement): Origin | undefined {
     return;
   }
   const listed = entriesIn(list).filter((one) => !one.dataset.leaves);
-  const origin = { entries: listed, at: listed.indexOf(entry) };
+  const origin = { entries: listed, at: listed.indexOf(entry), found: true };
   origins.set(dialog, origin);
   return origin;
 }
@@ -113,13 +116,17 @@ export function heir(dialog: HTMLElement) {
 
 /** The place before the first list under a dialog that no entry there opens, such as a job sent from the search. */
 function before(dialog: HTMLElement): Origin | undefined {
+  // One whose entry left the list stays, and so does a list of jobs.
+  if (origins.has(dialog) || !dialog.dataset.shows || entriesIn(dialog).length) {
+    return;
+  }
   const [first] = under(dialog);
   const list = first?.closest("tbody, section, dialog");
   return list ? { entries: entriesIn(list).filter((one) => !one.dataset.leaves), at: -1 } : undefined;
 }
 
-/** Whether J and K go on from a dialog, because an entry of a list opens it or it has no entries of its own. */
-export const isListed = (dialog: HTMLElement) => !!originOf(dialog) || !entriesIn(dialog).length;
+/** Whether J and K go on from a dialog instead of walking through it. */
+export const isListed = (dialog: HTMLElement) => !!(originOf(dialog) ?? before(dialog));
 
 /** Opens the entry before or after a dialog's own in its place. */
 export function follow(dialog: HTMLElement, by: 1 | -1) {

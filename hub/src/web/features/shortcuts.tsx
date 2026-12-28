@@ -4,7 +4,7 @@ import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
 import { act, dismiss, flipped, mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, forgetRow, notePress, noteRow } from "../ui/origin";
-import { sent } from "./palette";
+import { sent } from "./forge/jobs";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */

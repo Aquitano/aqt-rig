@@ -3,17 +3,17 @@ import { useRouterState } from "@tanstack/react-router";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Finding } from "../../contract";
 import type { Device } from "../../domain/fleet";
-import { act, dismiss, flipped, mac, message, offerOf, queryClient, requests, say, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page, type Search as Address } from "../hub";
+import { act, dismiss, flipped, mac, offerOf, requests, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page, type Search as Address } from "../hub";
 import { groupBy, hasFailed, heldUp, offersAgain, pauseOf } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
-import { stateOf } from "./forge/jobs";
+import { sent, stateOf, stop } from "./forge/jobs";
 import { cause, presentation } from "./findings";
 import { useIssues } from "./issues";
 import { withdrawn } from "./quick-view/machine";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
-import { jobStates, severities } from "./words";
+import { severities } from "./words";
 import { about } from "../sidebar";
 
 type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or job it acts on. */ on?: string; go: () => void };
@@ -46,47 +46,13 @@ function rank({ kind, label, note, words: more = "", on }: Entry, words: Readonl
     return null;
   }
   const [first = ""] = words;
-  // What can be done with the open machine or job comes first.
-  if (on && open.includes(on) && name.includes(first)) {
-    return -1;
-  }
   // A machine, project or view of that name comes before a problem of it.
   // A session is named after its project, and there are many of them, so they come last.
-  return kind === "Session" ? 3 : name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
+  const place = kind === "Session" ? 3 : name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
+  // Among actions, those on the open machine or job come first. What only opens something stays before them, because
+  // Enter runs an action.
+  return on ? place + (open.includes(on) ? 0.1 : 0.2) : place;
 }
-
-/** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
-async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
-  try {
-    await cancel(id);
-  } catch (error) {
-    say(message(error), true);
-    return;
-  }
-  // A worker hears of it with its next output. The hub gives up on one that went away after 90 seconds.
-  for (let tries = 0; tries < 100; tries++) {
-    const job = await requests.job(id).catch(() => null);
-    if (job && job.finished !== null) {
-      // The lists say so by then too.
-      await queryClient.invalidateQueries();
-      const { state } = job;
-      say(state === "cancelled" ? `Cancelled ${name}` : state === "lost" ? `Lost ${name}: its worker went away` : `${name} ended before that: ${jobStates[state].label}`);
-      return;
-    }
-    if (!tries) {
-      say(`Cancelling ${name}…`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  say(`${name} was asked to stop and has not answered yet`, true);
-}
-
-/** Says that a job was sent, or why not. Its Undo cancels it. */
-export const sent = (name: string, submitted: Promise<string>, cancel: (id: string) => Promise<void>) =>
-  submitted.then(
-    (id) => say(`Sent ${name}`, false, () => void stop(id, name, cancel), id),
-    (error: unknown) => say(message(error), true),
-  );
 
 /** Words people look for that a view does not name itself. */
 const alsoCalled: Partial<Record<Page, string>> = {

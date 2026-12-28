@@ -4,6 +4,7 @@ import { osName, percent } from "../../../domain/fleet";
 import { blocked, heldUp } from "../../../domain/work";
 import { mac, message, useHub } from "../../hub";
 import { blocks } from "../words";
+import { saySent } from "./jobs";
 import { Send } from "../../ui/icons";
 import { Badge, CopyButton, Modal } from "../../ui";
 
@@ -11,6 +12,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const {
     workload: { workers, recipes },
     submit,
+    cancel,
   } = useHub();
   const [picked, setPicked] = useState(() => recipes.find((r) => r.project === project) ?? recipes[0]);
   const [target, setTarget] = useState("");
@@ -22,7 +24,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
-        await submit(task, target || undefined);
+        saySent(`${task.project} · ${task.label}`, await submit(task, target || undefined), cancel);
       }
     },
     onSuccess: close,

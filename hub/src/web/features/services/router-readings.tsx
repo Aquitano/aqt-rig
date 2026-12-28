@@ -29,7 +29,7 @@ export function RouterReadings() {
   const controls = t ? <Tabs label="Router chart" choices={charts} value={show} onChange={choose} /> : null;
   const models = catalog?.models.length;
   const owners = new Set(catalog?.models.map((m) => m.owned_by).filter(Boolean)).size;
-  const from = `${owners} ${owners === 1 ? "company" : "companies"}${catalog?.models.some((m) => !m.owned_by) ? " and one not named" : ""}`;
+  const from = !owners ? "companies not named" : `${owners} ${owners === 1 ? "company" : "companies"}${catalog?.models.some((m) => !m.owned_by) ? " and one not named" : ""}`;
   const since = router ? ago(now, router.at) : "";
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   const access = (

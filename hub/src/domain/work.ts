@@ -37,6 +37,9 @@ const ended = (job: Job) => job.finished ?? job.created;
 export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
 
+/** Whether another run of a failed job's commit failed too, so one more says little. */
+export const failedToo = (job: Job, jobs: ReadonlyArray<Job>) => jobs.some((other) => other.id !== job.id && hasFailed(other) && sameRun(other, job));
+
 const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task;
 
 /** The newest run that passed on the commit of a failed job before it, which hints at a random cause or at the machine. */

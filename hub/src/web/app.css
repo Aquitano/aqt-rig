@@ -466,6 +466,9 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
     border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 0 0 16px var(--chrome);
   }
   main { margin-right: 8px }
+  /* The page after an error has neither sidebar nor view. */
+  .app:has(> .unavailable) { display: block }
+  .app:has(> .unavailable)::before { content: none }
 }
 /* The name of the view and the tools every view has, in the same place on all of them. */
 .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; height: 46px; padding-inline: max(36px, 50% - 690px); background: var(--bg); border-bottom: 1px solid var(--line) }
