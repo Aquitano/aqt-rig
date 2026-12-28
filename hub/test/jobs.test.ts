@@ -205,6 +205,7 @@ await test("a reader asks for the output after the last logEnd it got and learns
   const idle = await read(`?after=${whole.logEnd}`);
   assert.ok(typeof idle === "object");
   assert.deepEqual([idle.log, idle.logStart, idle.logEnd], ["", 600_000, 600_000]);
+  assert.deepEqual(await read(`?after=${Number.MAX_SAFE_INTEGER}`), idle);
   assert.equal(await read("?after=1e3"), 400);
 });
 
@@ -392,7 +393,7 @@ await test("rig-hub watch prints the output once from any hub, outlasts a failed
   const running = { id, project: "demo", task: "check", commit: "a".repeat(40), pin: null, worker: "build" };
   const times = { state: "running" as const, created: 1, started: 2, finished: null, exitCode: null, error: null, bytes: 0 };
   const failed = { state: "failed", finished: 3, exitCode: 256 } satisfies Partial<JobDetail>;
-  const watch = async (replies: Array<Partial<JobDetail> | 503>) => {
+  const watch = async (replies: Array<Partial<JobDetail> | 503>, ...flags: Array<string>) => {
     const asked: Array<string | null> = [];
     const hub = createServer((request, response) => {
       asked.push(new URL(request.url ?? "", "http://hub").searchParams.get("after"));
@@ -404,7 +405,7 @@ await test("rig-hub watch prints the output once from any hub, outlasts a failed
     await once(hub, "listening");
     const config = join(temp, "client.json");
     await writeFile(config, JSON.stringify({ url: `http://127.0.0.1:${(hub.address() as AddressInfo).port}`, tokenFile: "token" }));
-    const child = spawn(process.execPath, [cli, "--config", config, "watch", id], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cli, "--config", config, "watch", id, ...flags], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -423,4 +424,22 @@ await test("rig-hub watch prints the output once from any hub, outlasts a failed
     { log: "c\n", logStart: 4, logEnd: 6, ...failed },
   ]);
   assert.deepEqual(current, { code: 1, stdout: `a\nc\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "2", "2", "2"] });
+
+  const watchJson = async (replies: Array<Partial<JobDetail> | 503>) => {
+    const { stdout, ...rest } = await watch(replies, "--json");
+    return { ...rest, result: JSON.parse(stdout) };
+  };
+  const past = String(Number.MAX_SAFE_INTEGER);
+  const whole = { log: "a\nc\n", logStart: 2, logEnd: 6, ...failed };
+  const single = await watchJson([
+    { log: "", logStart: 2, logEnd: 2 },
+    503,
+    { log: "", logStart: 6, logEnd: 6, ...failed },
+    503,
+    whole,
+  ]);
+  assert.deepEqual(single, { code: 1, result: { ...running, ...times, ...whole }, stderr: "", asked: [past, past, past, null, null] });
+  const kept = { log: "a\nb\n", ...failed };
+  const oldSingle = await watchJson([{ log: "a\n" }, kept]);
+  assert.deepEqual(oldSingle, { code: 1, result: { ...running, ...times, ...kept }, stderr: "", asked: [past, past, null] });
 });

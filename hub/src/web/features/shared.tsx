@@ -60,8 +60,11 @@ export const reportQuery = (m: Device) =>
   queryOptions({
     queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
     queryFn: ({ signal }) => requests.host(m.name, signal),
+    staleTime: Infinity,
     placeholderData: (previous) => (previous?.id === m.name ? previous : undefined),
   });
+
+const isSync = (code: string) => code.startsWith("sync");
 
 /**
  * Since when a sync has not worked, or when the last upgrade failed. Rig tries a failed apply again with every sync, so
@@ -71,7 +74,7 @@ function startIn(report: HostDetail["report"], code: string) {
   if (!report || !("health" in report)) {
     return null;
   }
-  const at = code.startsWith("sync") ? report.sync.last_ok_at : code === "upgrade-failed" ? report.upgrade.at : null;
+  const at = isSync(code) ? report.sync.last_ok_at : report.upgrade.at;
   return at ? Date.parse(at) : null;
 }
 
@@ -79,11 +82,13 @@ function startIn(report: HostDetail["report"], code: string) {
 export function Since({ m, of }: { m: Device; of: Finding }) {
   const { now } = useHub();
   const rig = of.source === "rig";
-  const { data, isLoading } = useQuery({ ...reportQuery(m), enabled: rig && of.since === undefined });
-  if (isLoading) {
+  const dated = rig && of.since === undefined && (isSync(of.code) || of.code === "upgrade-failed");
+  const { data, isLoading } = useQuery({ ...reportQuery(m), enabled: dated });
+  // The panel loads the same report, which must not blank the age of a problem that has no date in it.
+  if (dated && isLoading) {
     return null;
   }
-  const start = of.since ?? (rig && data ? startIn(data.report, of.code) : null);
+  const start = of.since ?? (dated && data ? startIn(data.report, of.code) : null);
   return start === null ? seen(now, (rig ? m.host.lastReport?.at : m.host.seen) ?? null) : ago(now, start);
 }
 
