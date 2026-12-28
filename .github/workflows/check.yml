@@ -48,10 +48,13 @@ jobs:
           restore-keys: cargo-${{ steps.image.outputs.os }}-${{ runner.arch }}-
           lookup-only: ${{ github.event_name == 'push' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq strace
       - name: Run the Rust tests
         run: node scripts/test-rust.ts --all
         env:
           AQT_RIG_TEST_TSC: "1"
+          AQT_RIG_TEST_STRACE: "1"
       - name: Download both Go releases for the upgrade tests
         if: ${{ !cancelled() }}
         shell: bash
