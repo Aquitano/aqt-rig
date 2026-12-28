@@ -8,12 +8,11 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::PathBuf;
 
 use common::{Declared, Run, snapshot};
 use fastrand::Rng;
-use rig_files::{Consent, Point};
+use rig_files::Point;
 use rig_native::doc::{Change, Format, Path, Value, edit, lookup, parse};
 use serde_json::{Value as Json, json};
 
@@ -125,30 +124,6 @@ fn make(run: &Run, format: &str, target: &str, change: &Edit) {
     fs::write(file, text).unwrap();
 }
 
-/// Applies what the run declares, each file up to that point, and says whether one was cut off there.
-fn apply(run: &Run, agree: bool, cut: Option<Point>) -> bool {
-    run.on_files(|mut files, declared| {
-        let released = files.released(declared).unwrap().files;
-        if agree {
-            files.consent = Consent::to(files.questions(declared));
-        }
-        let was_cut = |file| {
-            let mut passed = |point| {
-                if Some(point) == cut {
-                    resume_unwind(Box::new(point));
-                }
-            };
-            let decided = files.decide(file);
-            match catch_unwind(AssertUnwindSafe(|| decided.apply(&mut passed))) {
-                Ok(_) => false,
-                Err(at) if at.is::<Point>() => true,
-                Err(broken) => resume_unwind(broken),
-            }
-        };
-        released.iter().chain(declared).filter(|file| was_cut(*file)).count() > 0
-    })
-}
-
 /// What the files hold at keys that no profile here ever names.
 fn owners(run: &Run) -> Vec<Option<Value>> {
     let mut held = Vec::new();
@@ -205,16 +180,16 @@ fn a_history_with_runs_cut_off_ends_as_one_without() {
             let cut = rng.choice([Point::Claimed, Point::Written, Point::Based]).unwrap();
             steps.push(format!("agree {agree}, cut {cut:?}: {calls:?}"));
             let [whole, broken] =
-                homes.each_ref().map(|run| Run { calls: calls.clone(), ..run.clone() });
+                homes.each_ref().map(|run| Run { calls: calls.clone(), agree, ..run.clone() });
             let why = || steps.join("\n");
 
             let before = (root(&whole), owners(&whole));
-            apply(&whole, agree, None);
+            whole.apply();
             let after = root(&whole);
             assert_eq!(owners(&whole), before.1, "a key nobody declared changed: {}", why());
             wrote += usize::from(after != before.0);
 
-            let is_cut = apply(&broken, agree, Some(cut));
+            let is_cut = Run { cut: cut as u8 + 1, ..broken.clone() }.apply();
             was_cut += usize::from(is_cut);
             // What was written counts as aqt-rig's own, also when the next run declares other values.
             is_open = is_cut && cut != Point::Claimed && rng.bool();
@@ -222,10 +197,10 @@ fn a_history_with_runs_cut_off_ends_as_one_without() {
                 went_on += 1;
                 continue;
             }
-            apply(&broken, agree, None);
+            broken.apply();
             assert_same(&root(&broken), &after, &format!("a run cut off and the next: {}", why()));
             // Nobody is asked again, and what is as it should be stays.
-            apply(&broken, false, None);
+            Run { agree: false, ..broken.clone() }.apply();
             assert_same(&root(&broken), &after, &format!("a second run: {}", why()));
         }
         // Nothing is declared any more. Settings keep their values, and no record stays, unless its file
@@ -240,7 +215,7 @@ fn a_history_with_runs_cut_off_ends_as_one_without() {
                 }
                 text
             });
-            apply(run, false, None);
+            run.apply();
             for ((_, target), text) in TARGETS.iter().zip(settings) {
                 let is_kept = text.is_none() || fs::read(file(run, target)).ok() == text;
                 assert!(is_kept, "{target} lost a setting: {}", steps.join("\n"));

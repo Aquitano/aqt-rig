@@ -280,9 +280,8 @@ fn an_error_of_writing_a_secret_into_a_file_names_no_key() {
 
 #[test]
 fn a_secret_found_as_declared_stays_hidden_once_its_line_is_gone() {
-    let with_token = |run: Run| {
-        let mut run = run;
-        run.values.insert("TOKEN".into(), "hunter2".into());
+    let with_token = |mut run: Run| {
+        run.raw.insert("TOKEN".into(), json!("hunter2"));
         run.sensitive = vec!["TOKEN".into()];
         run
     };

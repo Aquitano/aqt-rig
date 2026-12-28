@@ -89,15 +89,9 @@ const SCENES: [Scene; 8] = [
     },
 ];
 
-/// Makes each run and says which were cut off.
-fn make(runs: &[Run]) -> Vec<bool> {
-    runs.iter().map(Run::apply).collect()
-}
-
 #[test]
 fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut cut, mut again, mut release, mut expected) = (vec![], vec![], vec![], vec![]);
     for (number, scene) in SCENES.iter().enumerate() {
         let whole = Run::at(&folder.path().join(format!("{number}-whole")));
         let run = (scene.prepare)(&whole);
@@ -106,64 +100,43 @@ fn a_run_cut_off_anywhere_ends_as_if_it_was_not() {
         Run { calls: Vec::new(), ..whole.clone() }.apply();
         let released = snapshot(whole.home.parent().unwrap());
         for point in 1..=3 {
-            let what = format!("{number}-{point}");
-            let start = Run::at(&folder.path().join(what));
+            let start = Run::at(&folder.path().join(format!("{number}-{point}")));
+            let root = start.home.parent().unwrap();
+            let what = format!("{}, cut at {point}: {}", scene.name, root.display());
             let run = (scene.prepare)(&start);
-            cut.push(Run { cut: point, ..run.clone() });
-            again.push(run.clone());
-            release.push(Run { calls: Vec::new(), ..start });
-            expected.push((scene.name, point, after.clone(), released.clone()));
+            assert!(Run { cut: point, ..run.clone() }.apply(), "not cut off: {what}");
+            run.apply();
+            assert_eq!(snapshot(root), after, "{what}");
+            Run { calls: Vec::new(), ..start.clone() }.apply();
+            assert_eq!(snapshot(root), released, "{what}");
         }
     }
-    let was_cut = make(&cut).iter().filter(|is_cut| **is_cut).count();
-    make(&again);
-    let check = |released: bool| {
-        for (run, (name, point, after, at_the_end)) in again.iter().zip(&expected) {
-            let root = run.home.parent().unwrap();
-            let wanted = if released { at_the_end } else { after };
-            assert_eq!(&snapshot(root), wanted, "{name}, cut at {point}: {}", root.display());
-        }
-    };
-    check(false);
-    make(&release);
-    check(true);
-    println!("{was_cut} of {} runs were cut off", cut.len());
-    assert_eq!(was_cut, cut.len(), "only {was_cut} runs were cut off");
 }
 
 #[test]
 fn the_run_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
     let folder = tempfile::tempdir().unwrap();
-    let mut cut = Vec::new();
-    let mut again = Vec::new();
-    for point in 1..=3 {
-        let name = format!("cut-{point}");
-        let run = Run::at(&folder.path().join(name));
-        put(&settings(&run), r#"{"keep":1}"#);
-        let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
-        cut.push(Run { cut: point, ..run.clone() });
-        again.push(run);
-    }
-    assert!(make(&cut).iter().all(|is_cut| *is_cut));
     let edited = r#"{"keep":1,"model":"app-edit"}"#;
     let data =
         |run: &Run| serde_json::from_slice::<Json>(&fs::read(settings(run)).unwrap()).unwrap();
     let managed = json!({"keep":1, "model":"managed"});
-    for run in &cut {
-        if run.cut == 1 {
-            assert_eq!(data(run), json!({"keep":1}));
+    for point in 1..=3 {
+        let run = Run::at(&folder.path().join(format!("cut-{point}")));
+        put(&settings(&run), r#"{"keep":1}"#);
+        let run = run.declaring("json", SETTINGS, json!({"model": "managed"}));
+        assert!(Run { cut: point, ..run.clone() }.apply());
+        if point == 1 {
+            assert_eq!(data(&run), json!({"keep":1}));
         } else {
-            assert_eq!(data(run), managed);
+            assert_eq!(data(&run), managed);
         }
-        put(&settings(run), edited);
-    }
-    for _ in 0..2 {
-        make(&again);
-        for run in &cut {
-            if run.cut == 3 {
-                assert_eq!(data(run), managed, "{}", run.home.display());
+        put(&settings(&run), edited);
+        for _ in 0..2 {
+            run.apply();
+            if point == 3 {
+                assert_eq!(data(&run), managed, "{}", run.home.display());
             } else {
-                let live = fs::read_to_string(settings(run)).unwrap();
+                let live = fs::read_to_string(settings(&run)).unwrap();
                 assert_eq!(live, edited, "{}", run.home.display());
             }
         }
@@ -173,23 +146,16 @@ fn the_run_keeps_an_apps_edit_until_the_first_enforced_write_is_settled() {
 #[test]
 fn what_an_app_writes_after_a_cut_stays() {
     let folder = tempfile::tempdir().unwrap();
-    let mut runs = Vec::new();
     for point in 1..=3 {
         let start = Run::at(&folder.path().join(format!("{point}")));
-        put(&start.home.join(".note"), "mine\n");
+        let note = start.home.join(".note");
+        put(&note, "mine\n");
         let run = start.declaring("text", NOTE, json!("ours\n"));
         Run { overwrite: vec![NOTE.into()], cut: point, ..run.clone() }.apply();
-        put(&start.home.join(".note"), "the app's\n");
-        runs.push(run);
-        runs.push(start);
-    }
-    let (declared, released): (Vec<_>, Vec<_>) =
-        runs.into_iter().partition(|run| !run.calls.is_empty());
-    for step in [declared, released] {
-        make(&step);
-        for run in &step {
-            let note = fs::read_to_string(run.home.join(".note")).unwrap();
-            assert_eq!(note, "the app's\n", "{}", run.home.display());
+        put(&note, "the app's\n");
+        for step in [run, start] {
+            step.apply();
+            assert_eq!(fs::read_to_string(&note).unwrap(), "the app's\n", "{}", note.display());
         }
     }
 }
