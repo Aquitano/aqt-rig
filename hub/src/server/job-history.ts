@@ -37,7 +37,7 @@ export function jobHistory(sql: Statements, clock: Clock) {
   }
 
   // The cursor names the last row of a page by submission time and rowid, so equal times never skip or repeat a job.
-  function page({ section, project, cursor }: JobQuery): JobPage {
+  function page({ section, project, cursor, limit = pageSize }: JobQuery): JobPage {
     const where = [sections[section]];
     const values: Array<string | number> = [];
     if (project) {
@@ -51,11 +51,11 @@ export function jobHistory(sql: Statements, clock: Clock) {
     }
     const rows = sql(
       `SELECT ${jobFields}, rowid AS position FROM jobs WHERE ${where.join(" AND ")}
-      ${newestFirst} LIMIT ${pageSize + 1}`,
-    ).all(...values);
-    const last = rows.length > pageSize ? rows[pageSize - 1] : null;
+      ${newestFirst} LIMIT ?`,
+    ).all(...values, limit + 1);
+    const last = rows.length > limit ? rows[limit - 1] : null;
     return {
-      jobs: rows.slice(0, pageSize).map((row) => decode(row)),
+      jobs: rows.slice(0, limit).map((row) => decode(row)),
       nextCursor: last && `${last.created}-${last.position}`,
     };
   }
