@@ -33,33 +33,27 @@ pub use typescript::importing_line;
 /// functions, such as an indexOf over a length rig.ts made up.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// Calls inside each other. The engine counts their stack and not the calls, and a call takes more of it
+/// on Windows, where fewer fit.
+const CALLS: u32 = 10_000;
+/// Bytes `rig.ts` may print. The rest is dropped, and one more line says how much that was.
+const PRINTED: usize = 1 << 20;
+/// Bytes of the plan.
+const RESULT: usize = 16 << 20;
+
 /// What one run of `rig.ts` may use.
 #[derive(Clone, Debug)]
 pub struct Limits {
     /// Bytes the engine holds, a hundred times what a config needs.
     pub memory: usize,
     pub time: Duration,
-    /// Calls inside each other, at most 10,000. The engine counts their stack and not the calls, and a
-    /// call takes more of it on Windows, where fewer fit.
-    pub calls: u32,
-    /// Bytes `rig.ts` may print. The rest is dropped, and one more line says how much that was.
-    pub printed: usize,
-    /// Bytes of the plan.
-    pub result: usize,
     /// Ends the run once someone sets it, as if its time were up.
     pub stop: Arc<AtomicBool>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self {
-            memory: 512 << 20,
-            time: Duration::from_secs(180),
-            calls: 10_000,
-            printed: 1 << 20,
-            result: 16 << 20,
-            stop: Arc::default(),
-        }
+        Self { memory: 512 << 20, time: Duration::from_secs(180), stop: Arc::default() }
     }
 }
 
@@ -91,9 +85,9 @@ pub enum Reason {
     Memory,
     /// It ran longer than `Limits::time`.
     Time,
-    /// Its calls went deeper than `Limits::calls`.
+    /// Its calls went deeper than `CALLS`.
     Calls,
-    /// Its plan is larger than `Limits::result`.
+    /// Its plan is larger than `RESULT`.
     Result,
     /// Its plan holds a path of this machine.
     MachinePath,
@@ -126,10 +120,7 @@ impl BuildError {
     }
 
     fn late(limits: &Limits) -> Self {
-        Self::new(
-            Reason::Time,
-            format!("could not run rig.ts: stopped after {}", duration(limits.time)),
-        )
+        Self::new(Reason::Time, format!("could not run rig.ts: stopped after {:?}", limits.time))
     }
 
     /// An error whose text says all there is about a line.
@@ -148,15 +139,6 @@ impl BuildError {
             format!("{file}:{line}: {message}")
         };
         Self { problem: Some(problem), ..Self::config(text) }
-    }
-}
-
-fn duration(time: Duration) -> String {
-    let seconds = time.as_secs();
-    if seconds >= 60 {
-        format!("{}m{}s", seconds / 60, seconds % 60)
-    } else {
-        format!("{:?}", Duration::from_millis(time.as_millis() as u64 / 100 * 100))
     }
 }
 
@@ -229,19 +211,16 @@ fn on_own_thread(
     limits: &Limits,
     print: &mut dyn FnMut(&str),
 ) -> Result<Evaluated, BuildError> {
-    let started = Instant::now();
-    let deadline = started.checked_add(limits.time).unwrap_or(started + Limits::default().time);
+    let deadline = Instant::now() + limits.time;
     let (send, received) = mpsc::channel();
     let (repo, own_limits) = (repo.to_owned(), limits.clone());
     std::thread::Builder::new()
         .name("rig.ts".into())
-        .stack_size(engine::stack_size(limits))
+        .stack_size(engine::STACK_SIZE)
         .spawn(move || {
             let lines = send.clone();
-            let printer = std::rc::Rc::new(Printer {
-                left: Cell::new(own_limits.printed),
-                dropped: Cell::new(0),
-            });
+            let printer =
+                std::rc::Rc::new(Printer { left: Cell::new(PRINTED), dropped: Cell::new(0) });
             let kept = std::rc::Rc::clone(&printer);
             let print = move |line| {
                 if let Some(line) = kept.keep(line) {
@@ -253,7 +232,7 @@ fn on_own_thread(
                     let note = format!(
                         "aqt-rig: rig.ts printed {} bytes more than the {} KiB shown",
                         printer.dropped.get(),
-                        own_limits.printed >> 10
+                        PRINTED >> 10
                     );
                     let _ = send.send(Message::Line(note));
                 }
@@ -348,17 +327,9 @@ impl Machine {
     }
 
     fn explain(&self, mut error: BuildError) -> BuildError {
-        error.text = match error.reason {
-            Reason::Time | Reason::Result => error.text,
-            Reason::Config
-            | Reason::Memory
-            | Reason::Calls
-            | Reason::MachinePath
-            | Reason::Changed
-            | Reason::Engine => {
-                format!("could not run rig.ts:\n{}", self.shorten(&error.text))
-            }
-        };
+        if !matches!(error.reason, Reason::Time | Reason::Result) {
+            error.text = format!("could not run rig.ts:\n{}", self.shorten(&error.text));
+        }
         if let Some(problem) = &mut error.problem {
             problem.message = self.shorten(&problem.message);
         }
@@ -390,9 +361,7 @@ fn holds_path(text: &str, path: &str) -> bool {
     text.len() >= path.len()
         && text.match_indices(path).any(|(at, _)| {
             let next = text[at + path.len()..].chars().next();
-            next.is_none_or(|next| {
-                !next.is_alphabetic() && !next.is_numeric() && !"-_.".contains(next)
-            })
+            next.is_none_or(|next| !next.is_alphanumeric() && !"-_.".contains(next))
         })
 }
 
@@ -402,14 +371,10 @@ mod tests {
 
     #[test]
     fn a_path_of_this_machine_ends_at_a_path_boundary() {
-        let machine = |home: &str| Machine {
+        let machine = Machine {
             repo: "/tmp/rig".into(),
             spellings: Vec::new(),
-            paths: ["/tmp/rig", home]
-                .iter()
-                .filter(|path| !path.is_empty())
-                .map(|path| path.to_string())
-                .collect(),
+            paths: vec!["/tmp/rig".into()],
         };
         for (text, leaks) in [
             ("/tmp/rig", true),
@@ -423,7 +388,7 @@ mod tests {
             ("a \" quote and /tmp/rig", true),
         ] {
             let plan = serde_json::json!({ "a": [1, "b"], "LEAK": text }).to_string();
-            assert_eq!(machine("").path_in(&plan).as_deref(), leaks.then_some(text), "{text}");
+            assert_eq!(machine.path_in(&plan).as_deref(), leaks.then_some(text), "{text}");
         }
     }
 

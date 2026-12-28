@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     Argument, BinaryExpression, BindingPattern, CallExpression, ConditionalExpression, Declaration,
     DoWhileStatement, Expression, ForStatement, FormalParameter, FormalParameters,
@@ -445,38 +446,20 @@ impl<'a> Visit<'a> for Conditions<'_> {
         walk::walk_call_expression(self, call);
     }
 
-    fn visit_if_statement(&mut self, statement: &IfStatement<'a>) {
-        self.truth(&statement.test);
-        walk::walk_if_statement(self, statement);
-    }
-
-    fn visit_while_statement(&mut self, statement: &WhileStatement<'a>) {
-        self.truth(&statement.test);
-        walk::walk_while_statement(self, statement);
-    }
-
-    fn visit_do_while_statement(&mut self, statement: &DoWhileStatement<'a>) {
-        self.truth(&statement.test);
-        walk::walk_do_while_statement(self, statement);
-    }
-
-    fn visit_for_statement(&mut self, statement: &ForStatement<'a>) {
-        if let Some(test) = &statement.test {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        if let AstKind::IfStatement(IfStatement { test, .. })
+        | AstKind::WhileStatement(WhileStatement { test, .. })
+        | AstKind::DoWhileStatement(DoWhileStatement { test, .. })
+        | AstKind::ForStatement(ForStatement { test: Some(test), .. })
+        | AstKind::ConditionalExpression(ConditionalExpression { test, .. })
+        | AstKind::UnaryExpression(UnaryExpression {
+            operator: UnaryOperator::LogicalNot,
+            argument: test,
+            ..
+        }) = kind
+        {
             self.truth(test);
         }
-        walk::walk_for_statement(self, statement);
-    }
-
-    fn visit_conditional_expression(&mut self, conditional: &ConditionalExpression<'a>) {
-        self.truth(&conditional.test);
-        walk::walk_conditional_expression(self, conditional);
-    }
-
-    fn visit_unary_expression(&mut self, unary: &UnaryExpression<'a>) {
-        if unary.operator == UnaryOperator::LogicalNot {
-            self.truth(&unary.argument);
-        }
-        walk::walk_unary_expression(self, unary);
     }
 
     fn visit_logical_expression(&mut self, logical: &LogicalExpression<'a>) {

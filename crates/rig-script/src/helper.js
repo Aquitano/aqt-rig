@@ -113,13 +113,10 @@ export function sync(value, choices) {
 	return wrap("sync", value, [...choices]);
 }
 function wrap(mode, value, choices) {
-	const wrapper = Object.freeze({ [SETTING]: choices ? {
+	const wrapper = Object.freeze({ [SETTING]: {
 		mode,
 		value,
 		choices
-	} : {
-		mode,
-		value
 	} });
 	wrappers.add(wrapper);
 	return wrapper;
@@ -132,8 +129,7 @@ function command(kind) {
 	return (strings, ...values) => {
 		const where = `${kind}\`...\``;
 		let text = written(strings.raw[0]);
-		for (let i = 0; i < values.length; i++) {
-			const value = values[i];
+		for (const [i, value] of values.entries()) {
 			if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read "$NAME"`);
 			if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
 			text += String(value) + written(strings.raw[i + 1]);
@@ -181,24 +177,15 @@ function knownText(value, where) {
 	if (value.includes(OPEN) || value.includes(CLOSE)) fail(`${where} takes a text the build knows, not a value of the machine`);
 	return value;
 }
+const MARK = new RegExp(`${OPEN}(\\d+)${CLOSE}`);
 function splitMarks(value, where) {
-	const parts = [];
-	let rest = value;
-	for (;;) {
-		const open = rest.indexOf(OPEN);
-		if (open < 0) break;
-		const close = rest.indexOf(CLOSE, open);
-		const data = close < 0 ? undefined : marked[Number(rest.slice(open + 1, close))];
-		if (!data || !/^\d+$/.test(rest.slice(open + 1, close))) {
-			fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
-		}
-		if (open > 0) parts.push(rest.slice(0, open));
-		parts.push({ $rig: data });
-		rest = rest.slice(close + 1);
-	}
-	if (rest.includes(CLOSE)) fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
-	if (rest !== "" || parts.length === 0) parts.push(rest);
-	return parts;
+	const parts = value.split(MARK).map((part, i) => {
+		if (i % 2 === 0 && !part.includes(OPEN) && !part.includes(CLOSE)) return part;
+		const data = i % 2 ? marked[Number(part)] : undefined;
+		if (!data) fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
+		return { $rig: data };
+	}).filter((part) => part !== "");
+	return parts.length > 0 ? parts : [""];
 }
 function encode(value, where, modes = "refused") {
 	const wrapped = settingOf(value, where);
@@ -208,7 +195,7 @@ function encode(value, where, modes = "refused") {
 		if (wrapped.mode === "sync") return { $rig: {
 			mode: "sync",
 			value: wrapped.value,
-			choices: [...wrapped.choices ?? []]
+			choices: wrapped.choices ?? []
 		} };
 		return { $rig: {
 			mode: wrapped.mode,
@@ -245,7 +232,7 @@ function encode(value, where, modes = "refused") {
 	return fail(`${where} holds a ${typeof value}, which no file can hold`);
 }
 const engine = globalThis;
-let sites = engine[Symbol.for("aqt-rig.sites")] ?? (() => []);
+const sites = engine[Symbol.for("aqt-rig.sites")] ?? (() => []);
 delete engine[Symbol.for("aqt-rig.sites")];
 let late;
 function record(recorder, id, call) {
@@ -261,9 +248,7 @@ function record(recorder, id, call) {
 }
 function homePath(value, where, allowHome = false) {
 	const path = text(value, where);
-	if (path !== "~" || !allowHome) {
-		if (!path.startsWith("~/") || path === "~/") fail(`${where} takes a path under ~/, not ${path}`);
-	}
+	if (!(allowHome && path === "~") && (!path.startsWith("~/") || path === "~/")) fail(`${where} takes a path under ~/, not ${path}`);
 	return path;
 }
 function checkOf(value, where, os) {
@@ -508,8 +493,7 @@ export function rig(spec) {
 	const [at = ""] = sites();
 	const defaults = encode(spec.default ?? {}, "rig(): default");
 	const oldSkillsBlock = spec.skills !== undefined;
-	const describe = (engineSites) => {
-		sites = engineSites;
+	const describe = () => {
 		const profiles = Object.create(null);
 		for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
 			const made = declared?.[PROFILE];

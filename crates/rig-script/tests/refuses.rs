@@ -1,4 +1,4 @@
-//! Code that Go runs although the plan it gives is not what the code says.
+//! Code that would build a plan that is not what it says is refused, and code like it that is right is not.
 #![allow(clippy::unwrap_used)]
 
 use rig_script::{BuildError, Built, Limits, Reason, evaluate};

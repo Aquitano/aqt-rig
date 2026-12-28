@@ -10,7 +10,6 @@ use crate::{BuildError, Problem, data};
 pub const ENTRY: &str = "rig.ts";
 pub const HELPER: &str = ".rig/aqt-rig.ts";
 const HELPER_NAME: &str = "aqt-rig";
-const LEGACY_LIB: &str = ".rig/lib/";
 const MODULES_FOLDER: &str = "lib";
 const LIBRARY: [&str; 5] = ["agents", "argus", "cliproxy", "git", "t3code"];
 
@@ -121,13 +120,6 @@ impl Graph {
         if name == HELPER && wanted.starts_with(&self.repo) {
             return Ok(wanted);
         }
-        if let Some(module) = name.strip_prefix(LEGACY_LIB) {
-            let module = first_part(module);
-            return Err(BuildError::config(format!(
-                "aqt-rig: {} imports {name}, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from {MODULES_FOLDER}/{module}, which aqt-rig module add {module} makes",
-                self.relative(from)
-            )));
-        }
         if name.starts_with(".rig/") {
             return Err(BuildError::config(format!(
                 "aqt-rig: {name} is generated for the editor and cannot be imported by rig.ts"
@@ -184,15 +176,7 @@ impl Graph {
         if from == self.repo {
             return BuildError::config(format!("cannot find {name} at the root of the repo"));
         }
-        let older = if name.rsplit('/').next() == Some("$rig.ts") {
-            "; aqt-rig 0.3 wrote that file. This version imports from \"aqt-rig\", and a profile is profile(os, (m) => { ... })"
-        } else {
-            ""
-        };
-        BuildError::config(format!(
-            "cannot find {name}, which {} imports{older}",
-            self.relative(from)
-        ))
+        BuildError::config(format!("cannot find {name}, which {} imports", self.relative(from)))
     }
 
     fn relative(&self, url: &str) -> String {
@@ -201,7 +185,7 @@ impl Graph {
 
     /// Reads the module `name`, which `resolve` gave, and turns it into JavaScript.
     pub fn load(&mut self, name: &str) -> Result<&Module, BuildError> {
-        let url = if name == HELPER { format!("{}{HELPER}", self.repo) } else { self.url_of(name) };
+        let url = file_url(&file_path(&self.repo).join(name));
         let path = file_path(&url);
         let script = if name == HELPER {
             // The engine has its bytecode.
@@ -213,10 +197,6 @@ impl Graph {
         };
         let module = Module { url, path, script };
         Ok(self.modules.entry(name.into()).insert_entry(module).into_mut())
-    }
-
-    fn url_of(&self, name: &str) -> String {
-        file_url(&file_path(&self.repo).join(name))
     }
 }
 

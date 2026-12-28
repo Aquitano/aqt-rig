@@ -75,7 +75,7 @@
     method(`get${part}`, date[`getUTC${part}`]);
     if (part !== "Day") method(`set${part}`, date[`setUTC${part}`]);
   }
-  const { getUTCFullYear, getUTCMonth, getUTCDate, getUTCDay, getUTCHours, getUTCMinutes, getUTCSeconds, setUTCFullYear } = date;
+  const { getUTCFullYear, getUTCMonth, setUTCFullYear, toUTCString } = date;
   method("getTimezoneOffset", function getTimezoneOffset() {
     return apply(getTime, this, []) * 0 + 0;
   });
@@ -86,15 +86,12 @@
     const whole = Math.trunc(year);
     return apply(setUTCFullYear, this, [whole >= 0 && whole <= 99 ? 1900 + whole : whole]);
   });
-  const digits = (number, width = 2) => (number < 0 ? "-" : "") + RealString(Math.abs(number)).padStart(width, "0");
-  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const written = (name, format) => method(name, { [name]() {
-    if (Number.isNaN(apply(getTime, this, []))) return "Invalid Date";
-    const get = (getter) => apply(getter, this, []);
-    const month = get(getUTCMonth), day = digits(get(getUTCDate)), year = digits(get(getUTCFullYear), 4);
-    const time = [getUTCHours, getUTCMinutes, getUTCSeconds].map((getter) => digits(get(getter))).join(":");
-    return format(`${days[get(getUTCDay)]} ${months[month]} ${day} ${year}`, time, `${digits(month + 1)}/${day}/${year}`);
+    const text = apply(toUTCString, this, []);
+    if (text === "Invalid Date") return text;
+    const [weekday, day, month, year, time] = text.replace(",", "").split(" ");
+    const number = RealString(apply(getUTCMonth, this, []) + 1).padStart(2, "0");
+    return format(`${weekday} ${month} ${day} ${year}`, time, `${number}/${day}/${year}`);
   } }[name]);
   written("toString", (date, time) => `${date} ${time} GMT+0000 (UTC)`);
   written("toDateString", (date) => date);
