@@ -91,11 +91,8 @@ function Notices() {
   const box = useRef<HTMLDivElement>(null);
   const moved = useRef(0);
   const from = useRef<Element | null>(null);
-  // The button goes with its message, so the focus returns to where it was.
-  const leave = (then: () => void) => {
-    then();
-    [...document.querySelectorAll<HTMLElement>("button, a, input, [tabindex]")].find((one) => one === from.current)?.focus({ preventScroll: true });
-  };
+  // A press right after the messages moved was meant for what stood there before.
+  const press = (then: () => void) => performance.now() - moved.current > 400 && then();
   // Only a popover that opens lies over the panels opened before it, so it opens again with each change. A window that
   // closes as another opens takes the messages out of the page for a moment, until carryNotice moves them.
   useLayoutEffect(() => {
@@ -103,6 +100,11 @@ function Notices() {
     if (box.current?.isConnected) {
       box.current.hidePopover();
       box.current.showPopover();
+    }
+    // A button that had the focus went with its message, so the focus returns to where it was before.
+    if (from.current && document.activeElement === document.body) {
+      [...document.querySelectorAll<HTMLElement>("button, a, input, [tabindex]")].find((one) => one === from.current)?.focus({ preventScroll: true });
+      from.current = null;
     }
   }, [notices]);
   if (!notices.length) {
@@ -119,17 +121,21 @@ function Notices() {
           from.current = relatedTarget;
         }
       }}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (relatedTarget && !currentTarget.contains(relatedTarget)) {
+          from.current = null;
+        }
+      }}
     >
       {notices.map((notice) => (
         <div key={notice.about} className={notice.bad ? "red" : undefined}>
           {notice.text}
           {notice.undo && (
             <>
-              {/* A press right after the messages moved was meant for what stood there before. */}
-              <button type="button" onClick={() => performance.now() - moved.current > 400 && leave(() => undoNotice(notice))}>
+              <button type="button" onClick={() => press(() => undoNotice(notice))}>
                 Undo
               </button>
-              <button type="button" aria-label="Hide this message" onClick={() => leave(() => hideNotice(notice))}>
+              <button type="button" aria-label="Hide this message" onClick={() => press(() => hideNotice(notice))}>
                 <X size={14} />
               </button>
             </>

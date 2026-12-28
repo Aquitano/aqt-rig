@@ -6,7 +6,7 @@ import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
 import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
+import { act, dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
@@ -154,7 +154,7 @@ export function Jobs({
           </tbody>
         </table>
       </div>
-      {sort.waits && (
+      {sort.waits && !fresh && (
         <p className={limit ? "held apart muted" : "held more muted"}>
           <Held panel={!limit} />
         </p>
@@ -671,9 +671,15 @@ function Wait({ job }: { job: Job }) {
         throw new Error("It no longer waits, so it was not sent again.");
       }
       // Sent first, so a hub that refuses the new job leaves the old one in the queue.
-      await submit({ project: job.project, label: job.task, commit: job.commit });
+      const recipe = { project: job.project, label: job.task, commit: job.commit };
+      const sentTo = await submit(recipe);
+      const undo = async () => {
+        await submit(recipe, job.pin ?? undefined);
+        await cancel(sentTo);
+        return `It waits for ${job.pin} again`;
+      };
       await cancel(job.id).then(
-        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`),
+        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`, false, () => act(undo), sentTo),
         (error: unknown) => say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
       );
     },
@@ -781,7 +787,6 @@ function JobFacts({ job }: { job: Job }) {
   );
 }
 
-/** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
 /** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
 export async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
   try {
@@ -818,6 +823,7 @@ export const sent = (name: string, submitted: Promise<string>, cancel: (id: stri
     (error: unknown) => say(message(error), true),
   );
 
+/** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
 function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
   const { devices, submit, cancel } = useHub();
   const sending = useMutation({

@@ -146,10 +146,10 @@ export function MachineName({ machine }: { machine: Device }) {
         </span>
         <small className="tw:whitespace-normal">
           <i className={`dot ${tone}`} />{" "}
-          {label !== "Online" && <span className={tone}>{label}</span>}
+          {(hold || label !== "Online") && <span className={tone}>{label}</span>}
           {!quiet && (
-            <span className={label === "Online" || label === "Offline" ? "" : "since"}>
-              {label !== "Online" && " · "}
+            <span className={!hold && (label === "Online" || label === "Offline") ? "" : "since"}>
+              {(hold || label !== "Online") && " · "}
               {!hold && ago(now, machine.host.seen)}
             </span>
           )}

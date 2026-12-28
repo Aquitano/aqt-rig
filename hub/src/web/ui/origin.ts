@@ -136,6 +136,6 @@ export function follow(dialog: HTMLElement, by: 1 | -1) {
     // What Escape does. A panel under this one stays.
     dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
     origin.entries[at].click();
-    pressed = { entries: origin.entries, at };
+    pressed = { ...origin, at };
   }
 }

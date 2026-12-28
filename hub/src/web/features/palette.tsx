@@ -13,10 +13,10 @@ import { useIssues } from "./issues";
 import { withdrawn } from "./quick-view/machine";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
-import { blocks, severities } from "./words";
+import { holdOf, severities } from "./words";
 import { about } from "../sidebar";
 
-type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or job it acts on. */ on?: string; /** An older run of a job, whose newest one says more. */ older?: boolean; go: () => void };
+type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or the runs of a job it acts on. */ on?: ReadonlyArray<string>; /** An older run of a job, whose newest one says more. */ older?: boolean; go: () => void };
 
 const most = 12;
 const again = window.matchMedia("(pointer: coarse)").matches ? "Tap\u00a0again\u00a0to\u00a0confirm" : "Enter\u00a0again\u00a0to\u00a0confirm";
@@ -53,9 +53,8 @@ function rank({ kind, label, note, words: more = "", on, older }: Entry, words: 
   if (kind === "Job" && place < 2) {
     return older ? 1.6 : Math.max(place, 0.6);
   }
-  // Among actions, those on the open machine or job come first. What only opens something stays before them, because
-  // Enter runs an action.
-  return on ? place + (open.includes(on) ? 0.1 : 0.2) : place;
+  // Among actions, those on the open machine or job come first.
+  return on ? place + (on.some((id) => open.includes(id)) ? 0.1 : 0.2) : place;
 }
 
 /** Words people look for that a view does not name itself. */
@@ -144,13 +143,13 @@ function useEntries(): Array<Entry> {
       }),
     ...devices.map((machine) => {
       const { label, tone } = standing(machine);
-      const pause = machine.slots && !offline(machine) && !machine.host.reserved ? pauseOf(machine) : null;
+      const hold = machine.slots && !offline(machine) ? holdOf({ machine, pause: pauseOf(machine) }) : null;
       return {
         key: `machine ${machine.name}`,
         icon: <Badge machine={machine} small />,
         label: machine.name,
         kind: "Machine" as const,
-        note: pause ? `${label} · ${blocks[pause]}, resumes by itself` : label,
+        note: hold ? `${label} · ${hold.label}${machine.host.reserved ? "" : ", resumes by itself"}` : label,
         words: `${machine.system} ${machine.host.reserved ? "paused" : ""}`,
         tone,
         go: () => show(machine),
@@ -230,7 +229,7 @@ function useEntries(): Array<Entry> {
       icon: <Check size={16} />,
       label: `Approve ${project} on ${machine.name}`,
       kind: "Action" as const,
-      on: machine.name,
+      on: [machine.name],
       note: `Lets it run ${tasks}`,
       confirm: `Let ${project} run on ${machine.name}?`,
       warning: "Argus does not know the commands.",
@@ -269,7 +268,7 @@ function useEntries(): Array<Entry> {
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
-        on: machine.name,
+        on: [machine.name],
         note: held ? "" : pause ? "Already paused by itself. This keeps it paused" : "Running jobs finish first",
         typed: true,
         go: () => act(() => reserve(machine), () => reserve(flipped(machine)), machine.name),
@@ -279,7 +278,7 @@ function useEntries(): Array<Entry> {
       const name = `${job.project} · ${job.task}`;
       const common = {
         kind: "Action" as const,
-        on: job.id,
+        on: [job.id],
         note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
         typed: true,
       };
@@ -289,12 +288,14 @@ function useEntries(): Array<Entry> {
           : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => void stop(job.id, name, cancel) }];
       }
       // The dashboard cannot send a patch again.
-      const twin = jobs.find((other) => other.finished !== null && !other.bytes && other.project === job.project && other.task === job.task && other.commit === job.commit && other.pin === job.pin);
-      return job.bytes || twin !== job || !offersAgain(job, devices)
+      // The runs of one commit are listed once.
+      const twins = jobs.filter((other) => other.finished !== null && !other.bytes && other.project === job.project && other.task === job.task && other.commit === job.commit && other.pin === job.pin);
+      return job.bytes || twins[0] !== job || !offersAgain(job, devices)
         ? []
         : [
             {
               ...common,
+              on: twins.map((twin) => twin.id),
               key: `again ${job.id}`,
               icon: <Refresh />,
               label: `Run ${name} again`,
@@ -309,7 +310,7 @@ function useEntries(): Array<Entry> {
         icon: <X size={16} />,
         label: `Withdraw ${project} from ${machine.name}`,
         kind: "Action" as const,
-        on: machine.name,
+        on: [machine.name],
         note: "It takes no more of its jobs",
         confirm: `Withdraw ${project} from ${machine.name}?`,
         warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
@@ -337,6 +338,9 @@ function useEntries(): Array<Entry> {
 
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
+/** Whether Enter would run something although only a name was typed, not what to do. */
+const surprises = ({ kind, typed, label }: Entry, [first = ""]: ReadonlyArray<string>) => kind === "Action" && !!typed && !label.toLowerCase().startsWith(first);
+
 function matching(entries: ReadonlyArray<Entry>, query: string, open: ReadonlyArray<string | undefined>) {
   const words = wordsOf(query);
   const all = entries
@@ -347,12 +351,17 @@ function matching(entries: ReadonlyArray<Entry>, query: string, open: ReadonlyAr
     .toSorted((a, b) => a.score - b.score)
     .map(({ entry }) => entry);
   if (!words.length) {
-    return { found: all, more: 0 };
+    return { found: all, more: 0, chosen: all[0]?.key };
+  }
+  // Enter takes what stands first, so that must open something or be the action that was typed. Else nothing is chosen.
+  const first = all.find((entry) => !surprises(entry, words));
+  if (first) {
+    all.unshift(...all.splice(all.indexOf(first), 1));
   }
   // A project has many jobs and sessions, and they would leave no room for what one can do.
   const count = { Job: 0, Session: 0 };
   const found = all.filter(({ kind }) => (kind !== "Job" && kind !== "Session") || ++count[kind] <= 4).slice(0, most);
-  return { found, more: all.length - found.length };
+  return { found, more: all.length - found.length, chosen: first?.key };
 }
 
 /** Finds a view, machine, project, job or action by typing, and opens it with the keyboard alone. */
@@ -362,7 +371,7 @@ export function Palette({ close }: { close: () => void }) {
   const id = useId();
   const list = useRef<HTMLUListElement>(null);
   const [query, setQuery] = useState("");
-  const [at, setAt] = useState(entries[0]?.key);
+  const [at, setAt] = useState<string | undefined>(entries[0]?.key);
   // The entry that waits for its second Enter.
   const [asked, ask] = useState<string>();
   const words = wordsOf(query);
@@ -420,7 +429,7 @@ export function Palette({ close }: { close: () => void }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setAt(matching(entries, event.target.value, [job, machine]).found[0]?.key);
+            setAt(matching(entries, event.target.value, [job, machine]).chosen);
             ask(undefined);
           }}
           onKeyDown={press}
