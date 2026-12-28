@@ -75,12 +75,12 @@ export function Traces() {
             label: "Project",
             by: (s) => s.projectKey,
             cell: (s) => (
-              <>
-                <button type="button" aria-haspopup="dialog" title={s.projectKey ?? undefined}>
+              <div>
+                <button type="button" aria-haspopup="dialog">
                   {s.projectKey || s.id.slice(0, 10)}
                 </button>
                 <small>{[s.gitBranch || (s.projectKey && s.id.slice(0, 10)), momentOf(Date.parse(s.startedAt))].filter(Boolean).join(" · ")}</small>
-              </>
+              </div>
             ),
           },
           { label: "Agent", by: (s) => s.provider, cell: (s) => s.provider },

@@ -11,10 +11,14 @@
 .records tbody td:first-child button { overflow-wrap: break-word }
 @media (min-width: 761px) {
   .steady { table-layout: fixed }
-  .steady th:first-child { width: 24% }
-  .steady th:last-child { width: 15% }
+  .steady th:first-child { width: 25% }
+  .steady :is(th, td):first-child { padding-right: 4px }
+  .steady th:last-child { width: 14% }
   .steady .sort { white-space: normal }
   .steady td:first-child :is(button, small) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  /* The row under the mouse or the focus shows its whole name, over the cells beside it. */
+  .steady .row:is(:hover, :focus-within) td:first-child > div { position: relative; z-index: 1; width: max-content; min-width: 100%; padding-right: 10px; background: var(--hover) }
+  .steady .row:is(:hover, :focus-within) td:first-child :is(button, small) { max-width: none }
 }
 .records .row:has(button:focus-visible) { background: var(--hover) }
 @media (max-width: 760px) {

@@ -101,7 +101,7 @@ function shape(link: Link, projects: number, workers: number, width: number, hei
   const y = (value: number) => Math.round((value * height * 10) / frame) / 10;
   const curve = (n: number, lead = 151, trail = 329) =>
     `M0 ${y(from)}C${x(lead + n * 6)} ${y(from + n * 8.5)} ${x(trail + n * 6)} ${y(to - n * 8.5)} ${x(frame)} ${y(to)}`;
-  const spread = Math.min(12, 4 + link.count * 2);
+  const spread = Math.min(8, 4 + link.count);
   const flowing = link.kind === "running" || link.kind === "publishing";
   return {
     ...link,
@@ -388,7 +388,7 @@ export function Flow({
               <strong>{p.name}</strong>
               <small>
                 {p.active ? `${p.active} active · ` : ""}
-                {!p.active && !p.waiting && isHeld(p.name, workload) ? <span className="amber">No machine takes it now</span> : `${p.waiting} waiting`}
+                {!p.active && !p.waiting && isHeld(p.name, workload) ? <span className="amber">Cannot run now</span> : `${p.waiting} waiting`}
               </small>
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />

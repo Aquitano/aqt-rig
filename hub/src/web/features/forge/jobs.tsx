@@ -411,7 +411,8 @@ export function JobDialog({ id }: { id: string }) {
   }, [reruns]);
   const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
   const stuck = usual && `It usually takes ${span(usual.median)}, so it probably hung. Read where the output stops, then run it again.`;
-  const next = job && !rerun && !passed && (stuck ?? advice.get(job.state));
+  const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.` : "";
+  const next = job && !rerun && !passed && (stuck ?? advice.get(job.state)?.concat(limit));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);

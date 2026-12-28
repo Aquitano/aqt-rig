@@ -35,8 +35,9 @@
 .forge-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
 .forge-link { transition: opacity .16s ease }
 .forge-link[data-state=dim] { opacity: .14 }
-.forge-link.available { opacity: .24 }
-.forge-link.available[data-state=lit] { opacity: .8 }
+.forge-link[data-state=lit] path { stroke-width: 1.5; opacity: 1 }
+.forge-link.available { opacity: .18 }
+.forge-link.available[data-state=lit] { opacity: .9 }
 .forge-link.available[data-state=dim] { opacity: .07 }
 .forge-particles { position: absolute; inset: 0; contain: layout style }
 .forge-particle {

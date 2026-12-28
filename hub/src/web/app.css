@@ -439,9 +439,9 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transparent) }
 .row:hover { box-shadow: -8px 0 0 var(--hover), 8px 0 0 var(--hover) }
 /* The ring goes round the whole row, as on Overview, because the whole row is one link. */
-.row:has(td:first-child > button:focus-visible) { outline: 2px solid var(--blue); outline-offset: 5px; border-radius: 4px }
+.row:has(td:first-child button:focus-visible) { outline: 2px solid var(--blue); outline-offset: 5px; border-radius: 4px }
 :is(.grid-scroll, .records-scroll) { margin-inline: -8px; padding: 0 8px 6px }
-.row td:first-child > button:focus-visible { outline: 0 }
+.row td:first-child button:focus-visible { outline: 0 }
 .row button { font-weight: 550; font-size: var(--fs) }
 .row small { display: block; font-size: var(--fs-s); font-weight: 400 }
 .row small .dot { width: 6px; height: 6px; margin-right: 3px; vertical-align: 1px }
