@@ -125,6 +125,8 @@ impl<S: SyncSource> Files for S {
 
 /// What a run got done, in the order it happens. What stopped it is in its [`Report`].
 pub enum Step<'a> {
+    /// The commits of this run are made, or one of them failed or was interrupted.
+    PastCommits,
     /// These wait, by the skills and marks of the scope.
     Waits(&'a [Waiting], &'a Scope),
     /// These are ready, but the first revision of a repo is the owner's.
@@ -237,7 +239,9 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
         self.report.local_only = remote.is_none();
         let scope = self.steps.host(H::scope)?;
         self.steps.host(H::take_back)?;
-        let head = self.commit(&scope, head)?;
+        let committed = self.commit(&scope, head);
+        self.steps.tell(Step::PastCommits);
+        let head = committed?;
         if remote.is_none() {
             self.steps.tell(Step::StaysLocal);
         }

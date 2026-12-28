@@ -16,10 +16,10 @@ use rig_tools::Place;
 /// What became of a link that something real took the place of.
 #[derive(Debug)]
 pub enum TakenBack {
-    /// The repo has the app's version, and the link is back.
-    Taken,
+    /// The repo has the app's version, and the link is back. A preview has no copy.
+    Taken(Option<SafeCopy>),
     /// Both held the same, and the link is back.
-    LinkedAgain,
+    LinkedAgain(Option<SafeCopy>),
     /// It changed within the quiet period, or the repo's file has a change that is not committed yet.
     Waits,
     /// Nothing changed, since the repo's file may have a change that this one lacks.
@@ -29,6 +29,29 @@ pub enum TakenBack {
     /// The repo's file changed at the same moment, so the app's version is in this copy.
     Copied(PathBuf),
     Failed(String),
+}
+
+/// The app's version beside the link. Another program may write the repo's file at any moment, so this
+/// stays until sync is past its commits.
+#[derive(Debug)]
+pub struct SafeCopy {
+    path: PathBuf,
+    /// The file it was copied to.
+    kept: PathBuf,
+    content: Vec<u8>,
+}
+
+impl SafeCopy {
+    /// Removes the copy when the last commit or the repo's file has its content, and otherwise returns
+    /// where it is.
+    pub fn settle(self, committed: Option<&[u8]>) -> Result<Option<PathBuf>, ChangeError> {
+        let is_kept = committed == Some(&self.content[..])
+            || fs::read(&self.kept).is_ok_and(|now| now == self.content);
+        if !is_kept {
+            return Ok(Some(self.path));
+        }
+        remove_checked(&self.path, &self.content).map(|()| None)
+    }
 }
 
 pub struct TakeBack<'a> {
@@ -70,8 +93,8 @@ impl TakeBack<'_> {
                 Replaced::NoFile => TakenBack::NoFile,
                 Replaced::Diverged => TakenBack::Diverged,
                 Replaced::Same | Replaced::Newer if waits => TakenBack::Waits,
-                Replaced::Same if self.is_preview => TakenBack::LinkedAgain,
-                Replaced::Newer if self.is_preview => TakenBack::Taken,
+                Replaced::Same if self.is_preview => TakenBack::LinkedAgain(None),
+                Replaced::Newer if self.is_preview => TakenBack::Taken(None),
                 Replaced::Same | Replaced::Newer => {
                     let took = self.take(state, replaced.record, &replaced.source);
                     took.unwrap_or_else(|failure| TakenBack::Failed(failure.to_string()))
@@ -122,34 +145,31 @@ impl TakeBack<'_> {
         }
         let changed_at = fs::metadata(&record.path)?.modified()?;
         let (live, kept) = (fs::read(&record.path)?, fs::read(&record.source)?);
-        let took = match state.compare_content(record, &live, &kept) {
-            Replaced::Diverged | Replaced::NoFile => return Ok(TakenBack::Diverged),
-            Replaced::Same => TakenBack::LinkedAgain,
-            Replaced::Newer => {
-                replace_checked(&record.source, Some(&kept), &live)?;
-                update(&StateFolder::of(home), |state| state.note_content(record, &live))?;
-                // The quiet period counts from the app's save. Without this it only starts over.
-                let written = fs::File::options().write(true).open(&record.source);
-                let _ = written.and_then(|file| file.set_modified(changed_at));
-                TakenBack::Taken
-            }
-        };
-        // Another program may write the repo's file at any moment, so the app's has a copy until the
-        // repo is known to hold it with the link in place.
+        let took: fn(Option<SafeCopy>) -> TakenBack =
+            match state.compare_content(record, &live, &kept) {
+                Replaced::Diverged | Replaced::NoFile => return Ok(TakenBack::Diverged),
+                Replaced::Same => TakenBack::LinkedAgain,
+                Replaced::Newer => {
+                    replace_checked(&record.source, Some(&kept), &live)?;
+                    update(&StateFolder::of(home), |state| state.note_content(record, &live))?;
+                    // The quiet period counts from the app's save. Without this it only starts over.
+                    let written = fs::File::options().write(true).open(&record.source);
+                    let _ = written.and_then(|file| file.set_modified(changed_at));
+                    TakenBack::Taken
+                }
+            };
         let copy = keep_copy(&record.path, &live)?;
-        let mut linked = took;
+        let copy = SafeCopy { path: copy, kept: record.source.clone(), content: live };
+        let mut stays = None;
         for outcome in plan.execute(false) {
             if let Some(error) = outcome.error() {
-                linked = TakenBack::Failed(error.to_string());
+                stays = Some(TakenBack::Failed(error.to_string()));
             } else if matches!(outcome.entry.action, Action::InTheWay(_)) {
                 // The app saved once more, and the next sync takes that.
-                linked = TakenBack::Waits;
+                stays = Some(TakenBack::Waits);
             }
         }
-        if fs::read(&record.source).is_ok_and(|now| now == live) {
-            remove_checked(&copy, &live)?;
-            return Ok(linked);
-        }
-        Ok(TakenBack::Copied(copy))
+        let Some(stays) = stays else { return Ok(took(Some(copy))) };
+        Ok(copy.settle(None)?.map_or(stays, TakenBack::Copied))
     }
 }

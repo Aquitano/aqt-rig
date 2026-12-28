@@ -797,6 +797,29 @@ fn Test_s99_replaced_link_that_is_no_longer_declared_stays() {
     assert_eq!((a.live("rc"), b.read("config")), ("mine".into(), "initial".into()));
 }
 
+/// Git runs the monitor when it looks for changes, which here undoes what sync took a moment ago.
+#[cfg(unix)]
+#[test]
+fn Test_s101_what_an_app_saved_outlives_a_write_just_before_the_commit() {
+    use std::os::unix::fs::PermissionsExt;
+    let m = Machine::single(MARK);
+    m.apply();
+    let rc = m.home.join("rc");
+    app_replaces(&rc, "app");
+    age(&rc);
+    let monitor = m.home.join("monitor");
+    let config = m.repo.join("config");
+    let undo = format!("[ -L {} ] && printf initial > {}", rc.display(), config.display());
+    write(&monitor, &format!("#!/bin/sh\n{undo}\nexit 1\n"));
+    fs::set_permissions(&monitor, fs::Permissions::from_mode(0o755)).unwrap();
+    m.git(&["config", "core.fsmonitor", monitor.to_str().unwrap()]);
+    let head = m.head();
+    let said = m.expect(&["sync"], 0);
+    assert_eq!((m.head(), m.read("config")), (head, "initial".into()));
+    assert_eq!(m.live("rc.pre-aqt-rig"), "app");
+    assert!(said.contains("rc.pre-aqt-rig"), "{said}");
+}
+
 #[test]
 fn Test_s95_status_names_a_replaced_link() {
     let m = Machine::single(r#"m.link("~/rc","config");"#);

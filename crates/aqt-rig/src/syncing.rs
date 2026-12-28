@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use rig_apply::{Extent, Report, Stopped as ApplyStopped, TakeBack, TakenBack, is_held_by_pin};
+use rig_apply::{
+    Extent, Report, SafeCopy, Stopped as ApplyStopped, TakeBack, TakenBack, is_held_by_pin,
+};
 use rig_config::{
     Config, ConfigError, Literal, Machine as Remembered, Pin, PinCheck, Preference, Release, Rig,
     preference_file,
@@ -33,6 +35,8 @@ pub struct Syncing<'s, 'm> {
     pub dry_run: bool,
     /// What `rig.ts` gave at the start, for a run that does not move the checkout.
     config: Option<Config>,
+    /// The files that apps saved in place of a link, until this run is past its commits.
+    taken: Vec<(String, RepoPath, SafeCopy)>,
     /// A dry run planned a revision of its own.
     has_planned: bool,
     /// The release this checkout has to run, while this one is held back for it.
@@ -64,6 +68,7 @@ impl<'s, 'm> Syncing<'s, 'm> {
             git,
             dry_run,
             config: None,
+            taken: Vec::new(),
             has_planned: false,
             wanted: None,
             newer: None,
@@ -111,6 +116,23 @@ impl<'s, 'm> Syncing<'s, 'm> {
         };
         let pinned = self.git.read(&head, &rig_config::RIG_FILE.into()).ok().flatten();
         pinned.is_some_and(|data| Rig::parse(&data).0.pin == self.rig.pin)
+    }
+
+    /// Lets go of the copies of what apps saved, now that git had its turn to record it.
+    fn settle_taken(&mut self) {
+        for (target, source, copy) in std::mem::take(&mut self.taken) {
+            let head = self.git.head().ok().flatten();
+            let committed = head.and_then(|head| self.git.read(&head, &source).ok().flatten());
+            let became = match copy.settle(committed.as_deref()) {
+                Ok(None) => continue,
+                Ok(Some(copy)) => TakenBack::Copied(copy),
+                Err(error) => {
+                    self.session.screen.warn("link", format!("{target}: {error}"));
+                    continue;
+                }
+            };
+            tell_taken(&mut self.session.screen, &target, &source, &became, false);
+        }
     }
 
     /// Applies when something changed or the last apply left something open, and otherwise only puts
@@ -268,7 +290,10 @@ impl Host for Syncing<'_, '_> {
             is_preview: self.dry_run,
         };
         for (target, source, became) in take.run(&state) {
-            tell_taken(&mut self.session.screen, &target, &source, became, self.dry_run);
+            tell_taken(&mut self.session.screen, &target, &source, &became, self.dry_run);
+            if let TakenBack::Taken(Some(copy)) | TakenBack::LinkedAgain(Some(copy)) = became {
+                self.taken.push((target, source, copy));
+            }
         }
         Ok(())
     }
@@ -307,6 +332,9 @@ impl Host for Syncing<'_, '_> {
                 self.session.ensure_hook(&repo);
             }
             return;
+        }
+        if let Step::PastCommits = step {
+            return self.settle_taken();
         }
         self.has_planned |= self.dry_run && matches!(step, Step::Recorded(_));
         tell(&mut self.session.screen, step, self.dry_run);
@@ -358,16 +386,16 @@ fn tell_taken(
     screen: &mut Screen,
     target: &str,
     source: &RepoPath,
-    became: TakenBack,
+    became: &TakenBack,
     dry_run: bool,
 ) {
     let was = format!("{target}: an app replaced the link with a file of its own");
     match became {
-        TakenBack::Taken if dry_run => screen.ok("link", format!("{was}; would be copied to {source}, linked again and committed, which the rest of this preview leaves out")),
-        TakenBack::Taken => {
+        TakenBack::Taken(_) if dry_run => screen.ok("link", format!("{was}; would be copied to {source}, linked again and committed, which the rest of this preview leaves out")),
+        TakenBack::Taken(_) => {
             screen.ok("link", format!("{was}; copied to {source} and linked again"));
         }
-        TakenBack::LinkedAgain => {
+        TakenBack::LinkedAgain(_) => {
             let linked = if dry_run { "would be linked again" } else { "linked again" };
             screen.ok("link", format!("{was} that holds what {source} does; {linked}"));
         }
@@ -407,7 +435,7 @@ fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {
             let did = if dry_run { "would" } else { "did a" };
             screen.ok("update", format!("{did} {how}, {} incoming", commits(incoming)));
         }
-        Step::Arrived => {}
+        Step::Arrived | Step::PastCommits => {}
         Step::Held(n, files) => screen.warn("held", format!("{} not pushed: they change files outside own skills ({}); push them yourself", commits(n), list(files))),
         Step::Published(outgoing) => {
             let did = if dry_run { "would push" } else { "pushed" };
