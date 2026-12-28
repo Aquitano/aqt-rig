@@ -82,8 +82,9 @@ function originOf(dialog: HTMLElement): Origin | undefined {
     const later = list?.isConnected ? listedIn(list).filter((entry) => !known.entries.includes(entry)) : [];
     known.entries = [...known.entries, ...later];
   }
-  if (known && !(known.found && known.entries[known.at]?.isConnected)) {
-    return known.entries.some((entry) => entry.isConnected) ? known : undefined;
+  // A list that a filter emptied is drawn anew when its rows return, and is then read again.
+  if (known?.entries.some((entry) => entry.isConnected) && !(known.found && known.entries[known.at]?.isConnected)) {
+    return known;
   }
   const { shows } = dialog.dataset;
   if (!shows) {

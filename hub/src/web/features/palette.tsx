@@ -337,10 +337,11 @@ function useEntries(): Array<Entry> {
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 const times = (words: ReadonlyArray<string>, word: string) => words.filter((other) => other === word).length;
 
-/** How exactly the words name an entry: "test" means the job test before smoke-test, and the order tells send · build from build · send. */
+/** How exactly the words name an entry: "test" means the job test before smoke-test, and the order tells the project from the job. */
 function exactness({ label }: Entry, words: ReadonlyArray<string>) {
   const own = wordsOf(label).filter((word) => word !== "·");
-  return own.join(" ") === words.join(" ") ? Infinity : words.filter((word) => own.includes(word)).length;
+  const [name, typed] = [own.join(" "), words.join(" ")];
+  return name === typed ? Infinity : name.startsWith(typed) ? words.length + 1 : words.filter((word) => own.includes(word)).length;
 }
 
 /** Whether Enter would run something although only a name was typed, not what to do. */
