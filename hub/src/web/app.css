@@ -558,7 +558,7 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
   .collapsed .find, .collapsed .sidebar nav :is(a, button) { position: relative; justify-content: center; padding: 0 }
   .collapsed .sidebar h2 + a { margin-top: 15px }
   .collapsed .sidebar h2 + a::before { content: ""; position: absolute; inset: -8px 6px auto; border-top: 1px solid var(--line) }
-  .collapsed .sidebar .count { position: absolute; top: 0; right: 1px; margin: 0; font-size: 10px; line-height: 12px }
+  .collapsed .sidebar .count { position: absolute; top: 0; left: 25px; margin: 0; font-size: 10px; line-height: 12px }
 }
 /* The name stands beside the icon. A window too low for all of them scrolls instead and would cut it. */
 @media (min-width: 1001px) and (min-height: 520px) {
