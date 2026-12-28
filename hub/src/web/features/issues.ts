@@ -112,7 +112,7 @@ export function useIssues(): Array<Issue> {
               who: machine.name,
               label: "Waits for approval",
               age: seen(now, machine.host.seen),
-              message: `It offers jobs for ${projects.join(", ")}. Open it to approve them.`,
+              message: `It offers jobs for ${projects.join(", ")}.`,
               go: () => open(machine),
             },
           ]

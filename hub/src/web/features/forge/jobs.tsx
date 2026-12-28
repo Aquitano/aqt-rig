@@ -47,7 +47,7 @@ export const ran = ({ started, finished }: Job, now: number) => elapsed(started,
 
 /** That a failed job runs again, for its entry in a list and its panel. */
 export const again = (rerun: Job, now: number) =>
-  rerun.started === null ? "Another run of it is queued." : `Another run of it is under way, for ${ran(rerun, now)} so far.`;
+  rerun.started === null ? "Another run is queued." : `Another run is under way, ${ran(rerun, now)} so far.`;
 
 // The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
 function Ago({ at }: { at: number }) {
