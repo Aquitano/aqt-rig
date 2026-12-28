@@ -275,7 +275,7 @@ fn links(rng: &mut Rng) -> Vec<LinkRecord> {
     list(rng, |rng| LinkRecord { path: path(rng), source: path(rng), moved_to: maybe(rng, path) })
 }
 
-const PARTS: [&str; 11] = [
+const PARTS: [&str; 12] = [
     "links",
     "skill_links",
     "apply",
@@ -287,6 +287,7 @@ const PARTS: [&str; 11] = [
     "extensions",
     "unchanged",
     "installed",
+    "linked",
 ];
 
 /// Changes one part, as the run that owns it does.
@@ -345,6 +346,7 @@ fn change(rng: &mut Rng, part: &str, state: &mut State) {
         "unchanged" => {
             state.unchanged = list(rng, |rng| (text(rng), text(rng))).into_iter().collect()
         }
+        "linked" => state.linked = list(rng, |rng| (text(rng), text(rng))).into_iter().collect(),
         "installed" => {
             let command = |rng: &mut Rng| Command { shell: Shell::Bash, text: text(rng) };
             state.installed = list(rng, |rng| {
@@ -361,7 +363,7 @@ fn change(rng: &mut Rng, part: &str, state: &mut State) {
 /// The parts that this release reads, without the file they came from.
 fn read(state: &State) -> Vec<String> {
     let State { links, apply, sync, upgrade, self_upgrade, skills, skill_links, .. } = state;
-    let State { report, extensions, unchanged, installed, .. } = state;
+    let State { report, extensions, unchanged, installed, linked, .. } = state;
     vec![
         format!("{links:?}"),
         format!("{skill_links:?}"),
@@ -374,6 +376,7 @@ fn read(state: &State) -> Vec<String> {
         format!("{extensions:?}"),
         format!("{unchanged:?}"),
         format!("{installed:?}"),
+        format!("{linked:?}"),
     ]
 }
 

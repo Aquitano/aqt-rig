@@ -51,7 +51,7 @@ Findings come worst first. Start with the first one.
 | `push-held` | attention | Sync has held unpushed commits for three sync intervals, because they change files other than own skills. | Tell the owner that those commits wait for their own `git push`. |
 | `apply-held` | attention | Unattended applies have held back for three sync intervals, because an input such as `rig.ts` differs from HEAD. | Tell the owner which files `aqt-rig apply --dry-run` names. Sync applies again once each is committed or restored. |
 | `sync-overdue` | attention | No sync has succeeded for three sync intervals. | Read `timer.state` and `sync.state`, then run `aqt-rig sync`. |
-| `in-the-way` | attention | A link, a generated file or a skill link is in the way, or an agent's skills folder links somewhere else. | Leave it, and tell the owner. Only a person at a terminal replaces it (see `files.md`). |
+| `in-the-way` | attention | Something is in the way of a link, a generated file or a skill link, also a file an app put in place of a link since the last apply, or an agent's skills folder links somewhere else. | Leave it, and tell the owner. Only a person at a terminal replaces it (see `files.md`). |
 | `undo-waiting` | attention | An unattended apply left the undo of a step, listed in `apply.undo_waiting`. | Show the owner the list. `aqt-rig apply` run by hand runs the undos. |
 | `waiting-for-values` | attention | A generated file waits for values. | Follow `values.md`. |
 | `files-unchecked` | attention | `files.error` is set: status could not compare the files with the config, such as for an unknown profile or values that do not load. | Read `files.error`, then run `aqt-rig validate`. |

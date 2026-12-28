@@ -10,6 +10,7 @@
 mod apply;
 mod compiled;
 mod hold;
+mod linked;
 mod moment;
 mod runs;
 mod skills;
@@ -21,6 +22,7 @@ pub use apply::{
 };
 pub use compiled::{Compiled, CompiledError, CompiledId, CompiledStore, NoCompiledId};
 pub use hold::{Hold, HoldError, WriterError, lock_to_write};
+pub use linked::{Replaced, ReplacedLink};
 pub use moment::Moment;
 pub use runs::{
     Ended, Journal, JournalError, KEPT_RUNS, NoRunId, Run, RunEnd, RunId, Runs, Start, Trust,

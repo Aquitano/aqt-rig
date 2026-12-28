@@ -16,7 +16,7 @@ pub const SKILL_FILE: &str = "SKILL.md";
 pub const MANIFEST: &str = "common/agents/upstream-skills.json";
 
 /// How long a skill or a marked file stays unchanged before sync commits it.
-const QUIET: Duration = Duration::from_mins(10);
+pub const QUIET: Duration = Duration::from_mins(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScopeError {

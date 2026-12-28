@@ -94,7 +94,7 @@ pub struct State {
 }
 
 /// The order in which the Go program writes what `state.json` holds.
-const ORDER: [&str; 11] = [
+const ORDER: [&str; 12] = [
     "links",
     "apply",
     "sync",
@@ -106,6 +106,7 @@ const ORDER: [&str; 11] = [
     "extensions",
     "unchanged",
     "installed",
+    "linked",
 ];
 
 /// The records that were read, and why each of the others was not.

@@ -302,6 +302,12 @@ impl Text<'_> {
                 format!("stopped, {when}: {}", apply.error.as_deref().unwrap_or_default())
             }
         };
+        let state = if apply.in_the_way.is_empty() {
+            state
+        } else {
+            let paths: Vec<_> = apply.in_the_way.iter().map(|path| self.path(path)).collect();
+            format!("{state}; in the way of a link or file: {}", list(&paths))
+        };
         match apply.undo_waiting.len() {
             0 => state,
             1 => format!("{state}; 1 undo waits for aqt-rig apply run by hand"),

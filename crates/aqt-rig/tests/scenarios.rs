@@ -699,6 +699,78 @@ fn Test_s52_marked_link_quiet() {
     assert_eq!(m.head(), head);
 }
 
+/// Saves as many apps do: a new file takes the place of what was there.
+fn app_replaces(path: &Path, text: &str) {
+    let new = path.with_extension("new");
+    write(&new, text);
+    fs::rename(new, path).unwrap();
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).unwrap().is_symlink()
+}
+
+#[test]
+fn Test_s93_marked_link_an_app_replaced_travels() {
+    let (a, b) = Machine::pair(MARK);
+    a.apply();
+    b.apply();
+    let rc = a.home.join("rc");
+    app_replaces(&rc, "draft");
+    a.sync();
+    assert_eq!((a.live("rc"), a.read("config")), ("draft".into(), "initial".into()));
+
+    age(&rc);
+    a.expect(&["sync", "--dry-run"], 0);
+    assert!(!is_link(&rc));
+    a.sync();
+    b.sync();
+    assert_eq!(b.live("rc"), "draft");
+    assert!(is_link(&rc) && !a.home.join("rc.pre-aqt-rig").exists());
+}
+
+#[test]
+fn Test_s94_replaced_link_never_undoes_another_machine() {
+    let (a, b) = Machine::pair(MARK);
+    a.apply();
+    b.apply();
+    let rc = a.home.join("rc");
+    app_replaces(&rc, "here");
+    b.edit("config", "there");
+    b.sync();
+    a.sync();
+    assert_eq!(a.read("config"), "there");
+
+    app_replaces(&rc, "here again");
+    age(&rc);
+    let head = a.head();
+    assert!(a.expect(&["sync"], 0).contains("both are kept"));
+    assert_eq!((a.live("rc"), a.read("config")), ("here again".into(), "there".into()));
+    assert_eq!(a.head(), head);
+    assert!(a.expect(&["status"], 0).contains("in the way of a link or file: ~/rc"));
+
+    fs::copy(&rc, a.repo.join("config")).unwrap();
+    age(&a.repo.join("config"));
+    a.sync();
+    b.sync();
+    assert!(is_link(&rc));
+    assert_eq!(b.live("rc"), "here again");
+}
+
+#[test]
+fn Test_s95_status_names_a_replaced_link() {
+    let m = Machine::single(r#"m.link("~/rc","config");"#);
+    m.apply();
+    let rc = m.home.join("rc");
+    app_replaces(&rc, "changed");
+    age(&rc);
+    m.sync();
+    assert_eq!((m.live("rc"), m.read("config")), ("changed".into(), "initial".into()));
+    let status: Value = serde_json::from_str(&m.expect(&["status", "--json"], 0)).unwrap();
+    let findings = status["health"]["findings"].as_array().unwrap();
+    assert!(findings.iter().any(|finding| finding["code"] == "in-the-way"), "{status}");
+}
+
 #[test]
 fn Test_s60_one_mark_per_path() {
     let m = Machine::single(

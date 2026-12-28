@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use rig_apply::{Extent, Report, Stopped as ApplyStopped, is_held_by_pin};
+use rig_apply::{Extent, Report, Stopped as ApplyStopped, TakeBack, TakenBack, is_held_by_pin};
 use rig_config::{
     Config, ConfigError, Literal, Machine as Remembered, Pin, PinCheck, Preference, Release, Rig,
     preference_file,
@@ -237,6 +237,16 @@ impl Host for Syncing<'_, '_> {
         Scope::read(self.repo(), shared.skill_folders, shared.marks).map_err(|error| failed(&error))
     }
 
+    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
+        let now = self.session.now().time();
+        let take =
+            TakeBack { place: &self.place, marks: &scope.marks, now, is_preview: self.dry_run };
+        for (target, source, became) in take.run().map_err(|error| failed(&error))? {
+            tell_taken(&mut self.session.screen, &target, &source, became, self.dry_run);
+        }
+        Ok(())
+    }
+
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped> {
         // Apply reports the other problems, since the pinned release may know keys this one does not.
         let pin: Option<Pin> = rig_yaml.and_then(|data| Rig::parse(data).0.pin);
@@ -316,6 +326,30 @@ fn stopped_apply(stopped: &ApplyStopped) -> Stopped {
 
 fn commits(n: usize) -> String {
     if n == 1 { "1 commit".into() } else { format!("{n} commits") }
+}
+
+fn tell_taken(
+    screen: &mut Screen,
+    target: &str,
+    source: &RepoPath,
+    became: TakenBack,
+    dry_run: bool,
+) {
+    let was = format!("{target}: an app replaced the link with a file of its own");
+    let would = if dry_run { "would be " } else { "" };
+    match became {
+        TakenBack::Taken => {
+            screen.ok("link", format!("{was}; {would}copied to {source} and linked again"));
+        }
+        TakenBack::LinkedAgain => {
+            screen.ok("link", format!("{was} that holds what {source} does; {would}linked again"));
+        }
+        TakenBack::Waits => {
+            screen.info("link", format!("{was} within the quiet period; a later sync takes it"));
+        }
+        TakenBack::Diverged => screen.warn("link", format!("{was}, and {source} may have changed since; both are kept. To keep the app's, copy it over {source}, and the next sync links it again")),
+        TakenBack::Failed(why) => screen.warn("link", format!("{was}, which stays: {why}")),
+    }
 }
 
 fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {

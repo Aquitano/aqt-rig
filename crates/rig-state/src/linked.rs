@@ -1,0 +1,94 @@
+//! What an app left where a link was. Many apps save by renaming a new file over the old one, and
+//! that replaces the link, so the repo never sees the change.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use rig_native::hex;
+use rig_native::links::{canonical, is_link, same_place, still_made};
+use rig_native::records::LinkRecord;
+use rig_sync::RepoPath;
+use sha2::{Digest, Sha256};
+
+use crate::state::State;
+
+/// Something real where aqt-rig made a link, compared with what the link led to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// The repo holds the same.
+    Same,
+    /// The repo's file is still what the link last showed, so only this one has a change.
+    Newer,
+    /// The repo's file changed too, or nothing tells that it did not.
+    Diverged,
+}
+
+pub struct ReplacedLink<'a> {
+    pub record: &'a LinkRecord,
+    /// The file of the repo the link led to.
+    pub source: RepoPath,
+    pub how: Replaced,
+}
+
+impl State {
+    /// Remembers what each link in place leads to. A link that was replaced keeps what it showed last,
+    /// which is what tells a change in the repo since from none.
+    pub fn note_linked(&mut self) {
+        let mut linked = BTreeMap::new();
+        for record in &self.links {
+            let Some(path) = record.path.to_str() else { continue };
+            let shown = if still_made(&record.path, record).unwrap_or(false) {
+                fs::read(&record.source).ok().map(|data| content_hash(&data))
+            } else {
+                self.linked.get(path).cloned()
+            };
+            linked.extend(shown.map(|shown| (path.to_owned(), shown)));
+        }
+        self.linked = linked;
+    }
+
+    /// The links into `repo` that something real took the place of.
+    pub fn replaced_links(&self, repo: &Path) -> Vec<ReplacedLink<'_>> {
+        let Ok(repo) = canonical(repo) else { return Vec::new() };
+        let replaced = self.links.iter().filter_map(|record| {
+            let below = record.source.strip_prefix(&repo).ok()?;
+            let source = below.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+            let how = self.compare(record)?;
+            Some(ReplacedLink { record, source: source.as_str().into(), how })
+        });
+        replaced.collect()
+    }
+
+    /// `None` for a link, for nothing, and for what cannot be looked at.
+    fn compare(&self, record: &LinkRecord) -> Option<Replaced> {
+        let LinkRecord { path, source, .. } = record;
+        let found = fs::symlink_metadata(path).ok()?;
+        // Through a linked folder above it, the path is the file of the repo itself.
+        if is_link(&found) || same_place(path, source) {
+            return None;
+        }
+        let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
+        if !found.is_file() || !is_file(source) {
+            return Some(Replaced::Diverged);
+        }
+        let (live, kept) = (fs::read(path).ok()?, fs::read(source).ok()?);
+        Some(self.compare_content(record, &live, &kept))
+    }
+
+    /// Compares what is at the path of a link, `live`, with what the repo has, `kept`.
+    pub fn compare_content(&self, record: &LinkRecord, live: &[u8], kept: &[u8]) -> Replaced {
+        let shown = record.path.to_str().and_then(|path| self.linked.get(path));
+        if live == kept {
+            Replaced::Same
+        } else if shown == Some(&content_hash(kept)) {
+            Replaced::Newer
+        } else {
+            Replaced::Diverged
+        }
+    }
+}
+
+fn content_hash(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
+}

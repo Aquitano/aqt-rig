@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use rig_config::{Call, CallKind, Choice, Config, Os, Plan, Reference, Rig, facts, user};
@@ -8,7 +8,8 @@ use rig_native::joined;
 use rig_native::links::{self, Action, own_paths};
 use rig_native::records::{StateError, StateFolder};
 use rig_state::{
-    AgentSkills, Hold, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
+    AgentSkills, Hold, Moment, Replaced, SkillPlan, SkillRecords, State, Verdict, load,
+    skill_records,
 };
 use rig_sync::{Pending, Scope, Survey, SurveyError, Surveyed, Why, config_ahead, pending};
 use rig_tools::{LOCAL, LoadError, Place, Tools, Values, profile_header};
@@ -109,7 +110,13 @@ where
     }
     let newer = pin.newer().map(ToString::to_string);
     let scheduled = !problems.is_empty() || !managers.is_empty();
-    let Decided { choice, files, skills } = config;
+    let Decided { choice, files, skills, replaced } = config;
+    let mut apply = Apply::new(state.apply.as_ref(), repo, home);
+    for path in replaced {
+        if !apply.in_the_way.contains(&path) {
+            apply.in_the_way.push(path);
+        }
+    }
     Ok(Facts {
         machine: Machine {
             name: request.hostname.into(),
@@ -134,7 +141,7 @@ where
             }),
             Err(error) => Some(Rollback::Unreadable { error: error.to_string() }),
         },
-        apply: Apply::new(state.apply.as_ref(), repo, home),
+        apply,
         files: Files(files),
         skills: Skills(skills),
         upgrade: Upgrade::new(state.upgrade.as_ref(), scheduled),
@@ -248,6 +255,8 @@ struct Decided {
     choice: Result<Option<Choice>, String>,
     files: Result<Vec<FileDifference>, String>,
     skills: Result<Vec<Agent>, String>,
+    /// The links that something real took the place of since, but for what the next sync takes back.
+    replaced: Vec<PathBuf>,
 }
 
 impl Decided {
@@ -265,7 +274,14 @@ impl Decided {
                 )
             }
         };
-        Self { choice, files, skills }
+        let marks = config.shared().map(|shared| shared.marks).unwrap_or_default();
+        let links = state.replaced_links(&request.place.repo.path).into_iter();
+        let replaced = links.filter(|link| {
+            link.how == Replaced::Diverged
+                || !marks.iter().any(|mark| link.source.is_or_is_in(mark))
+        });
+        let replaced = replaced.map(|link| link.record.path.clone()).collect();
+        Self { choice, files, skills, replaced }
     }
 }
 
