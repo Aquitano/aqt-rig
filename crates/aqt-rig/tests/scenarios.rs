@@ -734,6 +734,15 @@ fn Test_s97_a_secret_stays_out_of_the_commit_of_a_skill_that_became_a_group() {
     a.put("common/agents/skills/own/inner/notes", &token);
     settle(&a.repo.join("common/agents/skills"));
     assert!(a.expect(&["sync"], 0).contains("inner/notes:1 looks like"));
+
+    fs::remove_dir_all(a.repo.join("common/agents/skills/own/inner")).unwrap();
+    a.put(SKILL, "initial");
+    a.put("common/agents/skills/own/data/file", "folder");
+    a.commit();
+    fs::remove_dir_all(a.repo.join("common/agents/skills/own/data")).unwrap();
+    a.put("common/agents/skills/own/data", &token);
+    settle(&a.repo.join("common/agents/skills"));
+    assert!(a.expect(&["sync"], 0).contains("own/data:1 looks like"));
     assert!(!a.git(&["log", "-p", "origin/main"]).contains(&token));
 }
 

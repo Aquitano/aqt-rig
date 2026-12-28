@@ -97,8 +97,10 @@ pub fn pending<S: SyncSource>(
                 continue;
             }
             let known = match head {
-                Some(head) => source.read(head, &change.path).map_err(SurveyError::Source)?,
-                None => None,
+                Some(head) if is_file_at(source, head, &change.path)? => {
+                    source.read(head, &change.path).map_err(SurveyError::Source)?
+                }
+                Some(_) | None => None,
             };
             if let Some((line, kind)) = find(&data, &known.unwrap_or_default()) {
                 let secret = Secret { path: change.path.clone(), line, kind };
@@ -112,6 +114,16 @@ pub fn pending<S: SyncSource>(
     pending.skills.retain(|path| !held.contains(path));
     pending.marks.retain(|path| !held.contains(path));
     Ok(pending)
+}
+
+/// Where a revision has a folder of that name, there is no file to read.
+fn is_file_at<S: SyncSource>(
+    source: &S,
+    at: &Revision,
+    path: &RepoPath,
+) -> Result<bool, SurveyError<S::Error>> {
+    let files = source.files(at, std::slice::from_ref(path)).map_err(SurveyError::Source)?;
+    Ok(files.iter().any(|file| file.path == *path))
 }
 
 /// The paths for which sync does not publish `tip..at` by itself. A folder is a skill when it is one

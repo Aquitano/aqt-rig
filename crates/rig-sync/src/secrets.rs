@@ -99,12 +99,17 @@ fn token(text: &[u8]) -> Option<(&[u8], &'static str)> {
     TOKENS.iter().find_map(|(start, fewest, made_of, kind)| {
         const MOST: usize = 256;
         let rest = text.strip_prefix(start.as_bytes())?;
-        let body = leading(rest, MOST, |byte| match made_of {
+        let belongs = |byte: u8| match made_of {
             Plain => byte.is_ascii_alphanumeric(),
             Dashed => byte.is_ascii_alphanumeric() || b"_-".contains(&byte),
-        });
-        let secret = text.get(..start.len() + body.len())?;
-        (body.len() >= *fewest && is_random(body)).then_some((secret, *kind))
+        };
+        // The start tells what it is, and the whole of it whether it is another one.
+        let body = leading(rest, MOST, belongs);
+        if body.len() < *fewest || !is_random(body) {
+            return None;
+        }
+        let whole = leading(rest, usize::MAX, belongs);
+        Some((text.get(..start.len() + whole.len())?, *kind))
     })
 }
 
@@ -113,16 +118,14 @@ fn token(text: &[u8]) -> Option<(&[u8], &'static str)> {
 fn private_key(text: &[u8]) -> Option<(&[u8], &'static str)> {
     const FEWEST: usize = 40;
     const HEADERS: usize = 300;
-    const LONGEST: usize = 1 << 14;
     let rest = text.strip_prefix(KEY_START)?;
     rest.windows(KEY_NAME.len()).take(20).position(|part| part == KEY_NAME)?;
     let is_body = |byte: u8| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte);
     let lines = (0..rest.len().min(HEADERS)).filter_map(|at| rest.get(at..));
     let mut lines = lines.map(|line| leading(line, FEWEST, is_body));
     lines.find(|line| line.len() == FEWEST && is_random(line))?;
-    let key = text.get(..text.len().min(LONGEST))?;
-    let end = key.windows(KEY_END.len()).position(|part| part == KEY_END).unwrap_or(key.len());
-    Some((key.get(..end)?, "a private key"))
+    let end = text.windows(KEY_END.len()).position(|part| part == KEY_END).unwrap_or(text.len());
+    Some((text.get(..end)?, "a private key"))
 }
 
 fn leading(text: &[u8], most: usize, belongs: impl Fn(u8) -> bool) -> &[u8] {
@@ -182,6 +185,8 @@ mod tests {
         assert_eq!(find(one.as_bytes(), one.as_bytes()), None);
         let both = format!("{one}\n{two}");
         assert_eq!(find(both.as_bytes(), one.as_bytes()), Some((5, "a private key")));
+        let [one, two] = ["one", "two"].map(|end| format!("ops_{}{end}", BODY.repeat(9)));
+        assert_eq!(find(two.as_bytes(), one.as_bytes()), Some((1, "a 1Password token")));
         let token = format!("{}{BODY}", "ghp_");
         assert_eq!(find(format!("new\n{token}").as_bytes(), token.as_bytes()), None);
     }
