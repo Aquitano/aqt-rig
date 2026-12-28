@@ -124,7 +124,9 @@ function RevokeDialog({ client, close }: { client: ClientRef; close: () => void 
     },
     onSuccess: () => {
       close();
-      hideNotice(client.id);
+      if (client.kind === "worker") {
+        hideNotice(client.id);
+      }
       // The dialog hands focus back to the button that opened it, and that button leaves with its row.
       requestAnimationFrame(() => {
         if (document.activeElement === document.body) {

@@ -341,7 +341,8 @@ const times = (words: ReadonlyArray<string>, word: string) => words.filter((othe
 function exactness({ label }: Entry, words: ReadonlyArray<string>) {
   const own = wordsOf(label).filter((word) => word !== "·");
   const [name, typed] = [own.join(" "), words.join(" ")];
-  return name === typed ? Infinity : name.startsWith(typed) ? words.length + 1 : words.filter((word) => own.includes(word)).length;
+  const whole = words.filter((word) => own.includes(word)).length;
+  return name === typed ? Infinity : whole + (name.startsWith(typed) ? words.length : 0);
 }
 
 /** Whether Enter would run something although only a name was typed, not what to do. */

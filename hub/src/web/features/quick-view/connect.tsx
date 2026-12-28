@@ -4,7 +4,7 @@ import { Check, ChevronDown, CircleCheck, CircleDashed } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
 import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
-import { hideNotice, HubError, message, queryClient, requests, say, useHub } from "../../hub";
+import { HubError, message, queryClient, requests, say, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
@@ -165,7 +165,6 @@ function Issued({
     onSuccess: (done) => {
       refresh();
       close();
-      hideNotice(id);
       say(done);
     },
   });

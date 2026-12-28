@@ -126,6 +126,9 @@ function useHubValue(): Hub {
         move({ page, job: null, machine: null, session: null, project: null, queue: section ?? null }),
       async submit({ project, task, commit }: Recipe, pin?: string | null, replaces?: string) {
         const result = await requests.submit({ project, task, commit, patch: "", pin: pin ?? undefined, replaces });
+        if (replaces) {
+          hideNotice(replaces);
+        }
         setJobId(result.id);
         refresh();
         return result.id;
