@@ -82,7 +82,8 @@ const routeTree = root.addChildren([
       path: "/",
       pendingComponent: LoadingServices,
       beforeLoad: async ({ search }) => {
-        const [first] = modelViews(await queryClient.ensureQueryData(sourcesQuery).catch(() => noSources));
+        const { data } = await queryClient.ensureQueryData(sourcesQuery).catch(() => ({ data: noSources }));
+        const [first] = modelViews(data);
         throw redirect({ to: first ? paths[first] : paths.Integrations, search, replace: true });
       },
     }),
