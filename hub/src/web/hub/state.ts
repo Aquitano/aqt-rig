@@ -1,9 +1,9 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { BadgeChoice, Job } from "../../contract";
+import type { BadgeChoice, Job, Sources } from "../../contract";
 import { device } from "../../domain/fleet";
-import { message, requests } from "./client";
+import { message, requests, type Tagged } from "./client";
 import { pilot, trial } from "./mode";
 import { offerOf } from "./preferences";
 
@@ -180,8 +180,9 @@ export const pastQuery = queryOptions({
     }
     const jobs: Array<Job> = [];
     let cursor: string | undefined;
+    // One request, unless an older hub ignores the limit and answers in pages of 30.
     do {
-      const page = await requests.jobs({ section: "Finished", cursor }, signal);
+      const page = await requests.jobs({ section: "Finished", cursor, limit: `${most}` }, signal);
       jobs.push(...page.jobs);
       cursor = page.nextCursor ?? undefined;
     } while (cursor && jobs.length < most);
@@ -192,7 +193,8 @@ export const pastQuery = queryOptions({
 
 export const sourcesQuery = queryOptions({
   queryKey: ["sources"],
-  queryFn: ({ signal }) => requests.sources(signal),
+  queryFn: ({ signal, client }) => requests.sources(client.getQueryData<Tagged<Sources>>(["sources"]), signal),
+  select: ({ data }) => data,
   refetchInterval: poll,
 });
 

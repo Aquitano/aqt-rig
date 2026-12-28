@@ -18,6 +18,7 @@ import {
   type jobQuery,
   type Registration,
   type reservation,
+  type Sources,
   type Submission,
   type timelineQuery,
 } from "../../contract";
@@ -110,20 +111,31 @@ function post(operation: string, path: string, body: unknown, schema?: Codec) {
 const id = encodeURIComponent;
 
 // The hub answers 304 without a body when the tag still matches, so the reply held before stays.
-const tagged = Effect.fnUntraced(function* (previous: Tagged<AgentHosts> | undefined) {
-  const response = yield* send("agents", "agents", undefined, previous?.tag ? { "If-None-Match": previous.tag } : {});
-  if (previous && response.status === 304) {
-    return previous;
-  }
-  const data = yield* decode("agents", agentHosts)(response);
-  return { tag: response.headers.get("ETag"), data };
-});
+const tagged = <S extends Codec>(
+  operation: string,
+  path: string,
+  schema: S,
+  previous?: Tagged<S["Type"]>,
+  signal?: AbortSignal,
+): Promise<Tagged<S["Type"]>> =>
+  run(
+    operation,
+    Effect.gen(function* () {
+      const response = yield* send(operation, path, undefined, previous?.tag ? { "If-None-Match": previous.tag } : {});
+      if (previous && response.status === 304) {
+        return previous;
+      }
+      const data = yield* decode(operation, schema)(response);
+      return { tag: response.headers.get("ETag"), data };
+    }),
+    signal,
+  );
 
 export const requests = {
   fleet: (signal?: AbortSignal) => get("fleet", "fleet", hubData, signal),
-  sources: (signal?: AbortSignal) => get("sources", "sources", sources, signal),
+  sources: (previous?: Tagged<Sources>, signal?: AbortSignal) => tagged("sources", "sources", sources, previous, signal),
   host: (machine: string, signal?: AbortSignal) => get("host", `hosts/${id(machine)}`, hostDetail, signal),
-  agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => run("agents", tagged(previous), signal),
+  agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => tagged("agents", "agents", agentHosts, previous, signal),
   job: (job: string, after?: number, signal?: AbortSignal) =>
     get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),
   jobs: (input: typeof jobQuery.Encoded = {}, signal?: AbortSignal) =>
