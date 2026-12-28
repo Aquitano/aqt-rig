@@ -2,19 +2,23 @@
 //! nothing, and executing it acts only where the path still holds what the plan saw.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use crate::atomic::{KEPT, free_path, make_folder, move_aside, occupied, rename_new, with_suffix};
 use crate::records::LinkRecord;
 use crate::{is_missing, unless_missing};
 
+mod cut_off;
+#[cfg(test)]
+mod interrupted;
 mod paths;
 
+pub use cut_off::{Leftover, leftovers};
+use cut_off::{Part, beside};
 #[cfg(windows)]
 pub(crate) use paths::folder_id;
 use paths::{Identity, identity, inside, linkable, look_at, parent, remove_link};
@@ -756,7 +760,7 @@ fn put_in_place(
     entry: &Entry,
     real: bool,
 ) -> Result<(Option<PathBuf>, Option<LinkError>), LinkError> {
-    let staged = beside(&entry.path, "new");
+    let staged = beside(&entry.path, Part::New);
     make(&staged, existing_source(entry)?)?;
     let placed = swap(entry, &staged, real);
     if placed.is_err() {
@@ -806,7 +810,7 @@ fn remove_seen(entry: &Entry) -> Result<(), LinkError> {
 
 /// Moves the link the plan saw out of the way.
 fn take_aside(entry: &Entry) -> Result<PathBuf, LinkError> {
-    let aside = beside(&entry.path, "old");
+    let aside = beside(&entry.path, Part::Old);
     move_aside(&entry.path, &aside).map_err(LinkError::io("move aside", &entry.path))?;
     is_what_was_seen(entry, aside)
 }
@@ -828,14 +832,6 @@ fn returned(aside: &Path, path: &Path, why: LinkError) -> LinkError {
         Ok(()) => why,
         Err(_) => LinkError::Stranded { path: path.into(), kept: aside.into(), why: why.into() },
     }
-}
-
-fn beside(path: &Path, what: &str) -> PathBuf {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos());
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".aqt-rig-{what}-{now}"));
-    path.with_file_name(name)
 }
 
 #[cfg(test)]

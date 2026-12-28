@@ -13,7 +13,7 @@ use rig_config::{
 use rig_files::{AfterRelease, Consent, Files, SettingsError, TargetFile};
 use rig_native::atomic::{ChangeError, Whose, sweep_except};
 use rig_native::joined;
-use rig_native::links::{self, LinkError};
+use rig_native::links::{self, Input, LinkError};
 use rig_native::lock::{Lock, LockError};
 use rig_native::process::Stream;
 use rig_native::records::{StateError, StateFolder};
@@ -385,6 +385,13 @@ impl Run<'_> {
                 }
             };
             self.out.say(Level::Warn, "cleanup", text);
+        }
+        let (links, skill_links) = (self.before.links.clone(), self.before.skill_links.clone());
+        for (mut recorded, skills) in [(links, false), (skill_links, true)] {
+            // Records of another home folder say nothing about this one.
+            recorded.retain(|record| !matches!(links::in_home(&record.path, home), Ok(false)));
+            let (repo, recorded) = (&repo.path, &recorded[..]);
+            self.settle_leftovers(&Input { home, repo, want: &[], clean: &[], recorded, skills });
         }
     }
 

@@ -110,6 +110,12 @@ impl Folder {
     }
 }
 
+/// Whether links may change in a folder of skills: it is one itself, and in the home folder with every link
+/// on the way followed.
+pub fn is_usable(folder: &Path, home: &Path) -> bool {
+    matches!(Folder::at(folder, home), Folder::Usable)
+}
+
 /// The recorded links that a plan decides, and those that stay as they are.
 #[derive(Debug, Default)]
 pub struct Held {

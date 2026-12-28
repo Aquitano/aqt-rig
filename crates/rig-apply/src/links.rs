@@ -9,7 +9,7 @@ use rig_native::links::{
     self, Action, Found, GivenBack, Input, LinkError, Outcome, Want, display, in_home,
 };
 use rig_native::records::LinkRecord;
-use rig_state::{LinkAction, LinkChange, State, update};
+use rig_state::{LinkAction, LinkChange, State, is_usable, update};
 
 use crate::item::{self, Item, Kind, Reason};
 use crate::report::Level;
@@ -32,6 +32,8 @@ pub struct Links {
     /// The targets that still hold something of another kind, which gets nothing new in this run.
     unsettled: BTreeSet<PathBuf>,
     settled: BTreeSet<PathBuf>,
+    /// What runs that were killed left and this one dealt with, or could not.
+    leftovers: BTreeSet<PathBuf>,
 }
 
 impl Links {
@@ -151,6 +153,39 @@ impl<'a> Run<'a> {
         records
     }
 
+    /// Finishes what runs that were killed left beside the links of `input`, before a plan looks at them.
+    pub fn settle_leftovers(&mut self, input: &Input<'_>) {
+        if self.is_preview {
+            return;
+        }
+        let skill_links = self.before.skill_links.iter();
+        let skill_folders: BTreeSet<_> =
+            skill_links.filter_map(|one| folder_of(&one.path)).collect();
+        for one in links::leftovers(input) {
+            let Some(folder) = folder_of(&one.path) else { continue };
+            let is_skipped = if input.skills {
+                !is_usable(&folder, input.home)
+            } else {
+                // A skill link has rules of its own.
+                skill_folders.contains(&folder) && !one.is_named_by(input)
+            };
+            if is_skipped || self.leaves(&one.path) || !self.links.leftovers.insert(one.at.clone())
+            {
+                continue;
+            }
+            let text = match one.settle(input) {
+                Ok(None) => continue,
+                Ok(Some(kept)) => {
+                    let at = display(&kept, input.home);
+                    format!("what a run that was cut off had moved away from here is in {at}")
+                }
+                Err(error) => format!("what a run that was cut off left beside it stays: {error}"),
+            };
+            let target = display(&one.path, input.home);
+            self.out.say(Level::Warn, "cleanup", format!("{target}: {text}"));
+        }
+    }
+
     /// Plans links. In a dry run a target may first be freed by a release that was not made.
     pub fn plan_links(
         &mut self,
@@ -159,7 +194,9 @@ impl<'a> Run<'a> {
         skills: bool,
     ) -> Result<links::Plan, Stopped> {
         let (home, repo) = (&self.place.home, &self.place.repo.path);
-        let mut plan = links::plan(&Input { home, repo, want, clean: &[], recorded, skills })?;
+        let input = Input { home, repo, want, clean: &[], recorded, skills };
+        self.settle_leftovers(&input);
+        let mut plan = links::plan(&input)?;
         // Also one in place, which would be made again if someone removes it before its turn.
         plan.entries.retain(|entry| !self.leaves(&entry.path));
         for entry in &mut plan.entries {
@@ -330,6 +367,7 @@ impl<'a> Run<'a> {
             clean.folders.iter().map(|folder| expand_home(Path::new(folder), home)).collect();
         let repo = &self.place.repo.path;
         let input = Input { home, repo, want: &[], clean: &folders, recorded: &[], skills: false };
+        self.settle_leftovers(&input);
         let is_free = |path: &PathBuf| !self.links.declared.contains(path) && !self.leaves(path);
         let mut plan = links::plan(&input)?;
         plan.entries.retain(|entry| is_free(&entry.path));
@@ -528,6 +566,10 @@ impl<'a> Run<'a> {
             None | Some(GivenBack::Kept) => format!("what it replaced stays at {at}"),
         }
     }
+}
+
+fn folder_of(path: &Path) -> Option<PathBuf> {
+    links::clean(path).parent().map(Path::to_path_buf)
 }
 
 /// One plan for each entry, since each is carried out at its own place in the run.
