@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import type { Sources } from "../../contract";
-import { hasFailed } from "../../domain/work";
-import { mac, say, sectionOf, setPanel, useHub, type Page } from "../hub";
+import { offersAgain, unsettled } from "../../domain/work";
+import { mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, notePress } from "../ui/origin";
 import { modelViews } from "./services/models";
@@ -34,11 +34,19 @@ let going = -Infinity;
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources, devices, jobs } = useHub();
+  const { visit, sources, devices, jobs, workload, now } = useHub();
+  const dismissed = useDismissed();
   // Whether a key would do something in the panel of a row.
   const works = useEffectEvent((key: string, id: string) => {
+    if (key === "p") {
+      return !location.hash.startsWith(`#${paths.Agents}`) && workload.workers.some(({ machine }) => machine.name === id);
+    }
     const job = jobs.find((job) => job.id === id);
-    return (key === "p" && devices.some(({ name }) => name === id)) || (!!job && ((key === "r" && job.finished !== null) || (key === "e" && hasFailed(job))));
+    return (
+      !!job &&
+      ((key === "r" && job.finished !== null && !job.bytes && offersAgain(job, devices)) ||
+        (key === "e" && unsettled(jobs, dismissed, now).includes(job)))
+    );
   });
   useEffect(() => {
     const press = (event: KeyboardEvent) => {

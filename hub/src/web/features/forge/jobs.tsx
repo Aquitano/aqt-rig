@@ -574,7 +574,7 @@ export function JobDialog({ id }: { id: string }) {
                 label="Copy for agent"
                 text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed,
                   notes: [
-                    pass ? `Commit ${pass.commit} of the same job passed later, so check first whether the cause is already fixed there.` : "",
+                    pass ? `A newer commit of the same job, ${pass.commit}, passed, so check first whether the cause is already fixed there.` : "",
                     usual ? `It usually takes ${span(usual.median)}, so it probably hung.` : "",
                   ].filter(Boolean),
                 })}

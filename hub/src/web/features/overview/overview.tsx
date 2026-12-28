@@ -44,7 +44,7 @@ function Attention() {
   const [all, showAll] = useState(false);
   const firstHidden = useRef<HTMLButtonElement>(null);
   // A button for a single hidden row would take that row's place.
-  const shown = all || issues.length <= preview + 1 ? issues.length : preview;
+  const shown = all || (held ?? asking).length <= preview + 1 ? issues.length : preview;
   const failing = asking.filter((i) => i.severity === "failing").length;
   if (!devices.length && !issues.length) {
     return null;
@@ -238,10 +238,10 @@ function Fleet() {
 
 /** The failed jobs under Needs attention as one figure: red, or amber when another commit has passed since each of them. */
 export function useFailures() {
-  const { workload, jobs, now } = useHub();
+  const { workload, jobs, now, real } = useHub();
   const asking = failures(jobs, useDismissed(), now);
   // Only the newest finished jobs are known. An older failure could still be open.
-  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
+  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && (real?.at ?? now) - job.finished < 3_600_000).length;
   const more = known < workload.failed;
   const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length || more ? "amber" : undefined;
   return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, color: tone && `var(--${tone})`, tone };

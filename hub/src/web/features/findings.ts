@@ -76,7 +76,7 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
         ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json"`
         : "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json";
     return {
-      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, the" : "The"} first command shows whether its worker runs, and the second starts it. Both are for a worker that Rig installed.`,
+      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, the" : "The"} first command shows whether its worker runs, and the second starts it. Both are for a worker that Rig installed. If rig.ts sets managed: true for it, add --managed before service.`,
       run: ["status", "install"].map((command) => `${worker} service ${command}`).join("\n"),
     };
   }

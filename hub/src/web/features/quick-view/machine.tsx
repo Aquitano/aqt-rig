@@ -308,7 +308,7 @@ function Awaiting({ host }: { host: Host }) {
 
 /** A worker gets jobs only for the projects the operator approved for it. */
 function Projects({ m: { host, ignored } }: { m: Device }) {
-  const { jobs } = useHub();
+  const { workload } = useHub();
   const change = useApproval(host.id);
   const offered = groupBy(host.info?.offers ?? [], (o) => o.project);
   return (
@@ -321,7 +321,7 @@ function Projects({ m: { host, ignored } }: { m: Device }) {
           <Twice
             className="quiet"
             label={`Withdraw ${project}`}
-            ask={jobs.some((job) => job.state === "queued" && job.pin === host.id && job.project === project) ? "Take no more and cancel those waiting" : "Take no more of its jobs"}
+            ask={workload.projects.find(({ name }) => name === project)?.pins.includes(host.id) ? "Take no more and cancel those waiting" : "Take no more of its jobs"}
             busy={change.isPending}
             act={() => change.mutate({ project, approved: false })}
           >

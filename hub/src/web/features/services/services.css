@@ -53,6 +53,7 @@
   .steady tbody tr:has(.aside) td:first-child { grid-area: 1 / 1 / 2 / -2 }
   .steady tbody td.aside { grid-area: 1 / 4 }
   .steady tbody td:not(:first-child, .aside) { color: var(--muted) }
+  .steady tbody td.numeric { grid-column: 3 / -1; white-space: nowrap }
   .steady tbody td[data-label]::before { display: none }
 }
 
