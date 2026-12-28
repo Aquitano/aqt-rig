@@ -57,6 +57,8 @@ pub struct Entry {
     examples: &'static str,
     operands: Operands,
     wrong_flag: &'static str,
+    /// The heading that the help lists it under. Commands of one heading stand together in the table.
+    section: &'static str,
     is_hidden: bool,
     define: Define,
     /// `None` shows the help.
@@ -73,6 +75,7 @@ impl Entry {
             examples: C::EXAMPLES,
             operands: C::OPERANDS,
             wrong_flag: C::WRONG_FLAG,
+            section: "",
             is_hidden: false,
             define: C::augment_args,
             run: Some(|matches, operands, session| match C::from_arg_matches(matches) {
@@ -95,6 +98,7 @@ impl Entry {
             examples: "",
             operands: Operands::None,
             wrong_flag: "",
+            section: "",
             is_hidden: false,
             define: |command| command,
             run: None,
@@ -104,6 +108,10 @@ impl Entry {
 
     pub const fn hidden(self) -> Self {
         Self { is_hidden: true, ..self }
+    }
+
+    pub const fn under(self, section: &'static str) -> Self {
+        Self { section, ..self }
     }
 
     pub const fn with_example(self, examples: &'static str) -> Self {
@@ -131,6 +139,29 @@ impl Entry {
         }
         command.subcommands(self.children.iter().map(Self::define))
     }
+}
+
+impl Entry {
+    /// The command as a shell completes it.
+    fn completed(&self) -> clap::Command {
+        let command = (self.define)(clap::Command::new(self.name())).about(self.about);
+        let command = command.disable_help_subcommand(true);
+        let command = match self.operands {
+            Operands::OneOf(words) => command.arg(Arg::new(OPERANDS).value_parser(words.to_vec())),
+            Operands::None => command,
+            Operands::Exactly(_) | Operands::AtMost(_) | Operands::Between(..) | Operands::Any => {
+                command.arg(Arg::new(OPERANDS).num_args(0..).value_hint(clap::ValueHint::AnyPath))
+            }
+        };
+        let shown = self.children.iter().filter(|child| !child.is_hidden);
+        command.subcommands(shown.map(Self::completed))
+    }
+}
+
+/// The whole command line for a script that completes it.
+pub fn completed() -> clap::Command {
+    let global = |arg: Arg| arg.global(true);
+    <Flags as clap::Args>::augment_args(ROOT.completed()).mut_args(global)
 }
 
 const OPERANDS: &str = "operands";

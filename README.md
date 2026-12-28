@@ -53,7 +53,15 @@ Run commands from the config repository or one of its subdirectories. Use `--rep
 
 Without a remote, sync commits your own skills and applies the config locally.
 
-On each additional machine, run `aqt-rig init <git-url>`. It clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
+On each additional Linux or macOS machine, three lines do everything, starting without mise:
+
+```sh
+curl https://mise.run | sh
+~/.local/bin/mise use -g --pin github:Aquitano/aqt-rig@latest
+~/.local/bin/mise exec -- aqt-rig init <git-url>
+```
+
+[Activate mise](https://mise.jdx.dev/getting-started.html) in your shell to run `aqt-rig` by its name. On Windows, install mise with `winget install jdx.mise` first. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
 
 For help migrating existing dotfiles, use the [setup prompt for a coding agent](#setup-with-a-coding-agent).
 
@@ -132,6 +140,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig module outdated` | Says for each copied module whether it is current, behind, edited, edited and behind, or unknown to this release. |
 | `aqt-rig skill install [--global \| --local]` | Writes the embedded aqt-rig agent skill globally (`~/.claude/skills` and `~/.agents/skills`) or into the config repo's shared skills folder. |
 | `aqt-rig skill print [<file>]` | Writes the embedded aqt-rig agent skill, or one of its reference files, to standard output. |
+| `aqt-rig completion <bash\|zsh\|fish\|powershell>` | Prints the script that lets a shell complete aqt-rig with Tab. `--help` shows the line to add for each shell. |
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
@@ -180,14 +189,10 @@ Run `aqt-rig apply` at a terminal on each machine. It asks for the key, which is
 
 Install the embedded agent skill globally with `aqt-rig skill install --global`, or into your config repository with `aqt-rig skill install --local` (`aqt-rig new` does the local install by default). An agent can also read the skill without installing by running `aqt-rig skill print`.
 
-After `aqt-rig new ~/.dotfiles`, paste this prompt to let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts. For a repo in another folder, paste the prompt `new` prints, which names that folder:
+After `aqt-rig new ~/.dotfiles`, paste this prompt to let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts. For a repo in another folder, `new` prints the prompt with that folder:
 
 ```text
-Set up my config with aqt-rig in ~/.dotfiles.
-If I have dotfiles already, migrate them. First read the aqt-rig skill
-(`aqt-rig skill print`) and run `aqt-rig --repo ~/.dotfiles module list`.
-Build the config from the modules and m.* calls aqt-rig ships instead of
-porting my old setup file by file, and give me a reason for each shell step.
+Set up my config with aqt-rig in ~/.dotfiles, and migrate the dotfiles I have. Run `aqt-rig skill print` first and follow it.
 ```
 
 If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
