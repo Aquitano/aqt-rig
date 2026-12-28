@@ -137,7 +137,8 @@ export function Forge() {
       <section className="tw:my-[26px]">
         <div className="section-title">
           <h2>
-            Recent jobs {arrangedBy && <small>sorted among the newest {jobs.length}</small>}
+            Recent jobs{" "}
+            {jobs.length > recent && <small>{arrangedBy ? `${recent} of the newest ${jobs.length}, sorted` : `The newest ${recent}`}</small>}
           </h2>
           <button type="button" className="tw:text-blue tw:text-(length:--fs) tw:hover:underline" onClick={() => setQueue("All")}>
             View all jobs <ChevronRight size={15} />

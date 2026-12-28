@@ -503,6 +503,9 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
   body:has(dialog.sheet[open]:not(.wide)) .toast { inset: 13px 656px auto auto; max-width: min(560px, 100vw - 668px - var(--side)); transform: none }
 }
 @media (min-width: 1300px) {
+  /* Side by side they stay in the bar and cover nothing below it. */
+  body:not(:has(dialog.sheet[open])) .toast:popover-open { max-width: calc(100vw - var(--side) - 330px); display: flex; flex-wrap: wrap; gap: 6px 26px }
+  body:not(:has(dialog.sheet[open])) .toast div { margin: 0 }
   body:has(dialog.sheet.wide[open]):not(:has(dialog.sheet[open]:not(.wide))) .toast { inset: 13px 916px auto auto; max-width: calc(100vw - 928px); transform: none }
 }
 .table-tools { display: flex; flex-wrap: wrap; gap: 0 8px }
