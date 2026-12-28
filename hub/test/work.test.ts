@@ -395,6 +395,8 @@ await test("a failed job asks for attention until somebody dismisses it, and aga
   assert.equal(overtakenBy(other, [finished(now - 9), other]), undefined);
   assert.equal(overtakenBy(other, [finished(now - 3), other, finished(now - 9)]), undefined, "a commit that passed before is no newer one");
   assert.equal(overtakenBy(other, [{ ...finished(now - 3), bytes: 7 }, other]), undefined, "its patch passed, not the commit");
+  const again = failed(now - 1, { commit: other.commit });
+  assert.equal(overtakenBy(again, [again, finished(now - 3), other])?.id, `job-${now - 3}`, "the old commit failed once more");
   const ran = (created: number, minutes: number, over: Partial<Job> = {}) => ({ ...finished(created), started: created, finished: created + minutes * 60_000, ...over });
   const passes = [ran(3, 28), ran(2, 27), ran(1, 28)];
   assert.equal(hung(ran(4, 30, { state: "timed-out" }), passes), null, "it needed a little longer than usual");

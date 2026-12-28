@@ -26,6 +26,8 @@ export type Issue = {
   opens?: string;
   /** Its output says what went wrong. */
   failed?: boolean;
+  /** It no longer asks, and stays only until the mouse leaves the list. */
+  over?: boolean;
   /** It opens another view instead of a panel over this one. */
   leaves?: boolean;
   go: () => void;

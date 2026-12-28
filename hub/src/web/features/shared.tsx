@@ -102,7 +102,7 @@ export function GuideLink({ href }: { href: string }) {
   return (
     <p>
       <a className="tw:text-blue tw:underline" href={href} target="_blank" rel="noreferrer">
-        Rig 0.6.0 upgrade steps
+        Upgrade steps
       </a>
     </p>
   );

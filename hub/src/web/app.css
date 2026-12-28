@@ -197,6 +197,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .attention .section-title small > * + *::before { content: "·"; margin-inline: 5px; color: var(--muted) }
 .issue { display: grid; grid-template-columns: 96px minmax(0, 176px) minmax(0, 1fr) 92px 14px; gap: 14px; align-items: center; min-height: 38px; padding-block: 8px; font-size: var(--fs); text-align: left }
 .issue > :is(span:first-child, strong) { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.issue.over { opacity: .45 }
 .issue > strong { font-weight: 550; overflow-wrap: anywhere }
 .issue > span:nth-child(3) { color: var(--muted); min-width: 0; overflow-wrap: anywhere }
 .issue b { color: var(--text); font-weight: 550 }
@@ -388,6 +389,8 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .log > div { display: flex; align-items: center; gap: 12px; padding: 5px 7px 5px 16px; background: var(--surface); border-bottom: 1px solid var(--line); font-size: var(--fs-s); font-weight: 550 }
 .log > div > :last-child:nth-child(2), .log > div > small + :last-child { margin-left: auto }
 .log pre { flex: 0 1 auto; min-height: 120px; margin: 0; padding: 14px 16px; border: 0; border-radius: 0; overflow-y: auto; background: var(--bg) }
+/* The output scrolls to its end, so its first line in view fades instead of being cut. */
+.log pre:not(:focus-visible) { mask-image: linear-gradient(transparent, #000 16px) }
 .log pre:focus-visible { outline-offset: -2px }
 .job-id { display: flex; align-items: center; gap: 3px; margin-right: auto; color: var(--muted) }
 .modal-body { --pad: 24px; padding: 20px var(--pad) var(--pad) }

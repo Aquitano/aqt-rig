@@ -321,7 +321,7 @@ function Projects({ m: { host, ignored } }: { m: Device }) {
           <Twice
             className="quiet"
             label={`Withdraw ${project}`}
-            ask={jobs.some((job) => job.state === "queued" && job.pin === host.id && job.project === project) ? "Take no more and cancel its waiting jobs" : "Take no more of its jobs"}
+            ask={jobs.some((job) => job.state === "queued" && job.pin === host.id && job.project === project) ? "Take no more and cancel those waiting" : "Take no more of its jobs"}
             busy={change.isPending}
             act={() => change.mutate({ project, approved: false })}
           >

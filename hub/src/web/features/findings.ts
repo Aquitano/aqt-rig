@@ -72,7 +72,7 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
   }
   if (code === "offline") {
     return {
-      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, see" : "See"} whether its worker runs. This is the command for a worker Rig installed.`,
+      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, see" : "See"} whether its worker runs. This command is for a worker that Rig installed.`,
       run:
         os === "windows"
           ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json" service status`

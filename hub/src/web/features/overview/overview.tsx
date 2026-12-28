@@ -32,7 +32,12 @@ function ErrorLine({ id }: { id: string }) {
 
 function Attention() {
   const { devices, now, jobs, visit, open } = useHub();
-  const issues = useIssues();
+  const asking = useIssues();
+  // While the mouse is over the list no row moves, so a click reaches the row it was meant for. New ones come last.
+  const [held, hold] = useState<ReturnType<typeof useIssues> | null>(null);
+  const issues = held
+    ? [...held.map((row) => asking.find(({ key }) => key === row.key) ?? { ...row, over: true }), ...asking.filter(({ key }) => !held.some((row) => row.key === key))]
+    : asking;
   const dismissed = useDismissed();
   const away = unsettled(jobs, [], now).filter((job) => dismissed.includes(job.id)).length;
   const ignoring = devices.filter((m) => m.ignored.length);
@@ -40,17 +45,17 @@ function Attention() {
   const firstHidden = useRef<HTMLButtonElement>(null);
   // A button for a single hidden row would take that row's place.
   const shown = all || issues.length <= preview + 1 ? issues.length : preview;
-  const failing = issues.filter((i) => i.severity === "failing").length;
+  const failing = asking.filter((i) => i.severity === "failing").length;
   if (!devices.length && !issues.length) {
     return null;
   }
   return (
-    <section className="attention">
+    <section className="attention" onPointerEnter={({ pointerType }) => pointerType === "mouse" && hold(asking)} onPointerLeave={() => hold(null)}>
       <div className="section-title">
         <h2>Needs attention</h2>
         <small>
           {failing > 0 && <span className="red">{failing} failing</span>}
-          {issues.length - failing > 0 && <span className="amber">{issues.length - failing} to check</span>}
+          {asking.length - failing > 0 && <span className="amber">{asking.length - failing} to check</span>}
           {away > 0 && (
             <button type="button" onClick={() => visit("Forge", "Failed")}>
               {away} dismissed
@@ -69,8 +74,19 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, finding, leaves, opens, failed, go }, i) => (
-        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={opens} onClick={go}>
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, finding, leaves, opens, failed, over, go }, i) => (
+        <button
+          type="button"
+          key={key}
+          ref={i === preview ? firstHidden : undefined}
+          className={over ? "issue over" : "issue"}
+          data-leaves={leaves}
+          data-opens={opens}
+          onClick={() => {
+            hold(null);
+            go();
+          }}
+        >
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}

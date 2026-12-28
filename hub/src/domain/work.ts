@@ -44,19 +44,15 @@ export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: Re
   jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameJob(later, job) && dismissed.includes(later.id));
 
 /**
- * The newest pass of the same job, after a failed one, on a commit that was not tried before. It may be another branch,
- * so it settles nothing. A pass of a commit tried before the failure tells that the failed one broke something.
+ * The newest pass of a failed job on a commit first tried after its own. It may be another branch, so it settles nothing.
+ * A pass of a commit tried before tells that the failed one broke something.
  */
-export const overtakenBy = (job: Job, jobs: ReadonlyArray<Job>) =>
-  jobs.find(
-    (later) =>
-      later.state === "succeeded" &&
-      !later.bytes &&
-      later.created > job.created &&
-      sameJob(later, job) &&
-      later.commit !== job.commit &&
-      !jobs.some((other) => other.commit === later.commit && other.created < job.created && sameJob(other, job)),
-  );
+export function overtakenBy(job: Job, jobs: ReadonlyArray<Job>) {
+  const runs = jobs.filter((other) => sameJob(other, job));
+  const firstTried = (commit: string) => Math.min(...runs.flatMap((run) => (run.commit === commit ? [run.created] : [])));
+  const since = Math.min(firstTried(job.commit), job.created);
+  return runs.find((run) => run.state === "succeeded" && !run.bytes && run.commit !== job.commit && firstTried(run.commit) > since);
+}
 
 /** Whether a job ran clearly longer than its passes do, so a longer limit would not have helped. */
 export function hung(job: Job, jobs: ReadonlyArray<Job>) {
