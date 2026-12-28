@@ -1,9 +1,3 @@
 /bin/
 /dist/
-/aqt-rig
-/aqt-rig.exe
-/argus-worker
-/argus-worker.exe
-/internal/rigts/lib/argus/release.ts
-
 /target/
