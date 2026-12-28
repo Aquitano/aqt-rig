@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
-import { dismissedSince, hasFailed, heldUp, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { dismissedSince, hasFailed, heldUp, hung, isHeld, newestRun, offersAgain, overdue, overtakenBy, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
@@ -409,9 +409,9 @@ export function JobDialog({ id }: { id: string }) {
       return () => void (ended.current = performance.now());
     }
   }, [reruns]);
-  const usual = job?.state === "timed-out" ? usualRun(job, jobs) : null;
-  const hung = usual && `It usually takes ${span(usual.median)}, so it probably hung. Read where the output stops, then run it again.`;
-  const next = job && !rerun && !passed && (hung ?? advice.get(job.state));
+  const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
+  const stuck = usual && `It usually takes ${span(usual.median)}, so it probably hung. Read where the output stops, then run it again.`;
+  const next = job && !rerun && !passed && (stuck ?? advice.get(job.state));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -501,7 +501,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {pass && (
             <li>
-              Newer commit {pass.commit.slice(0, 8)} passed {ago(now, pass.created)}.
+              Commit {pass.commit.slice(0, 8)} passed {ago(now, pass.finished)}.
               <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, pass.id)}>
                 Open that run
               </button>
@@ -529,7 +529,7 @@ export function JobDialog({ id }: { id: string }) {
               <span>
                 {others.slice(0, 3).map((other) => (
                   <button type="button" className="blue" key={other.id} onClick={(event) => goTo(event.currentTarget, other.id)}>
-                    {other.commit.slice(0, 8)}, {ago(now, other.created)}
+                    {other.commit.slice(0, 8)}, {ago(now, other.finished)}
                   </button>
                 ))}
               </span>

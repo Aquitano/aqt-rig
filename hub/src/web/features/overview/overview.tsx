@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
 import { firstError } from "../../../domain/brief";
-import { failures, overtakenBy, takers, unsettled } from "../../../domain/work";
+import { failures, hasFailed, overtakenBy, takers, unsettled } from "../../../domain/work";
 import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
@@ -220,12 +220,15 @@ function Fleet() {
   );
 }
 
-/** The failures of the last hour as Overview and Forge show them: red until each one has passed since or was dismissed. */
+/** The failed jobs under Needs attention as one figure: red, or amber when another commit has passed since each of them. */
 export function useFailures() {
   const { workload, jobs, now } = useHub();
   const asking = failures(jobs, useDismissed(), now);
-  const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length ? "amber" : undefined;
-  return { open: asking.length, failed: workload.failed, color: tone && `var(--${tone})`, tone };
+  // Only the newest finished jobs are known. An older failure could still be open.
+  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
+  const more = known < workload.failed;
+  const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length || more ? "amber" : undefined;
+  return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, color: tone && `var(--${tone})`, tone };
 }
 
 /** The fleet and its jobs in four figures, each a way into the page behind it. */

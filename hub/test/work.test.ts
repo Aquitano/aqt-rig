@@ -4,7 +4,7 @@ import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/cont
 import { agentLabels, device, diskUsed, eventful, fleetReport, fullSince, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { brief, firstError } from "../src/domain/brief.ts";
-import { isIn, heldUp, overdue, overtakenBy, takers, failures, work } from "../src/domain/work.ts";
+import { isIn, heldUp, hung, overdue, overtakenBy, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -393,6 +393,12 @@ await test("a failed job asks for attention until somebody dismisses it, and aga
   assert.deepEqual(failures([failed(now - 1), other], [other.id], later), [{ job: failed(now - 1), times: 1 }]);
   assert.equal(overtakenBy(other, [failed(now - 1), finished(now - 3), other])?.id, `job-${now - 3}`);
   assert.equal(overtakenBy(other, [finished(now - 9), other]), undefined);
+  assert.equal(overtakenBy(other, [finished(now - 3), other, finished(now - 9)]), undefined, "a commit that passed before is no newer one");
+  assert.equal(overtakenBy(other, [{ ...finished(now - 3), bytes: 7 }, other]), undefined, "its patch passed, not the commit");
+  const ran = (created: number, minutes: number, over: Partial<Job> = {}) => ({ ...finished(created), started: created, finished: created + minutes * 60_000, ...over });
+  const passes = [ran(3, 28), ran(2, 27), ran(1, 28)];
+  assert.equal(hung(ran(4, 30, { state: "timed-out" }), passes), null, "it needed a little longer than usual");
+  assert.ok(hung(ran(4, 60, { state: "timed-out" }), passes));
   const slow = { ...failed(now - 9), finished: now };
   assert.equal(failures([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
 });

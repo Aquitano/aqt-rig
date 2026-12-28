@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 import type { Sources } from "../../contract";
+import { hasFailed } from "../../domain/work";
 import { mac, say, sectionOf, setPanel, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, notePress } from "../ui/origin";
@@ -33,7 +34,12 @@ let going = -Infinity;
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources } = useHub();
+  const { visit, sources, devices, jobs } = useHub();
+  // Whether a key would do something in the panel of a row.
+  const works = useEffectEvent((key: string, id: string) => {
+    const job = jobs.find((job) => job.id === id);
+    return (key === "p" && devices.some(({ name }) => name === id)) || (!!job && ((key === "r" && job.finished !== null) || (key === "e" && hasFailed(job))));
+  });
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1);
@@ -78,8 +84,9 @@ export function useShortcuts() {
         }
       } else {
         const button = over?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-        if (!over && "repc".includes(key) && document.activeElement?.closest("[data-opens]")) {
-          say(`${key.toUpperCase()} works in an open entry. Press Enter first.`);
+        const row = !over && document.activeElement?.closest<HTMLElement>("[data-opens]")?.dataset.opens;
+        if (row && works(key, row)) {
+          say(`${key.toUpperCase()} works once it is open. Press Enter first.`);
         }
         if (!button || event.repeat) {
           return;

@@ -63,7 +63,7 @@ export function useIssues(): Array<Issue> {
   const since = (job: Job) => {
     const run = rerunOf(job, jobs);
     const pass = overtakenBy(job, jobs);
-    return run ? again(run, now) : pass ? `Newer commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.created)}.` : "";
+    return run ? again(run, now) : pass ? `Commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.finished)}.` : "";
   };
   const byMachine = Map.groupBy(findings, (f) => f.id);
   const issues: Array<Issue> = [
@@ -91,7 +91,7 @@ export function useIssues(): Array<Issue> {
       who: `${job.project} · ${job.task}`,
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
       message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), since(job)].join(" "),
-      since: job.created,
+      since: job.finished ?? undefined,
       opens: job.id,
       failed: job.state === "failed",
       go: () => setJobId(job.id),

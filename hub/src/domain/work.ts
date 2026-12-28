@@ -43,9 +43,26 @@ const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task
 export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>
   jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameJob(later, job) && dismissed.includes(later.id));
 
-/** The newest pass of the same job on a commit sent after a failed one. It may be another branch, so it settles nothing. */
+/**
+ * The newest pass of the same job, after a failed one, on a commit that was not tried before. It may be another branch,
+ * so it settles nothing. A pass of a commit tried before the failure tells that the failed one broke something.
+ */
 export const overtakenBy = (job: Job, jobs: ReadonlyArray<Job>) =>
-  jobs.find((later) => later.state === "succeeded" && later.created > job.created && sameJob(later, job) && later.commit !== job.commit);
+  jobs.find(
+    (later) =>
+      later.state === "succeeded" &&
+      !later.bytes &&
+      later.created > job.created &&
+      sameJob(later, job) &&
+      later.commit !== job.commit &&
+      !jobs.some((other) => other.commit === later.commit && other.created < job.created && sameJob(other, job)),
+  );
+
+/** Whether a job ran clearly longer than its passes do, so a longer limit would not have helped. */
+export function hung(job: Job, jobs: ReadonlyArray<Job>) {
+  const usual = usualRun(job, jobs);
+  return job.started !== null && job.finished !== null && usual && job.finished - job.started > 1.5 * usual.longest ? usual : null;
+}
 
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it

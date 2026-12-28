@@ -220,7 +220,7 @@ function Forge({ m }: { m: Device }) {
       <h4>Last jobs</h4>
       {past.slice(0, 5).map((job) => (
         <Run key={job.id} job={job}>
-          <span>{ago(now, job.created)}</span>
+          <span>{ago(now, job.finished)}</span>
         </Run>
       ))}
       {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are under All jobs in Forge.</p>}
@@ -241,7 +241,7 @@ function useApproval(id: string) {
           await requests.approve({ id, project, approved: !approved });
           dismiss(offerOf(id, project), false);
           refresh();
-          return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again`;
+          return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again. Cancelled ones stay cancelled`;
         }),
       );
     },
@@ -308,6 +308,7 @@ function Awaiting({ host }: { host: Host }) {
 
 /** A worker gets jobs only for the projects the operator approved for it. */
 function Projects({ m: { host, ignored } }: { m: Device }) {
+  const { jobs } = useHub();
   const change = useApproval(host.id);
   const offered = groupBy(host.info?.offers ?? [], (o) => o.project);
   return (
@@ -320,7 +321,7 @@ function Projects({ m: { host, ignored } }: { m: Device }) {
           <Twice
             className="quiet"
             label={`Withdraw ${project}`}
-            ask="Take no more of its jobs"
+            ask={jobs.some((job) => job.state === "queued" && job.pin === host.id && job.project === project) ? "Take no more and cancel its waiting jobs" : "Take no more of its jobs"}
             busy={change.isPending}
             act={() => change.mutate({ project, approved: false })}
           >

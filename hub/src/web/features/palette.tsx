@@ -335,7 +335,7 @@ function useEntries(): Array<Entry> {
               await requests.approve({ id: machine.name, project, approved: true });
               dismiss(offerOf(machine.name, project), false);
               refresh();
-              return `${machine.name} takes jobs of ${project} again`;
+              return `${machine.name} takes jobs of ${project} again. Cancelled ones stay cancelled`;
             },
           ),
       })),
