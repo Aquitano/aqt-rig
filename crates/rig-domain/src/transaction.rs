@@ -29,10 +29,6 @@ pub enum WriteError<E> {
 
 pub type Records<K, V> = BTreeMap<K, Record<V>>;
 
-/// The decisions of a run that finished, or why it did not.
-pub type RunResult<S, E> =
-    Result<Vec<Decided<<S as Store>::Key, <S as Store>::Value>>, Failure<<S as Store>::Error, E>>;
-
 /// Where the records of one store are kept. `save` returns only once they would survive a crash.
 pub trait Journal<K, V> {
     type Error;
@@ -73,7 +69,6 @@ pub struct Claimed<S: Store, J> {
     journal: J,
     held: Records<S::Key, S::Value>,
     records: Records<S::Key, S::Value>,
-    saved: bool,
 }
 
 /// A store that was written and whose records still say pending.
@@ -214,15 +209,7 @@ impl<S: Store> Plan<S> {
         if saved {
             journal.save(&records).map_err(Failure::Claim)?;
         }
-        Ok(Claimed { plan: self, journal, held, records, saved })
-    }
-
-    /// Claims, writes and settles.
-    pub fn run<J>(self, journal: J) -> RunResult<S, J::Error>
-    where
-        J: Journal<S::Key, S::Value>,
-    {
-        self.claim(journal)?.write()?.settle()
+        Ok(Claimed { plan: self, journal, held, records })
     }
 }
 
@@ -240,9 +227,7 @@ where
                 WriteError::Raced => None,
                 WriteError::Failed(error) => Some(error),
             };
-            if self.saved
-                && let Err(journal) = self.journal.save(&self.held)
-            {
+            if let Err(journal) = self.journal.save(&self.held) {
                 return Err(Failure::ClaimLeft { write, journal });
             }
             return Err(write.map_or(Failure::Raced, Failure::Write));
@@ -257,7 +242,7 @@ where
     J: Journal<S::Key, S::Value>,
 {
     /// Saves what each address holds now and drops the records of what was given back.
-    pub fn settle(mut self) -> RunResult<S, J::Error> {
+    pub fn settle(mut self) -> Result<(), Failure<S::Error, J::Error>> {
         let mut changed = false;
         for d in &self.plan.decided {
             changed |= settle_one(&mut self.records, d);
@@ -265,7 +250,7 @@ where
         if changed {
             self.journal.save(&self.records).map_err(Failure::Settle)?;
         }
-        Ok(self.plan.decided)
+        Ok(())
     }
 }
 

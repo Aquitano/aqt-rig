@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use rig_domain::{Content, Journal, Observation, Records, Store, WriteError};
+use rig_domain::{Content, Failure, Journal, Observation, Plan, Records, Store, WriteError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Value(pub u8);
@@ -117,4 +117,8 @@ impl Journal<Key, Value> for Saved {
         disk.records = records.clone();
         Ok(())
     }
+}
+
+pub fn run(plan: Plan<File>, journal: Saved) -> Result<(), Failure<Broken, Broken>> {
+    plan.claim(journal)?.write()?.settle()
 }

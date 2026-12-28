@@ -90,7 +90,8 @@ fn a_created_value_goes_only_when_that_makes_room() {
         };
         let plan =
             Plan::new(&mut file, vec![scalar, room("a.b"), room("a.c")], Authority::Overwrite);
-        let decided = plan.run(Saved(&mut records)).unwrap();
+        let decided = plan.decided().to_vec();
+        plan.claim(Saved(&mut records)).unwrap().write().unwrap().settle().unwrap();
         if app_owned {
             assert!(decided.iter().all(|d| d.decision == Decision::Keep(Kept::Blocked)));
             assert_eq!(file.0, before);

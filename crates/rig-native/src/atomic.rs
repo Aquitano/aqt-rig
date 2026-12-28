@@ -659,7 +659,6 @@ pub(crate) fn free_path(
     }
 }
 
-/// The path with something added to its last name.
 pub fn with_suffix(path: &Path, suffix: &(impl AsRef<OsStr> + ?Sized)) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);

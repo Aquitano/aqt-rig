@@ -7,7 +7,7 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::{Disk, Faults, File, Key, Saved, Value};
+use common::{Disk, Faults, File, Key, Saved, Value, run};
 use rig_domain::{Address, Authority, Decision, Intent, Mode, Plan, Record, Release};
 
 // Only equality matters. Fix the desired value and allow all four other slots to differ from it
@@ -96,7 +96,7 @@ fn check(start: &Disk, intent: Intent<Key, Value>, consent: bool) {
     // Retry from each durable boundary. No second request for permission or concurrent edit.
     for cut in [claimed, changed, end.clone()] {
         *disk.borrow_mut() = cut.clone();
-        plan(&disk, &intent, None).run(saved()).unwrap();
+        run(plan(&disk, &intent, None), saved()).unwrap();
         let retried = disk.borrow();
         let why = || format!("{start:?} {intent:?} consent={consent} after {cut:?}");
         assert_eq!(retried.live, end.live, "{}", why());
@@ -159,7 +159,7 @@ fn a_late_edit_after_a_cut_stays_unless_the_address_was_adopted() {
                     disk.borrow_mut().live = edit.map(|v| (0, v)).into_iter().collect();
                     // The second one shows that an edit is not only kept once.
                     for _ in 0..2 {
-                        plan(&disk, &intent, None).run(saved()).unwrap();
+                        run(plan(&disk, &intent, None), saved()).unwrap();
                     }
                     let end = disk.borrow();
                     Some((end.live.get(&0).copied(), end.records.clone()))
