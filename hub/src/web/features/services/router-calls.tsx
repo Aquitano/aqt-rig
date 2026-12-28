@@ -48,15 +48,24 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   );
 }
 
-// The hub sends no ID, and several calls can arrive in one moment. The session of a call can become known later.
-const idOf = ({ sessionId: _, ...call }: Call) => JSON.stringify(call);
+/** The hub sends no ID. A call is told apart by what stays the same once its session is known, and equal ones by their order. */
+function identified(calls: ReadonlyArray<Call>) {
+  const times = new Map<string, number>();
+  return calls.map((call) => {
+    const { sessionId: _, ...lasting } = call;
+    const name = JSON.stringify(lasting);
+    const time = times.get(name) ?? 0;
+    times.set(name, time + 1);
+    return { ...call, id: `${name} ${time}` };
+  });
+}
 
 export function RouterCalls({ data }: { data: Traffic }) {
   const { now } = useHub();
   const [filter, choose] = useChoice("calls", "router.calls", filters);
   const [expanded, expand] = useState(false);
-  const [active, select] = useState<Call | null>(null);
-  const rows = filter === "Recent" ? data.recent : data.failures;
+  const [active, select] = useState<(Call & { id: string }) | null>(null);
+  const rows = identified(filter === "Recent" ? data.recent : data.failures);
   if (!data.count) {
     return (
       <p className="empty">
@@ -95,7 +104,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
         memory="router.calls"
         param="order"
         rows={expanded ? rows : rows.slice(0, 6)}
-        id={idOf}
+        id={(call) => call.id}
         open={select}
         columns={[
           {
@@ -134,7 +143,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
             : `Show latest ${rows.length} ${filter === "Failed" ? "failures" : "calls"}`}
         </button>
       )}
-      {active && <CallDetail key={idOf(active)} call={active} close={() => select(null)} />}
+      {active && <CallDetail key={active.id} call={active} close={() => select(null)} />}
     </section>
   );
 }

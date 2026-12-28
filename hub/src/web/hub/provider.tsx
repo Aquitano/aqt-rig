@@ -138,14 +138,17 @@ function useHubValue(): Hub {
       async reserve(machine: Device) {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });
         // Done only once the page knows, so a second press means the opposite.
-        await queryClient.invalidateQueries({ queryKey: fleetQuery.queryKey });
+        const isFresh = await queryClient.invalidateQueries({ queryKey: fleetQuery.queryKey }, { throwOnError: true }).then(
+          () => true,
+          () => false,
+        );
         const { name } = machine;
         const after = queryClient.getQueryData(fleetQuery.queryKey)?.devices.find((d) => d.name === name);
         if (!machine.host.reserved) {
           return `${name} is paused and takes no new jobs`;
         }
         // The page could not read the fleet again, so it does not know what else pauses the machine.
-        if (!after || after.host.reserved) {
+        if (!isFresh || !after) {
           return `${name} is no longer paused by you`;
         }
         // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.

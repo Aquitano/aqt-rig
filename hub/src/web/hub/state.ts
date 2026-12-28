@@ -155,21 +155,21 @@ export const fleetQuery = queryOptions({
 });
 
 const most = 300;
+type Past = { jobs: ReadonlyArray<Job>; ended?: number; at: number };
 
 /**
  * The newest finished jobs, further back than the fleet's few. What became of a failure stays known however many jobs
- * follow it. Nothing is read again until another job ended.
+ * follow it. It is read again once another job ended, and now and then because the hub also drops old jobs, so the count
+ * can stay the same.
  */
 export const pastQuery = queryOptions({
   queryKey: ["past"],
-  queryFn: async ({ signal, client }): Promise<{ jobs: ReadonlyArray<Job>; ended?: string }> => {
-    const real = client.getQueryData(fleetQuery.queryKey)?.real;
-    const count = real?.jobStats?.finishedByProject.reduce((sum, project) => sum + project.count, 0);
-    // The hub also drops old jobs, so the count alone can stay the same.
-    const last = real?.jobs.reduce((latest, { finished }) => Math.max(latest, finished ?? 0), 0);
-    const ended = count === undefined ? undefined : `${count} ${last}`;
-    const known = client.getQueryData<{ jobs: ReadonlyArray<Job>; ended?: string }>(["past"]);
-    if (known && ended !== undefined && known.ended === ended) {
+  queryFn: async ({ signal, client }): Promise<Past> => {
+    const ended = client
+      .getQueryData(fleetQuery.queryKey)
+      ?.real.jobStats?.finishedByProject.reduce((sum, { count }) => sum + count, 0);
+    const known = client.getQueryData<Past>(["past"]);
+    if (known && ended !== undefined && known.ended === ended && Date.now() - known.at < 10 * 60_000) {
       return known;
     }
     const jobs: Array<Job> = [];
@@ -179,7 +179,7 @@ export const pastQuery = queryOptions({
       jobs.push(...page.jobs);
       cursor = page.nextCursor ?? undefined;
     } while (cursor && jobs.length < most);
-    return { jobs, ended };
+    return { jobs, ended, at: Date.now() };
   },
   refetchInterval: 60_000,
 });

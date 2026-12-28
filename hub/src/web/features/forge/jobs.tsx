@@ -531,7 +531,7 @@ export function JobDialog({ id }: { id: string }) {
       )}
       {asks && (
         <li>
-          {off ? "Dismissed on this device." : `${outdated ? "Still listed" : "Listed"} under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
+          {off ? "Dismissed on this device." : `${outdated ? "Still listed" : "Listed"} under Needs attention for a day${job.bytes ? "" : `, or until this commit passes${before ? " again" : ""}`}.`}
           <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
             {off ? "Undo" : "Dismiss"}
           </button>
