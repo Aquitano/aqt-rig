@@ -43,6 +43,16 @@ export function toggleSearch() {
 /** Says for a moment what became of an action whose result may be out of sight. */
 export const say = (text: string, bad = false, undo?: () => void) => useSession.setState({ notice: { text, bad, undo } });
 
+/** Shows the message again once a panel opened or closed, because its button must lie in the topmost one. */
+export const carryNotice = () => useSession.setState(({ notice }) => (notice?.undo ? { notice: { ...notice } } : {}));
+
+/** Takes back what the message tells of, and the message with it. */
+export function undoNotice() {
+  const { notice } = useSession.getState();
+  useSession.setState({ notice: null });
+  notice?.undo?.();
+}
+
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
 export function act(run: () => Promise<string>, undo?: () => Promise<string>) {
   run().then(

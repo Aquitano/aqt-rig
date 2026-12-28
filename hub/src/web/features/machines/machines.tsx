@@ -4,7 +4,7 @@ import { absent, capacity, diskUsed, offline, percent, rate, rigStatus, usage, t
 import { useHub, type Page } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Tabs } from "../../ui";
-import { useSort } from "../records";
+import { Held, useSort } from "../records";
 import { ago, MachineName, turnstashId, useChoice, useMachines, Views } from "../shared";
 import { named, syncStates } from "../words";
 import { diskLow } from "./disk";
@@ -148,7 +148,7 @@ export function Telemetry() {
       <div className="section-title">
         {listed.toggle}
         <small className="tw:mr-auto">
-          {sort.waits || `Newest reading ${ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}`}
+          {sort.waits ? <Held /> : `Newest reading ${ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}`}
         </small>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
         {sort.select}

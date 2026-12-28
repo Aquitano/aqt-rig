@@ -25,7 +25,7 @@ function ErrorLine({ id }: { id: string }) {
   const { data } = useQuery({
     queryKey: ["forge", "error", id],
     queryFn: async ({ signal }) => firstError((await requests.job(id, undefined, signal)).log) ?? "",
-    staleTime: Infinity,
+    staleTime: "static",
   });
   return data && <span className="error-line">{data}</span>;
 }

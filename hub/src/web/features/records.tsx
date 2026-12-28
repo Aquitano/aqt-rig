@@ -151,10 +151,17 @@ export function useSort<T>(
     return at < 0 ? Infinity : at;
   };
   const steady = held && sort ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
-  /** Says that the rows are not in the order the head names, because one of them is selected. */
-  const waits = steady.some((row, i) => row !== now[i]) && "Order held while a row is selected. Esc sorts again.";
+  /** Whether the rows are not in the order the head names, because one of them is selected. */
+  const waits = steady.some((row, i) => row !== now[i]);
   return { rows: steady, body, head, sorted, select, waits };
 }
+
+/** Says that a table waits with its order. In a panel Escape closes the panel. */
+export const Held = ({ panel = false }: { panel?: boolean }) => (
+  <>
+    Order held while a row is selected.{!panel && <span className="tw:max-md:hidden"> Esc sorts again.</span>}
+  </>
+);
 
 function classOf<T>({ className, numeric }: Column<T>, row: T) {
   const own = typeof className === "function" ? className(row) : className;
@@ -193,7 +200,7 @@ export function Records<T>({
       <div className="table-tools">
         {tools}
         {sort.select}
-        {sort.waits && <small>{sort.waits}</small>}
+        {sort.waits && <small><Held /></small>}
       </div>
       <table className={steady ? "records steady" : "records"}>
         <thead>

@@ -107,10 +107,13 @@ const topMemory = {
   windows: "Get-Process | Sort-Object WS -Descending | Select-Object -First 10",
   unknown: undefined,
 };
-const largest = ({ os, volume }: Device) =>
-  os === "windows"
-    ? "Get-ChildItem $HOME -Directory | Select-Object Name, @{ n = 'GB'; e = { [math]::Round((Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction Ignore | Measure-Object Length -Sum).Sum / 1GB, 1) } } | Sort-Object GB -Descending"
-    : `du -xh -d 1 ${volume === absent ? "~" : `'${volume}'`} 2>/dev/null | sort -hr | head`;
+// The worker sends the folder it measures, or "Home" where nobody chose one.
+const largest = ({ os, volume }: Device) => {
+  const folder = volume === absent || volume === "Home" ? null : `'${volume}'`;
+  return os === "windows"
+    ? `Get-ChildItem ${folder ?? "$HOME"} -Directory -Force | Select-Object Name, @{ n = 'GB'; e = { [math]::Round((Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction Ignore | Measure-Object Length -Sum).Sum / 1GB, 1) } } | Sort-Object GB -Descending`
+    : `du -xh -d 1 ${folder ?? "~"} 2>/dev/null | sort -hr | head`;
+};
 
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */
 export function memoryWarning({ host, ram, memory, os, reserved }: Device, now: number) {

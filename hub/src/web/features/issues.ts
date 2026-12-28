@@ -53,10 +53,10 @@ export function useIssues(): Array<Issue> {
         : health.state
       : null);
   const services = [
-    { name: "CLIProxyAPI", issue: routerIssue, icon: Network, page: "Router" },
-    { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router" },
-    { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens" },
-    { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
+    { name: "CLIProxyAPI", issue: routerIssue, icon: Network, page: "Router", at: sources.router?.at },
+    { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router", at: traffic?.seen },
+    { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens", at: sources.turnstash?.at },
+    { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces", at: sources.traces?.at },
   ] as const;
   const rerun = (job: Job) => {
     const run = rerunOf(job, jobs);
@@ -78,8 +78,8 @@ export function useIssues(): Array<Issue> {
           .filter(Boolean)
           .join(" "),
         since: top.since,
-        // Rig does not say since when. Its report is the last time it was so.
-        age: machine?.host.lastReport ? `Seen ${ago(now, machine.host.lastReport.at)}` : undefined,
+        // Nobody may know since when. Then the last report or heartbeat is the last time it was so.
+        age: machine && `Seen ${ago(now, (top.source === "rig" ? machine.host.lastReport?.at : machine.host.seen) ?? null)}`,
         go: () => machine && open(machine),
       };
     }),
@@ -144,7 +144,7 @@ export function useIssues(): Array<Issue> {
           },
         ]
       : []),
-    ...services.flatMap(({ name, issue, icon: Icon, page }) =>
+    ...services.flatMap(({ name, issue, icon: Icon, page, at }) =>
       issue
         ? [
             {
@@ -154,6 +154,7 @@ export function useIssues(): Array<Issue> {
               who: name,
               label: issue,
               message: "",
+              age: at ? `Seen ${ago(now, at)}` : undefined,
               leaves: true,
               go: () => open(page),
             },

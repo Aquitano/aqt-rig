@@ -16,6 +16,7 @@ import {
   paths,
   sectionOf,
   trial,
+  undoNotice,
   closeSearch,
   useBackCloses,
   useConnection,
@@ -88,7 +89,7 @@ function Notice() {
     <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
       {notice.text}
       {notice.undo && (
-        <button type="button" onClick={notice.undo}>
+        <button type="button" onClick={undoNotice}>
           Undo
         </button>
       )}

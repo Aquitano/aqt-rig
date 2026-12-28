@@ -239,7 +239,7 @@ function useEntries(): Array<Entry> {
         kind: "Action" as const,
         note: "It takes no more of its jobs",
         confirm: `Withdraw ${project} from ${machine.name}?`,
-        warning: "Jobs that wait for this machine are cancelled.",
+        warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
         typed: true,
         go: () =>
           act(async () => {

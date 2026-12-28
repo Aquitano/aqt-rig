@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Check, X } from "lucide-react";
 import { Copy, type Icon } from "./icons";
 
-import { say, useConnection, useHub } from "../hub";
+import { carryNotice, say, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
 import { heir, takeOrigin } from "./origin";
 
@@ -125,8 +125,10 @@ export function Dialog({
     }
     const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? dialog;
     (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
+    carryNotice();
     return () => {
       dialog.close();
+      carryNotice();
       const active = document.querySelector<HTMLElement>(":focus");
       if (active && !dialog.contains(active)) {
         // Chrome gives a field its focus back but not what is typed, until it gets the focus anew.

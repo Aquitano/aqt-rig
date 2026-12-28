@@ -7,7 +7,7 @@ import { brief, firstError } from "../../../domain/brief";
 import { dismissedSince, hasFailed, heldUp, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
-import { isText, useSort } from "../records";
+import { Held, isText, useSort } from "../records";
 import { ago, Search } from "../shared";
 import { blocks, jobStates, waitWord } from "../words";
 import { elapsed, momentOf, span } from "../time";
@@ -142,6 +142,11 @@ export function Jobs({
           </tbody>
         </table>
       </div>
+      {sort.waits && (
+        <p className="more muted">
+          <Held panel={!limit} />
+        </p>
+      )}
       {footer}
     </>
   );
