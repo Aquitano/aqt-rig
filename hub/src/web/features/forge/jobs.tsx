@@ -225,7 +225,7 @@ function Queue({
   const client = useQueryClient();
   const history = useInfiniteQuery({
     queryKey: jobKeys.queue(section, project),
-    queryFn: ({ pageParam, signal }) => requests.jobs({ project, section, cursor: pageParam }, signal),
+    queryFn: ({ pageParam, signal }) => requests.jobs({ project, section, cursor: pageParam, limit: pageParam && "270" }, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
