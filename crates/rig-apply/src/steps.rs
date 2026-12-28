@@ -47,11 +47,6 @@ impl Steps {
         }
     }
 
-    fn drop_hash(&mut self, name: &str) {
-        self.hashes.remove(name);
-        self.new_hashes.insert(name.into(), None);
-    }
-
     /// Names again each undo that waited before this run, of the records an interrupt kept from
     /// being undone.
     fn keep_waiting(&mut self, before: &[String], at: std::ops::Range<usize>) {
@@ -221,13 +216,12 @@ impl Run<'_> {
                     Some(why)
                 }
             };
-            let name = step.name.clone();
             if let Some(why) = why.filter(|_| self.is_unattended()) {
                 let what = "undo waits for aqt-rig apply run by hand, since";
-                self.out.say(Level::Warn, "step", format!("{name}: {what} {why}"));
-                let item = Item::new(Kind::Step, &name, item::Action::Wait);
+                self.out.say(Level::Warn, "step", format!("{}: {what} {why}", step.name));
+                let item = Item::new(Kind::Step, &step.name, item::Action::Wait);
                 self.out.item(item.because(Reason::UndoByHand));
-                self.steps.undo_waiting.push(name);
+                self.steps.undo_waiting.push(step.name);
                 continue;
             }
             if let Some(kept) = self.steps.installed.get_mut(at) {
@@ -241,7 +235,7 @@ impl Run<'_> {
                 self.steps.keep_waiting(&before, 0..at + 1);
                 return Err(stopped);
             }
-            match self.run_step(|run| {
+            if let Err(stopped) = self.run_step(|run| {
                 let undone = run.undo(&step, why);
                 if undone {
                     run.steps.installed.remove(at);
@@ -250,11 +244,8 @@ impl Run<'_> {
                 }
                 run.save_steps();
             }) {
-                Ok(()) => {}
-                Err(stopped) => {
-                    self.steps.keep_waiting(&before, 0..at);
-                    return Err(stopped);
-                }
+                self.steps.keep_waiting(&before, 0..at);
+                return Err(stopped);
             }
         }
         Ok(())
@@ -331,7 +322,8 @@ impl Run<'_> {
             return false;
         }
         self.out.item(item(item::Action::Undo, Reason::from(why)));
-        self.steps.drop_hash(name);
+        self.steps.hashes.remove(name);
+        self.steps.new_hashes.insert(name.clone(), None);
         true
     }
 

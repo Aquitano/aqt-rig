@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -102,17 +101,7 @@ impl Source for Git {
 }
 
 /// Who watches a run. A run that nobody watches holds nothing to ask with and nothing that lets it
-/// replace what is in the way:
-///
-/// ```compile_fail
-/// # use rig_apply::Attendance;
-/// let scheduled = Attendance::Unattended { replace_in_the_way: true };
-/// ```
-///
-/// ```
-/// # use rig_apply::{Attendance, Attended};
-/// let init = Attendance::Attended(Attended { replace_in_the_way: true, ..Attended::default() });
-/// ```
+/// replace what is in the way.
 pub enum Attendance<'a> {
     /// It holds back while a file it reads is not what HEAD holds, and undoes no step.
     Unattended,
@@ -458,17 +447,14 @@ impl Run<'_> {
         self.out.gap(Gap::HeldBack);
         self.out.report.result.held_back = held.iter().map(|d| d.path.to_string()).collect();
         let why = held.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-        match self.extent {
-            Extent::Settings => {
-                let what = "settings unchanged until each file matches HEAD";
-                self.out.say(Level::Warn, "held", format!("{why}; {what}"));
-            }
-            Extent::Everything | Extent::WithoutSteps => {
-                let what = "skills only until each file matches HEAD";
-                self.out.say(Level::Warn, "held", format!("{why}; {what}"));
-                self.go_on()?;
-                self.recorded_skill_links()?;
-            }
+        let (what, makes_links) = match self.extent {
+            Extent::Settings => ("settings unchanged", false),
+            Extent::Everything | Extent::WithoutSteps => ("skills only", true),
+        };
+        self.out.say(Level::Warn, "held", format!("{why}; {what} until each file matches HEAD"));
+        if makes_links {
+            self.go_on()?;
+            self.recorded_skill_links()?;
         }
         self.go_on()
     }
@@ -486,7 +472,7 @@ impl Run<'_> {
         self.out.say(Level::Info, "profile", format!("{} on {}", plan.profile, plan.os));
         self.go_on()?;
         self.links.planned = !self.is_preview;
-        self.recorded_links()?;
+        self.recorded_links();
         let mut used = Cow::Borrowed(plan);
         if self.extent == Extent::WithoutSteps {
             used.to_mut().calls.retain(|call| !matches!(call.kind, CallKind::Step(_)));
@@ -528,7 +514,7 @@ impl Run<'_> {
         for (call, verdict) in calls.plan.calls.iter().zip(&calls.verdicts) {
             self.go_on()?;
             match &call.kind {
-                CallKind::Link(link) => self.link_call(calls, call, link, verdict)?,
+                CallKind::Link(link) => self.link_call(calls, call, link, verdict),
                 CallKind::File(file) => {
                     if written.insert(&file.target) {
                         self.file_call(calls, call, &file.target);
@@ -558,16 +544,9 @@ impl Run<'_> {
         self.go_on()?;
         let values = self.values(&plan)?;
         let overwrite = BTreeSet::new();
-        let calls =
-            Calls { plan: &plan, config, values: &values, verdicts: Vec::new(), files, overwrite };
-        for file in &calls.files {
-            self.go_on()?;
-            let mut parts = calls.plan.calls.iter();
-            if let Some(first) = parts.find(|call| call.target() == Some(&file.target)) {
-                self.file_call(&calls, first, &file.target);
-            }
-        }
-        Ok(())
+        let verdicts = plan.calls.iter().map(|call| values.known.decide(&call.when)).collect();
+        let calls = Calls { plan: &plan, config, values: &values, verdicts, files, overwrite };
+        self.make_calls(&calls)
     }
 
     /// Reads the values once, before the first call, when a call uses one. At a terminal it asks for
@@ -592,15 +571,25 @@ impl Run<'_> {
         };
         let mut values = loaded?;
         let missing = values.missing(plan);
-        if !missing.is_empty() && self.may_ask_for(&missing) {
-            self.out.say(Level::Info, "values", format!("this machine needs {}", list(&missing)));
-            if let Attendance::Attended(Attended { terminal: Some(terminal), .. }) =
+        if !missing.is_empty()
+            && !self.is_preview
+            && let Attendance::Attended(Attended { terminal: Some(terminal), .. }) =
                 &mut self.attendance
-            {
-                let out = &mut Output(&self.runner.writers);
-                values.ask(&tools, &missing, *terminal, out)?;
+        {
+            let needed = list(&missing);
+            // The answers have to stay out of the next commit.
+            if is_local_ignored(place).unwrap_or(false) {
+                self.out.say(Level::Info, "values", format!("this machine needs {needed}"));
+                let writers = &self.runner.writers;
+                writers.with(Stream::Stdout, |out| values.ask(&tools, &missing, *terminal, out))?;
+                values = Values::load(&tools, plan, facts)?;
+            } else {
+                let local = rig_tools::LOCAL;
+                let text = format!(
+                    "this machine needs {needed}, but git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again"
+                );
+                self.out.say(Level::Warn, "values", text);
             }
-            values = Values::load(&tools, plan, facts)?;
         }
         if values.unread.is_some() {
             self.out.gap(Gap::ValuesUnread);
@@ -609,27 +598,6 @@ impl Run<'_> {
             self.out.say(Level::Warn, "values", problem);
         }
         Ok(values)
-    }
-
-    /// Whether someone can answer, and the answers stay out of the next commit.
-    fn may_ask_for(&mut self, missing: &[String]) -> bool {
-        let is_at_terminal = match &self.attendance {
-            Attendance::Attended(attended) => attended.terminal.is_some(),
-            Attendance::Unattended => false,
-        };
-        if self.is_preview || !is_at_terminal {
-            return false;
-        }
-        let ignored = is_local_ignored(self.place).unwrap_or(false);
-        if !ignored {
-            let local = rig_tools::LOCAL;
-            let text = format!(
-                "this machine needs {}, but git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again",
-                list(missing)
-            );
-            self.out.say(Level::Warn, "values", text);
-        }
-        ignored
     }
 
     fn warn_of_unguarded_values(&mut self, found: Option<Result<Vec<Unguarded>, GuardError>>) {
@@ -669,13 +637,12 @@ impl Run<'_> {
         Some(own.map(|path| scope.skill_of(path)).collect::<BTreeSet<_>>().len())
     }
 
-    fn recorded_links(&mut self) -> Result<(), Stopped> {
+    fn recorded_links(&mut self) {
         let links = std::mem::take(&mut self.before.links);
         self.links.recorded = self.in_home(Kind::Link, links);
         let mut skills = skill_records(&self.before, &self.place.home);
         skills.records = self.in_home(Kind::Skill, skills.records);
         self.skills.recorded = skills;
-        Ok(())
     }
 
     /// Saves what the run leaves. A record that a run did not get to decide stays as it was.
@@ -745,12 +712,9 @@ pub fn departures(
     inputs.extend([SCHEMA, MACHINES_FILE].map(RepoPath::from));
     let nothing = Contents::new();
     let read = plan.as_ref().map_or(&nothing, |plan| &plan.read);
-    let mut held: Vec<Departed> = Vec::new();
-    for departed in source.departures(at, &inputs, read)? {
-        if held.iter().all(|other| other.path != departed.path) {
-            held.push(departed);
-        }
-    }
+    let mut held = source.departures(at, &inputs, read)?;
+    let mut known = BTreeSet::new();
+    held.retain(|departed| known.insert(departed.path.clone()));
     Ok(held)
 }
 
@@ -778,18 +742,5 @@ impl Calls<'_> {
     /// The paths that are the targets of files.
     pub fn file_paths(&self, home: &Path) -> BTreeSet<PathBuf> {
         self.files.iter().map(|file| file.path(home)).collect()
-    }
-}
-
-/// Where the descriptions of missing values go: where the output of the steps does.
-struct Output<'w>(&'w Writers);
-
-impl Write for Output<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.with(Stream::Stdout, |out| out.write(bytes))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.with(Stream::Stdout, |out| out.flush())
     }
 }

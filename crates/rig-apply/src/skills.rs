@@ -265,9 +265,8 @@ impl Run<'_> {
         let is_stale = matches!(entry.action, Action::RemoveStale);
         let is_ok = outcome.error().is_none();
         if !is_stale || entry.restore.is_some() || !is_ok {
-            let (mut level, text) = self.describe_link(outcome);
+            let (level, text) = self.describe_link(outcome);
             if is_failed(outcome) {
-                level = Level::Fail;
                 self.out.fail(&entry.target);
             }
             self.out.say(level, "skills", format!("{}: {text}", entry.target));

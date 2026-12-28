@@ -331,7 +331,7 @@ fn restoring_a_manually_edited_policy_cannot_reactivate_an_old_grant() {
     assert!(is_suspended(&gate));
 }
 
-/// Names of keys beside a secret told what the secret was for.
+/// The name of a key beside a secret can tell what the secret is for.
 #[test]
 fn no_output_names_a_key_of_a_file_that_holds_a_secret() {
     let content = json!({
@@ -382,7 +382,6 @@ fn an_unattended_run_changes_nothing_while_it_cannot_compare_its_inputs() {
     assert!(report.stopped.is_none() && home.read("home/.tool.conf") == "tool\n");
 }
 
-/// Nothing was printed and nothing was done before, so the damage could go unseen.
 #[test]
 fn a_state_that_cannot_be_read_stops_the_run_and_stays() {
     let home = Home::new(json!([link("~/.tool.conf")]));
