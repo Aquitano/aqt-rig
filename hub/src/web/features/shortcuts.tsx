@@ -37,11 +37,19 @@ export function useShortcuts() {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1);
+      // Chrome closes every dialog that opened without a press since the last one, such as after a reload. Escape means one.
+      if (event.key === "Escape" && over && !event.defaultPrevented && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat) {
+          over.dispatchEvent(new Event("cancel", { cancelable: true }));
+        }
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey || document.activeElement?.matches("input:not([type=radio], [type=checkbox]), select, textarea") || (over && !over.matches(".sheet"))) {
         return;
       }
       const key = event.key.toLowerCase();
-      const page = event.timeStamp - going < 1500 ? goes.get(key) : undefined;
+      const page = event.timeStamp - going < 4000 ? goes.get(key) : undefined;
       going = -Infinity;
       if (page) {
         if (reachable(page, sources)) {
