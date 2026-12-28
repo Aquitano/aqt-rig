@@ -15,9 +15,9 @@ import { Unavailable } from "./unavailable";
 type Cost = NonNullable<Turnstash["subscriptions"]>[number]["planCosts"][number];
 
 /** Costs added up per currency, such as "EUR 6.10 + USD 6.60". */
-function money(costs: ReadonlyArray<Cost>) {
+function money(costs: ReadonlyArray<Cost>, digits = 2) {
   return Array.from(groupBy(costs, (cost) => cost.currency), ([currency, list]) =>
-    total(list, (cost) => cost.amount).toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "code" }),
+    total(list, (cost) => cost.amount).toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "code", minimumFractionDigits: digits, maximumFractionDigits: digits }),
   ).join(" + ");
 }
 
@@ -120,6 +120,7 @@ export function Tokens() {
   const { overall, daily, byMachine, byModel, byProject, subscriptions } = usage;
   const recent = daily.toSorted((a, b) => a.date.localeCompare(b.date)).slice(-14);
   const plans = money(subscriptions?.flatMap((s) => s.planCosts) ?? []);
+  const monthly = money(subscriptions?.flatMap((s) => s.planCosts.map((cost) => ({ ...cost, amount: (cost.amount * 365) / 12 }))) ?? [], 0);
   const priced = chart === "At API prices";
   const peak = Math.max(...recent.map((d) => d.inputTokens + d.outputTokens), 0);
   const ranked = byModel.toSorted((a, b) => b.costUsd - a.costUsd);
@@ -142,13 +143,13 @@ export function Tokens() {
           icon={Coin}
           label="Value at API prices"
           value={usd(overall.costUsd)}
-          sub="24 hours without your plans"
+          sub="The same 24 hours without plans"
         />
         <Metric
           icon={Coin}
-          label="You pay for plans"
+          label="You pay for plans a day"
           value={plans || absent}
-          sub={plans ? "Their share of 24 hours" : "Add your plans in Turnstash"}
+          sub={plans ? `About ${monthly} a month` : "Add your plans in Turnstash"}
         />
       </div>
       <p className="explain">

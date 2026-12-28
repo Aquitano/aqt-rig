@@ -70,7 +70,7 @@ export function useIssues(): Array<Issue> {
         who: id,
         label: presentation(top).label,
         message: rest.length ? `${cause(top)} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : cause(top),
-        since: top.since,
+        since: top.since ?? (top.source === "rig" ? ((top.code.startsWith("sync") ? machine?.syncAt : null) ?? machine?.host.lastReport?.at) : undefined),
         go: () => machine && open(machine),
       };
     }),
@@ -125,6 +125,7 @@ export function useIssues(): Array<Issue> {
             severity: "attention" as const,
             icon: Clock,
             who: "Forge",
+            since: unoffered.at(-1)?.created,
             label: unoffered.length === 1 ? "A queued job cannot start" : `${unoffered.length}${more} queued jobs cannot start`,
             message: [...reasons.slice(0, 2), reasons.length > 2 && `And ${reasons.length - 2} more.`].filter(Boolean).join(" "),
             ...(unoffered.length === 1

@@ -46,6 +46,8 @@ export function useShortcuts() {
       if (page) {
         if (reachable(page, sources)) {
           visit(page);
+          // The focus leaves the link of another view, so Enter does not open that one again.
+          content().focus({ preventScroll: true });
         }
       } else if (key === "g") {
         going = event.timeStamp;

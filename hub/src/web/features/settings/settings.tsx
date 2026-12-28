@@ -344,7 +344,7 @@ export function Integrations() {
   ];
   return (
     <>
-      <Intro title="Integrations">Services the hub reads from. You link them in the hub’s settings file, which HUB_SETTINGS names.</Intro>
+      <Intro title="Integrations">Services the hub reads from. You link them in a settings file on the hub.</Intro>
       <Group>
         {services.map((service) => (
           <Integration key={service.name} {...service} />

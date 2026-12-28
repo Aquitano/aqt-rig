@@ -5,7 +5,7 @@ import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { brief } from "../../../domain/brief";
-import { hasFailed, offersAgain, overdue, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
+import { hasFailed, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, setPreference, useDismissed, useFilter, useHub } from "../../hub";
 import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { isText, useSort } from "../records";
@@ -344,7 +344,7 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
-  const rerun = failed ? rerunOf(job, jobs) : undefined;
+  const rerun = failed ? (rerunOf(job, jobs) ?? passedSince(job, jobs)) : undefined;
   const next = job && advice.get(job.state);
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -424,7 +424,7 @@ export function JobDialog({ id }: { id: string }) {
       )}
       {rerun && (
         <p className="asks">
-          {again(rerun, now)}{" "}
+          {rerun.finished === null ? again(rerun, now) : "This commit passed later, so nothing is left to do."}{" "}
           <button type="button" className="blue" onClick={() => setJobId(rerun.id)}>
             Open that run
           </button>

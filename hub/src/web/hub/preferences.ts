@@ -94,6 +94,13 @@ export function usePreference<T>(
   return useStored("sessionStorage", key, initial, accepts);
 }
 
+/** Reads a usePreference value outside a view. */
+export function getPreference<T>(key: string, initial: T) {
+  const accepts = (value: unknown): value is T => sameKind(value, initial);
+  const now = values.get(`sessionStorage/${key}`);
+  return accepts(now) ? now : load("sessionStorage", key, initial, accepts);
+}
+
 /** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
 export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
 

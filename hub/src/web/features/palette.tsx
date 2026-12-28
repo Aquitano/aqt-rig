@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
 import { act, mac, message, queryClient, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
-import { groupBy, offersAgain } from "../../domain/work";
+import { groupBy, hasFailed, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
 import { modelViews } from "./services/models";
@@ -10,7 +10,7 @@ import { ago, standing } from "./shared";
 import { jobStates } from "./words";
 import { about } from "../sidebar";
 
-type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
+type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
 
 const most = 12;
 const again = window.matchMedia("(pointer: coarse)").matches ? "Tap again to confirm" : "Enter again to confirm";
@@ -33,9 +33,9 @@ export function useSearchKey() {
 }
 
 /** How well an entry answers the words typed: 0 is best, null is not at all. */
-function rank({ kind, label, note }: Entry, words: ReadonlyArray<string>) {
+function rank({ kind, label, note, words: more = "" }: Entry, words: ReadonlyArray<string>) {
   const name = label.toLowerCase();
-  const all = `${name} ${kind} ${note}`.toLowerCase();
+  const all = `${name} ${kind} ${note} ${more}`.toLowerCase();
   if (!words.every((word) => all.includes(word))) {
     return null;
   }
@@ -144,6 +144,7 @@ function useEntries(): Array<Entry> {
       icon: <Clock />,
       label: `${job.project} · ${job.task}`,
       kind: "Job" as const,
+      words: hasFailed(job) ? "failed" : undefined,
       note: [jobStates[job.state].label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
       tone: jobStates[job.state].tone,
       go: () => {
@@ -340,7 +341,7 @@ export function Palette({ close }: { close: () => void }) {
             <span className={asked === entry.key ? "amber" : undefined}>{asked === entry.key ? entry.confirm : entry.label}</span>
             <small>
               {entry.tone && <i className={`dot ${entry.tone}`} />}
-              {asked === entry.key ? `${entry.warning ? `${entry.warning} ` : ""}${again}` : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
+              {asked === entry.key ? [entry.warning ?? entry.note, again].join(" · ") : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
             </small>
           </li>
         ))}

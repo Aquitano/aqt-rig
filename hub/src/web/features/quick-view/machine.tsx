@@ -243,7 +243,10 @@ function useApproval(id: string) {
   const { refresh } = useHub();
   return useMutation({
     mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id, ...input }),
-    onSuccess: refresh,
+    onSuccess: (_, { project, approved }) => {
+      refresh();
+      say(approved ? `${id} takes jobs of ${project} now` : `${id} takes no more jobs of ${project}`);
+    },
   });
 }
 

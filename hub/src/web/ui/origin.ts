@@ -1,3 +1,5 @@
+import { getPreference, setPreference } from "../hub";
+
 /**
  * The entry of a list that a dialog was opened from. J and K go on from it, and closing the dialog goes back to it.
  * The entries keep the order they had then, because a list can sort by a value that moves.
@@ -8,6 +10,8 @@ type Origin = { entries: ReadonlyArray<HTMLElement>; at: number };
 const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button, .owner > summary";
 
 export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElement>(stops)].filter((entry) => entry.checkVisibility());
+
+const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
 
 // What was pressed last, until the dialog it opens takes it.
 let pressed: Origin | null = null;
@@ -25,13 +29,15 @@ export function notePress(event: MouseEvent) {
 /** Gives a dialog that is about to open the entry it was opened from, and that entry the focus. */
 export function takeOrigin(dialog: Element) {
   if (pressed) {
+    const { entries, at } = pressed;
     origins.set(dialog, pressed);
-    pressed.entries[pressed.at].focus({ preventScroll: true });
+    // One thing can be listed twice. A reload then finds the entry it was opened from by its place among them.
+    const own = opens(entries[at]);
+    setPreference("opened", entries.slice(0, at).filter((entry) => opens(entry) === own).length);
+    entries[at].focus({ preventScroll: true });
     pressed = null;
   }
 }
-
-const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
 
 /** The entry a dialog was opened from. One that came with the address or a reload has the entry that would open it. */
 function originOf(dialog: HTMLElement): Origin | undefined {
@@ -41,7 +47,8 @@ function originOf(dialog: HTMLElement): Origin | undefined {
   }
   const under = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
   const entries = entriesIn(under ?? document.getElementById("content") ?? document.body);
-  const entry = entries.find((one) => dialog.dataset.shows && opens(one) === dialog.dataset.shows);
+  const same = entries.filter((one) => dialog.dataset.shows && opens(one) === dialog.dataset.shows);
+  const entry = same[getPreference("opened", 0)] ?? same[0];
   const list = entry?.closest("tbody, section, dialog");
   if (!entry || !list) {
     return;

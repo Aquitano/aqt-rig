@@ -362,7 +362,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .twice { display: inline-flex; align-items: center; gap: 12px }
 .callout .twice { flex-direction: row-reverse }
 .callout .twice .quiet { margin-top: 10px; color: var(--text) }
-.action.action[data-asked] { background: color-mix(in srgb, var(--amber) 22%, var(--surface)); border-color: var(--amber); color: var(--text) }
 .offer .action { padding: 5px 11px; font-size: var(--fs-s) }
 .offer code { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; font: var(--fs-s)/1.4 Plex, sans-serif }
 .quiet[data-asked] { color: var(--red); font-weight: 550 }
@@ -403,6 +402,9 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .action.danger:not(:disabled):hover { background: color-mix(in srgb, var(--red) 22%, transparent) }
 input[type=radio]:not(.tw\:sr-only) { appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--muted); border-radius: 50% }
 input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
+/* The confirmation of a button that asks. The mouse still lies on it, so it must read well there. */
+.action.action[data-asked]:not(:disabled) { filter: none; background: color-mix(in srgb, var(--amber) 22%, var(--surface)); border-color: var(--amber); color: var(--text) }
+.action.action[data-asked]:not(:disabled):hover { background: color-mix(in srgb, var(--amber) 30%, var(--surface)); color: var(--text) }
 .actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px }
 .badge, .sigil { display: inline-grid; place-items: center; flex-shrink: 0 }
 .sigil { width: 20px; height: 20px }

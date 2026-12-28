@@ -49,6 +49,10 @@ export function unsettled(jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<str
     .toSorted((a, b) => ended(b) - ended(a));
 }
 
+/** The run that passed on the commit of a failed job after it. */
+export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
+
 /** The run that repeats a failed job now, if one is under way. */
 export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.finished === null && later.created > job.created && sameRun(later, job));
