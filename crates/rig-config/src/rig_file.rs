@@ -1,5 +1,4 @@
 use std::fmt::{self, Display, Formatter};
-use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
@@ -162,36 +161,30 @@ impl Rig {
         let mut reader = Reader::new(RIG_FILE, &mut found);
         let documents = reader.parse(data);
         let top = reader.settings(documents);
-        (Self::from_node(top.as_ref(), &mut reader), found)
-    }
-
-    fn from_node(top: Option<&Node>, reader: &mut Reader<'_>) -> Self {
-        let fields = reader.mapping_without(top, &["rig", "sync", "upgrade"], &RETIRED);
+        let fields = reader.mapping_without(top.as_ref(), &["rig", "sync", "upgrade"], &RETIRED);
         let mut rig = Self::default();
         if let Some(node) = fields.get("rig") {
             rig.pin = read_pin(node, &mut reader.within("rig"));
         }
         rig.sync.read(fields.get("sync").copied(), &mut reader.within("sync"));
         rig.upgrade.read(fields.get("upgrade").copied(), &mut reader.within("upgrade"));
-        rig
+        (rig, found)
     }
 
     /// The pin of a repo, also when this release cannot read the rest of `rig.yaml`. It fails when it
     /// cannot tell whether the file pins a release.
     pub fn pin_of(repo: &Path) -> Result<Option<Pin>, ConfigError> {
-        let (rig, problems) = Self::load(repo);
+        let (rig, problems, data) = Self::read(repo);
         if problems.is_empty() || rig.pin.is_some() {
             return Ok(rig.pin);
         }
-        let first = fs::read(repo.join(RIG_FILE)).ok().and_then(|data| parse(&data).ok());
-        let unpinned = first.and_then(|documents| documents.first).is_none_or(|top| {
+        let Some(documents) = data.and_then(|data| parse(&data).ok()) else {
+            return Err(problems.into());
+        };
+        let unpinned = documents.first.is_none_or(|top| {
             top.is_null() || top.members().is_some() && top.is_settled() && top.get("rig").is_none()
         });
-        if unpinned && fs::read(repo.join(RIG_FILE)).is_ok_and(|data| parse(&data).is_ok()) {
-            Ok(None)
-        } else {
-            Err(problems.into())
-        }
+        if unpinned { Ok(None) } else { Err(problems.into()) }
     }
 }
 

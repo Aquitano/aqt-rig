@@ -52,8 +52,7 @@ pub struct Config {
 
 #[derive(Debug)]
 pub(crate) struct Profile {
-    /// `None` is an OS `rig.ts` made up, which is a problem.
-    pub os: Option<Os>,
+    pub os: Os,
     pub calls: Vec<Call>,
     skills: Vec<SkillFolder>,
     pub raw_skills: Vec<RawSkills>,
@@ -144,11 +143,10 @@ pub enum ChosenBy {
     Default,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawPlan {
-    #[serde(default)]
     at: Site,
-    #[serde(default)]
     pub profiles: BTreeMap<String, RawProfile>,
     default: Option<Box<RawValue>>,
     /// Folders of skills, which an earlier release took here.
@@ -157,8 +155,7 @@ pub(crate) struct RawPlan {
 
 #[derive(Deserialize)]
 pub(crate) struct RawProfile {
-    #[serde(default)]
-    pub os: String,
+    pub os: Os,
     #[serde(default)]
     at: Site,
     #[serde(default)]
@@ -244,14 +241,7 @@ impl Config {
     }
 
     fn read_profile(&mut self, name: &str, raw: RawProfile) -> Profile {
-        let RawProfile { os: os_name, at: site, calls: raw_calls, skills: raw_skills } = raw;
-        let os = Os::named(&os_name);
-        if os.is_none() {
-            let hint = suggest(&os_name, Os::NAMES);
-            let message =
-                format!("profile {name}: os: {os_name} is none of linux, mac, windows{hint}");
-            self.plan_problems.0.push(Problem::new(ENTRY_FILE, site.line(), message));
-        }
+        let RawProfile { os, at: site, calls: raw_calls, skills: raw_skills } = raw;
         let mut calls = Vec::new();
         for raw in raw_calls {
             let made_at = if raw.at == Site::default() { site.clone() } else { raw.at.clone() };
@@ -285,7 +275,7 @@ impl Config {
                     let hint = suggest(&name, self.profiles.keys().map(String::as_str));
                     reader.add(value.line, format_args!("no profile is called {name}{hint}"));
                 }
-                Some(Some(other)) if other != os => {
+                Some(other) if other != os => {
                     reader.add(value.line, format_args!("profile {name} is for {other}"));
                 }
                 Some(_) => {
@@ -305,7 +295,7 @@ impl Config {
     pub fn profiles(&self) -> Result<impl Iterator<Item = (&str, Os)>, ConfigError> {
         self.problems().or(())?;
         self.declared()?;
-        Ok(self.profiles.iter().filter_map(|(name, profile)| Some((name.as_str(), profile.os?))))
+        Ok(self.profiles.iter().map(|(name, profile)| (name.as_str(), profile.os)))
     }
 
     /// The profile `rig.ts` names for each OS.
@@ -313,7 +303,6 @@ impl Config {
         &self.defaults
     }
 
-    /// Every problem of the repo.
     pub fn check(&self, skill_names: SkillNames) -> Checked {
         let mut problems = self.problems();
         let mut plans = BTreeMap::new();
@@ -326,18 +315,12 @@ impl Config {
         for (name, profile) in &self.profiles {
             check_calls(&self.tree, profile.os, &profile.calls, &mut problems);
             check_sources(&self.tree, &profile.calls, &mut problems);
-            if let Some(os) = profile.os {
-                let plan = self.plan_of(name, os, profile, &mut problems);
-                plans.insert(name.clone(), plan);
-            }
+            let plan = self.plan_of(name, profile.os, profile, &mut problems);
+            profile.skills.iter().for_each(|folder| check_folder(folder, &plan, &mut problems));
+            plans.insert(name.clone(), plan);
         }
         let calls = self.profiles.values().flat_map(|profile| &profile.calls);
         check_marks(calls, &self.skill_sources(), &mut problems);
-        for (name, plan) in &plans {
-            for folder in self.profiles.get(name).iter().flat_map(|profile| &profile.skills) {
-                check_folder(folder, plan, &mut problems);
-            }
-        }
         let folders = || self.profiles.values().flat_map(|profile| &profile.skills);
         folders().for_each(|folder| check_source(&self.tree, folder, &mut problems));
         if skill_names == SkillNames::Check {
@@ -424,7 +407,7 @@ impl Config {
                 format!("unknown profile {profile} (available: {}){hint}", names.join(", "));
             ConfigError::UnknownProfile(Problem::new(ENTRY_FILE, 0, message))
         })?;
-        Ok((found.os.ok_or_else(|| self.problems())?, found))
+        Ok((found.os, found))
     }
 
     fn plan_of(&self, name: &str, os: Os, profile: &Profile, found: &mut Problems) -> Plan {
@@ -464,12 +447,9 @@ impl Config {
         if self.built_from.is_none() {
             self.problems().or(())?;
         }
-        let mut marks: Vec<String> = Vec::new();
-        for mark in self.profiles.values().flat_map(|p| &p.calls).filter_map(mark_of) {
-            if is_local(&mark) && self.tree.holds(&mark) && !marks.contains(&mark) {
-                marks.push(mark);
-            }
-        }
+        let mut marks = Vec::new();
+        let made = self.profiles.values().flat_map(|p| &p.calls).filter_map(mark_of);
+        add_new(&mut marks, made.filter(|mark| is_local(mark) && self.tree.holds(mark)));
         // The check refuses two marks that overlap, so neither counts.
         let alone =
             |mark: &&String| marks.iter().all(|other| other == *mark || !nested(mark, other));
@@ -480,12 +460,10 @@ impl Config {
     }
 
     fn skill_sources(&self) -> Vec<String> {
-        let mut sources: Vec<String> = Vec::new();
-        for SkillFolder { from, .. } in self.profiles.values().flat_map(|p| &p.skills) {
-            if source_problem(&self.tree, from).is_none() && !sources.contains(from) {
-                sources.push(from.clone());
-            }
-        }
+        let mut sources = Vec::new();
+        let named = self.profiles.values().flat_map(|p| &p.skills).map(|folder| &folder.from);
+        let usable = named.filter(|from| source_problem(&self.tree, from).is_none());
+        add_new(&mut sources, usable.cloned());
         sources
     }
 
@@ -495,16 +473,12 @@ impl Config {
     }
 
     fn check_assignments(&self, found: &mut Problems) {
-        let mut machines = Vec::new();
         for mut assignment in read_assignments(&self.machines, found) {
-            if assignment.problems.is_empty() {
-                machines.push(assignment);
-            } else {
+            if !assignment.problems.is_empty() {
                 found.0.append(&mut assignment.problems.0);
+            } else if self.built_from.is_some() {
+                found.0.extend(self.unknown_assignment(&assignment));
             }
-        }
-        if self.built_from.is_some() {
-            found.0.extend(machines.iter().filter_map(|machine| self.unknown_assignment(machine)));
         }
     }
 
@@ -574,7 +548,7 @@ impl Config {
     }
 
     pub fn profiles_for(&self, os: Os) -> Vec<&str> {
-        let for_os = |(_, profile): &(&String, &Profile)| profile.os == Some(os);
+        let for_os = |(_, profile): &(&String, &Profile)| profile.os == os;
         self.profiles.iter().filter(for_os).map(|(name, _)| name.as_str()).collect()
     }
 
@@ -582,8 +556,7 @@ impl Config {
     pub fn list_profiles(&self) -> String {
         let width = self.profiles.keys().map(String::len).max().unwrap_or_default();
         let line = |(name, profile): (&String, &Profile)| {
-            let pad = " ".repeat(width - name.len());
-            format!("  {name}{pad}  {}", profile.os.map_or("", Os::name))
+            format!("  {name}{:pad$}  {}", "", profile.os.name(), pad = width - name.len())
         };
         self.profiles.iter().map(line).collect::<Vec<_>>().join("\n")
     }

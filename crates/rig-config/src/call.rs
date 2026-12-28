@@ -23,7 +23,6 @@ pub enum Os {
 impl Os {
     pub(crate) const NAMES: [&str; 3] = ["linux", "mac", "windows"];
 
-    /// The one this program runs on.
     pub const fn current() -> Self {
         if cfg!(windows) {
             Self::Windows
@@ -246,16 +245,13 @@ pub struct Undo {
     pub strict: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Download {
-    #[serde(default)]
     pub url: String,
     /// In lower case.
-    #[serde(default)]
     pub sha256: String,
-    #[serde(default)]
     pub target: String,
-    #[serde(default)]
     pub executable: bool,
 }
 

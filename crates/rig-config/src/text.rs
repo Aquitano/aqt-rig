@@ -59,11 +59,6 @@ pub fn clean(path: &str) -> String {
     if path.is_empty() { ".".into() } else { path }
 }
 
-/// Whether a slash path is `folder` or inside it.
-pub fn is_or_is_in(path: &str, folder: &str) -> bool {
-    path == folder || inside(path, folder)
-}
-
 pub fn inside(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }

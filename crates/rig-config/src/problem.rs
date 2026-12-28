@@ -1,7 +1,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// One problem in a config file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct Problem {
     /// The file as a slash path in the repo, or the whole path of one outside it.

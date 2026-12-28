@@ -55,14 +55,9 @@ impl Preference {
         struct Fields<'a> {
             target: &'a str,
             key: &'a [String],
-            value: serde_json::Value,
+            value: Option<Box<RawValue>>,
         }
-        let value = match &self.value {
-            Literal::Text(text) => text.as_str().into(),
-            Literal::Bool(yes) => (*yes).into(),
-            Literal::Number(number) => serde_json::from_str(number).unwrap_or_default(),
-            Literal::Null => serde_json::Value::Null,
-        };
+        let value = RawValue::from_string(self.value.to_string()).ok();
         let fields = Fields { target: &self.target, key: &self.key.0, value };
         let json = serde_json::to_string_pretty(&fields).unwrap_or_default();
         let text = escape_html(&json) + "\n";

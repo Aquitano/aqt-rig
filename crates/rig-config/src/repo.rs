@@ -7,7 +7,6 @@ use rig_native::links;
 use crate::machine::{Machine, machine_file};
 use crate::rig_file::has_rig_file;
 
-/// The config repo a command works on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {
     pub path: PathBuf,

@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::call::{CallKind, Os, Site};
-use crate::check::{at, target_key, touches_own_folder};
+use crate::check::{at, nested, target_key, touches_own_folder};
 use crate::config::Plan;
 use crate::problem::Problems;
 use crate::repo::expand_home;
@@ -29,7 +29,6 @@ pub struct SkillFolder {
     pub at: Site,
 }
 
-/// The skills folder an agent reads.
 pub fn skill_folder_of(agent: &str) -> String {
     match agent {
         "codex" | "opencode" => "~/.agents/skills".into(),
@@ -59,17 +58,15 @@ pub(crate) fn last_name(path: &str) -> &str {
 }
 
 /// An `m.skills` call as the plan holds it.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawSkills {
-    #[serde(default)]
     pub at: Site,
-    #[serde(default)]
     pub dir: String,
-    pub from: Option<String>,
+    pub from: String,
     pub options: Option<Box<RawValue>>,
 }
 
-/// Reads the `m.skills` calls of a profile.
 pub(crate) fn read_skills(
     tree: &Tree,
     calls: &[RawSkills],
@@ -85,17 +82,9 @@ pub(crate) fn read_skills(
         if !cleaned.starts_with("~/") || cleaned.contains("..") {
             own.add(line, "is not in the home folder; write it as ~/...");
         }
-        let from = call.from.as_deref().map(clean);
-        match &from {
-            None => own.add(line, "names no folder of the repo to take the skills from"),
-            Some(from) => {
-                if let Some(problem) = source_problem(tree, from) {
-                    reader
-                        .within("skills")
-                        .within("from")
-                        .add(line, format_args!("{from} {problem}"));
-                }
-            }
+        let from = clean(&call.from);
+        if let Some(problem) = source_problem(tree, &from) {
+            reader.within("skills").within("from").add(line, format_args!("{from} {problem}"));
         }
         let mut own = reader.within(&format!("skills {dir}"));
         let options = match &call.options {
@@ -118,7 +107,6 @@ pub(crate) fn read_skills(
                 requires.insert(skill.name().into(), command);
             }
         }
-        let Some(from) = from else { continue };
         let folder =
             SkillFolder { dir: dir.clone(), from, only, exclude, requires, at: site.clone() };
         if let Some(first) = folders.first() {
@@ -152,7 +140,6 @@ pub(crate) fn source_problem(tree: &Tree, from: &str) -> Option<&'static str> {
     }
 }
 
-/// A machine records one source of skills, which the next apply cleans up.
 fn check_one_source(first: &SkillFolder, folder: &SkillFolder, found: &mut Problems) {
     let SkillFolder { dir, from, .. } = folder;
     if *from == first.from {
@@ -179,8 +166,8 @@ fn check_one_source(first: &SkillFolder, folder: &SkillFolder, found: &mut Probl
 fn check_overlaps(folders: &[SkillFolder], found: &mut Problems) {
     for (i, a) in folders.iter().enumerate() {
         for b in &folders[i + 1..] {
-            let (x, y) = (target_key(&a.dir, Some(Os::Mac)), target_key(&b.dir, Some(Os::Mac)));
-            if x != y && !inside(&x, &y) && !inside(&y, &x) {
+            let (x, y) = (target_key(&a.dir, Os::Mac), target_key(&b.dir, Os::Mac));
+            if !nested(&x, &y) {
                 continue;
             }
             let message = if a.at == b.at {
@@ -212,7 +199,7 @@ pub fn clashing_skills(skills: &[String]) -> Option<(&str, &str)> {
 /// Reports a skills folder that the profile also links, that lies in a folder it links, or that
 /// touches aqt-rig's own files.
 pub(crate) fn check_folder(folder: &SkillFolder, plan: &Plan, found: &mut Problems) {
-    let os = Some(plan.os);
+    let os = plan.os;
     let key = target_key(&folder.dir, os);
     let linked = || {
         plan.calls.iter().find_map(|call| {

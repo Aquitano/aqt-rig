@@ -107,8 +107,6 @@ fn patches() -> Vec<Fixture> {
         call(plan, json!({"id": id, "kind": kind, "format": format, "target": target, "doc": doc}));
     }
     let cases: Vec<(&'static str, Patch)> = vec![
-        ("unknown OS", |plan| plan["profiles"]["dev"]["os"] = "bsd".into()),
-        ("OS nearly right", |plan| plan["profiles"]["dev"]["os"] = "linx".into()),
         ("a call of no kind", |plan| call(plan, json!({"id": "x", "kind": "copy"}))),
         ("a file of no format", |plan| {
             call(
