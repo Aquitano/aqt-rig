@@ -101,21 +101,11 @@ impl Command for Add {
         let _held = take_copies(session, &repo)?;
         let module = operands.first().map(|name| name.to_string_lossy()).unwrap_or_default();
         let added = library::add(&repo, &module, session.release_name()).map_err(Failure::new)?;
-        let library::Added { files, untouched } = added;
-        Ok(Box::new(Added { module: module.into(), files, untouched }))
+        Ok(Box::new(added))
     }
 }
 
-#[derive(Serialize)]
-struct Added {
-    module: String,
-    files: Vec<String>,
-    /// Places a person has to look at.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    untouched: Vec<String>,
-}
-
-impl Outcome for Added {
+impl Outcome for library::Added {
     fn tell(&self, screen: &mut Screen) {
         let Self { module, files, untouched } = self;
         files.iter().for_each(|file| screen.ok("add", file));
@@ -189,12 +179,10 @@ impl Command for Update {
 fn update_behind(session: &Session<'_>, repo: &Path, updated: &mut Updated) -> Result<(), Failure> {
     let build = || session.build_plan(repo);
     let is_interrupted = || session.machine.interrupt.is_raised();
-    let interrupted = |text: &str| Failure::new(text).coded(ErrorCode::Interrupted);
     let before = build();
     if is_interrupted() {
-        return Err(interrupted(
-            "interrupted before the update, which changed nothing: interrupted",
-        ));
+        let text = "interrupted before the update, which changed nothing: interrupted";
+        return Err(Failure::new(text).coded(ErrorCode::Interrupted));
     }
     let behind = |module: &&mut Looked| module.copy.state == Standing::Behind;
     let paths: Vec<_> =

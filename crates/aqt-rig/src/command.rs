@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use clap::builder::{OsStringValueParser, Str, TypedValueParser};
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches};
 use rig_apply::Level;
@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::commands::ROOT;
 use crate::machine::Machine;
-use crate::outcome::{Answer, ENVELOPE_VERSION, Envelope, ErrorCode, Exit, Failure, Json, Outcome};
+use crate::outcome::{Answer, ENVELOPE_VERSION, Envelope, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::{Flags, Session};
 
@@ -290,7 +290,6 @@ fn define() -> clap::Command {
 fn wrong_usage(error: &clap::Error, named: &Named) -> Failure {
     let context = |kind| match error.get(kind) {
         Some(ContextValue::String(text)) => text.as_str(),
-        Some(ContextValue::Strings(texts)) => texts.first().map_or("", String::as_str),
         _ => "",
     };
     let flag = context(ContextKind::InvalidArg);
@@ -319,8 +318,7 @@ fn wrong_usage(error: &clap::Error, named: &Named) -> Failure {
 
 /// Whether an argument asks for `--json`. After wrong usage no parser can say what it would have read.
 fn asks_for_json(args: &[OsString]) -> bool {
-    let args = args.iter().map(|arg| arg.to_string_lossy()).take_while(|arg| arg != "--");
-    args.into_iter().any(|arg| {
+    args.iter().map(|arg| arg.to_string_lossy()).take_while(|arg| arg != "--").any(|arg| {
         arg == "--json" || arg.strip_prefix("--json=").and_then(read_switch) == Some(true)
     })
 }
@@ -503,10 +501,7 @@ fn envelope(
         lines: screen.take_lines(),
         result,
         error: failure.and_then(|failure| failure.message.clone()),
-        error_code: failure.and_then(|failure| {
-            let usage = failure.exit == Exit::WrongUsage && failure.message.is_some();
-            failure.code.or(usage.then_some(ErrorCode::Usage))
-        }),
+        error_code: failure.and_then(|failure| failure.code),
     }
 }
 
@@ -522,13 +517,4 @@ pub(crate) fn folder(flag: &'static str) -> impl TypedValueParser<Value = PathBu
             Ok(PathBuf::from(folder))
         }
     })
-}
-
-/// The flags of a definition as the help lists them.
-fn flags_of(command: &clap::Command) -> Vec<&Arg> {
-    command.get_arguments().filter(|arg| arg.get_id() != OPERANDS).collect()
-}
-
-fn text_of(value: Option<&Str>) -> &str {
-    value.map_or("", |value| value.as_str())
 }

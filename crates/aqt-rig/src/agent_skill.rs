@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use include_dir::{Dir, include_dir};
 use rig_config::{Release, expand_home, skill_folder_of};
@@ -52,8 +52,6 @@ pub enum SkillError {
     LeavesHome(String),
     #[error("{folder} is a link to {}, so aqt-rig writes no skill there", to.display())]
     Linked { folder: String, to: PathBuf },
-    #[error("the skills folder {0} is outside the repository")]
-    Outside(String),
     #[error("the skills folder {folder}: {source}")]
     OnTheWay { folder: String, source: LinkError },
     #[error(transparent)]
@@ -119,17 +117,10 @@ pub fn install_local(
     folder: &str,
     release: Option<&Release>,
 ) -> Result<Installed, SkillError> {
-    let inside = links::clean(Path::new(folder));
-    let is_inside =
-        inside.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
-    if !is_inside {
-        return Err(SkillError::Outside(folder.into()));
-    }
-    let path = links::clean(&repo.join(&inside));
+    let path = links::clean(&repo.join(folder));
     links::on_the_way(&path.join(NAME), repo, repo)
         .map_err(|source| SkillError::OnTheWay { folder: folder.into(), source })?;
-    let shown = links::clean(&inside.join(NAME)).to_string_lossy().replace('\\', "/");
-    install(&path, shown, release)
+    install(&path, format!("{folder}/{NAME}").replace('\\', "/"), release)
 }
 
 /// What is at the folder of the skill.

@@ -142,11 +142,13 @@ pub enum CopyError {
 }
 
 /// What a copy of a module changed in the repo.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Added {
+    pub module: String,
     /// Every file it wrote or changed.
     pub files: Vec<String>,
     /// The places that still name the module otherwise than in an import with a plain string.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub untouched: Vec<String>,
 }
 
@@ -290,7 +292,8 @@ pub fn add(repo: &Path, name: &str, release: &str) -> Result<Added, CopyError> {
     match write() {
         Ok(()) => {
             let copied = files.keys().map(|file| format!("{into}/{file}"));
-            Ok(Added { files: copied.chain(changes.into_files()).collect(), untouched })
+            let files = copied.chain(changes.into_files()).collect();
+            Ok(Added { module: name.into(), files, untouched })
         }
         Err(why) => Err(match changes.undo() {
             Ok(()) => why,

@@ -136,7 +136,7 @@ fn apply_historical(
         if let Some(stopped @ Stopped::WorkerPolicy(_)) = &report.stopped {
             return Err(Failure::from(stopped).ending(Exit::NeedsYou));
         }
-        Ok(Applied::new(session, &place, report, false))
+        Ok(Applied::new(session, place, report, false))
     });
     let done = match &applied {
         Ok(Applied { report, .. })

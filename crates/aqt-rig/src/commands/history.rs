@@ -45,7 +45,7 @@ impl Outcome for Listed {
     fn json(&self) -> serde_json::Result<Json> {
         let Self(Runs { runs, damaged }) = self;
         let damaged: Vec<_> = damaged.iter().map(ToString::to_string).collect();
-        Json::result(&json!({ "runs": runs, "damaged": damaged }))
+        Ok(Json::Result(json!({ "runs": runs, "damaged": damaged })))
     }
 
     fn end(&self) -> Result<Exit, Failure> {

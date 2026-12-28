@@ -27,10 +27,7 @@ impl Command for Profiles {
                 let default = config.defaults().clone();
                 Ok(Box::new(Declared { profiles: named.collect(), default }))
             }
-            Err(error) => match check(&config, SkillNames::Check) {
-                problems if problems.is_empty() => Err(error.into()),
-                problems => Ok(Box::new(Broken { problems })),
-            },
+            Err(_) => Ok(Box::new(Broken { problems: check(&config, SkillNames::Check) })),
         }
     }
 }

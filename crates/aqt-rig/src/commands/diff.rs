@@ -149,7 +149,6 @@ enum How {
 }
 
 /// Why no diff of a file written whole is shown.
-#[derive(Clone, Copy)]
 enum Hidden {
     Secret,
     /// git or npm may have written credentials into it.

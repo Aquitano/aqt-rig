@@ -2,7 +2,7 @@
 
 use clap::Arg;
 
-use super::{HELP, Named, ROOT, flags_of, text_of};
+use super::{HELP, Named, ROOT};
 use crate::session::Flags;
 
 /// The narrowest column of command names.
@@ -31,9 +31,9 @@ pub fn of(named: &Named) -> String {
     }
     let mut own = vec![Flag::new(HELP, Some('h'), "", format!("help for {}", entry.name()))];
     let defined = (entry.define)(clap::Command::new(entry.name()));
-    own.extend(flags_of(&defined).into_iter().filter(|arg| !arg.is_hide_set()).map(Flag::of));
+    own.extend(defined.get_arguments().filter(|arg| !arg.is_hide_set()).map(Flag::of));
     let shared = <Flags as clap::Args>::augment_args(clap::Command::new(ROOT.name()));
-    let shared = flags_of(&shared).into_iter().map(Flag::of);
+    let shared = shared.get_arguments().map(Flag::of);
     if is_root {
         own.push(Flag::new("version", Some('v'), "", format!("version for {}", entry.name())));
         own.extend(shared);
@@ -69,7 +69,8 @@ impl Flag {
             help += &format!(" (default \"{}\")", default.to_string_lossy());
         }
         let name = arg.get_long().unwrap_or_default();
-        Self::new(name, arg.get_short(), text_of(value.and_then(|names| names.first())), help)
+        let value = value.and_then(|names| names.first()).map_or("", |name| name.as_str());
+        Self::new(name, arg.get_short(), value, help)
     }
 }
 

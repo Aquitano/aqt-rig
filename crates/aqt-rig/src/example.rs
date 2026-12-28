@@ -12,7 +12,6 @@ use rig_native::if_there;
 use rig_sync::{Git, GitError, list};
 use rig_tools::SCHEMA;
 
-use crate::agent_skill::{self, SkillError};
 use crate::library::MANIFEST;
 
 pub static EXAMPLE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../examples/config-repo");
@@ -64,8 +63,6 @@ pub enum NewError {
     HalfMoved { why: Box<NewError>, left: String, folder: String },
     #[error("the example's {file} has {found} of {text:?} to replace, not one")]
     Example { file: &'static str, found: usize, text: &'static str },
-    #[error(transparent)]
-    Skill(#[from] SkillError),
     #[error(transparent)]
     Git(#[from] GitError),
 }
@@ -154,7 +151,7 @@ impl Building {
     }
 
     fn adjust(&self, choices: &Choices) -> Result<(), NewError> {
-        let Choices { agents, values, workflow, skill, upgrade, release } = choices;
+        let Choices { agents, values, workflow, upgrade, release, .. } = choices;
         let agents: Vec<_> = agents.iter().map(|agent| format!("{agent}: {{}}")).collect();
         let agents = match agents[..] {
             [] => "for: {}".into(),
@@ -180,12 +177,6 @@ impl Building {
             pin().map_err(NewError::at(&path))?;
             let version = format!("\"version\": \"{release}\"");
             self.replace(MANIFEST, "\"version\": \"dev\"", &version)?;
-        }
-        match skill {
-            SkillPlace::Local => {
-                agent_skill::install_local(self.path(), SKILLS, release.as_ref())?;
-            }
-            SkillPlace::Global | SkillPlace::None => {}
         }
         if let (true, Some(release)) = (workflow, release) {
             let path = self.path().join(WORKFLOW);
