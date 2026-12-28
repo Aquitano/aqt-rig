@@ -180,8 +180,9 @@ export const pastQuery = queryOptions({
     }
     const jobs: Array<Job> = [];
     let cursor: string | undefined;
+    // One request, unless an older hub ignores the limit and answers in pages of 30.
     do {
-      const page = await requests.jobs({ section: "Finished", cursor }, signal);
+      const page = await requests.jobs({ section: "Finished", cursor, limit: `${most}` }, signal);
       jobs.push(...page.jobs);
       cursor = page.nextCursor ?? undefined;
     } while (cursor && jobs.length < most);

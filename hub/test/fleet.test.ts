@@ -173,6 +173,50 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
   ]);
 });
 
+await test("a reader of the job history chooses how many jobs one reply carries, up to 300", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit));
+  const ended: Array<string> = [];
+  // Three jobs share each millisecond, so a limit can fall between jobs submitted at the same time.
+  for (let i = 0; i < 100; i++) {
+    const { id } = store.submit(input());
+    assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
+    store.finish("build", id, succeeded);
+    ended.unshift(id);
+    time.now += i % 3 === 2 ? 1 : 0;
+  }
+  const submitter = { authorization: `Bearer ${store.issue("submitter", "tester")}` };
+  for (const [path, headers] of [["/api/jobs"], ["/api/submit/jobs", submitter]] as const) {
+    const read = async (query: string) => {
+      const response = await get(`${path}?section=Finished${query}`, headers);
+      assert.equal(response.status, 200);
+      const { jobs, nextCursor } = Schema.decodeUnknownSync(jobPage)(await response.json());
+      return { ids: jobs.map((job) => job.id), nextCursor };
+    };
+    const follow = async (query: string) => {
+      const sizes: Array<number> = [];
+      const seen: Array<string> = [];
+      for (let cursor: string | null = ""; cursor !== null; ) {
+        assert.ok(sizes.length < 10);
+        const page = await read(`${query}${cursor && `&cursor=${cursor}`}`);
+        sizes.push(page.ids.length);
+        seen.push(...page.ids);
+        cursor = page.nextCursor;
+      }
+      return { sizes, seen };
+    };
+    assert.deepEqual(await follow(""), { sizes: [30, 30, 30, 10], seen: ended });
+    assert.deepEqual(await follow("&limit=45"), { sizes: [45, 45, 10], seen: ended });
+    assert.deepEqual(await read("&limit=300"), { ids: ended, nextCursor: null });
+    assert.deepEqual(await read("&limit=100"), { ids: ended, nextCursor: null });
+    assert.deepEqual((await read("&limit=1")).ids, ended.slice(0, 1));
+    for (const limit of ["0", "301", "-1", "1.5", "abc", ""]) {
+      assert.equal((await get(`${path}?limit=${limit}`, headers)).status, 400, `limit=${limit}`);
+    }
+  }
+});
+
 await test("a held worker at the exact revision does not keep a job from another worker", (t) => {
   const { store, enroll } = hub(t);
   for (const id of ["exact", "stale"]) {
