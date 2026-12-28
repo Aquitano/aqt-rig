@@ -1,6 +1,6 @@
 //! The loop of the worker: a heartbeat every few seconds, and claims while there is room for a job.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,13 +18,13 @@ use rig_worker::protocol::{
 };
 use rig_worker::{Authority, Claim, Denied, Gate, Grant, Policy, Refused};
 
-use crate::Log;
 use crate::checkout;
 use crate::host::{Allowed, Host};
 use crate::hub::{Hub, HubError, REQUEST, pause};
 use crate::inventory;
 use crate::job::{Attempt, perform};
 use crate::telemetry::{Collector, TelemetryError};
+use crate::{Lasting, Log};
 
 /// The scan of repositories and agent files.
 const SCAN_LIMIT: Duration = Duration::from_secs(10);
@@ -174,7 +174,8 @@ pub struct Worker {
     is_offering: bool,
     pending: Option<Pending>,
     active: BTreeMap<String, ActiveJob>,
-    last_trouble: String,
+    trouble: Lasting,
+    scan_troubles: Lasting,
 }
 
 /// The Windows installer briefly takes this lock to see whether its task has started.
@@ -230,7 +231,8 @@ impl Worker {
             is_offering: false,
             pending: None,
             active: BTreeMap::new(),
-            last_trouble: String::new(),
+            trouble: Lasting::default(),
+            scan_troubles: Lasting::default(),
             setup,
         };
         Ok((worker, stop))
@@ -278,14 +280,9 @@ impl Worker {
     /// Logs a trouble once, however many passes it lasts.
     fn note(&mut self, done: Result<(), Trouble>) {
         match done {
-            Ok(()) => self.last_trouble.clear(),
             Err(Trouble::Stopped) => self.is_stopped = true,
-            Err(trouble) => {
-                let trouble = trouble.to_string();
-                if trouble != self.last_trouble {
-                    (self.setup.log)(&trouble);
-                    self.last_trouble = trouble;
-                }
+            done => {
+                self.trouble.now(done.err().map(|trouble| trouble.to_string()), &self.setup.log)
             }
         }
     }
@@ -404,6 +401,8 @@ impl Worker {
         let digest = grant.policy().digest();
         if before.is_none_or(|before| before.policy().digest() != digest) {
             self.next_scan = None;
+            // Whoever changed the config and still has it wrong sees the reason again.
+            self.scan_troubles = Lasting::default();
             self.sweep(&grant.policy().job_folders);
         }
         Ok(())
@@ -441,7 +440,8 @@ impl Worker {
     }
 
     fn scan(&mut self, policy: &Policy) {
-        let (host, log) = (&self.setup.host, &self.setup.log);
+        let host = &self.setup.host;
+        let mut troubles = BTreeSet::new();
         let allowed = Allowed::within(SCAN_LIMIT, &self.setup.interrupt);
         self.scanned.config_head =
             policy.config_repo.as_ref().and_then(|repo| host.head(repo, &allowed));
@@ -451,22 +451,25 @@ impl Worker {
                 Some(head) => {
                     self.scanned.heads.insert(id.clone(), head);
                 }
-                None => log(&format!("skip project {id}: no readable HEAD")),
+                None => {
+                    troubles.insert(format!("skip project {id}: no readable HEAD"));
+                }
             }
         }
-        match inventory::observe(&policy.agents, &allowed, log) {
+        match inventory::observe(&policy.agents, &allowed, &mut troubles) {
             Ok(inventory) => {
                 self.scanned.inventory = Some(inventory);
                 self.scanned.inventory_error = None;
             }
             Err(error) => {
-                log(&error.to_string());
+                troubles.insert(error.to_string());
                 let what =
                     "Could not read agent files. Check the worker log and directory permissions.";
                 self.scanned.inventory = None;
                 self.scanned.inventory_error = Some(what.into());
             }
         }
+        self.scan_troubles.now(troubles, &self.setup.log);
     }
 
     /// A heartbeat without offers.
