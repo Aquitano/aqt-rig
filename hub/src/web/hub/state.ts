@@ -1,9 +1,9 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { BadgeChoice, Job } from "../../contract";
+import type { BadgeChoice, Job, Sources } from "../../contract";
 import { device } from "../../domain/fleet";
-import { message, requests } from "./client";
+import { message, requests, type Tagged } from "./client";
 import { pilot, trial } from "./mode";
 import { offerOf } from "./preferences";
 
@@ -193,7 +193,8 @@ export const pastQuery = queryOptions({
 
 export const sourcesQuery = queryOptions({
   queryKey: ["sources"],
-  queryFn: ({ signal }) => requests.sources(signal),
+  queryFn: ({ signal, client }) => requests.sources(client.getQueryData<Tagged<Sources>>(["sources"]), signal),
+  select: ({ data }) => data,
   refetchInterval: poll,
 });
 
