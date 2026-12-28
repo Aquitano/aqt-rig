@@ -6,6 +6,11 @@ use crate::command::{Command, Operands, Text, completed};
 use crate::outcome::{Answer, Failure};
 use crate::session::Session;
 
+const POWERSHELL_WORD: &str = "$element = $commandElements[$i]";
+const POWERSHELL_FLAGS: &str = "
+            if ($element.Value -in '--repo', '--home') { $i++; continue }
+            if ($element.Value -match '^--(repo=|home=|json$|no-color$)') { continue }";
+
 #[derive(clap::Args)]
 pub struct Completion {}
 
@@ -30,6 +35,8 @@ Add the line for your shell to the file it reads when it starts:
         // clap_complete 4.6 spells a program name with a dash in two ways for bash, which then finds no
         // command below it.
         let script = String::from_utf8_lossy(&script).replace("aqt__subcmd__rig", "aqt__rig");
+        // Its PowerShell script stops at the first flag, so it would miss a command after `--repo <folder>`.
+        let script = script.replace(POWERSHELL_WORD, &[POWERSHELL_WORD, POWERSHELL_FLAGS].concat());
         Ok(Box::new(Text(script)))
     }
 }

@@ -65,6 +65,11 @@ curl https://mise.run | sh
 
 ```powershell
 winget install jdx.mise
+```
+
+Then open a new terminal, which finds `mise`:
+
+```powershell
 mise use -g --pin github:Aquitano/aqt-rig@latest
 mise exec -- aqt-rig init <git-url>
 ```
