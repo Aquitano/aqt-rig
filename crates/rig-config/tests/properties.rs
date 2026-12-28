@@ -10,7 +10,7 @@ use rig_config::{Machine, machine_file};
 const CASES: u64 = 400;
 
 /// Text that YAML reads as something else, folds, trims or has to escape.
-const PIECES: [&str; 36] = [
+const PIECES: [&str; 37] = [
     "work",
     "on",
     "off",
@@ -46,6 +46,7 @@ const PIECES: [&str; 36] = [
     "| ",
     "{[,",
     "\u{1f600}\u{2028}\u{85}",
+    "\u{2029}",
     "\u{feff}\u{7f}\u{1}",
 ];
 
