@@ -147,6 +147,9 @@ impl Entry {
         let defined = (self.define)(clap::Command::new(self.name()));
         let flags = flags_of(&defined).into_iter().filter(|arg| !arg.is_hide_set()).cloned();
         let flags = flags.map(|arg| match arg.get_long().map_or(&[][..], words_of) {
+            [] if arg.get_long().is_some_and(|flag| flag.ends_with("-file")) => {
+                arg.value_hint(ValueHint::FilePath)
+            }
             [] if arg.get_action().takes_values() => arg.value_hint(ValueHint::Other),
             [] => arg,
             words => arg.value_parser(words.to_vec()),
