@@ -72,8 +72,7 @@ fn answer(mut stream: TcpStream, heard: &Mutex<Vec<Request>>) {
         "/slow" => return thread::sleep(Duration::from_secs(30)),
         _ => "500 Internal Server Error",
     };
-    let length = if path == "/204" { "" } else { "Content-Length: 0\r\n" };
-    let _ = write!(stream, "HTTP/1.1 {status}\r\n{length}Connection: close\r\n\r\n");
+    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
 fn http(variables: &[(&str, &str)]) -> Http {

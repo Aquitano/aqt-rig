@@ -38,7 +38,7 @@ fn an_unexpected_executable_never_becomes_the_global_release() {
     };
     let result = upgrade.install(&Release::new("0.13.0").unwrap());
     assert!(matches!(result, Err(SelfUpgradeError::OtherRelease { .. })), "{result:?}");
-    assert!(!programs.lines().iter().any(|line| line.starts_with("mise use ")));
+    assert!(!programs.ran.borrow().iter().any(|line| line.starts_with("mise use ")));
 }
 
 #[test]
@@ -71,5 +71,5 @@ fn a_scheduled_install_keeps_a_newer_release_selected_during_the_download() {
         upgrade.follow(&Release::new("0.13.0").unwrap(), &Pin::parse(">=0.13.0").unwrap()).unwrap();
     assert_eq!(installed.release.to_string(), "0.14.0");
     assert_eq!(installed.binary, selected.join("aqt-rig"));
-    assert!(!programs.lines().iter().any(|line| line.starts_with("mise use ")));
+    assert!(!programs.ran.borrow().iter().any(|line| line.starts_with("mise use ")));
 }
