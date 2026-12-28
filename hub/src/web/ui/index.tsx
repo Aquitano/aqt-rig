@@ -348,7 +348,7 @@ export function CopyButton({
         if (shortcut && !detail) {
           say("Copied for an agent");
         }
-      })}
+      }, () => say("The browser did not allow to copy this", true))}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
       {shown && name}

@@ -17,6 +17,7 @@ import {
   sectionOf,
   arrived,
   trial,
+  message,
   undoNotice,
   closeSearch,
   useBackCloses,
@@ -91,8 +92,9 @@ function Notices() {
     return null;
   }
   const texts = (
-    // Drawn anew for each message, because only a popover that opens lies over the panels opened before it.
-    <div key={`${newest.about} ${newest.until}`} ref={(element) => element?.showPopover()} popover="manual" role="status" className="toast">
+    // Drawn anew for each message, because only a popover that opens lies over the panels opened before it. A window that
+    // closes as another opens takes the messages with it for a moment, until carryNotice moves them.
+    <div key={`${newest.about} ${newest.until}`} ref={(element) => void (element?.isConnected && element.showPopover())} popover="manual" role="status" className="toast">
       {notices.map((notice) => (
         <p key={notice.about} className={notice.bad ? "red" : undefined}>
           {notice.text}
@@ -108,6 +110,20 @@ function Notices() {
   // The browser lets nobody press what lies outside an open panel, so there the buttons go into it.
   const over = notices.some(({ undo }) => undo) && [...document.querySelectorAll("dialog[open]")].at(-1);
   return over ? createPortal(texts, over) : texts;
+}
+
+/** In place of the page after an error in the dashboard itself, which would otherwise leave it blank. */
+export function Broken({ error }: { error: unknown }) {
+  return (
+    <section className="unavailable" role="alert">
+      <Layers />
+      <h2>The dashboard stopped working</h2>
+      <p>Your machines and jobs go on without it. Reload the page to continue. The error was: {message(error)}</p>
+      <button type="button" className="action" onClick={() => location.reload()}>
+        <Refresh /> Reload
+      </button>
+    </section>
+  );
 }
 
 /** What to check when the hub has not answered once since the page opened. */

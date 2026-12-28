@@ -15,7 +15,7 @@ import { Settings } from "./features/settings/settings";
 import { home, paths, queryClient, searchKeys, type Page, type Search } from "./hub";
 import { sourcesQuery } from "./hub/state";
 import { pages } from "./routes/pages";
-import { Shell } from "./routes/root";
+import { Broken, Shell } from "./routes/root";
 
 declare module "@tanstack/react-router" {
   interface Register {
@@ -34,6 +34,7 @@ function parseSearch(search: string) {
 
 const root = createRootRoute({
   component: Shell,
+  errorComponent: Broken,
   notFoundComponent: () => <Navigate to={paths[home]} replace />,
   validateSearch: (search): Search => Object.fromEntries(searchKeys.map((key) => [key, text(search[key])])),
 });
