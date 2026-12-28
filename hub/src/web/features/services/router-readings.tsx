@@ -75,7 +75,7 @@ export function RouterReadings() {
           </Detail>
         </>
       ) : (
-        <Detail name="Model API key">{catalog?.auth ? "Configured" : "None supplied"}</Detail>
+        <Detail name="Model API key">{catalog?.auth ? "Configured" : "None, and the list loads without one"}</Detail>
       )}
       {catalog?.panel && (
         <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>

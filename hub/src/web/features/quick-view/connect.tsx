@@ -223,6 +223,11 @@ function Issued({
         )}
       </div>
       <small role="status" className={`tw:mt-2 tw:mb-4 tw:block ${saved ? "" : "tw:text-amber"}`}>
+        {!managed && (
+          <span className="tw:mb-2 tw:block tw:text-muted">
+            {kind}.json says where the hub is and reads {kind}.token beside it.{!worker && " rig-hub.cjs is the CLI."}
+          </span>
+        )}
         {saved
           ? "Token saved."
           : copy === "blocked"
@@ -371,7 +376,7 @@ function Enroll({
       <p className="explain">
         {worker
           ? "The token lets the machine send its readings and Rig reports. Running jobs on it is optional."
-          : "A CLI token can view, queue and cancel jobs on your fleet. Give each computer or agent its own."}
+          : "A CLI token can view, send and cancel jobs on your fleet. Give each computer or agent its own."}
       </p>
       <label className="field tw:mb-2">
         {worker ? "Machine ID" : "Name"}

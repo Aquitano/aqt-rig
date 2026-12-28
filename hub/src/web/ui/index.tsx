@@ -378,7 +378,7 @@ export function Twice({ ask, act, busy, className, children, label }: {
     if (!asked) {
       return;
     }
-    const timer = setTimeout(() => setAsked(false), 6000);
+    const timer = setTimeout(() => setAsked(false), 15_000);
     return () => clearTimeout(timer);
   }, [asked]);
   return (

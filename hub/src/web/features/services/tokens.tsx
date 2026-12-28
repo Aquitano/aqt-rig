@@ -79,7 +79,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", by: (m) => m.modelId, cell: (m) => <b>{m.modelId}</b> },
-  { label: "Sent through", by: (m) => m.route, cell: (m) => (m.route === "cliproxy" ? "CLIProxyAPI" : (m.route ?? absent)) },
+  { label: "Proxy", by: (m) => m.route, cell: (m) => (m.route === "cliproxy" ? "CLIProxyAPI" : (m.route ?? absent)) },
   { label: "Requests", numeric: true, by: (m) => m.requests, cell: (m) => number(m.requests) },
   { label: "Input", numeric: true, by: (m) => m.inputTokens, cell: (m) => number(m.inputTokens) },
   { label: "Output", numeric: true, by: (m) => m.outputTokens, cell: (m) => number(m.outputTokens) },

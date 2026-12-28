@@ -192,6 +192,7 @@ function Forge({ m }: { m: Device }) {
       <section>
         <h3>Forge</h3>
         <p>Takes no jobs. Add a project and named jobs to its worker config to use it for Forge.</p>
+        <button type="button" hidden data-key="p" onClick={() => say(`${m.name} takes no jobs, so there is nothing to pause`)} />
       </section>
     );
   }
