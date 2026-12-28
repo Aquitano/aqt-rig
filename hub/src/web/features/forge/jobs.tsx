@@ -673,34 +673,17 @@ function JobTimes({ job }: { job: Job }) {
 
 /** Which machines could take a queued job, and what keeps each of them from it now. */
 function Wait({ job }: { job: Job }) {
-  const { workload, setMachineId, devices, submit, cancel } = useHub();
+  const { workload, setMachineId, devices, submit } = useHub();
   // The dashboard cannot send a patch again.
   const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices.filter(({ name }) => name !== job.pin));
   const moving = useMutation({
     mutationFn: async () => {
-      if ((await requests.job(job.id)).state !== "queued") {
-        throw new Error("It no longer waits, so it was not sent again.");
-      }
-      // Sent first, so a hub that refuses the new job leaves the old one in the queue.
-      const sentTo = await submit(job);
+      const sentTo = await submit(job, null, job.id);
       const undo = async () => {
-        if ((await requests.job(sentTo)).finished !== null) {
-          throw new Error(`It already ended, so it was not sent to ${job.pin} again.`);
-        }
-        await submit(job, job.pin);
-        await cancel(sentTo).catch((error: unknown) => {
-          throw new Error(`It waits for ${job.pin} again, but the job sent to any machine goes on. ${message(error)}`);
-        });
+        await submit(job, job.pin, sentTo);
         return `It waits for ${job.pin} again`;
       };
-      try {
-        // It can have started while the new one was sent.
-        const state = await cancel(job.id);
-        const became = state === "cancelled" ? "is cancelled" : `had already started and ${state === "cancelling" ? "is being cancelled" : "ended"}`;
-        say(`Sent to any machine. The job for ${job.pin} ${became}`, false, state === "cancelled" && offersAgain(job, devices) ? () => act(undo) : undefined, sentTo);
-      } catch (error) {
-        say(`Sent to any machine, but the job for ${job.pin} may still run. ${message(error)}`, true);
-      }
+      say(`Sent to any machine instead of ${job.pin}`, false, offersAgain(job, devices) ? () => act(undo) : undefined, sentTo);
     },
   });
   const offers = takers(job, workload.workers);

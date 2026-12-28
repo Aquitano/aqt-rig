@@ -312,7 +312,7 @@ export function createApp({
       apply(await body(c, schema));
       return c.body(null, 204);
     });
-  change("/api/revoke", clientRef, ({ id, kind }) => store.revoke(kind, id));
+  change("/api/revoke", clientRef, ({ id, kind, token }) => store.revoke(kind, id, token));
   change("/api/reserve", reservation, ({ id, reserved }) => store.reserve(id, reserved));
   change("/api/approve", approval, ({ id, project, approved }) => store.approve(id, project, approved));
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));

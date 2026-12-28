@@ -19,6 +19,7 @@ import {
   type ReportEvent,
   type ReportRejection,
   type Rig,
+  type Submission,
 } from "../contract/index.ts";
 import { agentLabels, issues } from "../domain/fleet.ts";
 import { Conflict, Invalid, NotFound } from "./errors.ts";
@@ -103,8 +104,12 @@ export function openStore(file: string, clock: Clock = Date.now) {
     return row && { id: String(row.id), kind: String(row.kind) };
   }
 
-  function revoke(kind: string, id: string) {
-    sql("DELETE FROM clients WHERE kind=? AND id=?").run(kind, id);
+  function revoke(kind: string, id: string, token?: string) {
+    const hash = token === undefined ? null : digest(token);
+    const { changes } = sql("DELETE FROM clients WHERE kind=? AND id=? AND hash=coalesce(?,hash)").run(kind, id, hash);
+    if (hash && !changes) {
+      throw new Conflict({ message: `The token of ${id} was already revoked` });
+    }
     if (kind === "worker") {
       sql("UPDATE machines SET seen=NULL, info=NULL, observed=NULL, rejection=NULL WHERE id=?").run(id);
       sql("DELETE FROM inventories WHERE id=?").run(id);
@@ -429,7 +434,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     hosts,
     host,
     agents,
-    submit: queue.submit,
+    submit: (input: Submission) => transaction(() => queue.submit(input)),
     runners: queue.runners,
     claim: queue.claim,
     getJob: queue.getJob,

@@ -3,7 +3,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import type { ClientRef } from "../../../contract";
 import { offline, reportsOnly } from "../../../domain/fleet";
-import { message, paths, queryClient, requests, useHub, useTheme, type Page, type Theme } from "../../hub";
+import { hideNotice, message, paths, queryClient, requests, useHub, useTheme, type Page, type Theme } from "../../hub";
 import { Badge, Code, download, Modal } from "../../ui";
 import { Bars, Bot, Branch, Download, Network, pageIcons, Plus, Prompt, type Icon } from "../../ui/icons";
 import { ago, standing } from "../shared";
@@ -124,6 +124,9 @@ function RevokeDialog({ client, close }: { client: ClientRef; close: () => void 
     },
     onSuccess: () => {
       close();
+      if (client.kind === "worker") {
+        hideNotice(client.id);
+      }
       // The dialog hands focus back to the button that opened it, and that button leaves with its row.
       requestAnimationFrame(() => {
         if (document.activeElement === document.body) {

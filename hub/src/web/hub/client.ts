@@ -134,7 +134,7 @@ export const requests = {
   timeline: (session: string, input: Omit<typeof timelineQuery.Encoded, "id"> = {}, signal?: AbortSignal) =>
     get("timeline", `traces/${id(session)}/timeline${query(input)}`, timeline, signal),
   submit: (input: Submission) => post("submit", "jobs", input, jobDetail),
-  cancel: (job: string) => post("cancel", `jobs/${id(job)}/cancel`, {}, jobDetail),
+  cancel: (job: string) => post("cancel", `jobs/${id(job)}/cancel`, {}),
   reserve: (input: typeof reservation.Type) => post("reserve", "reserve", input),
   approve: (input: typeof approval.Type) => post("approve", "approve", input),
   proposeEdit: (input: Edit) => post("proposeEdit", "config/pr", input, change),

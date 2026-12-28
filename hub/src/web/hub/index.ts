@@ -1,4 +1,4 @@
-export { message, requests, type Tagged } from "./client";
+export { HubError, message, requests, type Tagged } from "./client";
 export { useNow } from "./clock";
 export { searchKeys, useBackCloses, useFilter, type Search } from "./navigation";
 export { home, mac, pageAt, paths, pilot, sectionOf, trial, type Page } from "./mode";

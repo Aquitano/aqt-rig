@@ -204,6 +204,13 @@ export function jobQueue(sql: Statements, clock: Clock) {
     if (!compatible) {
       throw new Unprocessable({ message: "No worker advertises that project and job" });
     }
+    if (input.replaces) {
+      // One that a worker took goes on until that worker hears of its end, and would run beside the new one.
+      if (getJob(input.replaces).state !== "queued") {
+        throw new Conflict({ message: "The job no longer waits, so it was not sent again" });
+      }
+      cancel(input.replaces);
+    }
     const id = randomUUID();
     const patch = Buffer.from(input.patch, "base64");
     sql("INSERT INTO jobs(id, project, task, [commit], pin, patch, bytes, created) VALUES(?,?,?,?,?,?,?,?)").run(

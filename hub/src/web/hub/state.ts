@@ -5,6 +5,7 @@ import type { BadgeChoice, Job } from "../../contract";
 import { device } from "../../domain/fleet";
 import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
+import { offerOf } from "./preferences";
 
 /** What opens over any page without changing the address. */
 const panels = ["Connect", "New CLI token", "Send job", "Search", "Shortcuts"] as const;
@@ -94,8 +95,12 @@ export const say = (text: string, bad = false, undo?: () => void, about = text) 
 /** Shows the messages again once a panel opened or closed, because they must lie in the topmost one to be seen and pressed. */
 export const carryNotice = () => useSession.setState(({ notices }) => (notices.length ? { notices: [...notices] } : {}));
 
-/** Takes away the message about something, also when that is settled, such as the Undo of a job that was cancelled. */
-export const hideNotice = (about: string) => useSession.setState(({ notices }) => ({ notices: notices.filter((notice) => notice.about !== about) }));
+/**
+ * Takes away the message about something, also when that is settled, such as the Undo of a job that was cancelled. With a
+ * revoked machine go those about its projects, or their Undo would approve one on the next machine of that name.
+ */
+export const hideNotice = (about: string) =>
+  useSession.setState(({ notices }) => ({ notices: notices.filter((notice) => notice.about !== about && !notice.about.startsWith(offerOf(about, ""))) }));
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
 export function act(run: () => Promise<string>, undo?: () => Promise<string>, about?: string) {

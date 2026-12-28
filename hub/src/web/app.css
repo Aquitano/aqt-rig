@@ -558,10 +558,11 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
   .collapsed .find, .collapsed .sidebar nav :is(a, button) { position: relative; justify-content: center; padding: 0 }
   .collapsed .sidebar h2 + a { margin-top: 15px }
   .collapsed .sidebar h2 + a::before { content: ""; position: absolute; inset: -8px 6px auto; border-top: 1px solid var(--line) }
-  .collapsed .sidebar .count { position: absolute; top: 0; left: 25px; margin: 0; font-size: 10px; line-height: 12px }
+  .collapsed .sidebar .count { position: absolute; top: 0; right: -6px; min-width: 17px; margin: 0; font-size: 10px; line-height: 12px }
   /* The name beside the icon. It is fixed, so a sidebar that scrolls in a low window does not cut it. */
+  .collapsed .sidebar [data-name]:is(:hover, :focus-visible) { anchor-name: --icon; anchor-scope: --icon }
   .collapsed .sidebar [data-name]:is(:hover, :focus-visible)::after {
-    content: attr(data-name) / ""; position: fixed; left: calc(var(--side) + 2px); z-index: 1; padding: 4px 9px; border: 1px solid var(--track);
+    content: attr(data-name) / ""; position: fixed; position-anchor: --icon; top: anchor(top); left: calc(var(--side) + 2px); z-index: 1; padding: 4px 9px; border: 1px solid var(--track);
     border-radius: 6px; background: var(--surface); color: var(--text); font-size: var(--fs-s); white-space: nowrap; pointer-events: none;
   }
 }
