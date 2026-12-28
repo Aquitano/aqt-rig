@@ -21,16 +21,15 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { act, dismiss, flipped, message, offerOf, requests, say, useHub } from "../../hub";
+import { act, dismiss, flipped, message, offerOf, requests, say, useDismissed, useHub } from "../../hub";
 import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
-import { ran } from "../forge/jobs";
+import { ran, stateOf } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, reportQuery, seen, Since, standing } from "../shared";
 import { span, stamp } from "../time";
 import {
   applyStates,
   holdOf,
-  jobStates,
   managerOutcomes,
   named,
   pinVerdicts,
@@ -152,13 +151,14 @@ function Vitals({ m }: { m: Device }) {
 }
 
 function Run({ job, children }: { job: Job; children: ReactNode }) {
-  const { setJobId } = useHub();
+  const { setJobId, jobs } = useHub();
+  const { label, tone } = stateOf(job, jobs, useDismissed());
   return (
     <button type="button" className="run" data-opens={job.id} onClick={() => setJobId(job.id)}>
       <strong>
         {job.project} · {job.task}
       </strong>
-      <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
+      <span className={tone}>{label}</span>
       {children}
       <ChevronRight size={14} />
     </button>
@@ -220,7 +220,7 @@ function Forge({ m }: { m: Device }) {
       <h4>Last jobs</h4>
       {past.slice(0, 5).map((job) => (
         <Run key={job.id} job={job}>
-          <span>{ago(now, job.finished)}</span>
+          <span>{ago(now, job.created)}</span>
         </Run>
       ))}
       {!past.length && <p>None of Forge’s newest finished jobs ran here. Older ones are under All jobs in Forge.</p>}
@@ -236,16 +236,12 @@ function useApproval(id: string) {
       // A project just withdrawn is a decision made, not one that waits.
       dismiss(offerOf(id, project), !approved);
       refresh();
-      if (!approved) {
-        // Its waiting jobs may be cancelled by now, and approving it again would not bring them back.
-        say(`${id} takes no more jobs of ${project}`);
-        return;
-      }
-      say(`Approved ${project} on ${id}`, false, () =>
+      say(approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}`, false, () =>
         act(async () => {
-          await requests.approve({ id, project, approved: false });
+          await requests.approve({ id, project, approved: !approved });
+          dismiss(offerOf(id, project), false);
           refresh();
-          return `${project} waits for approval on ${id} again`;
+          return approved ? `${project} waits for approval on ${id} again` : `${id} takes jobs of ${project} again`;
         }),
       );
     },

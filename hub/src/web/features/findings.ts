@@ -67,7 +67,7 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
   if (isOldRig(finding)) {
     return {
       next: "This upgrades a Rig that mise installed. The timer keeps the path of the old one, so it goes off before and on after. If you installed Rig another way, replace the second line with that.",
-      run: "aqt-rig timer off\nmise use -g --pin github:Aquitano/aqt-rig@0.6.0\naqt-rig --version\naqt-rig timer on",
+      run: "aqt-rig timer off\nmise use -g --pin github:Aquitano/aqt-rig@latest\naqt-rig --version\naqt-rig timer on",
     };
   }
   if (code === "offline") {

@@ -77,7 +77,7 @@ export const verdicts = {
 
 export const reportStates = {
   none: word("No report yet", "muted"),
-  accepted: word("Accepted"),
+  accepted: word("Received"),
   stale: word("Overdue", "amber"),
   failed: word("Collection failed", "red"),
   rejected: word("Rejected", "red"),

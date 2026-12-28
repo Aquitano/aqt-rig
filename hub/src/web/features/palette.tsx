@@ -182,6 +182,7 @@ function useEntries(): Array<Entry> {
       key: "theme",
       icon: light ? <Moon /> : <Sun />,
       label: light ? "Use dark theme" : "Use light theme",
+      words: "dark light mode",
       kind: "Action",
       note: "",
       go: () => setTheme(light ? "dark" : "light"),
@@ -323,12 +324,20 @@ function useEntries(): Array<Entry> {
         warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
         typed: true,
         go: () =>
-          act(async () => {
-            await requests.approve({ id: machine.name, project, approved: false });
-            dismiss(offerOf(machine.name, project));
-            refresh();
-            return `${machine.name} takes no more jobs of ${project}`;
-          }),
+          act(
+            async () => {
+              await requests.approve({ id: machine.name, project, approved: false });
+              dismiss(offerOf(machine.name, project));
+              refresh();
+              return `${machine.name} takes no more jobs of ${project}`;
+            },
+            async () => {
+              await requests.approve({ id: machine.name, project, approved: true });
+              dismiss(offerOf(machine.name, project), false);
+              refresh();
+              return `${machine.name} takes jobs of ${project} again`;
+            },
+          ),
       })),
     ),
   ];
@@ -452,7 +461,7 @@ export function Palette({ close }: { close: () => void }) {
             <span className={asked === entry.key ? "amber" : undefined}>{asked === entry.key ? entry.confirm : entry.label}</span>
             <small>
               {entry.tone && <i className={`dot ${entry.tone}`} />}
-              {asked === entry.key ? [entry.warning ?? entry.note, again].join(" · ") : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
+              {asked === entry.key ? `${(entry.warning ?? entry.note).replace(/\.$/, "")} · ${again}` : [words.length > 0 && entry.kind, entry.note].filter(Boolean).join(" · ")}
             </small>
           </li>
         ))}

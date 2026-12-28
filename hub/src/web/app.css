@@ -150,6 +150,7 @@ nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .readout { width: 100%; display: flex; gap: 7px; align-items: baseline; font-size: 14px; color: var(--muted); line-height: 1.1; letter-spacing: -.02em; white-space: nowrap }
 .readout b { font-size: 28px; font-weight: 600; letter-spacing: -.035em }
 .readout b:not([class]) { color: var(--text) }
+button.metric:focus-visible { border-radius: 6px; outline-offset: 5px }
 button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .meter { margin-left: auto; align-self: center }
 .meter { display: flex; gap: 3px; height: 22px }
@@ -469,6 +470,7 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .bar > span { display: flex; align-items: center; gap: 7px; font-size: var(--fs-s); transition: color .3s }
 .bar > span .dot { width: 6px; height: 6px }
 .bar > p { margin: 0 0 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); color: var(--muted) }
+.bar .icon-btn:focus-visible { outline-offset: -2px }
 .bar > div { display: flex; gap: 2px; margin: 0 -6px 0 auto }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
 .wordmark .mark { width: 22px; height: 22px }
@@ -476,6 +478,8 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .find:hover { background: var(--current) }
 .toast button { margin-left: 12px; color: var(--blue); font-weight: 550 }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
+/* A message on a wide screen takes the place of the line about the view. */
+@media (min-width: 1001px) { body:has(.toast) .bar > p { visibility: hidden } }
 /* Beside a panel, or in it above its footer where nothing is left beside it. */
 body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; width: max-content; max-width: 90vw }
 /* The pages stay in reach on a phone. The row with the name scrolls away. */
@@ -589,7 +593,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .icon-btn { min-width: 40px }
   .issue, .link-row, .services button, .run, .queues a { min-height: 40px }
   .bar { flex-wrap: wrap; row-gap: 0; min-height: 52px; height: auto; padding-inline: 18px 8px }
-  .bar > p { order: 1; flex: 0 0 100%; margin: -8px 0 10px; white-space: normal }
+  .bar > p { order: 1; flex: 0 0 100%; margin: -2px 0 10px; white-space: normal }
   .bar > div { margin-right: 0 }
   h1 { font-size: 20px; letter-spacing: -.02em }
   h2 { font-size: 17px }
@@ -638,7 +642,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .offer { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 12px }
   .offer > span:nth-child(2) { grid-area: 2 / 1 / 3 / -1 }
   .offer > .twice { grid-column: 3 }
-  .run { gap: 2px 10px; flex-wrap: wrap }
+  .run { gap: 2px 10px; flex-wrap: wrap; padding-block: 8px }
   .run > .inline:first-child { flex: 1 0 100% }
   .run > .inline:first-child + span { flex: 1; padding-left: 29px; text-align: left }
   .fleet-cards button { gap: 10px; padding: 12px }

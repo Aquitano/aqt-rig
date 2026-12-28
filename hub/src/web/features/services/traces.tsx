@@ -5,7 +5,7 @@ import { useFilter, useForgotten, useHub } from "../../hub";
 import { CopyButton, Detail, Metric, Sheet } from "../../ui";
 import { isText, narrowHidden, Records } from "../records";
 import { ago, Search } from "../shared";
-import { stamp } from "../time";
+import { momentOf, stamp } from "../time";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
@@ -79,7 +79,7 @@ export function Traces() {
                 <button type="button" aria-haspopup="dialog" title={s.projectKey ?? undefined}>
                   {s.projectKey || s.id.slice(0, 10)}
                 </button>
-                <small>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</small>
+                <small>{[s.gitBranch || (s.projectKey && s.id.slice(0, 10)), momentOf(Date.parse(s.startedAt))].filter(Boolean).join(" · ")}</small>
               </>
             ),
           },
@@ -115,7 +115,7 @@ export function Traces() {
         <p className="more muted">
           {needle ? `${sessions.length} of ${data.sessions.length} sessions` : `${data.sessions.length} sessions`}
           {/* The hub asks Turnstash for the newest 50. */}
-          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}
+          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}. Argus reads no titles or messages, so open one in Turnstash for its text.
         </p>
       ) : (
         <p className="empty">No matching sessions.</p>

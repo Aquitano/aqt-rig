@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Sources } from "../../contract";
-import { mac, sectionOf, setPanel, useHub, type Page } from "../hub";
+import { mac, say, sectionOf, setPanel, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, notePress } from "../ui/origin";
 import { modelViews } from "./services/models";
@@ -78,6 +78,9 @@ export function useShortcuts() {
         }
       } else {
         const button = over?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+        if (!over && "repc".includes(key) && document.activeElement?.closest("[data-opens]")) {
+          say(`${key.toUpperCase()} works in an open entry. Press Enter first.`);
+        }
         if (!button || event.repeat) {
           return;
         }

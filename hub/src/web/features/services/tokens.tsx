@@ -14,10 +14,10 @@ import { Unavailable } from "./unavailable";
 
 type Cost = NonNullable<Turnstash["subscriptions"]>[number]["planCosts"][number];
 
-/** Costs added up per currency, such as "EUR 6.10 + USD 6.60". */
+/** Costs added up per currency, such as "€6.10 + $6.60". */
 function money(costs: ReadonlyArray<Cost>, digits = 2) {
   return Array.from(groupBy(costs, (cost) => cost.currency), ([currency, list]) =>
-    total(list, (cost) => cost.amount).toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "code", minimumFractionDigits: digits, maximumFractionDigits: digits }),
+    total(list, (cost) => cost.amount).toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "symbol", minimumFractionDigits: digits, maximumFractionDigits: digits }),
   ).join(" + ");
 }
 
