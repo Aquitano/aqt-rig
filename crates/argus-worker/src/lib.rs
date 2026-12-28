@@ -15,6 +15,7 @@ mod service;
 mod telemetry;
 mod work;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub use host::Host;
@@ -23,3 +24,15 @@ pub use work::{Setup, StartError, Stop, Timing, Worker};
 
 /// Takes each line for whoever looks after the worker. No line holds the token or what a job wrote.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// What was wrong the last time. A trouble that lasts is logged once.
+#[derive(Default)]
+struct Lasting(BTreeSet<String>);
+
+impl Lasting {
+    fn now(&mut self, troubles: impl IntoIterator<Item = String>, log: &Log) {
+        let troubles = BTreeSet::from_iter(troubles);
+        troubles.difference(&self.0).for_each(|trouble| log(trouble));
+        self.0 = troubles;
+    }
+}

@@ -374,6 +374,48 @@ fn a_changed_config_counts_at_the_next_heartbeat_and_a_broken_one_ends_offers() 
 }
 
 #[test]
+fn a_project_without_a_commit_is_logged_once_until_it_had_one_or_the_config_changed() {
+    let machine = Machine::new();
+    let head = machine.repo().join(".git").join("HEAD");
+    let (there, missing) = (fs::read(&head).unwrap(), "ref: refs/heads/missing\n");
+    fs::write(&head, missing).unwrap();
+    let hub = Hub::start(hands_out(Vec::new()));
+    machine.configure(&hub, &["prints"]);
+    let _worker = machine.run();
+    let logged_after = |beats| {
+        (0..beats).for_each(|_| drop(hub.next_beat()));
+        machine.log.lock().unwrap().clone()
+    };
+    let skipped = "skip project demo: no readable HEAD";
+    assert_eq!(logged_after(12), [skipped]);
+
+    fs::write(&head, there).unwrap();
+    hub.wait("an offer", |seen| {
+        (!seen.last()?.body["offers"].as_array()?.is_empty()).then_some(())
+    });
+    fs::write(&head, missing).unwrap();
+    assert_eq!(logged_after(6), [skipped; 2]);
+
+    machine.configure(&hub, &["prints", "fails"]);
+    assert_eq!(logged_after(6), [skipped; 3]);
+}
+
+#[test]
+fn output_the_hub_does_not_take_is_logged_once() {
+    let machine = Machine::new();
+    let mut others = hands_out(vec![machine.job(1, "sleeps")]);
+    let hub = Hub::start(move |request| {
+        if request.is("output") { Answer::Status(503, "", String::new()) } else { others(request) }
+    });
+    machine.configure(&hub, &["sleeps"]);
+    let _worker = machine.run();
+    hub.wait("more than ten tries", |seen| {
+        (seen.iter().filter(|request| request.is("output")).count() > 10).then_some(())
+    });
+    assert_eq!(machine.logged(), "00000001-0000-4000-8000-000000000000/output: 503");
+}
+
+#[test]
 fn a_new_worker_leaves_an_unconfirmed_job_folder() {
     let machine = Machine::new();
     let hub = Hub::start(hands_out(Vec::new()));
