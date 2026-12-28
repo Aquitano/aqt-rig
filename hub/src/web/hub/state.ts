@@ -15,7 +15,7 @@ export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecti
 type Session = {
   panel: Panel | null;
   /** What an action from the search did, or why it failed. */
-  notice: { text: string; bad: boolean } | null;
+  notice: { text: string; bad: boolean; undo?: () => void } | null;
   revision: number;
   /** A badge the operator chose that the hub has not confirmed yet, by machine. It shows at once, in every view. */
   badges: Record<string, { choice: BadgeChoice | null }>;
@@ -41,12 +41,12 @@ export function toggleSearch() {
 }
 
 /** Says for a moment what became of an action whose result may be out of sight. */
-export const say = (text: string, bad = false) => useSession.setState({ notice: { text, bad } });
+export const say = (text: string, bad = false, undo?: () => void) => useSession.setState({ notice: { text, bad, undo } });
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
-export function act(run: () => Promise<string>) {
+export function act(run: () => Promise<string>, undo?: () => Promise<string>) {
   run().then(
-    (done) => say(done),
+    (done) => say(done, false, undo && (() => act(undo))),
     (error: unknown) => say(message(error), true),
   );
 }
@@ -57,7 +57,7 @@ export function useNotice() {
     if (!notice) {
       return;
     }
-    const timer = setTimeout(() => useSession.setState({ notice: null }), notice.bad ? 9000 : 4000);
+    const timer = setTimeout(() => useSession.setState({ notice: null }), notice.bad || notice.undo ? 9000 : 4000);
     return () => clearTimeout(timer);
   }, [notice]);
   return notice;

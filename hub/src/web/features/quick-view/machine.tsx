@@ -20,8 +20,8 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { message, requests, say, useHub } from "../../hub";
-import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
+import { dismiss, message, offerOf, requests, say, useHub } from "../../hub";
+import { aliveSince, cause, memoryWarning, presentation, remedy, topMemory } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, standing } from "../shared";
@@ -82,16 +82,21 @@ function Findings({ m }: { m: Device }) {
 }
 
 function MemoryWarning({ m }: { m: Device }) {
-  const { icon: Icon, label, message } = memoryWarning(m);
+  const { now } = useHub();
+  const { icon: Icon, label, message, since } = memoryWarning(m, now);
+  const list = topMemory[m.os];
   return (
     <div className="callout amber">
       <Icon size={18} />
       <div>
         <strong>{label}</strong>
+        {since !== undefined && <small>{ago(now, since)}</small>}
         <p>{message}</p>
         <p className="next">
-          <b>Next</b> Close what uses the most memory on {m.name}{m.reserved ? "." : ", or pause new jobs until it recovers."}
+          <b>Next on {m.name}</b> {list ? "This lists what uses the most. Close what you do not need" : "Close what uses the most memory"}
+          {m.reserved ? "." : ", or pause new jobs until it recovers."}
         </p>
+        {list && <Code>{list}</Code>}
       </div>
     </div>
   );
@@ -187,7 +192,7 @@ function Forge({ m }: { m: Device }) {
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
   const manual = m.host.reserved;
   const hold = worker && holdOf(worker);
-  if (!worker && !m.host.approved?.length && !m.host.awaiting?.length) {
+  if (!worker && !m.host.approved?.length && !m.host.awaiting?.length && !m.ignored.length) {
     return (
       <section>
         <h3>Forge</h3>
@@ -222,7 +227,7 @@ function Forge({ m }: { m: Device }) {
       </div>
       {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
       <h4>Projects it takes jobs from</h4>
-      <Projects host={m.host} />
+      <Projects m={m} />
       {!!worker?.assigned.length && <h4>Runs now</h4>}
       {worker?.assigned.map((job) => (
         <Run key={job.id} job={job}>
@@ -245,6 +250,8 @@ function useApproval(id: string) {
   return useMutation({
     mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id, ...input }),
     onSuccess: (_, { project, approved }) => {
+      // A project just withdrawn is a decision made, not one that waits.
+      dismiss(offerOf(id, project), !approved);
       refresh();
       say(approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}`);
     },
@@ -275,9 +282,10 @@ function Awaiting({ host }: { host: Host }) {
           project run commands there.
         </p>
         <p className="next">
-          <b>Next</b> Argus is not told the commands. Read them in the worker config on {host.id}, then approve. To refuse, take the
-          project out of that config.
+          <b>Next</b> Argus is not told the commands. Read them in the worker config on {host.id}, then approve. Ignore takes it off
+          Needs attention on this device.
         </p>
+        <span className="choices">
         <Twice
           className="action primary"
           label={`Approve ${project}`}
@@ -287,6 +295,17 @@ function Awaiting({ host }: { host: Host }) {
         >
           Approve
         </Twice>
+        <button
+          type="button"
+          className="action"
+          onClick={() => {
+            dismiss(offerOf(host.id, project));
+            say(`Ignored. ${project} stays listed under Forge here`);
+          }}
+        >
+          Ignore
+        </button>
+        </span>
         {change.isError && change.variables.project === project && <p role="alert">{message(change.error)}</p>}
       </div>
     </div>
@@ -294,7 +313,7 @@ function Awaiting({ host }: { host: Host }) {
 }
 
 /** A worker gets jobs only for the projects the operator approved for it. */
-function Projects({ host }: { host: Host }) {
+function Projects({ m: { host, ignored } }: { m: Device }) {
   const change = useApproval(host.id);
   const offered = groupBy(host.info?.offers ?? [], (o) => o.project);
   return (
@@ -315,6 +334,24 @@ function Projects({ host }: { host: Host }) {
           </Twice>
         </div>
       ))}
+      {[...groupBy(ignored, (o) => o.project)].map(([project, offers]) => (
+        <div key={project} className="offer muted">
+          <strong>{project}</strong>
+          <Tasks offers={offers} />
+          <small>Not approved</small>
+          <button
+            type="button"
+            className="quiet"
+            onClick={(event) => {
+              const top = event.currentTarget.closest(".sheet-body");
+              dismiss(offerOf(host.id, project), false);
+              top?.scrollTo({ top: 0 });
+            }}
+          >
+            Review
+          </button>
+        </div>
+      ))}
       {change.isError && <p role="alert">{message(change.error)}</p>}
     </>
   );
@@ -323,7 +360,7 @@ function Projects({ host }: { host: Host }) {
 /** How the machine's config checkout stands against its remote. */
 function distance({ unpushed, behind }: { unpushed: number; behind: number }) {
   const parts = [unpushed && `${unpushed} to push`, behind && `${behind} to pull`].filter(Boolean);
-  return parts.length ? { label: parts.join(", "), tone: "amber" } : { label: "Up to date", tone: "" };
+  return parts.length ? { label: parts.join(", "), tone: "amber" } : { label: "None waiting", tone: "" };
 }
 
 /** A code from a report, such as `not-linked`, as words. */
@@ -386,7 +423,7 @@ function Rig({ m }: { m: Device }) {
           <Fact name="Timer" tone={timer.tone} note={rig?.timer === "on" && `every ${span(m.host.interval * 1000)}`}>
             {timer.label}
           </Fact>
-          <Fact name="Config" tone={config?.tone} note={s?.repo.branch || "Detached"}>
+          <Fact name="Commits" tone={config?.tone} note={s?.repo.branch || "Detached"}>
             {config?.label ?? absent}
           </Fact>
         </div>

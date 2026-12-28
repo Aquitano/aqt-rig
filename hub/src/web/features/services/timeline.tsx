@@ -116,7 +116,7 @@ export function Timeline({ session }: { session: Session }) {
       <div className="section-title">
         <h3>Session timeline</h3>
         <small>
-          {absent ? "Summary only" : data ? `${data.totalEvents} ${data.totalEvents === 1 ? "event" : "events"}` : ""}
+          {absent ? "Summary only" : data ? (data.items.length < data.totalEvents ? `${data.items.length} of ${data.totalEvents} events, page ${history.length + 1}` : `${data.totalEvents} ${data.totalEvents === 1 ? "event" : "events"}`) : ""}
         </small>
       </div>
       {restarted && <p role="status">The session recorded new events. The timeline starts again at page 1.</p>}

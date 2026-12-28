@@ -216,7 +216,7 @@ function Issued({
             {!worker && (
               <a className="action tw:p-[7px] tw:text-(length:--fs-s)" href="/rig-hub.cjs" download>
                 <Download size={15} />
-                rig-hub.cjs
+                Argus CLI
               </a>
             )}
           </>
@@ -225,7 +225,7 @@ function Issued({
       <small role="status" className={`tw:mt-2 tw:mb-4 tw:block ${saved ? "" : "tw:text-amber"}`}>
         {!managed && (
           <span className="tw:mb-2 tw:block tw:text-muted">
-            {kind}.json says where the hub is and reads {kind}.token beside it.{!worker && " rig-hub.cjs is the CLI."}
+            {kind}.json says where the hub is and reads {kind}.token beside it.{!worker && " The CLI is one file, rig-hub.cjs."}
           </span>
         )}
         {saved

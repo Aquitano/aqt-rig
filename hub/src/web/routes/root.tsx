@@ -84,6 +84,12 @@ function Notice() {
     notice && (
       <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
         {notice.text}
+        {/* Under an open panel the browser lets nobody press it, and the panel has the button itself. */}
+        {notice.undo && !document.querySelector("dialog[open]") && (
+          <button type="button" onClick={notice.undo}>
+            Undo
+          </button>
+        )}
       </p>
     )
   );

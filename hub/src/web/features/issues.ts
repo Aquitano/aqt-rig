@@ -120,7 +120,7 @@ export function useIssues(): Array<Issue> {
               machine,
               opens: machine.name,
               who: machine.name,
-              ...memoryWarning(machine),
+              ...memoryWarning(machine, now),
               go: () => open(machine),
             },
           ]

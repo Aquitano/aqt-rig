@@ -131,6 +131,13 @@ function memoryFull(host: Host, now: number) {
   return recent.length === 5 && recent.every((n) => n >= fullMemory);
 }
 
+/** Since when a full memory has been full. Null means longer than the hour of readings there is. */
+export function fullSince(host: Pick<Host, "readings">, now: number) {
+  const ram = usage(host, "ram", now);
+  const before = ram.findLastIndex((n) => n !== null && n < fullMemory);
+  return before < 0 ? null : (lastHour(now)[before + 1] ?? now);
+}
+
 export function io(machine: Device, now = Date.now()) {
   return minutes(machine.host, now).map((reading) => [reading?.read ?? null, reading?.write ?? null] as const);
 }
@@ -144,8 +151,11 @@ export function device(host: Host, now: number) {
   const current = age < staleAfter / 1000 ? reading : undefined;
   const os: OS = reading?.os ?? (isOS(s?.os) ? s.os : "unknown");
   const badge = badgeOf(host.id, host.badge);
+  const ignored: NonNullable<Host["awaiting"]> = [];
   return {
     host,
+    /** What it offers for projects the operator chose not to be asked about, which are then not under `awaiting`. */
+    ignored,
     name: host.id,
     os,
     arch: reading?.arch ?? "",

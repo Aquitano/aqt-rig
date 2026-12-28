@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
-import { agentLabels, device, diskUsed, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import { agentLabels, device, diskUsed, eventful, fleetReport, fullSince, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { brief, firstError } from "../src/domain/brief.ts";
-import { isIn, overdue, takers, failures, work } from "../src/domain/work.ts";
+import { isIn, heldUp, overdue, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -154,6 +154,8 @@ await test("a worker without approved offers stays listed and full while its job
   assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
 });
 
+const pinned = (pin: string | null) => ({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin });
+
 await test("a queued job names each worker that offers it and what keeps it from starting there", () => {
   const { workers } = work(
     [
@@ -164,10 +166,10 @@ await test("a queued job names each worker that offers it and what keeps it from
     [],
     stats(),
   );
-  const waits = (pin: string | null) =>
-    takers({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin }, workers).map((t) => [t.worker.machine.name, t.block]);
+  const waits = (pin: string | null) => takers(pinned(pin), workers).map((t) => [t.worker.machine.name, t.block]);
   assert.deepEqual(waits(null), [["free", null], ["battery", "battery"]]);
   assert.deepEqual(waits("battery"), [["battery", "battery"]]);
+  assert.deepEqual([heldUp(pinned(null), workers), heldUp(pinned("battery"), workers)], [false, true]);
 });
 
 await test("a job runs late once it takes clearly longer than its last three or more successful runs", () => {
@@ -360,6 +362,9 @@ void test("memory counts as nearly full after five minutes, not after one peak o
   assert.equal(full([97]), false);
   assert.equal(full([96, 96, 97]), false);
   assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
+  const since = (ram: Array<number>) => fullSince({ readings: { from: now - (ram.length - 1) * minute, read: [], write: [], busy: [], cpu: [], ram } }, now);
+  assert.equal(since([97, 60, 96, 97, 96, 98, 97]), now - 4 * minute);
+  assert.equal(since(Array.from({ length: 60 }, () => 97)), null);
 });
 
 await test("a machine paused by the operator counts as paused while it still runs a job", () => {

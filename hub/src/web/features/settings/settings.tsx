@@ -240,7 +240,7 @@ export function CommandLine() {
         {!submitters.length && <li className="group-empty">No tokens yet. The CLI needs one to reach this hub.</li>}
       </Group>
       <Group title="Downloads">
-        <Setting lead={<Prompt />} title="CLI" about="rig-hub.cjs, a single file that runs with Node 26">
+        <Setting lead={<Prompt />} title="CLI" about="Sends jobs from a terminal. One file, rig-hub.cjs, that runs with Node 26">
           <a className="action" download href="/rig-hub.cjs" aria-label="Download the CLI">
             <Download size={14} /> Download
           </a>

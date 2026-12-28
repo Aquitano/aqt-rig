@@ -2,15 +2,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
 import { act, mac, message, queryClient, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
-import { groupBy, hasFailed, offersAgain } from "../../domain/work";
+import { groupBy, hasFailed, heldUp, offersAgain } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
+import { useIssues } from "./issues";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
-import { jobStates } from "./words";
+import { jobStates, severities } from "./words";
 import { about } from "../sidebar";
 
-type Entry = { key: string; kind: "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
+type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
 
 const most = 12;
 const again = window.matchMedia("(pointer: coarse)").matches ? "Tap again to confirm" : "Enter again to confirm";
@@ -69,6 +70,34 @@ async function stop(id: string, name: string, cancel: (id: string) => Promise<vo
   say(`${name} was asked to stop and has not answered yet`, true);
 }
 
+/** Words people look for that a view does not name itself. */
+const alsoCalled: Partial<Record<Page, string>> = {
+  Overview: "home dashboard problems attention status",
+  Forge: "ci pipelines queue runs",
+  Telemetry: "cpu memory ram gpu temperature load machines",
+  Rig: "dotfiles sync conflict drift version upgrade",
+  Disk: "storage full space",
+  Agents: "claude codex mcp prompts",
+  Tokens: "cost costs price prices spend spending money usage bill plan subscription",
+  Traces: "history conversations chats cost",
+  Router: "proxy api calls latency",
+  "Machine access": "settings revoke token connect",
+  CLI: "settings terminal download token",
+  Integrations: "settings turnstash cliproxyapi github",
+  Appearance: "settings theme dark light color",
+};
+
+/** What a second Enter must confirm before a job goes to machines that take none now. */
+function warnOf(job: { project: string; task: string; commit: string; pin: string | null }, workers: Parameters<typeof heldUp>[1]) {
+  return heldUp(job, workers)
+    ? {
+        note: `${job.pin ? `${job.pin} takes no` : "No machine that offers it takes"} jobs now`,
+        confirm: `Queue ${job.project} · ${job.task} anyway?`,
+        warning: `${job.pin ?? "Every machine that offers it"} is paused or away. The job waits, and is cancelled after a day.`,
+      }
+    : null;
+}
+
 function useEntries(): Array<Entry> {
   const { open, visit, devices, jobs, workload, sources, now, refresh, reserve, submit, cancel, setJobId, setMachineId, setProject, setTraceId } = useHub();
   const [theme, setTheme] = useTheme();
@@ -85,7 +114,23 @@ function useEntries(): Array<Entry> {
     open(machine);
   };
   const light = theme === "light";
+  const issues = useIssues();
   return [
+    ...issues.map(({ key, icon: Icon, who, label, message: text, severity, go }) => ({
+      key: `problem ${key}`,
+      icon: <Icon />,
+      label: `${who}: ${label}`,
+      kind: "Problem" as const,
+      note: text,
+      words: severities[severity].label,
+      tone: severities[severity].tone,
+      typed: true,
+      go: () => {
+        setMachineId(null);
+        setJobId(null);
+        go();
+      },
+    })),
     ...devices.map((machine) => {
       const { label, tone } = standing(machine);
       return {
@@ -116,7 +161,7 @@ function useEntries(): Array<Entry> {
     ...views.map((page) => {
       const Icon = pageIcons[page];
       const parent = sectionOf[page] === page ? "" : sectionOf[page];
-      return { key: page, icon: <Icon />, kind: "View" as const, label: page, note: about[page] ?? parent, go: () => visit(page) };
+      return { key: page, icon: <Icon />, kind: "View" as const, label: page, note: about[page] ?? parent, words: alsoCalled[page], go: () => visit(page) };
     }),
     ...workload.projects.map((project) => ({
       key: `project ${project.name}`,
@@ -186,6 +231,7 @@ function useEntries(): Array<Entry> {
       kind: "Action" as const,
       label: `Send ${recipe.project} · ${recipe.label}`,
       note: `Commit ${recipe.commit.slice(0, 8)} on any free machine`,
+      ...warnOf({ ...recipe, task: recipe.label, pin: null }, workload.workers),
       typed: true,
       go: () => act(() => submit(recipe).then(() => `Sent ${recipe.project} · ${recipe.label}`)),
     })),
@@ -198,7 +244,7 @@ function useEntries(): Array<Entry> {
         kind: "Action" as const,
         note: held ? "" : pause ? "Paused by itself now. This holds it until you resume" : "Running jobs finish first",
         typed: true,
-        go: () => act(() => reserve(machine)),
+        go: () => act(() => reserve(machine), () => reserve({ ...machine, host: { ...machine.host, reserved: !held } })),
       };
     }),
     ...jobs.flatMap((job) => {
@@ -222,6 +268,7 @@ function useEntries(): Array<Entry> {
               key: `again ${job.id}`,
               icon: <Refresh />,
               label: `Run ${name} again`,
+              ...warnOf(job, workload.workers),
               go: () => act(() => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined).then(() => `Sent ${name} again`)),
             },
           ];
@@ -348,7 +395,7 @@ export function Palette({ close }: { close: () => void }) {
       </ul>
       {!found.length && (
         <p role="status">
-          Nothing matches “{query.trim()}”. The search knows machines, projects, views, actions, and recent jobs and sessions. Older jobs are under All jobs in Forge.
+          Nothing matches “{query.trim()}”. The search knows problems, machines, projects, views, actions, and recent jobs and sessions. Older jobs are under All jobs in Forge.
         </p>
       )}
     </Dialog>

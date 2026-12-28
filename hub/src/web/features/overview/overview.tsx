@@ -19,8 +19,10 @@ import { holdOf, named, reportStates, severities, syncStates, type Word } from "
 const preview = 12;
 
 function Attention() {
-  const { devices, now } = useHub();
+  const { devices, now, jobs, visit } = useHub();
   const issues = useIssues();
+  const dismissed = useDismissed();
+  const away = unsettled(jobs, [], now).filter((job) => dismissed.includes(job.id)).length;
   const [all, showAll] = useState(false);
   const firstHidden = useRef<HTMLButtonElement>(null);
   // A button for a single hidden row would take that row's place.
@@ -33,12 +35,15 @@ function Attention() {
     <section className="attention">
       <div className="section-title">
         <h2>Needs attention</h2>
-        {issues.length > 0 && (
-          <small>
-            {failing > 0 && <span className="red">{failing} failing · </span>}
-            {issues.length - failing > 0 && <span className="amber">{issues.length - failing} to check</span>}
-          </small>
-        )}
+        <small>
+          {failing > 0 && <span className="red">{failing} failing</span>}
+          {issues.length - failing > 0 && <span className="amber">{issues.length - failing} to check</span>}
+          {away > 0 && (
+            <button type="button" onClick={() => visit("Forge", "Failed")}>
+              {away} dismissed
+            </button>
+          )}
+        </small>
       </div>
       {!issues.length && (
         <p className="all-clear green">

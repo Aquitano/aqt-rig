@@ -1,5 +1,5 @@
 import type { Finding, Host, HubCode } from "../../contract";
-import { capacity, percent, type Device } from "../../domain/fleet";
+import { capacity, fullSince, percent, type Device } from "../../domain/fleet";
 import { Bot, Branch, Database, Monitor, Pulse, Wrench, type Icon } from "../ui/icons";
 
 const hub = {
@@ -99,8 +99,20 @@ export function remedy(finding: Finding, { free, reserve, sync, os, host }: Devi
 }
 
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */
-export const memoryWarning = ({ ram, memory }: Device) => ({
-  label: "Memory nearly full",
-  icon: Pulse,
-  message: `${percent(ram)} of ${capacity(memory)} in use for the last five minutes.`,
-});
+export function memoryWarning({ host, ram, memory }: Device, now: number) {
+  const since = fullSince(host, now);
+  return {
+    label: "Memory nearly full",
+    icon: Pulse,
+    message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? ", for more than an hour" : ""}.`,
+    since: since ?? undefined,
+  };
+}
+
+/** What lists the programs that use the most memory. */
+export const topMemory = {
+  linux: "ps aux --sort=-%mem | head",
+  mac: "ps aux -m | head",
+  windows: "Get-Process | Sort-Object WS -Descending | Select-Object -First 10",
+  unknown: null,
+};

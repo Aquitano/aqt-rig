@@ -193,6 +193,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .chart-caption { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line) }
 .metrics + .attention { margin-top: 26px }
 .attention .section-title { margin-bottom: 8px }
+.attention .section-title small > * + *::before { content: "·"; margin-inline: 5px; color: var(--muted) }
 .issue { display: grid; grid-template-columns: 96px minmax(0, 176px) minmax(0, 1fr) 64px 14px; gap: 14px; align-items: center; min-height: 38px; padding-block: 8px; font-size: var(--fs); text-align: left }
 .issue > :is(span:first-child, strong) { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .issue > strong { font-weight: 550; overflow-wrap: anywhere }
@@ -311,9 +312,12 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .next b { display: block }
 .for-agent { align-self: start; margin-top: -18px }
 .job-facts code { white-space: nowrap }
-.asks + .asks { margin-top: -30px }
-.asks button + button { margin-left: 8px }
-.asks { font-size: var(--fs-s); color: var(--muted); margin-block: -14px }
+/* What became of a failed job, one fact and its button to a line. */
+.stands { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; font-size: var(--fs) }
+.stands li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 7px 8px 7px 14px }
+.stands li + li { border-top: 1px solid var(--line) }
+.stands span { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px 14px; padding-right: 6px }
+.stands .action { flex: none; padding: 5px 11px; font-size: var(--fs-s) }
 .callout p { color: var(--text) }
 .callout .code { margin: 5px 0 0; color: var(--text) }
 
@@ -360,6 +364,8 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .offer > span:nth-child(2) { display: flex; flex-wrap: wrap; gap: 6px }
 .offer > .twice { grid-column: 4 }
 .twice { display: inline-flex; align-items: center; gap: 12px }
+.choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px }
+.choices:has([data-asked]) > .action { display: none }
 .callout .twice { flex-direction: row-reverse }
 .callout .twice .quiet { margin-top: 10px; color: var(--text) }
 .offer .action { padding: 5px 11px; font-size: var(--fs-s) }
@@ -464,9 +470,12 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 .wordmark .mark { width: 22px; height: 22px }
 .find { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
 .find:hover { background: var(--current) }
+.toast button { margin-left: 12px; color: var(--blue); font-weight: 550 }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
 /* Beside a panel, or in it above its footer where nothing is left beside it. */
 body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; width: max-content; max-width: 90vw }
+/* In the bar of the view, where it covers no reading. */
+@media (min-width: 1001px) { body:not(:has(dialog.sheet[open])) .toast { inset: 13px 84px auto auto; transform: none; padding-block: 7px } }
 /* The pages stay in reach on a phone. The row with the name scrolls away. */
 @media (max-width: 767px) {
   .app > header { position: sticky; top: -50px; z-index: 3; background: var(--bg) }

@@ -329,9 +329,10 @@ export function CopyButton({
       className={className}
       data-key={shortcut}
       aria-label={shown ? undefined : name}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => {
+      onClick={({ detail }) => void navigator.clipboard.writeText(text).then(() => {
         setCopied(true);
-        if (shortcut) {
+        // Its key works from anywhere in the panel, also where the button is out of sight.
+        if (shortcut && !detail) {
           say("Copied for an agent");
         }
       })}
@@ -361,8 +362,8 @@ export function download(name: string, text: string) {
 }
 
 /**
- * A button for what cannot be taken back. The first press asks, and only a second one within a few seconds acts. A held
- * key or a double click is one press.
+ * A button for what cannot be taken back. The first press asks, and only a second one acts. It asks until Escape,
+ * "Keep as is" or until the focus goes elsewhere. A held key or a double click is one press.
  */
 export function Twice({ ask, act, busy, className, children, label }: {
   ask: string;
@@ -374,15 +375,19 @@ export function Twice({ ask, act, busy, className, children, label }: {
 }) {
   const [asked, setAsked] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!asked) {
-      return;
-    }
-    const timer = setTimeout(() => setAsked(false), 15_000);
-    return () => clearTimeout(timer);
-  }, [asked]);
   return (
-    <span className="twice" onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsked(false)}>
+    <span
+      className="twice"
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsked(false)}
+      onKeyDown={(event) => {
+        if (asked && event.key === "Escape") {
+          // It takes back the question and leaves the panel open.
+          event.preventDefault();
+          setAsked(false);
+          button.current?.focus();
+        }
+      }}
+    >
       {asked && (
         <button
           type="button"

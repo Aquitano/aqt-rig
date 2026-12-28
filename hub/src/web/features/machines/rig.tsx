@@ -62,6 +62,10 @@ export function Rig() {
         {newest > 0 ? `Newest report ${ago(now, newest)}. ` : "No report yet. "}
         Open a machine for its findings, the reports that changed something and the full report.
       </p>
+      <p className="explain">
+        Sync exchanges your config with the Git repository. Apply writes it to the machine. The timer does both on a
+        schedule. Upgrade updates the installed packages.
+      </p>
     </section>
   );
 }

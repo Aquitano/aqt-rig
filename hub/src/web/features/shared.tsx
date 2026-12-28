@@ -78,7 +78,7 @@ export function standing(m: Device): Word {
   if (worst) {
     return severities[worst.severity];
   }
-  if (m.memoryFull) {
+  if (m.memoryFull || m.host.awaiting?.length) {
     return severities.attention;
   }
   return quiet ? { label: "Reports only", tone: "muted" } : { label: "Online", tone: "green" };

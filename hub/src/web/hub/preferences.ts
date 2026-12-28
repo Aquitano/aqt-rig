@@ -107,15 +107,17 @@ export const setPreference = (key: string, value: unknown) => store("sessionStor
 const isList = (value: unknown): value is ReadonlyArray<string> =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 const dismissed = "dismissed-jobs";
+/** What stands for a project that waits for approval on a machine, once somebody ignored it. */
+export const offerOf = (machine: string, project: string) => `offer ${machine} ${project}`;
 const nothing: ReadonlyArray<string> = [];
 
-/** The failed jobs somebody took off Needs attention in this browser, in any tab. */
+/** The failed jobs and offered projects somebody took off Needs attention in this browser, in any tab. */
 export const useDismissed = () => useStored("localStorage", dismissed, nothing, isList)[0];
 
 export function dismiss(id: string, off = true) {
   const now = values.get(`localStorage/${dismissed}`);
   const others = (isList(now) ? now : load("localStorage", dismissed, nothing, isList)).filter((other) => other !== id);
-  store("localStorage", dismissed, off ? [id, ...others].slice(0, 200) : others);
+  store("localStorage", dismissed, off ? [id, ...others].slice(0, 1000) : others);
 }
 
 export type Theme = "dark" | "light";

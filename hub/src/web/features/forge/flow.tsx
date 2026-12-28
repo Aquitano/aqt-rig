@@ -192,12 +192,8 @@ function useOnScreen(ref: RefObject<Element | null>) {
 const projectKey = (name: string) => `project\n${name}`;
 const workerKey = (name: string) => `worker\n${name}`;
 
-function emphasis(link: Link, focus: string | null) {
-  if (focus === null) {
-    return undefined;
-  }
-  return focus === projectKey(link.project) || focus === workerKey(link.worker) ? "lit" : "dim";
-}
+const touches = (link: Link, focus: string) => focus === projectKey(link.project) || focus === workerKey(link.worker);
+const emphasis = (link: Link, focus: string | null) => (focus === null ? undefined : touches(link, focus) ? "lit" : "dim");
 
 const Strands = memo(function Strands({ shape, paint }: { shape: Shape; paint?: string }) {
   switch (shape.kind) {
@@ -331,7 +327,7 @@ export function Flow({
     jobs,
     workload: { projects, recipes },
   } = useHub();
-  const [focus, setFocus] = useState<string | null>(null);
+  const [pointed, setFocus] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const { width, height } = useSize(area);
   const onScreen = useOnScreen(area);
@@ -343,6 +339,8 @@ export function Flow({
     return { graph, signature: JSON.stringify(graph) };
   }, [projects, workers, recipes, jobs]);
   const graph = useStable(next.graph, next.signature);
+  // Something without a line has nothing to light, so the others keep their strength.
+  const focus = pointed !== null && graph.list.some((link) => touches(link, pointed)) ? pointed : null;
   const shapes = useMemo(
     () => (width && height ? graph.list.map((l) => shape(l, graph.rows, graph.targets, width, height)) : []),
     [graph, width, height],

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { osName, percent } from "../../../domain/fleet";
-import { blocked, takers } from "../../../domain/work";
+import { blocked, heldUp } from "../../../domain/work";
 import { mac, message, useHub } from "../../hub";
 import { blocks } from "../words";
 import { Send } from "../../ui/icons";
@@ -18,7 +18,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
     (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
   );
   // Whether every machine that could take it takes no jobs at all now. A full one frees a slot by itself.
-  const waits = !!task && takers({ project: task.project, task: task.label, commit: task.commit, pin: target || null }, workers).every(({ block }) => block && block !== "full");
+  const waits = !!task && heldUp({ project: task.project, task: task.label, commit: task.commit, pin: target || null }, workers);
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
@@ -78,7 +78,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             <label>
               <input type="radio" name="worker" checked={!target} onChange={() => setTarget("")} />
               Automatic
-              <small>Matching revision, spare slots and CPU load</small>
+              <small>A free machine that has this commit</small>
             </label>
             {workers.map((w) => {
               const reason = blocked(w, task);

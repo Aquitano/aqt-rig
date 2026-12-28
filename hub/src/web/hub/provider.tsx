@@ -8,6 +8,7 @@ import { requests } from "./client";
 import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
+import { offerOf, useDismissed } from "./preferences";
 import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, useSession, type Panel } from "./state";
 
 type Section = JobQuery["section"];
@@ -57,13 +58,15 @@ const started = Date.now();
 function useHubValue(): Hub {
   const { revision, badges } = useSession(useShallow((state) => ({ revision: state.revision, badges: state.badges })));
   const { traceId, project, queue, move } = useNavigation();
+  const dismissed = useDismissed();
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
 
   const real = fleet.data?.real ?? null;
   const devices = useMemo(
     () =>
-      (fleet.data?.devices ?? noDevices).map((d) => {
+      (fleet.data?.devices ?? noDevices).map((device) => {
+        const d = asking(device, dismissed);
         if (!Object.hasOwn(badges, d.name)) {
           return d;
         }
@@ -71,7 +74,7 @@ function useHubValue(): Hub {
         const { badge: _, ...host } = d.host;
         return { ...rebadge(d, pending.choice), host: pending.choice ? { ...host, badge: pending.choice } : host };
       }),
-    [fleet.data, badges],
+    [fleet.data, badges, dismissed],
   );
   const sources = feeds.data ?? noSources;
   const behind = !!real && isBehind(fleet);
@@ -133,7 +136,7 @@ function useHubValue(): Hub {
         const { name } = machine;
         const after = queryClient.getQueryData(fleetQuery.queryKey)?.devices.find((d) => d.name === name);
         if (!machine.host.reserved) {
-          return `${name} takes no new jobs`;
+          return `${name} is paused and takes no new jobs`;
         }
         // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.
         const pause = after && pauseOf(after);
@@ -173,6 +176,14 @@ function useHubValue(): Hub {
     () => ({ ...actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue }),
     [actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue],
   );
+}
+
+/** A machine whose offers wait for an approval, without the projects the operator chose to ignore here. */
+function asking(device: Device, dismissed: ReadonlyArray<string>): Device {
+  const isIgnored = ({ project }: { project: string }) => dismissed.includes(offerOf(device.name, project));
+  const { awaiting = [] } = device.host;
+  const ignored = awaiting.filter(isIgnored);
+  return ignored.length ? { ...device, ignored, host: { ...device.host, awaiting: awaiting.filter((offer) => !isIgnored(offer)) } } : device;
 }
 
 const noDevices: Array<Device> = [];

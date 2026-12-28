@@ -57,16 +57,16 @@ export function RouterReadings() {
       </p>
       <Detail name="Model list">
         {catalog
-          ? `${models} models · loads in ${ms(timings.at(-1)?.mean ?? null)}`
+          ? `${models} models from ${owners} ${owners === 1 ? "company" : "companies"}`
           : (router?.error ?? "Not linked")}
       </Detail>
-      <Detail name="Call measuring">{t ? observed : "Not linked"}</Detail>
       {t ? (
         <>
+          <Detail name="Last heard from the plugin">{observed}</Detail>
           <Detail name="Last call">
             {t.recent[0] ? ago(now, t.recent[0].at) : "No calls this hour"}
           </Detail>
-          <Detail name="Events dropped">
+          <Detail name="Calls it lost">
             {t.seen === null ? (
               absent
             ) : (
@@ -75,7 +75,7 @@ export function RouterReadings() {
           </Detail>
         </>
       ) : (
-        <Detail name="Model API key">{catalog?.auth ? "Configured" : "None, and the list loads without one"}</Detail>
+        <Detail name="API key for the list">{catalog?.auth ? "Set" : "Not needed"}</Detail>
       )}
       {catalog?.panel && (
         <a className="section-title more blue" target="_blank" rel="noreferrer" href={catalog.panel}>

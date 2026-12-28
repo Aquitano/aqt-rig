@@ -39,7 +39,7 @@ export function Traces() {
           icon={Messages}
           label="Sessions"
           value={sessions.length}
-          sub={`${data.sessions.length} recent records`}
+          sub={needle ? `Of the ${data.sessions.length} newest` : "The newest in Turnstash"}
         />
         <Metric
           icon={Branch}

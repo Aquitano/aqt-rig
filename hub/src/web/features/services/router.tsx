@@ -31,7 +31,7 @@ export function Router() {
   const truncated = !!traffic && traffic.models.reduce((sum, m) => sum + m.count, 0) < traffic.count;
   const listed = new Set(catalog?.models.map((m) => m.id));
   const models = [
-    ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Unspecified" })),
+    ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Company not named" })),
     ...(traffic?.models ?? []).filter((m) => !listed.has(m.name)).map((m) => ({ id: m.name, owner: "Not in the catalog" })),
   ].map((m) => ({ ...m, calls: calls.get(m.id) }));
   const needle = query.trim().toLowerCase();

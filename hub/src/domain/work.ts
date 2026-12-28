@@ -33,25 +33,29 @@ const sameRun = (a: Job, b: Job) =>
   a.project === b.project && a.task === b.task && a.commit === b.commit && a.bytes === b.bytes;
 const ended = (job: Job) => job.finished ?? job.created;
 
+/** The run that passed on the commit of a failed job after it. */
+export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
+
+/** The later failure of a failed job's commit that somebody dismissed, which settles the earlier ones too. */
+export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>
+  jobs.find((later) => hasFailed(later) && dismissed.includes(later.id) && ended(later) > ended(job) && sameRun(later, job));
+
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
  * or a later failure of the same commit was dismissed, or when that commit has passed since.
  */
-export function unsettled(jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) {
-  const settled = (job: Job) =>
-    dismissed.includes(job.id) ||
-    jobs.some(
-      (later) =>
-        sameRun(later, job) && ended(later) > ended(job) && (later.state === "succeeded" || (hasFailed(later) && dismissed.includes(later.id))),
-    );
-  return jobs
-    .filter((job) => hasFailed(job) && now - ended(job) < 24 * 60 * minute && !settled(job))
+export const unsettled = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
+  jobs
+    .filter(
+      (job) =>
+        hasFailed(job) &&
+        now - ended(job) < 24 * 60 * minute &&
+        !dismissed.includes(job.id) &&
+        !passedSince(job, jobs) &&
+        !dismissedSince(job, jobs, dismissed),
+    )
     .toSorted((a, b) => ended(b) - ended(a));
-}
-
-/** The run that passed on the commit of a failed job after it. */
-export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
-  jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
 
 /** The run that repeats a failed job now, if one is under way. */
 export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
@@ -214,6 +218,10 @@ export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, wo
     return block === "unavailable" || (job.pin !== null && job.pin !== worker.machine.name) ? [] : [{ worker, block }];
   });
 }
+
+/** Whether no worker would take a job now or once a slot is free: each one that offers it is paused, reserved or away. */
+export const heldUp = (job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) =>
+  takers(job, workers).every(({ block }) => block && block !== "full");
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 
