@@ -395,6 +395,13 @@ export function JobDialog({ id }: { id: string }) {
   const rerun = failed ? rerunOf(job, jobs) : undefined;
   const passed = failed ? passedSince(job, jobs) : undefined;
   const newest = failed ? newestRun(job, jobs) : undefined;
+  // R opens the new run while there is one and sends another right after it ended.
+  const reruns = !!rerun;
+  useEffect(() => {
+    if (reruns) {
+      return () => void (ended.current = performance.now());
+    }
+  }, [reruns]);
   const next = job && !rerun && !passed && advice.get(job.state);
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();

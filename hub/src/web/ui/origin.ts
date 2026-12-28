@@ -70,10 +70,10 @@ function originOf(dialog: HTMLElement): Origin | undefined {
 }
 
 /** The nearest entry still listed on one side of a dialog's own. */
-function near({ entries, at }: Origin, by: 1 | -1) {
-  const own = opens(entries[at]);
-  // A machine can be listed twice, and its second entry opens what is open already.
-  const next = (entry: HTMLElement) => entry.isConnected && (!own || opens(entry) !== own);
+function near(dialog: HTMLElement, { entries, at }: Origin, by: 1 | -1) {
+  // A machine can be listed twice, and a new run has a row of its own. Neither may open what is open already.
+  const open = [opens(entries[at]), dialog.dataset.shows];
+  const next = (entry: HTMLElement) => entry.isConnected && !open.includes(opens(entry) ?? "");
   return by > 0 ? entries.findIndex((entry, i) => i > at && next(entry)) : entries.findLastIndex((entry, i) => i < at && next(entry));
 }
 
@@ -93,7 +93,7 @@ export function placeOf(dialog: HTMLElement) {
 export function heir(dialog: HTMLElement) {
   const origin = originOf(dialog);
   const own = origin?.entries[origin.at];
-  return own?.isConnected ? own : origin && (origin.entries[near(origin, 1)] ?? origin.entries[near(origin, -1)]);
+  return own?.isConnected ? own : origin && (origin.entries[near(dialog, origin, 1)] ?? origin.entries[near(dialog, origin, -1)]);
 }
 
 /** Whether the dialog shows an entry of a list that is there. */
@@ -102,7 +102,7 @@ export const isListed = (dialog: HTMLElement) => !!originOf(dialog);
 /** Opens the entry before or after a dialog's own in its place. */
 export function follow(dialog: HTMLElement, by: 1 | -1) {
   const origin = originOf(dialog);
-  const at = origin ? near(origin, by) : -1;
+  const at = origin ? near(dialog, origin, by) : -1;
   if (origin && at >= 0) {
     // What Escape does. A panel under this one stays.
     dialog.dispatchEvent(new Event("cancel", { cancelable: true }));

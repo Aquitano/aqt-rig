@@ -356,10 +356,7 @@ const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).re
 function Rig({ m }: { m: Device }) {
   const { now } = useHub();
   // The whole report is fetched when the machine opens, and again only after a new one arrived.
-  const detail = useQuery({
-    ...reportQuery(m),
-    placeholderData: (previous) => (previous?.id === m.name ? previous : undefined),
-  });
+  const detail = useQuery(reportQuery(m));
   const report = detail.data?.report ?? null;
   const s = report && "health" in report ? report : null;
   const rig = rigStatus(m.host);

@@ -124,11 +124,6 @@ export function Dialog({
         over.showModal();
       }
     }
-    // Marks its entry in the list behind it, also when J and K go on.
-    const own = placeOf(dialog) ?? dialog.dataset.shows;
-    if (own && mark.current) {
-      mark.current.textContent = `[data-opens="${CSS.escape(own)}"] { --marked: var(--blue); background: var(--current) }`;
-    }
     const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? dialog;
     (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
     carryNotice();
@@ -151,6 +146,13 @@ export function Dialog({
       target?.focus({ preventScroll: true });
     };
   }, []);
+  // Marks its entry in the list behind it, also when J and K go on. An entry can stand for another run after a while.
+  useEffect(() => {
+    const own = placeOf(ref.current!) ?? shows;
+    if (own) {
+      mark.current!.textContent = `[data-opens="${CSS.escape(own)}"] { --marked: var(--blue); background: var(--current) }`;
+    }
+  }, [children, shows]);
   return (
     <dialog
       ref={ref}

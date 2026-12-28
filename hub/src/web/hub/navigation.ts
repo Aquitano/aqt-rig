@@ -22,8 +22,8 @@ declare module "@tanstack/history" {
     under?: Array<Search>;
     /** Whether this entry stands for a window that is not in the address, such as the search. */
     window?: boolean;
-    /** Whether a link from another view opened the panel, so closing it leads back there. */
-    entered?: boolean;
+    /** How many steps back the other view lies whose link opened the panel, because closing it leads back there. */
+    entered?: number;
   }
 }
 
@@ -77,7 +77,7 @@ export function useNavigation() {
         // What a window leads to takes the place of its own entry.
         const over = !!state.window;
         if (page !== from) {
-          void router.navigate({ to: paths[page], search: next, replace: over, state: { entered: isOpen(next) } });
+          void router.navigate({ to: paths[page], search: next, replace: over, state: { entered: isOpen(next) ? 1 : undefined } });
           return;
         }
         if (same(next, search, searchKeys)) {
@@ -86,8 +86,8 @@ export function useNavigation() {
           }
           return;
         }
-        if (state.entered && !isOpen(next)) {
-          router.history.back();
+        if (state.entered && !wanted.page && !isOpen(next)) {
+          router.history.go(-state.entered);
           return;
         }
         // A dialog opened here closes by going back to the entry it was opened from, so Back never reopens it.
@@ -108,7 +108,7 @@ export function useNavigation() {
           search: next,
           replace: !opens || over,
           resetScroll: false,
-          state: { under: opens ? [...under, search] : under, entered: !opens && state.entered },
+          state: { under: opens ? [...under, search] : under, entered: state.entered && isOpen(next) ? state.entered + Number(opens && !over) : undefined },
         });
       });
     },
@@ -139,7 +139,7 @@ export function useBackCloses(panel: string | null) {
       // A window can ask before it closes, and then it is still there.
       if (useSession.getState().panel) {
         const { href, state } = router.state.location;
-        void router.navigate({ href, state: { under: state.under, window: true }, resetScroll: false });
+        void router.navigate({ href, state: { under: state.under, window: true, entered: state.entered && state.entered + 1 }, resetScroll: false });
       }
     } else if (!panel && inHistory) {
       leaving.current = true;

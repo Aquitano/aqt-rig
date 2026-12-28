@@ -55,14 +55,18 @@ export const reportQuery = (m: Device) =>
   queryOptions({
     queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
     queryFn: ({ signal }) => requests.host(m.name, signal),
+    placeholderData: (previous) => (previous?.id === m.name ? previous : undefined),
   });
 
-/** Since when a report says that a finding lasts, or null. */
+/**
+ * Since when a sync has not worked, or when the last upgrade failed. Rig tries a failed apply again with every sync, so
+ * its time says nothing about how long it lasts.
+ */
 function startIn(report: HostDetail["report"], code: string) {
   if (!report || !("health" in report)) {
     return null;
   }
-  const at = code.startsWith("sync") ? report.sync.last_ok_at : code === "upgrade-failed" ? report.upgrade.at : code === "apply-failed" ? report.apply.at : null;
+  const at = code.startsWith("sync") ? report.sync.last_ok_at : code === "upgrade-failed" ? report.upgrade.at : null;
   return at ? Date.parse(at) : null;
 }
 
@@ -70,7 +74,10 @@ function startIn(report: HostDetail["report"], code: string) {
 export function Since({ m, of }: { m: Device; of: Finding }) {
   const { now } = useHub();
   const rig = of.source === "rig";
-  const { data } = useQuery({ ...reportQuery(m), enabled: rig && of.since === undefined });
+  const { data, isLoading } = useQuery({ ...reportQuery(m), enabled: rig && of.since === undefined });
+  if (isLoading) {
+    return null;
+  }
   const start = of.since ?? (rig && data ? startIn(data.report, of.code) : null);
   return start === null ? seen(now, (rig ? m.host.lastReport?.at : m.host.seen) ?? null) : ago(now, start);
 }
