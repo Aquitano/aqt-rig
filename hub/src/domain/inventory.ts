@@ -56,11 +56,11 @@ function check(agent: string, held?: AgentHost, catalog?: Catalog): Alignment {
     observations.push(`${skillName(f.path)} · Content differs`);
   }
   if (rule) {
-    observations.push(`${rule.linked} linked by rig.`);
+    observations.push(`${rule.linked} linked by Rig.`);
   }
   if (a) {
     observations.push(
-      `${a.skills.length} local skills. ${compared.length} of ${expected.length} repository skills compared.`,
+      `${a.skills.length} local ${a.skills.length === 1 ? "skill" : "skills"}. ${compared.length} of ${expected.length} repository skills compared.`,
     );
   }
   const problems = rule?.blocked || gaps.length || different.length;

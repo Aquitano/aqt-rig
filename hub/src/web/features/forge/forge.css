@@ -1,26 +1,47 @@
 @layer app {
-.forge-states { scrollbar-width: none }
-.forge-states button { font-size: 14px; padding: 8px 0; color: var(--muted); font-weight: 550 }
-.forge-states button[aria-pressed=true] { color: var(--blue) }
-.forge-states small { font-size: 13px; color: inherit; margin-left: 3px }
+/* The columns stay where they are while jobs come and go. */
+.jobs th:nth-child(1) { width: 23% }
+.jobs th:nth-child(2) { width: 13% }
+.jobs th:nth-child(3) { width: 19% }
+.jobs th:nth-child(4) { width: 19% }
+.jobs th:nth-child(5) { width: 11% }
+.jobs td:nth-child(-n + 3) { white-space: normal; overflow-wrap: anywhere }
+.forge-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; font-size: var(--fs-s); color: var(--muted) }
+.forge-queue .search { display: block; width: min(320px, 100%); margin: 0 }
+.forge-queue .search input { width: 100% }
+@media (min-width: 761px) { .jobs { table-layout: fixed } }
+.forge-states { margin-left: -9px; scrollbar-width: none }
+.forge-states button { font-size: var(--fs); line-height: 18px; padding: 5px 9px; border-radius: 6px; color: var(--muted); font-weight: 500 }
+.forge-states button:hover { background: var(--hover); color: var(--text) }
+.forge-states button[aria-pressed=true] { background: var(--current); color: var(--text) }
+.forge-states small { font-size: var(--fs-s); color: inherit; margin-left: 3px }
+.forge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px }
+.forge-toolbar + .heat-index, .forge-toolbar + :not(.forge-flow) { margin-top: 14px }
+.forge-toolbar > div:last-child { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto }
+@media (max-width: 760px) { .forge-toolbar > div:last-child { margin-left: 0 } }
 .forge-legend > span { display: flex; align-items: center; gap: 5px }
-.forge-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--blue); margin-right: 3px }
+.forge-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--muted); margin-right: 3px }
 .forge-legend .dash { border-top-style: dashed }
 .forge-legend .dots { border-top-style: dotted }
-.forge-legend .available { border-top: 1px solid var(--green); opacity: .6 }
+.forge-legend .available { border-top-width: 1px; opacity: .6 }
+.forge-map:not(:has(.forge-link:is(.running, .publishing, .waiting))) .hovered { display: none }
 
 .forge-flow { display: grid; grid-template-columns: minmax(0, 28fr) minmax(0, 37fr) minmax(0, 35fr); margin: 22px 0 15px; row-gap: 11px }
-.forge-flow h2 { font-size: 16px }
+.forge-flow h2 { font-size: 14px }
 .forge-flow h2 small { margin-left: 3px; font-weight: 400 }
 .forge-flow h2:nth-child(2) { grid-column: 3 }
 .forge-nodes { display: grid; min-width: 0; grid-auto-rows: 1fr; align-items: center; z-index: 1 }
 .forge-ribbons { position: relative; min-width: 0; pointer-events: none }
 .forge-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
 .forge-link { transition: opacity .16s ease }
-.forge-link[data-state=dim] { opacity: .12 }
-.forge-link.available { opacity: .3 }
-.forge-link.available[data-state=lit] { opacity: .8 }
-.forge-link.available[data-state=dim] { opacity: .04 }
+.forge-link[data-state=dim] { opacity: .14 }
+.forge-link[data-state=lit] path { stroke-width: 1.5; opacity: 1 }
+.forge-link.available { opacity: .32 }
+/* What could run stands back while something does run or wait. Pointing at a machine or project shows it. */
+.forge-threads:has(.running, .publishing, .waiting) .forge-link.available:not([data-state=lit]) { opacity: 0 }
+.forge-link.available[data-state=lit] { opacity: .7 }
+.forge-link.available[data-state=lit] path { stroke-width: 1 }
+.forge-link.available[data-state=dim] { opacity: .07 }
 .forge-particles { position: absolute; inset: 0; contain: layout style }
 .forge-particle {
   position: absolute; top: -2.5px; left: -2.5px; width: 5px; height: 5px; border-radius: 50%;
@@ -31,9 +52,9 @@
 .light .forge-threads stop:first-child { stop-color: color-mix(in oklab, currentColor 74%, #000) }
 .light .forge-project > .dot { background: color-mix(in oklab, currentColor 74%, #000) }
 
-.forge-project, .forge-worker { display: flex; gap: 14px; align-items: center; min-width: 0; position: relative; font-size: 16px }
+.forge-project, .forge-worker { display: flex; gap: 14px; align-items: center; min-width: 0; position: relative; font-size: 14px }
 .forge-project {
-  padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-height: 72px;
+  padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-height: 64px;
   transition: background-color .12s ease, border-color .12s ease, transform .12s cubic-bezier(.23, 1, .32, 1);
 }
 .forge-project:focus-visible { background: var(--hover); border-color: var(--muted) }
@@ -43,40 +64,45 @@
 .forge-orbit { width: 47px; height: 47px; flex: none }
 .forge-project > span, .forge-worker-name { min-width: 0; flex: 1 }
 :is(.forge-project, .forge-worker) :is(small, strong) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-:is(.forge-project, .forge-worker) small { margin-top: 3px; font-size: 14px }
+.forge-worker strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3 }
+:is(.forge-project, .forge-worker) small { margin-top: 2px; font-size: var(--fs-s) }
 .forge-project > i, .forge-worker > i { position: absolute; width: 6px; height: 6px; top: calc(50% - 3px) }
 .forge-project > i { right: -4px }
 .forge-worker > i { left: -3px }
 .forge-worker { min-height: 58px }
 .forge-worker .badge { height: 45px; width: 66px; transition: background-color .12s ease }
-.forge-worker:focus-visible .badge { background-color: currentColor }
-.forge-worker-load { text-align: right; min-width: max-content; font-size: 13px }
+.forge-worker:focus-visible .badge { background-color: color-mix(in srgb, currentColor 34%, var(--badge-ink)) }
+.forge-worker-load { text-align: right; min-width: max-content; font-size: var(--fs-s) }
 .forge-worker-load i { width: 6px; height: 6px; margin-right: 8px; vertical-align: 2px }
-.forge-worker-load small { font-size: 13px }
+.forge-worker-load small { font-size: var(--fs-s) }
 @media (hover: hover) and (pointer: fine) {
   .forge-project:hover { background: var(--hover); border-color: var(--muted) }
-  .forge-worker:hover .badge { background-color: currentColor }
+  .forge-worker:hover .badge { background-color: color-mix(in srgb, currentColor 34%, var(--badge-ink)) }
 }
 
-.forge-targets label { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding-block: 12px; cursor: pointer }
+.forge-targets label { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); margin-inline: -10px; padding: 12px 10px; cursor: pointer }
 .forge-targets label:has(input:checked) { color: var(--blue) }
 .forge-targets label:has(input:disabled) { color: var(--muted); cursor: default }
-.forge-targets label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px }
+.forge-targets label:has(input:disabled) :is(input, .sigil) { opacity: .4 }
+.forge-targets label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 6px }
 .forge-targets input { accent-color: var(--blue); margin: 0 }
 .forge-targets input:focus-visible { outline: 0 }
 .forge-targets small { margin-left: auto; text-align: right }
 .forge-queue { margin-top: -12px; min-height: 148px }
-.jobs td, .jobs button { font-size: 14px }
+.jobs td, .jobs button { font-size: var(--fs) }
 .jobs td:last-child { color: var(--muted) }
 .jobs td .dot { margin-right: 3px; vertical-align: 1px }
 .detail .icon-btn { display: inline-grid; vertical-align: middle; width: 28px; height: 28px; margin-left: 2px }
-.forge-map { margin-bottom: 30px }
-.forge-map > .section-title small { color: var(--muted) }
+/* Both maps take the same room, so the switch between them stays under the mouse. */
+.forge-map { margin-bottom: 30px; min-height: 640px }
 
+@media (max-width: 1240px) {
+  .forge-flow { grid-template-columns: minmax(0, 27fr) minmax(0, 27fr) minmax(0, 46fr) }
+}
 @media (max-width: 1000px) {
   .forge-flow { grid-template-columns: minmax(0, 28fr) minmax(0, 30fr) minmax(0, 42fr) }
   .forge-worker .badge { width: 50px; height: 35px }
-  .forge-worker, .forge-project { font-size: 15px; gap: 10px }
+  .forge-worker, .forge-project { gap: 10px }
   .forge-project { padding-inline: 9px }
   :is(.forge-project, .forge-worker) small { font-size: 12px }
   .forge-worker-load { font-size: 12px }
@@ -84,22 +110,21 @@
 }
 @media (max-width: 760px) {
   .forge-map > .section-title { flex-wrap: wrap; row-gap: 10px }
-  .forge-states button { font-size: 13px }
+  .forge-states button { font-size: var(--fs-s) }
   .forge-states small { font-size: 12px; margin-left: 0 }
-  .forge-flow { grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr); row-gap: 2px }
+  /* A phone has no room for the map, so its two sides stand as lists: the projects as tiles, then one line per machine. */
+  .forge-flow { display: flex; flex-direction: column; gap: 10px }
   .forge-flow h2 { font-size: 15px }
-  .forge-legend i { width: 15px; margin-right: 0 }
-  .forge-legend > span { gap: 3px }
-  .forge-worker, .forge-project { font-size: 13px; gap: 7px }
-  .forge-worker { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 7px; align-content: center }
-  .forge-worker-load { text-align: left; grid-column: 2; font-size: 12px; min-width: 0 }
-  .forge-worker-load i { width: 4px; height: 4px; margin-right: 4px }
-  .forge-worker small { display: none }
-  .forge-worker .badge { grid-row: span 2; width: 34px; height: 32px }
+  .forge-flow h2:first-child { order: 1 }
+  .forge-nodes:not(:last-child) { order: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .forge-flow h2:nth-child(2) { order: 3; margin-top: 12px }
+  .forge-nodes:last-child { order: 4; grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .forge-ribbons, .forge-legend > span, :is(.forge-worker, .forge-project) > i { display: none }
+  .forge-worker { min-height: 54px; border-top: 1px solid var(--line) }
+  .forge-worker .badge { width: 40px; height: 30px }
   .forge-worker .badge svg:last-child { width: 20px }
-  .forge-orbit { width: 31px; height: 32px }
-  .forge-project { min-height: 60px }
-  .forge-project small { font-size: 12px }
+  .forge-project { min-height: 56px; padding-inline: 10px }
+  .forge-orbit { width: 28px; height: 28px }
   .forge-targets small { font-size: 12px }
   /* Each job is two lines: its name and when it was sent, then its worker, state and duration. Nothing scrolls sideways. */
   .grid-scroll table.jobs, .grid-scroll table.jobs tbody { display: block; white-space: normal }
@@ -109,23 +134,12 @@
     padding: 11px 0; border-bottom: 1px solid var(--line);
   }
   .grid-scroll table.jobs td { display: block; min-width: 0; padding: 0; border: 0; font-size: 12px }
-  .grid-scroll table.jobs td:first-child { grid-column: 1 / 3; position: static; min-width: 0; max-width: none; background: none; box-shadow: none }
-  .grid-scroll table.jobs td:nth-child(2) { display: none }
+  .grid-scroll table.jobs td:first-child { grid-column: 1; position: static; min-width: 0; max-width: none; background: none; box-shadow: none }
+  .grid-scroll table.jobs td:nth-child(2) { grid-area: 1 / 2; color: var(--muted); text-align: right; white-space: nowrap }
   .grid-scroll table.jobs td:nth-child(5) { grid-area: 2 / 3; color: var(--muted) }
   .grid-scroll table.jobs td:nth-child(3) { grid-area: 2 / 1; color: var(--muted); overflow-wrap: anywhere }
   .grid-scroll table.jobs td:nth-child(4) { grid-area: 2 / 2; text-align: right }
   .grid-scroll table.jobs td:last-child { display: block; grid-area: 1 / 3; padding: 0; white-space: nowrap; text-align: right }
-}
-@media (max-width: 520px) {
-  .forge-flow h2 { font-size: 14px }
-  .forge-flow h2 small { display: none }
-  .forge-project { display: block; text-align: center; padding: 4px 5px; min-height: 75px }
-  .forge-project small { font-size: 12px; margin-top: 0 }
-  .forge-project strong { font-size: 12px }
-  .forge-orbit { width: 23px; height: 23px; vertical-align: middle }
-  .forge-flow { grid-template-columns: minmax(0, 34fr) minmax(0, 29fr) minmax(0, 37fr) }
-  .forge-worker-load { font-size: 12px }
-  .forge-worker .badge { width: 28px; height: 27px }
 }
 @media (prefers-reduced-motion: reduce) {
   .forge-project { transition: none }

@@ -3,12 +3,42 @@
 .request-table { margin-bottom: 36px }
 .request-table .section-title { margin-bottom: 12px }
 .request-table .section-title small { margin-right: auto }
-.request-table td:not(:first-child) { font-family: var(--mono); font-size: 13px }
-.machine-id { display: block; font: 13px var(--mono); overflow-wrap: break-word; white-space: normal }
+.request-table td:not(:first-child) { font-family: var(--mono); font-size: var(--fs-s) }
+.machine-id { display: block; font: var(--fs-s) var(--mono); overflow-wrap: break-word; white-space: normal }
 
 /* A wide table on a wide screen, one labelled record per row on a narrow one. */
 .records tbody td:first-child { min-width: 9em; max-width: 360px; white-space: normal; overflow-wrap: break-word }
 .records tbody td:first-child button { overflow-wrap: break-word }
+@media (min-width: 761px) {
+  .steady { table-layout: fixed }
+  .steady th:first-child { width: 32% }
+  .steady :is(th, td):first-child { padding-right: 14px }
+  .steady th:last-child { width: 14% }
+  .steady .sort { white-space: normal }
+  .steady td:first-child button { display: block }
+  .steady td:first-child :is(button, small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .steady [data-cut] { position: relative }
+  .steady tbody:not(:has(.row:hover)) .row:focus-within [data-cut]::after, .steady .row:hover [data-cut]::after {
+    content: attr(data-whole) / ""; position: absolute; pointer-events: none; inset: -5px 0 auto -10px; z-index: 2; padding: 4px 9px;
+    border: 1px solid var(--track); border-radius: 6px; background: var(--surface); font-size: var(--fs-s); white-space: normal; overflow-wrap: anywhere;
+  }
+}
+/* A long branch is cut, never the time that tells sessions apart. */
+.steady td:first-child small { display: flex; white-space: nowrap }
+.steady td:first-child small span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.steady td:first-child small time { flex: none }
+.steady small span:not(:empty) + time::before { content: "·"; margin-inline: 5px }
+/* The name needs the room more than the number of requests, which the session itself shows. */
+@media (min-width: 761px) and (max-width: 1160px) {
+  .steady th:first-child { width: 37.5% }
+  .steady th:last-child { width: 15% }
+  .steady .sort { white-space: nowrap }
+  /* It also sorts by the column that is hidden. */
+  .records-scroll:has(.steady) .sort-by { display: block }
+  .steady:not(:has(th:nth-child(5)[aria-sort])) :is(th, td):nth-child(5) { display: none }
+  /* The duration makes room when the requests set the order. */
+  .steady:has(th:nth-child(5)[aria-sort]) :is(th, td):nth-child(4) { display: none }
+}
 .records .row:has(button:focus-visible) { background: var(--hover) }
 @media (max-width: 760px) {
   .records { display: block; white-space: normal }
@@ -20,7 +50,7 @@
   }
   .records tbody td {
     display: block; min-width: 0; padding: 0; border: 0; text-align: left;
-    font-size: 13px; overflow-wrap: break-word;
+    font-size: var(--fs-s); overflow-wrap: break-word;
   }
   .records tbody td:first-child { grid-column: 1 / -1; max-width: none; font-size: 15px }
   .records tbody tr:has(.aside) td:first-child { grid-column: 1 / 3 }
@@ -30,21 +60,26 @@
     font: 12px/1.5 var(--mono); color: var(--muted);
   }
   .records .row button { font-size: 15px }
+  /* What a session shows needs no labels, so each takes two lines. */
+  .steady tbody tr { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 3px 14px }
+  .steady .row button { min-height: 0 }
+  .steady tbody tr:has(.aside) td:first-child { grid-area: 1 / 1 / 2 / -2 }
+  .steady tbody td.aside { grid-area: 1 / 4 }
+  .steady tbody td:not(:first-child, .aside) { color: var(--muted) }
+  .steady tbody td.numeric { grid-column: 3 / -1; white-space: nowrap }
+  .steady tbody td[data-label]::before { display: none }
 }
 
 .timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }
 .timeline li { overflow-wrap: anywhere }
 .timeline li small { display: block }
-.timeline time, .timeline li > span:last-child { font: 13px var(--mono) }
+.timeline time, .timeline li > span:last-child { font: var(--fs-s) var(--mono) }
 .timeline time { color: var(--muted) }
 .session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
 .session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }
 .session-columns .detail { min-height: 38px }
-.session-columns .timeline { max-height: 460px; scrollbar-color: var(--track) transparent; scrollbar-width: thin }
-.session-columns p { font-size: 13px; margin-top: 6px }
-@media (max-width: 760px) {
-  .session-columns .timeline { max-height: 340px }
-}
+.session-columns .timeline { max-height: none }
+.session-columns p { font-size: var(--fs-s); margin-top: 6px }
 @media (max-width: 470px) {
   .timeline time, .timeline li > span:last-child { font-size: 12px }
   .searchable .tabs { max-width: 100%; overflow: auto }

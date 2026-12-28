@@ -27,10 +27,10 @@ export function Sparkline({ values, gold = false }: { values: ReadonlyArray<numb
 function busySummary(data: ReadonlyArray<number | undefined>) {
   const reported = data.filter((n) => n !== undefined);
   if (!reported.length) {
-    return "No report in the last hour";
+    return "No reading in the last hour";
   }
   const average = reported.reduce((sum, n) => sum + n, 0) / reported.length;
-  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
+  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a reading`;
 }
 
 /** The jobs that ran or published and those that waited in each minute of the last hour. */
@@ -69,7 +69,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
   return (
     <>
       <div className="heat heat-index">
-        <span>{workers.length > 0 && "Worker"}</span>
+        <span>{workers.length > 0 && "Machine"}</span>
         <span className="section-title">
           <span>−60m</span>
           <span>−30m</span>
@@ -79,7 +79,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
       </div>
       {workers.map((w) => {
         const { machine: m, assigned, state } = w;
-        const note = state === "Busy" ? holdOf(w) : state === "Ready" ? null : workerWord(w);
+        const note = state === "Busy" ? holdOf(m) : state === "Ready" ? null : workerWord(w);
         const data = minutes(m.host, now).map((reading) => reading?.busy);
         return (
           <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
@@ -89,7 +89,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
                 <span className="tw:line-clamp-2" title={m.name}>
                   {m.name}
                 </span>
-                {note && <small className={`tw:block tw:text-xs ${note.tone}`}>{note.label}</small>}
+                {note && <small className={`tw:block tw:text-(length:--fs-s) ${note.tone}`}>{note.label}</small>}
               </span>
             </span>
             <span className="ticks">
@@ -97,7 +97,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
               {data.map((n, i) => (
                 <i
                   key={i}
-                  title={`${59 - i}m ago · ${n === undefined ? "No report" : Math.round(n * 100) + "% busy"}`}
+                  title={`${59 - i}m ago · ${n === undefined ? "No reading" : Math.round(n * 100) + "% busy"}`}
                   style={{
                     opacity: n === undefined ? 0 : n === 0 ? 1 : 0.24 + n * 0.76,
                     background: n === 0 ? "var(--track)" : undefined,

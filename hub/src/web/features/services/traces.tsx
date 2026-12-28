@@ -1,16 +1,19 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
-import { useHub, usePreference } from "../../hub";
-import { Detail, Metric, Sheet } from "../../ui";
-import { Records } from "../records";
+import { useFilter, useForgotten, useHub } from "../../hub";
+import { CopyButton, Detail, Metric, Sheet } from "../../ui";
+import { isText, narrowHidden, Records } from "../records";
 import { ago, Search } from "../shared";
-import { stamp } from "../time";
+import { momentOf, stamp } from "../time";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
 
-const narrowHidden = "tw:max-[760px]:hidden";
+
+/** Marks a cell whose text is cut, so that it shows the whole of it while the mouse or the focus is on its row. */
+const markCut = (cell: HTMLElement | null) =>
+  void cell?.toggleAttribute("data-cut", [...cell.querySelectorAll("button, small span")].some((part) => part.scrollWidth > part.clientWidth));
 
 export function Traces() {
   const {
@@ -19,7 +22,8 @@ export function Traces() {
     traceId,
     setTraceId,
   } = useHub();
-  const [query, setQuery] = usePreference("traces.search", "");
+  const [query, setQuery] = useFilter("find", "traces.search", "", isText);
+  useForgotten("traces.search");
   const data = traces?.data;
   if (!data) {
     return <Unavailable name="Turnstash" error={traces?.error} />;
@@ -29,9 +33,11 @@ export function Traces() {
   const names = new Map(turnstash?.data?.byMachine.map((m) => [m.id, m.name]));
   const machines = (s: Session) => s.machineIds.map((id) => names.get(id) ?? id).join(", ") || absent;
   const needle = query.trim().toLowerCase();
-  const sessions = data.sessions.filter((s) =>
-    [s.provider, s.projectKey, s.id, s.gitBranch, machines(s)].join(" ").toLowerCase().includes(needle),
-  );
+  const words = needle.split(/\s+/);
+  const sessions = data.sessions.filter((s) => {
+    const all = [s.provider, s.projectKey, s.id, s.gitBranch, machines(s)].join(" ").toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
   return (
     <>
       <div className="metrics compact">
@@ -39,7 +45,7 @@ export function Traces() {
           icon={Messages}
           label="Sessions"
           value={sessions.length}
-          sub={`${data.sessions.length} recent records`}
+          sub={needle ? `Of the ${data.sessions.length} newest` : "The newest that Turnstash has"}
         />
         <Metric
           icon={Branch}
@@ -51,13 +57,13 @@ export function Traces() {
           icon={Monitor}
           label="Machines"
           value={new Set(sessions.flatMap((s) => s.machineIds)).size}
-          sub="Seen by Turnstash"
+          sub="These ran on"
         />
         <Metric
           icon={Clock}
           label="Requests"
           value={count(total(sessions, (s) => s.requestCount))}
-          sub={`${usd(total(sessions, (s) => s.costUsd))} API estimate`}
+          sub={`${usd(total(sessions, (s) => s.costUsd))} at API prices`}
         />
       </div>
       <div className="section-title searchable separated">
@@ -65,38 +71,46 @@ export function Traces() {
         <Search label="Filter traces" placeholder="Project, machine or agent" value={query} onChange={setQuery} />
       </div>
       <Records
+        memory="traces"
+        steady
         rows={sessions}
         id={(s) => s.id}
         open={(s) => setTraceId(s.id)}
         columns={[
           {
             label: "Project",
+            by: (s) => s.projectKey,
             cell: (s) => (
-              <>
+              <div data-whole={[s.projectKey, s.gitBranch, momentOf(Date.parse(s.startedAt))].filter(Boolean).join(" · ")} ref={(cell) => markCut(cell)}>
                 <button type="button" aria-haspopup="dialog">
-                  {s.projectKey || s.id.slice(0, 10)}
+                  {s.projectKey || "No project"}
                 </button>
-                <small>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</small>
-              </>
+                <small>
+                  <span>{s.gitBranch || s.id.slice(0, 10)}</span>
+                  <time dateTime={s.startedAt}>{momentOf(Date.parse(s.startedAt))}</time>
+                </small>
+              </div>
             ),
           },
-          { label: "Agent", cell: (s) => s.provider },
-          { label: "Machine", cell: machines },
-          { label: "Duration", numeric: true, className: narrowHidden, cell: duration },
-          { label: "Requests", numeric: true, className: narrowHidden, cell: (s) => s.requestCount },
+          { label: "Agent", by: (s) => s.provider, cell: (s) => s.provider },
+          { label: "Machine", by: machines, cell: machines },
+          { label: "Duration", numeric: true, by: (s) => Date.parse(s.endedAt) - Date.parse(s.startedAt), className: narrowHidden, cell: duration },
+          { label: "Requests", numeric: true, by: (s) => s.requestCount, className: narrowHidden, cell: (s) => s.requestCount },
           ...(traffic
             ? [
                 {
                   label: "Proxy calls · 1h",
                   numeric: true,
                   className: narrowHidden,
+                  by: (s: Session) => calls.get(s.id)?.count ?? null,
                   cell: (s: Session) => calls.get(s.id)?.count ?? absent,
                 },
               ]
             : []),
-          { label: "API estimate", numeric: true, cell: (s) => usd(s.costUsd) },
+          { label: "At API prices", numeric: true, by: (s) => s.costUsd, cell: (s) => usd(s.costUsd) },
           {
             label: "Last activity",
+            by: (s) => Date.parse(s.endedAt),
             className: "aside",
             cell: (s) => (
               <>
@@ -106,14 +120,21 @@ export function Traces() {
           },
         ]}
       />
-      {!sessions.length && <p className="empty">No matching sessions.</p>}
+      {sessions.length ? (
+        <p className="more muted">
+          {needle ? `${sessions.length} of ${data.sessions.length} sessions` : `${data.sessions.length} sessions`}
+          {/* The hub asks Turnstash for the newest 50. */}
+          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}. Argus reads no titles or messages, so open one in Turnstash for its text.
+        </p>
+      ) : (
+        <p className="empty">No matching sessions.</p>
+      )}
       {selected && (
-        <Sheet wide title={selected.projectKey || "Session trace"} close={() => setTraceId(null)}>
-          <p>{selected.id}</p>
+        <Sheet key={selected.id} shows={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
           <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">
             <section>
-              <h3>Turnstash</h3>
-              <Detail name="Provider">{selected.provider}</Detail>
+              <h3>Session</h3>
+              <Detail name="Agent">{selected.provider}</Detail>
               <Detail name="Machines">{machines(selected)}</Detail>
               <Detail name="Branch">{selected.gitBranch ?? absent}</Detail>
               <Detail name="Start">{stamp(Date.parse(selected.startedAt))}</Detail>
@@ -121,7 +142,10 @@ export function Traces() {
               <Detail name="Duration">{duration(selected)}</Detail>
               <Detail name="Messages">{selected.messageCount}</Detail>
               <Detail name="Requests">{selected.requestCount}</Detail>
-              <Detail name="API estimate">{usd(selected.costUsd)}</Detail>
+              <Detail name="At API prices">{usd(selected.costUsd)}</Detail>
+              <Detail name="Session ID">
+                <code className="tw:[overflow-wrap:anywhere]">{selected.id}</code> <CopyButton text={selected.id} label="Copy session ID" />
+              </Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
               {data.url && (
                 <div className="actions">

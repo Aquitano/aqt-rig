@@ -1,6 +1,6 @@
 import type { Change, Finding, Job, ReportEvent, Status, Timeline } from "../../contract";
-import type { ReportState } from "../../domain/fleet";
-import { takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
+import type { Device, ReportState } from "../../domain/fleet";
+import { heldUp, pauseOf, takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
 
 /** A CSS class that colours a word by what it means. The empty tone is plain text. */
 export type Tone = "green" | "blue" | "amber" | "red" | "muted" | "";
@@ -8,10 +8,16 @@ export type Word = { label: string; tone: Tone };
 
 const word = (label: string, tone: Tone = ""): Word => ({ label, tone });
 
+/** A code such as `not-linked`, as words. */
+export const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " ");
+
+/** How the page names a job everywhere. */
+export const jobName = ({ project, task }: Pick<Job, "project" | "task">) => `${project} · ${task}`;
+
 export const jobStates = {
   queued: word("Queued", "muted"),
   running: word("Running", "blue"),
-  publishing: word("Publishing", "blue"),
+  publishing: word("Sending output", "blue"),
   cancelling: word("Cancelling", "amber"),
   cancelled: word("Cancelled", "muted"),
   succeeded: word("Succeeded", "green"),
@@ -28,7 +34,7 @@ export const workerStates = {
   Offline: word("Offline", "amber"),
 } satisfies Record<WorkerState, Word>;
 
-const pauses = { battery: "on battery", disk: "disk below reserve" } satisfies Record<Pause, string>;
+const pauses = { battery: "on battery", disk: "low disk" } satisfies Record<Pause, string>;
 
 export const blocks = {
   unavailable: "Job unavailable",
@@ -39,13 +45,29 @@ export const blocks = {
   full: "All slots in use",
 } satisfies Record<Block, string>;
 
+/** Queued jobs that nothing would start now: no machine offers them, or each one that does is paused or away. Of a long queue only the newest are known. */
+export function standstill(jobs: ReadonlyArray<Job>, workers: ReadonlyArray<Worker>, total: number) {
+  const known = jobs.filter((job) => job.state === "queued");
+  const waiting = known.filter((job) => heldUp(job, workers));
+  const stuck = waiting.filter((job) => !takers(job, workers).length).length;
+  const held = waiting.length - stuck;
+  const text = [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
+  return text && total > known.length ? `at least ${text}` : text;
+}
+
 /** A queued job's wait in a few words, for a list. */
-export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word {
+export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word & { reason: string } {
   const offers = takers(job, workers);
   if (!offers.length) {
-    return word("No machine offers it", "amber");
+    return { ...word("Cannot start", "amber"), reason: job.pin ? `${job.pin} does not offer it` : "No machine offers it" };
   }
-  return word(offers.length === 1 ? `Waits for ${offers[0].worker.machine.name}` : `First free of ${offers.length}`, "muted");
+  if (heldUp(job, workers)) {
+    return { ...word("On hold", "amber"), reason: offers.map(({ worker, block }) => `${worker.machine.name}: ${block ? blocks[block] : ""}`).join(", ") };
+  }
+  const [{ worker: { machine } }] = offers;
+  return offers.length === 1
+    ? { ...word(machine.name, "muted"), reason: `Waits for ${machine.name}` }
+    : { ...word(`First free of ${offers.length}`, "muted"), reason: "It goes to whichever is free first" };
 }
 
 /** A worker's state with the reason it is paused, such as "Paused · on battery". */
@@ -54,11 +76,12 @@ export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): W
   return state === "Paused" && pause ? word(blocks[pause], tone) : word(label, tone);
 }
 
-/** What keeps a busy worker from new jobs once its current ones end, such as "Paused · on battery". */
-export function holdOf({ machine, pause }: Pick<Worker, "machine" | "pause">): Word | null {
+/** What keeps a machine from new jobs also once its current ones end, such as "Paused · on battery". */
+export function holdOf(machine: Device): Word | null {
   if (machine.host.reserved) {
     return workerStates.Reserved;
   }
+  const pause = pauseOf(machine);
   return pause ? word(blocks[pause], workerStates.Paused.tone) : null;
 }
 
@@ -74,7 +97,7 @@ export const verdicts = {
 
 export const reportStates = {
   none: word("No report yet", "muted"),
-  accepted: word("Accepted"),
+  accepted: word("Received"),
   stale: word("Overdue", "amber"),
   failed: word("Collection failed", "red"),
   rejected: word("Rejected", "red"),
@@ -107,14 +130,15 @@ export const timerStates = {
 
 export const upgradeStates = {
   ok: word("OK"),
-  failed: word("Failed", "red"),
+  // Rig counts it as something to look at, not as a failing machine.
+  failed: word("Failed", "amber"),
   never: word("Never run", "muted"),
 } satisfies Record<Status["upgrade"]["state"], Word>;
 
 export const managerOutcomes = {
   ran: word("Ran"),
   skipped: word("Skipped", "muted"),
-  failed: word("Failed", "red"),
+  failed: word("Failed", "amber"),
 } satisfies Record<NonNullable<Status["upgrade"]["managers"]>[number]["outcome"], Word>;
 
 export const pinVerdicts = {
@@ -164,5 +188,5 @@ export const alignments = {
  */
 export function named(words: Partial<Record<string, Word>>, value: string): Word {
   const known = Object.hasOwn(words, value) ? words[value] : undefined;
-  return known ?? word(value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "));
+  return known ?? word(spoken(value));
 }

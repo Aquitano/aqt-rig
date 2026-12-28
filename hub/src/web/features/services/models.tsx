@@ -11,10 +11,13 @@ const linked = {
   Traces: (sources: Sources) => !!sources.traces,
 } satisfies Partial<Record<Page, (sources: Sources) => boolean>>;
 type View = keyof typeof linked;
-const views: ReadonlyArray<View> = ["Router", "Tokens", "Traces"];
+const views: ReadonlyArray<View> = ["Tokens", "Traces", "Router"];
 
 /** The Models views whose service the hub settings link, in the order the page shows them. */
 export const modelViews = (sources: Sources) => views.filter((view) => linked[view](sources));
+
+/** Those views and the open one, so an old address of a view without its service still shows where it is. */
+export const listedViews = (sources: Sources, page: Page) => views.filter((view) => linked[view](sources) || view === page);
 
 /** What Models shows until the hub has said which services it links. */
 export const LoadingServices = () => (
@@ -28,11 +31,9 @@ export function Models() {
   const { sources } = useHub();
   const feeds = useQuery(sourcesQuery);
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
-  // A view whose service is not linked keeps its link while it is open, so an old address still shows where it is.
-  const shown = views.filter((view) => linked[view](sources) || view === page);
   return feeds.data || feeds.isError ? (
     <>
-      <Views label="Model views" views={shown} />
+      <Views label="Model views" views={listedViews(sources, page)} />
       <Outlet />
     </>
   ) : (

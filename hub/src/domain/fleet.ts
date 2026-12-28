@@ -36,6 +36,9 @@ export const total = <T>(list: ReadonlyArray<T>, get: (item: T) => number) =>
 export const count = (n: number) =>
   Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 export const capacity = (gib: number) => (gib >= 1024 ? `${(gib / 1024).toFixed(1)} TiB` : `${+gib.toFixed(1)} GiB`);
+/** How full a volume is in percent. It reads 100 only when nothing is free, so a few GiB on a large disk still show. */
+export const diskUsed = ({ free, total }: { free: number; total: number }) =>
+  free > 0 ? Math.min(99, Math.round(100 - (100 * free) / total)) : 100;
 /** How the dashboard writes a value a machine or service did not send. */
 export const absent = "–";
 export const rate = (kib: number | null) =>
@@ -121,6 +124,29 @@ export function minutes({ readings: { from, read, write, busy } }: Pick<Host, "r
 export const usage = ({ readings }: Pick<Host, "readings">, of: "cpu" | "ram", now: number) =>
   lastHour(now).map((at) => readings[of][(at - readings.from) / minute] ?? null);
 
+const fullMemory = 95;
+/** Whether at least 95% of the memory was in use in each of the last five minutes. One minute may lack a reading. */
+function memoryFull(host: Host, now: number) {
+  const recent = usage(host, "ram", now).slice(-6).filter((n) => n !== null).slice(-5);
+  return recent.length === 5 && recent.every((n) => n >= fullMemory);
+}
+
+/** Since when a full memory is known to be full. Null means for the whole hour of readings. One minute may lack one. */
+export function fullSince(host: Pick<Host, "readings">, now: number) {
+  const ram = usage(host, "ram", now);
+  let first = ram.length;
+  for (let i = first - 1; i >= 0 && first - i <= 2; i--) {
+    const reading = ram[i];
+    if (reading !== null) {
+      if (reading < fullMemory) {
+        break;
+      }
+      first = i;
+    }
+  }
+  return first <= 1 ? null : (lastHour(now)[first] ?? now);
+}
+
 export function io(machine: Device, now = Date.now()) {
   return minutes(machine.host, now).map((reading) => [reading?.read ?? null, reading?.write ?? null] as const);
 }
@@ -134,18 +160,22 @@ export function device(host: Host, now: number) {
   const current = age < staleAfter / 1000 ? reading : undefined;
   const os: OS = reading?.os ?? (isOS(s?.os) ? s.os : "unknown");
   const badge = badgeOf(host.id, host.badge);
+  const ignored: NonNullable<Host["awaiting"]> = [];
   return {
     host,
+    /** What it offers for projects the operator chose not to be asked about, which are then not under `awaiting`. */
+    ignored,
     name: host.id,
     os,
     arch: reading?.arch ?? "",
     chip: reading?.chip ?? absent,
-    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No heartbeat yet"),
+    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No reading yet"),
     cores: reading?.cores ?? 0,
     cpu: current?.cpu ?? null,
     gpu: current?.gpu ?? null,
     memory: reading?.memory ?? 0,
     ram: current?.ram ?? null,
+    memoryFull: current !== undefined && memoryFull(host, now),
     volume: reading?.volume ?? absent,
     free: reading?.free ?? 0,
     total: reading?.total ?? 0,

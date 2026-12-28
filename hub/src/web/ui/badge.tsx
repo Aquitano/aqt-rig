@@ -196,7 +196,7 @@ export function BadgeChooser({
     <div className="chooser tw:grid tw:gap-x-3 tw:gap-y-1.5 tw:py-3 tw:border-y tw:border-line tw:sm:grid-cols-[3.25rem_minmax(0,1fr)] tw:sm:items-center">
       {rows.map(({ key, label, names }) => (
         <div key={key} className="tw:contents">
-          <span id={id + key} className="tw:text-[13px] tw:text-muted">
+          <span id={id + key} className="tw:text-(length:--fs-s) tw:text-muted">
             {label}
           </span>
           <div
@@ -231,7 +231,7 @@ export function BadgeChooser({
         <small>{value ? "Chosen here. The ID stays the same." : "Auto: derived from the ID."}</small>
         <button
           type="button"
-          className="tw:text-[13px] tw:text-blue tw:whitespace-nowrap"
+          className="tw:text-(length:--fs-s) tw:text-blue tw:whitespace-nowrap"
           disabled={disabled || !value}
           onClick={() => onChange(null)}
         >

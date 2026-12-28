@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
-import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import { agentLabels, device, diskUsed, eventful, fleetReport, fullSince, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
-import { overdue, takers, work } from "../src/domain/work.ts";
+import { brief, firstError } from "../src/domain/brief.ts";
+import { isIn, heldUp, hung, overdue, overtakenBy, passedBefore, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -153,6 +154,8 @@ await test("a worker without approved offers stays listed and full while its job
   assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
 });
 
+const pinned = (pin: string | null) => ({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin });
+
 await test("a queued job names each worker that offers it and what keeps it from starting there", () => {
   const { workers } = work(
     [
@@ -163,10 +166,10 @@ await test("a queued job names each worker that offers it and what keeps it from
     [],
     stats(),
   );
-  const waits = (pin: string | null) =>
-    takers({ project: "aqt-rig", task: "test", commit: "a".repeat(40), pin }, workers).map((t) => [t.worker.machine.name, t.block]);
+  const waits = (pin: string | null) => takers(pinned(pin), workers).map((t) => [t.worker.machine.name, t.block]);
   assert.deepEqual(waits(null), [["free", null], ["battery", "battery"]]);
   assert.deepEqual(waits("battery"), [["battery", "battery"]]);
+  assert.deepEqual([heldUp(pinned(null), workers), heldUp(pinned("battery"), workers)], [false, true]);
 });
 
 await test("a job runs late once it takes clearly longer than its last three or more successful runs", () => {
@@ -330,9 +333,94 @@ await test("a skill Rig skipped for a missing command is listed apart and is no 
     label: "Partial data",
     aligned: null,
     skipped: ["deploy (kubectl)"],
-    observations: ["3 linked by rig."],
+    observations: ["3 linked by Rig."],
   });
   const blocked = inspected(missing, { skill: "review", why: "in-the-way" });
   assert.equal(blocked.label, "Skills differ");
-  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by rig."]);
+  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by Rig."]);
+});
+
+void test("a disk reads as full only when nothing is free", () => {
+  assert.equal(diskUsed({ free: 61, total: 7300 }), 99);
+  assert.equal(diskUsed({ free: 0, total: 7300 }), 100);
+  assert.equal(diskUsed({ free: 7300, total: 7300 }), 0);
+});
+
+void test("memory counts as nearly full after five minutes, not after one peak or while the machine is away", () => {
+  const minute = 60_000;
+  const full = (ram: Array<number>, over: Partial<Host> = {}) =>
+    device(
+      liveHost({
+        info: info({ ram: 97 }),
+        readings: { from: now - (ram.length - 1) * minute, read: [], write: [], busy: [], cpu: [], ram },
+        ...over,
+      }),
+      now,
+    ).memoryFull;
+  assert.equal(full([60, 96, 97, 96, 98, 97]), true);
+  assert.equal(full([60, 60, 60, 60, 97]), false);
+  assert.equal(full([97]), false);
+  assert.equal(full([96, 96, 97]), false);
+  assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
+  const since = (ram: Array<number>) => fullSince({ readings: { from: now - (ram.length - 1) * minute, read: [], write: [], busy: [], cpu: [], ram } }, now);
+  assert.equal(since([97, 60, 96, 97, 96, 98, 97]), now - 4 * minute);
+  assert.equal(since([96, 97, 96, 98, 97]), now - 4 * minute);
+  assert.equal(since(Array.from({ length: 60 }, () => 97)), null);
+});
+
+await test("a machine paused by the operator counts as paused while it still runs a job", () => {
+  const host = device(liveHost({ id: "Atlas", reserved: true, info: info({}) }), now);
+  const [busy] = work([host], [job("Atlas", 1, "running")], stats()).workers;
+  assert.deepEqual([isIn(busy, "Busy"), isIn(busy, "Reserved"), isIn(busy, "Paused")], [true, true, false]);
+});
+
+const failed = (created: number, over: Partial<Job> = {}) => ({
+  ...job("Atlas", created, "failed"),
+  finished: created + 1,
+  ...over,
+});
+
+await test("a failed job asks for attention until somebody dismisses it, and again when it fails anew", () => {
+  const jobs = [failed(now - 1), { ...finished(now - 2), commit: "0dd" }, failed(now - 3), failed(now - 4, { task: "Lint" }), failed(1, { task: "Old" })];
+  const later = now + 20 * 3_600_000;
+  const rows = (dismissed: Array<string>) => failures(jobs, dismissed, later).map(({ job: { task, id }, times }) => [task, id, times]);
+  assert.deepEqual(rows([]), [["Go tests", `job-${now - 1}`, 2], ["Lint", `job-${now - 4}`, 1]]);
+  assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
+  assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
+  assert.deepEqual(failures([finished(now), failed(now - 1)], [], later), []);
+  const patched = failed(now - 1, { bytes: 7 });
+  assert.equal(failures([{ ...finished(now), bytes: 7 }, patched], [], later).length, 1, "another patch of the same size may have passed");
+  const other = failed(now - 5, { commit: "0dd" });
+  assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), []);
+  assert.deepEqual(failures([failed(now - 1), other], [other.id], later), [{ job: failed(now - 1), times: 1 }]);
+  assert.equal(overtakenBy(other, [failed(now - 1), finished(now - 3), other])?.id, `job-${now - 3}`);
+  assert.equal(overtakenBy(other, [finished(now - 9), other]), undefined);
+  assert.equal(overtakenBy(other, [finished(now - 3), other, finished(now - 9)]), undefined, "a commit that passed before is no newer one");
+  assert.equal(overtakenBy(other, [{ ...finished(now - 3), bytes: 7 }, other]), undefined, "its patch passed, not the commit");
+  assert.equal(passedBefore(failed(now - 1), [failed(now - 1), finished(now - 3)])?.id, `job-${now - 3}`);
+  assert.equal(passedBefore(failed(now - 3), [finished(now - 1), failed(now - 3)]), undefined);
+  const again = failed(now - 1, { commit: other.commit });
+  assert.equal(overtakenBy(again, [again, finished(now - 3), other])?.id, `job-${now - 3}`, "the old commit failed once more");
+  const ran = (created: number, minutes: number, over: Partial<Job> = {}) => ({ ...finished(created), started: created, finished: created + minutes * 60_000, ...over });
+  const passes = [ran(3, 28), ran(2, 27), ran(1, 28)];
+  assert.equal(hung(ran(4, 30, { state: "timed-out" }), passes), null, "it needed a little longer than usual");
+  assert.ok(hung(ran(4, 60, { state: "timed-out" }), passes));
+  const slow = { ...failed(now - 9), finished: now };
+  assert.equal(failures([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
+});
+
+await test("the first error of an output is found among lines that only mention errors", () => {
+  assert.equal(firstError("ok   sync\n  0 errors, errors.go ok\nFAIL conflict: want 0\nFAIL build"), "FAIL conflict: want 0");
+  assert.equal(firstError("src/a.ts(3,1): error TS2304: no name\n"), "src/a.ts(3,1): error TS2304: no name");
+  assert.equal(firstError("building\nall checks passed"), undefined);
+});
+
+await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {
+  const log = [...Array.from({ length: 300 }, (_, i) => `line ${i}`), "````", "FAIL conflict"].join("\n");
+  const text = brief({ ...job("Atlas", 1, "failed"), exitCode: 1, log }, { state: "Failed", system: "Ubuntu 26.04", notes: ["Another commit passed."] });
+  assert.match(text, /fix it\.\nAnother commit passed\.\n\n- Project/);
+  assert.match(text, /- Machine: Atlas \(Ubuntu 26\.04\)\n- Result: Failed, exit code 1\n/);
+  assert.match(text, /Last 200 lines/);
+  assert.ok(text.endsWith("\n````\nFAIL conflict\n`````\n"));
+  assert.ok(!text.includes("line 101\n") && text.includes("line 102\n"));
 });

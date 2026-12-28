@@ -8,6 +8,7 @@ import "./pages.css";
 import "./features/forge/forge.css";
 import "./features/agents/agents.css";
 import "./features/services/services.css";
+import "./features/settings/settings.css";
 
 const container = document.getElementById("root");
 if (!container) {

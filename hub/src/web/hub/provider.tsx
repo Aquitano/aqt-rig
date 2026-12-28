@@ -1,15 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, use, useMemo, type ReactNode } from "react";
 import { useShallow } from "zustand/shallow";
-import type { BadgeChoice, Finding, HubData, Job, Sources, Submission } from "../../contract";
+import type { BadgeChoice, Finding, HubData, Job, JobQuery, Sources } from "../../contract";
 import { rebadge, type Device } from "../../domain/fleet";
-import { work, type Recipe } from "../../domain/work";
+import { pauseOf, work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
 import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
-import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, useSession, type Panel } from "./state";
+import { offerOf, useDismissed } from "./preferences";
+import { fleetQuery, hideNotice, inTurn, isBehind, queryClient, sourcesQuery, isPanel, pastQuery, setPanel, useSession, type Panel } from "./state";
 
+type Section = JobQuery["section"];
 export type Open = (view: Page | Panel | Device) => void;
 /** A finding with the machine it belongs to. */
 export type MachineFinding = Finding & { id: string };
@@ -26,20 +28,28 @@ export type Hub = {
   /** Every machine's findings, the failing ones first. */
   findings: ReadonlyArray<MachineFinding>;
   sources: Sources;
+  /** Every open job the hub sent, and the newest finished ones. */
   jobs: Array<Job>;
   workload: ReturnType<typeof work>;
   real: HubData | null;
   traceId: string | null;
   project: string | null;
+  /** The part of the job queue that is open over Forge. */
+  queue: string | null;
   refresh: () => void;
   open: Open;
+  /** Goes to a view and closes what is open over it. */
+  visit: (page: Page, queue?: Section) => void;
   setJobId: (id: string | null) => void;
   setMachineId: (id: string | null) => void;
   setTraceId: (id: string | null) => void;
   setProject: (name: string | null) => void;
-  submit: (recipe: Recipe, pin?: string) => Promise<void>;
-  cancel: (id: string) => Promise<void>;
-  reserve: (machine: Device) => Promise<void>;
+  setQueue: (section: Section | null) => void;
+  /** Opens the new job and gives its ID. */
+  submit: (recipe: Recipe, pin?: string | null) => Promise<string>;
+  cancel: (id: string) => Promise<Job["state"]>;
+  /** Pauses a machine or lifts the pause, and tells what holds from then on. */
+  reserve: (machine: Device) => Promise<string>;
   /** Shows the choice at once and saves it. Null returns the machine to its automatic badge. */
   setBadge: (machine: Device, choice: BadgeChoice | null) => Promise<void>;
 };
@@ -48,15 +58,18 @@ const noSources: Sources = { router: null, turnstash: null, traces: null };
 const started = Date.now();
 
 function useHubValue(): Hub {
-  const { revision, badges } = useSession(useShallow(({ panel: _, ...session }) => session));
-  const { traceId, project, move } = useNavigation();
+  const { revision, badges } = useSession(useShallow((state) => ({ revision: state.revision, badges: state.badges })));
+  const { traceId, project, queue, move } = useNavigation();
+  const dismissed = useDismissed();
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
+  const past = useQuery({ ...pastQuery, enabled: !!fleet.data }).data?.jobs;
 
   const real = fleet.data?.real ?? null;
   const devices = useMemo(
     () =>
-      (fleet.data?.devices ?? noDevices).map((d) => {
+      (fleet.data?.devices ?? noDevices).map((device) => {
+        const d = asking(device, dismissed);
         if (!Object.hasOwn(badges, d.name)) {
           return d;
         }
@@ -64,13 +77,18 @@ function useHubValue(): Hub {
         const { badge: _, ...host } = d.host;
         return { ...rebadge(d, pending.choice), host: pending.choice ? { ...host, badge: pending.choice } : host };
       }),
-    [fleet.data, badges],
+    [fleet.data, badges, dismissed],
   );
   const sources = feeds.data ?? noSources;
   const behind = !!real && isBehind(fleet);
   const wall = useNow(behind);
   const now = real ? real.at + (behind ? Math.max(0, wall - fleet.dataUpdatedAt) : 0) : started;
-  const jobs = real?.jobs ?? noJobs;
+  const jobs = useMemo(() => {
+    const newest = real?.jobs ?? noJobs;
+    const known = new Set(newest.map(({ id }) => id));
+    const older = past?.filter(({ id }) => !known.has(id)) ?? noJobs;
+    return older.length ? [...newest, ...older].sort((a, b) => b.created - a.created) : newest;
+  }, [real?.jobs, past]);
   const findings = useMemo(() => {
     const all = devices.flatMap((machine) => machine.host.findings.map((f) => ({ ...f, id: machine.name })));
     return [...all.filter((f) => f.severity === "failing"), ...all.filter((f) => f.severity !== "failing")];
@@ -83,12 +101,15 @@ function useHubValue(): Hub {
       void queryClient.invalidateQueries();
     };
     const setJobId = (id: string | null) => move({ job: id });
-    const setMachineId = (id: string | null) => move({ machine: id });
+    const setMachineId = (id: string | null) => {
+      useSession.setState({ lead: null });
+      move({ machine: id });
+    };
     const open: Open = (view) => {
       if (typeof view === "object") {
         setMachineId(view.name);
-      } else if (view === "Connect") {
-        useSession.setState({ panel: view });
+      } else if (isPanel(view)) {
+        setPanel(view);
       } else {
         move({ page: view });
       }
@@ -100,25 +121,42 @@ function useHubValue(): Hub {
       setMachineId,
       setTraceId: (id: string | null) => move({ session: id }),
       setProject: (name: string | null) => move({ project: name }),
-      async submit(recipe: Recipe, pin?: string) {
-        const input: Submission = {
-          project: recipe.project,
-          task: recipe.label,
-          commit: recipe.commit,
-          patch: "",
-          pin,
-        };
-        const result = await requests.submit(input);
+      setQueue: (section: Section | null) => move({ queue: section }),
+      visit: (page: Page, section?: Section) =>
+        move({ page, job: null, machine: null, session: null, project: null, queue: section ?? null }),
+      async submit({ project, task, commit }: Recipe, pin?: string | null) {
+        const result = await requests.submit({ project, task, commit, patch: "", pin: pin ?? undefined });
         setJobId(result.id);
         refresh();
+        return result.id;
       },
       async cancel(id: string) {
-        await requests.cancel(id);
+        const { state } = await requests.cancel(id);
+        hideNotice(id);
         refresh();
+        return state;
       },
       async reserve(machine: Device) {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });
-        refresh();
+        // Done only once the page knows, so a second press means the opposite.
+        const isFresh = await queryClient.invalidateQueries({ queryKey: fleetQuery.queryKey }, { throwOnError: true }).then(
+          () => true,
+          () => false,
+        );
+        const { name } = machine;
+        const after = queryClient.getQueryData(fleetQuery.queryKey)?.devices.find((d) => d.name === name);
+        if (!machine.host.reserved) {
+          return `${name} is paused and takes no new jobs`;
+        }
+        // The page could not read the fleet again, so it does not know what else pauses the machine.
+        if (!isFresh || !after) {
+          return `${name} is no longer paused by you`;
+        }
+        // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.
+        const pause = pauseOf(after);
+        return pause
+          ? `${name} resumes once ${pause === "battery" ? "it is plugged in" : "its disk has room"}`
+          : `${name} takes new jobs again`;
       },
       async setBadge(machine: Device, choice: BadgeChoice | null) {
         const name = machine.name;
@@ -149,9 +187,20 @@ function useHubValue(): Hub {
   }, [move]);
 
   return useMemo(
-    () => ({ ...actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project }),
-    [actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project],
+    () => ({ ...actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue }),
+    [actions, now, revision, devices, findings, sources, jobs, workload, real, traceId, project, queue],
   );
+}
+
+/** The machine as it is once its pause is set or lifted, so that reserving it takes that back. */
+export const flipped = (machine: Device): Device => ({ ...machine, host: { ...machine.host, reserved: !machine.host.reserved } });
+
+/** A machine whose offers wait for an approval, without the projects the operator chose to ignore here. */
+function asking(device: Device, dismissed: ReadonlyArray<string>): Device {
+  const isIgnored = ({ project }: { project: string }) => dismissed.includes(offerOf(device.name, project));
+  const { awaiting = [] } = device.host;
+  const ignored = awaiting.filter(isIgnored);
+  return ignored.length ? { ...device, ignored, host: { ...device.host, awaiting: awaiting.filter((offer) => !isIgnored(offer)) } } : device;
 }
 
 const noDevices: Array<Device> = [];

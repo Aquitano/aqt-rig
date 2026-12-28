@@ -11,9 +11,10 @@ const formatter = (options: Intl.DateTimeFormatOptions) => {
 export const clock = formatter({ hour: "2-digit", minute: "2-digit", second: "2-digit" });
 /** The time of day to the minute. */
 export const minuteOf = formatter({ hour: "2-digit", minute: "2-digit" });
+const dayAndTime = formatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 /** The time of day, with the date when it is not today's. */
 export const momentOf = (at: number) =>
-  new Date(at).toDateString() === new Date().toDateString() ? minuteOf(at) : stamp(at);
+  new Date(at).toDateString() === new Date().toDateString() ? minuteOf(at) : dayAndTime(at);
 /** A date and time, such as 19 Dec 2026, 20:31. */
 export const stamp = formatter({ dateStyle: "medium", timeStyle: "short" });
 // A calendar day carries no time zone, so it is read and written in UTC to stay the same day everywhere.

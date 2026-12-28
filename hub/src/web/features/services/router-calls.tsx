@@ -48,12 +48,24 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   );
 }
 
+/** The hub sends no ID. A call is told apart by what stays the same once its session is known, and equal ones by their order. */
+function identified(calls: ReadonlyArray<Call>) {
+  const times = new Map<string, number>();
+  return calls.map((call) => {
+    const { sessionId: _, ...lasting } = call;
+    const name = JSON.stringify(lasting);
+    const time = times.get(name) ?? 0;
+    times.set(name, time + 1);
+    return { ...call, id: `${name} ${time}` };
+  });
+}
+
 export function RouterCalls({ data }: { data: Traffic }) {
   const { now } = useHub();
-  const [filter, choose] = useChoice("router.calls", filters);
+  const [filter, choose] = useChoice("calls", "router.calls", filters);
   const [expanded, expand] = useState(false);
-  const [active, select] = useState<Call | null>(null);
-  const rows = filter === "Recent" ? data.recent : data.failures;
+  const [active, select] = useState<(Call & { id: string }) | null>(null);
+  const rows = identified(filter === "Recent" ? data.recent : data.failures);
   if (!data.count) {
     return (
       <p className="empty">
@@ -71,16 +83,17 @@ export function RouterCalls({ data }: { data: Traffic }) {
         </small>
       </div>
       <Records
+        memory="router.providers"
         rows={data.providers}
         id={(item) => item.name}
         columns={[
-          { label: "Provider", cell: (item) => <b>{item.name}</b> },
-          { label: "Calls", numeric: true, cell: (item) => item.count },
-          { label: "Success", numeric: true, className: (item) => successTone(item), cell: success },
-          { label: "Median", numeric: true, cell: (item) => ms(item.p50) },
-          { label: "P95", numeric: true, cell: (item) => ms(item.p95) },
-          { label: "First token", numeric: true, cell: (item) => ms(item.first) },
-          { label: "Cache reads", numeric: true, cell: (item) => count(item.cached) },
+          { label: "Provider", by: (item) => item.name, cell: (item) => <b>{item.name}</b> },
+          { label: "Calls", numeric: true, by: (item) => item.count, cell: (item) => item.count },
+          { label: "Success", numeric: true, by: (item) => (item.count ? 1 - item.failed / item.count : null), className: (item) => successTone(item), cell: success },
+          { label: "Median", numeric: true, by: (item) => item.p50, cell: (item) => ms(item.p50) },
+          { label: "P95", numeric: true, by: (item) => item.p95, cell: (item) => ms(item.p95) },
+          { label: "First token", numeric: true, by: (item) => item.first, cell: (item) => ms(item.first) },
+          { label: "Cache reads", numeric: true, by: (item) => item.cached, cell: (item) => count(item.cached) },
         ]}
       />
       <div className="section-title separated">
@@ -88,11 +101,15 @@ export function RouterCalls({ data }: { data: Traffic }) {
         <Tabs label="Call status" choices={filters} value={filter} onChange={choose} />
       </div>
       <Records
+        memory="router.calls"
+        param="order"
         rows={expanded ? rows : rows.slice(0, 6)}
+        id={(call) => call.id}
         open={select}
         columns={[
           {
             label: "Model",
+            by: (call) => call.model,
             cell: (call) => (
               <>
                 <button type="button" aria-haspopup="dialog">
@@ -102,12 +119,13 @@ export function RouterCalls({ data }: { data: Traffic }) {
               </>
             ),
           },
-          { label: "Provider", cell: (call) => call.provider },
-          { label: "Result", className: (call) => (call.failed ? "amber" : "green"), cell: result },
-          { label: "Latency", numeric: true, cell: (call) => ms(call.ms) },
-          { label: "First token", numeric: true, className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
+          { label: "Provider", by: (call) => call.provider, cell: (call) => call.provider },
+          { label: "Result", by: result, className: (call) => (call.failed ? "amber" : "green"), cell: result },
+          { label: "Latency", numeric: true, by: (call) => call.ms, cell: (call) => ms(call.ms) },
+          { label: "First token", numeric: true, by: (call) => call.first ?? null, className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
           {
             label: "Received",
+            by: (call) => call.at,
             className: "aside",
             cell: (call) => (
               <>
@@ -125,7 +143,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
             : `Show latest ${rows.length} ${filter === "Failed" ? "failures" : "calls"}`}
         </button>
       )}
-      {active && <CallDetail call={active} close={() => select(null)} />}
+      {active && <CallDetail key={active.id} call={active} close={() => select(null)} />}
     </section>
   );
 }

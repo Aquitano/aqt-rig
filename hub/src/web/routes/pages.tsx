@@ -4,7 +4,7 @@ import { Forge } from "../features/forge/forge";
 import { Disk, Rig, Telemetry } from "../features/machines/machines";
 import { Overview } from "../features/overview/overview";
 import { Router, Tokens, Traces } from "../features/services/services";
-import { Settings } from "../features/settings/settings";
+import { Appearance, CommandLine, Integrations, MachineAccess } from "../features/settings/settings";
 import type { Page } from "../hub";
 import { useDrafts } from "./drafts";
 
@@ -23,5 +23,8 @@ export const pages = {
   Router,
   Tokens,
   Traces,
-  Settings,
+  "Machine access": MachineAccess,
+  CLI: CommandLine,
+  Integrations,
+  Appearance,
 } satisfies Record<Page, () => ReactNode>;

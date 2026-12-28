@@ -1,6 +1,7 @@
 import { Anvil, LayoutGrid, Monitor, Stack, Wrench } from "./ui/icons";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { pageAt, paths, sectionOf, useHub } from "./hub";
+import type { Issue } from "./features/issues";
 import { modelViews } from "./features/services/models";
 
 const sections = [
@@ -12,12 +13,25 @@ const sections = [
 ] as const;
 
 const link =
-  "tw:flex tw:items-center tw:gap-[7px] tw:whitespace-nowrap tw:pt-0.5 tw:text-[14px] tw:font-normal tw:text-muted " +
+  "tw:flex tw:items-center tw:gap-[5px] tw:whitespace-nowrap tw:pt-0.5 tw:text-(length:--fs) tw:font-normal tw:text-muted " +
   "tw:transition-colors tw:duration-150 tw:not-aria-[current=page]:hover:text-blue tw:focus-visible:outline-offset-[-2px] " +
   "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--blue)] " +
-  "tw:aria-[current=page]:[&_svg]:text-blue tw:max-2xl:gap-[5px] tw:max-2xl:text-[14px] tw:max-xs:[&_svg]:hidden";
+  "tw:aria-[current=page]:[&_svg]:text-blue tw:max-xs:[&_svg]:hidden tw:max-2xs:gap-[3px] tw:max-2xs:text-[13px]";
 
-export function Navigation() {
+/** How many things need the operator, red when one of them is failing. */
+export function IssueCount({ issues }: { issues: ReadonlyArray<Issue> }) {
+  const failing = issues.some((issue) => issue.severity === "failing");
+  return (
+    issues.length > 0 && (
+      <small className={failing ? "count red" : "count amber"}>
+        {issues.length}
+        <span className="tw:sr-only"> to check</span>
+      </small>
+    )
+  );
+}
+
+export function Navigation({ issues }: { issues: ReadonlyArray<Issue> }) {
   const { sources } = useHub();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const section = sectionOf[page];
@@ -27,7 +41,7 @@ export function Navigation() {
     Machines: paths.Telemetry,
     Forge: paths.Forge,
     Models: models && paths[models],
-    Settings: paths.Settings,
+    Settings: paths["Machine access"],
   };
   return (
     <nav
@@ -47,6 +61,7 @@ export function Navigation() {
             >
               <Icon />
               {name}
+              {name === "Overview" && <IssueCount issues={issues} />}
             </Link>
           )
         );

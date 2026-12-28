@@ -24,6 +24,16 @@ export function Agents(props: DraftProps) {
   const rows = devices.map((m) => inspect(m, held.get(m.name), catalog));
   return (
     <>
+      {!connected && devices.length > 0 && (
+        <p className="explain tw:mb-4">
+          Argus can show which machines have other instructions or skills than your config repository, and propose changes as pull
+          requests. Link the repository in{" "}
+          <Link className="tw:text-blue tw:underline" to={paths.Integrations}>
+            Settings › Integrations
+          </Link>
+          . Until then nothing is compared.
+        </p>
+      )}
       {devices.length ? <Inventory rows={rows} compared={!!catalog} /> : <Onboarding />}
       {error && (
         <div className="notice" role="alert">
@@ -35,7 +45,7 @@ export function Agents(props: DraftProps) {
       )}
       {catalog ? (
         <>
-          <div className="baseline tw:flex tw:flex-wrap tw:items-center tw:gap-4.5 tw:py-[17px] tw:text-[14px] tw:text-muted tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-3 tw:max-[760px]:text-[13px]">
+          <div className="baseline tw:flex tw:flex-wrap tw:items-center tw:gap-4.5 tw:py-[17px] tw:text-(length:--fs) tw:text-muted tw:max-[760px]:gap-x-4 tw:max-[760px]:gap-y-3 tw:max-[760px]:text-[13px]">
             <span className="tw:max-[760px]:basis-full">
               Baseline <code>{catalog.base.slice(0, 10)}</code>
             </span>
@@ -85,19 +95,11 @@ export function Agents(props: DraftProps) {
         </>
       ) : (
         !error &&
-        (connected ? (
+        connected && (
           <p className="empty" role="status">
             Loading config baseline…
           </p>
-        ) : (
-          <p className="explain">
-            Link a config repository in{" "}
-            <Link className="tw:text-blue tw:underline" to={paths.Settings}>
-              Settings
-            </Link>{" "}
-            to review agent files here and propose changes as pull requests.
-          </p>
-        ))
+        )
       )}
     </>
   );

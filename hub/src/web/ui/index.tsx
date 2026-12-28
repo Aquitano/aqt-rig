@@ -2,8 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Check, X } from "lucide-react";
 import { Copy, type Icon } from "./icons";
 
-import { useConnection, useHub } from "../hub";
+import { carryNotice, say, topDialog, useConnection, useHub } from "../hub";
 import { clock } from "../features/time";
+import { heir, takeOrigin, placeOf } from "./origin";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
 
@@ -25,7 +26,6 @@ export function Metric({
   sub,
   chart,
   onClick,
-  color,
   tone,
 }: {
   icon?: Icon;
@@ -35,14 +35,13 @@ export function Metric({
   sub?: string;
   chart?: ReactNode;
   onClick?: () => void;
-  color?: string;
-  /** The colour class of the number, when the number itself is good or bad news. */
+  /** The colour of the icon and the number, when the number itself is good or bad news. */
   tone?: string;
 }) {
   const content = (
     <>
       <span className="metric-name" title={label}>
-        {Icon && <Icon size={16} color={color ?? "var(--blue)"} />}
+        {Icon && <Icon size={16} color={`var(--${tone ?? "blue"})`} />}
         <span className="tw:min-w-0 tw:truncate">{label}</span>
       </span>
       <span className="readout">
@@ -92,14 +91,18 @@ export function Tabs<T extends string>({
   );
 }
 
-function Dialog({
+/** The base of every window over the page: focus goes in, stays in, and returns to where it came from. */
+export function Dialog({
   className,
   titleId,
+  shows,
   close,
   children,
 }: {
   className: string;
   titleId: string;
+  /** The ID of what it shows, which the entry that opens it names too. */
+  shows?: string;
   close: () => void;
   children: ReactNode;
 }) {
@@ -109,24 +112,48 @@ function Dialog({
   // the control that opened it.
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    takeOrigin(dialog);
     dialog.showModal();
-    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector("h2"))?.focus();
+    // After a reload a view can bring its own panel later than what was open over it. The document has them in order.
+    for (const over of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
+      if (dialog.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        over.close();
+        over.showModal();
+      }
+    }
+    const top = topDialog() ?? dialog;
+    (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
+    carryNotice();
     return () => {
       dialog.close();
-      const active = document.activeElement;
-      if (active && active !== document.body && !dialog.contains(active)) {
+      carryNotice();
+      const active = document.querySelector<HTMLElement>(":focus");
+      if (active && !dialog.contains(active)) {
+        // Chrome gives a field its focus back but not what is typed, until it gets the focus anew.
+        if (active.matches("input")) {
+          active.blur();
+          active.focus({ preventScroll: true });
+        }
         return;
       }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
-      const below = [...document.querySelectorAll("dialog[open]")].at(-1);
-      const target = below?.querySelector("button") ?? document.getElementById("content");
+      const below = topDialog();
+      const near = heir(dialog);
+      const target = near && near.closest("dialog") === (below ?? null) ? near : (below?.querySelector("button") ?? document.getElementById("content"));
       target?.focus({ preventScroll: true });
     };
   }, []);
+  // Marks its entry in the list behind it, also when J and K go on. An entry can stand for another run after a while.
+  useEffect(() => {
+    const place = placeOf(ref.current!);
+    place?.toggleAttribute("data-marked", true);
+    return () => void place?.toggleAttribute("data-marked", false);
+  }, [children, shows]);
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      data-shows={shows}
       className={className}
       onCancel={(e) => {
         e.preventDefault();
@@ -192,7 +219,7 @@ function StaleNote() {
     stale &&
     real && (
       <p className="notice" role="status">
-        The hub does not answer. This is from {clock(real.at)}.
+        The hub is not answering. This data is from {clock(real.at)}.
       </p>
     )
   );
@@ -208,6 +235,7 @@ export function Sheet({
   footer,
   children,
   close,
+  shows,
   wide = false,
 }: {
   title: string;
@@ -219,11 +247,12 @@ export function Sheet({
   footer?: ReactNode;
   children: ReactNode;
   close: () => void;
+  shows?: string;
   wide?: boolean;
 }) {
   const titleId = useId();
   return (
-    <Dialog className={wide ? "sheet wide" : "sheet"} titleId={titleId} close={close}>
+    <Dialog className={wide ? "sheet wide" : "sheet"} titleId={titleId} shows={shows} close={close}>
       <header>
         {lead}
         <div>
@@ -283,12 +312,15 @@ export function CopyButton({
   label,
   shown = false,
   className = "icon-btn",
+  shortcut,
 }: {
   text: string;
   label: string;
   /** Write the label next to the icon instead of only naming the button with it. */
   shown?: boolean;
   className?: string;
+  /** The key that presses it while its panel is open. */
+  shortcut?: string;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -306,8 +338,15 @@ export function CopyButton({
     <button
       type="button"
       className={className}
+      data-key={shortcut}
       aria-label={shown ? undefined : name}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      onClick={({ detail }) => void navigator.clipboard.writeText(text).then(() => {
+        setCopied(true);
+        // Its key works from anywhere in the panel, also where the button is out of sight.
+        if (shortcut && !detail) {
+          say("Copied for an agent");
+        }
+      }, () => say("The browser blocked the copy", true))}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
       {shown && name}
@@ -331,4 +370,74 @@ export function download(name: string, text: string) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/**
+ * A button for what cannot be taken back. The first press asks, and only a second one acts. It asks until Escape,
+ * "Keep as is" or until the focus goes elsewhere. A held key or a double click is one press.
+ */
+export function Twice({ ask, act, busy, className, children, label }: {
+  ask: string;
+  act: () => void;
+  busy: boolean;
+  className: string;
+  children: string;
+  label: string;
+}) {
+  const [asked, setAsked] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <span
+      className="twice"
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsked(false)}
+      onKeyDown={(event) => {
+        if (asked && event.key === "Escape") {
+          // It takes back the question and leaves the panel open.
+          event.preventDefault();
+          setAsked(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      {asked && (
+        <button
+          type="button"
+          className="quiet"
+          onClick={(event) => {
+            // The second half of a double click on the button it replaced.
+            if (event.detail > 1) {
+              return;
+            }
+            setAsked(false);
+            button.current?.focus();
+          }}
+        >
+          Keep as is
+        </button>
+      )}
+      <button
+        ref={button}
+        type="button"
+        className={className}
+        data-asked={asked || undefined}
+        aria-label={asked ? ask : label}
+        aria-disabled={busy}
+        onKeyDown={(event) => event.repeat && event.preventDefault()}
+        onClick={(event) => {
+          if (busy || event.detail > 1) {
+            return;
+          }
+          setAsked(!asked);
+          if (asked) {
+            act();
+          } else {
+            // Safari gives a pressed button no focus, and without it neither Escape nor a press elsewhere takes the question back.
+            button.current?.focus();
+          }
+        }}
+      >
+        {asked ? ask : children}
+      </button>
+    </span>
+  );
 }

@@ -1,11 +1,13 @@
 import { Outlet } from "@tanstack/react-router";
 import { Plus } from "../../ui/icons";
-import { absent, capacity, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
+import { absent, capacity, diskUsed, offline, percent, rate, rigStatus, usage, type Device } from "../../../domain/fleet";
 import { useHub, type Page } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Tabs } from "../../ui";
-import { ago, MachineName, turnstashId, useChoice, Views } from "../shared";
+import { Held, useSort } from "../records";
+import { ago, MachineName, turnstashId, useChoice, useMachines, Views } from "../shared";
 import { named, syncStates } from "../words";
+import { diskLow } from "./disk";
 
 export { Disk } from "./disk";
 export { Rig } from "./rig";
@@ -27,42 +29,111 @@ export function Machines() {
 const modes = ["Resources", "Transfers", "Thermals"] as const;
 type Mode = (typeof modes)[number];
 const columns = {
-  Resources: ["CPU", "Memory", "GPU", "Disk free"],
+  Resources: ["CPU", "Memory", "GPU", "Disk"],
   Transfers: ["Disk read", "Disk write", "Received", "Sent"],
   Thermals: ["CPU", "GPU", "Fan", "Power"],
 };
 
 const temperature = (n: number | null) => (n === null ? absent : `${Math.round(n)} °C`);
 
-function values(m: Device, mode: Mode) {
+type Reading = {
+  text: string;
+  /** What the text is a part of, left out where the column is narrow. */
+  of?: string;
+  /** What the column sorts by. A machine without the reading has null and sorts last. */
+  by: number | null;
+  /** The reading as a bar, with a line at the last hour's peak where the hub keeps one. */
+  meter?: { value: number | null; peak?: number; /** Amber, because the reading needs the operator. */ low?: boolean; note: string };
+};
+
+function percentage(m: Device, of: "cpu" | "ram", now: number, size?: string): Reading {
+  const value = m[of];
+  const low = of === "ram" && m.memoryFull;
+  const peak = Math.max(value ?? 0, ...usage(m.host, of, now).map((n) => n ?? 0));
+  return {
+    text: percent(value),
+    of: value === null ? undefined : size,
+    by: value,
+    meter: value === null ? { value, note: "" } : { value, peak, low, note: `Peak ${percent(peak)}` },
+  };
+}
+
+type Row = { machine: Device; readings: Array<Reading> };
+
+const plain = (by: number | null, text: string): Reading => ({ by, text });
+
+function values(m: Device, mode: Mode, now: number): Array<Reading> {
   switch (mode) {
-    case "Resources":
+    case "Resources": {
+      const used = m.total ? diskUsed(m) : null;
       return [
-        percent(m.cpu),
-        m.memory ? `${percent(m.ram)} of ${capacity(m.memory)}` : absent,
-        percent(m.gpu),
-        m.total ? `${capacity(m.free)} · ${percent(100 - Math.floor((100 * m.free) / m.total))} used` : absent,
+        percentage(m, "cpu", now),
+        percentage(m, "ram", now, m.memory ? ` of ${capacity(m.memory)}` : undefined),
+        { ...plain(m.gpu, percent(m.gpu)), meter: { value: m.gpu, note: "" } },
+        {
+          by: used,
+          text: m.total ? `${capacity(m.free)} free` : absent,
+          meter: { value: used, low: diskLow(m), note: used === null ? "" : percent(used) },
+        },
       ];
+    }
     case "Transfers":
-      return [m.read, m.write, m.received, m.sent].map(rate);
+      return [m.read, m.write, m.received, m.sent].map((n) => plain(n, rate(n)));
     case "Thermals":
       return [
-        temperature(m.cpuTemp),
-        temperature(m.gpuTemp),
-        percent(m.fan),
-        m.power,
+        plain(m.cpuTemp, temperature(m.cpuTemp)),
+        plain(m.gpuTemp, temperature(m.gpuTemp)),
+        plain(m.fan, percent(m.fan)),
+        plain(null, m.power),
       ];
   }
 }
 
-function syncTone(m: Device) {
+function Meter({ value, peak, low, note, text, of }: NonNullable<Reading["meter"]> & Pick<Reading, "text" | "of">) {
+  return (
+    <span className={low ? "gauge amber" : "gauge"}>
+      <span>
+        {text}
+        {of && <span className="gauge-of">{of}</span>}
+      </span>
+      <small>{note}</small>
+      {value !== null && (
+        <span className="gauge-bar" aria-hidden="true">
+          <i style={{ width: `${value}%` }} />
+          {peak !== undefined && <b style={{ left: `${peak}%` }} />}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** How long ago the machine synced, or the state of a sync that did not work, whose time would read as the age of the problem. */
+function SyncCell({ m }: { m: Device }) {
+  const { now } = useHub();
   const rig = rigStatus(m.host);
-  return rig ? named(syncStates, rig.sync).tone : "muted";
+  const sync = rig && named(syncStates, rig.sync);
+  return (
+    <td role="cell" data-label="Rig sync" className={`numeric ${sync ? sync.tone : "muted"}`}>
+      {sync?.tone ? <span className="tw:block">{sync.label}</span> : ago(now, m.syncAt)}
+    </td>
+  );
 }
 
 export function Telemetry() {
-  const [mode, setMode] = useChoice("machines:mode", modes);
+  const [mode, setMode] = useChoice("columns", "machines:mode", modes);
   const { devices, now, open, sources } = useHub();
+  const listed = useMachines();
+  const sort = useSort(
+    listed.devices.map((machine) => ({ machine, readings: values(machine, mode, now) })),
+    [
+      { label: "Machine", by: ({ machine }) => machine.name },
+      // Power is a phrase such as "Battery · 83%", which has no order.
+      ...columns[mode].map((label, i) => ({ label, by: label === "Power" ? undefined : ({ readings }: Row) => readings[i].by })),
+      { label: "Rig sync", by: ({ machine }) => machine.syncAt },
+    ],
+    "machines",
+    ({ machine }) => machine.name,
+  );
   const showArchive = devices.some((d) => d.host.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
   function lastSeen(machine: Device) {
@@ -82,57 +153,50 @@ export function Telemetry() {
   return (
     <section className="machines">
       <div className="section-title">
-        <h2 className="inline">
-          Fleet telemetry <small>{ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
-        </h2>
+        {listed.toggle}
+        <small className="tw:mr-auto">
+          {sort.waits ? <Held /> : `Newest reading ${ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}`}
+        </small>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
+        {sort.select}
       </div>
       {/* Mobile grid rows can lose their native table roles in the accessibility tree. */}
       <table role="table" aria-label={`${mode} by machine`} data-mode={mode}>
         <thead role="rowgroup">
           <tr role="row">
-            <th role="columnheader">Machine</th>
-            {columns[mode].map((c) => (
-              <th role="columnheader" key={c}>{c}</th>
-            ))}
-            <th role="columnheader">Rig sync</th>
+            {["Machine", ...columns[mode], "Rig sync"].map((label) => sort.head(label, { role: "columnheader" }))}
             {showArchive && <th role="columnheader">Turnstash</th>}
           </tr>
         </thead>
-        <tbody role="rowgroup">
-          {devices.map((m) => (
-            <tr role="row" key={m.name} className="row" onClick={() => open(m)}>
+        <tbody role="rowgroup" ref={sort.body}>
+          {sort.rows.map(({ machine: m, readings }) => (
+            <tr role="row" key={m.name} data-opens={m.name} className="row" onClick={() => open(m)}>
               <td role="cell">
                 <MachineName machine={m} />
               </td>
-              {values(m, mode).map((value, i) => (
+              {readings.map(({ text, of, meter }, i) => (
                 <td
                   role="cell"
                   key={columns[mode][i]}
                   data-label={columns[mode][i]}
-                  className={value === absent || offline(m) ? "reading numeric muted" : "reading numeric"}
+                  className={`reading ${meter ? "" : "numeric"} ${text === absent || offline(m) ? "muted" : ""}`}
                 >
-                  {value}
+                  {meter ? <Meter text={text} of={of} {...meter} /> : text}
                 </td>
               ))}
-              <td
-                role="cell"
-                data-label="Rig sync"
-                className={`numeric ${syncTone(m)}`}
-              >
-                {ago(now, m.syncAt)}
-              </td>
+              <SyncCell m={m} />
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>
           ))}
         </tbody>
       </table>
+      {listed.none}
       <div className="section-title tw:mt-[22px] tw:max-[760px]:mt-3">
         <small>
-          Open a machine for reports, disk traffic and Forge settings. A dash means the machine did not report this
-          reading.
+          {mode === "Resources" && "The line on a bar is the peak of the last hour. "}A dash means the machine did not
+          report this reading.
         </small>
-        <button type="button" className="blue inline tw:text-sm tw:whitespace-nowrap" onClick={() => open("Connect")}>
+        <button type="button" className="blue inline tw:text-(length:--fs) tw:whitespace-nowrap" onClick={() => open("Connect")}>
           <Plus size={16} />
           Connect machine
         </button>

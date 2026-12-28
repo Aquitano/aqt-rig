@@ -1,7 +1,10 @@
-import type { HubData, Job } from "../contract/index.ts";
+import { minute, type HubData, type Job } from "../contract/index.ts";
 import { offline, total, type Device } from "./fleet.ts";
 
-export type Recipe = { project: string; label: string; commit: string };
+type Task = Pick<Job, "project" | "task">;
+export type Recipe = Task & Pick<Job, "commit">;
+/** A task, and the one machine that may run it if the sender chose one. */
+type PinnedTask = Task & Partial<Pick<Job, "pin">>;
 
 type Phase = "running" | "publishing" | "queued";
 
@@ -27,11 +30,84 @@ const busy = (job: Job) => {
   return phase === "running" || phase === "publishing";
 };
 
+export const hasFailed = ({ state }: Pick<Job, "state">) => state === "failed" || state === "timed-out" || state === "lost";
+
+export const sameJob = (a: Task, b: Task) => a.project === b.project && a.task === b.task;
+
+/** Whether two jobs ran the same code. Of a patch only the size is known, so a job with one is like no other. */
+export const sameRun = (a: Job, b: Job) => sameJob(a, b) && a.commit === b.commit && !a.bytes && !b.bytes;
+const ended = (job: Job) => job.finished ?? job.created;
+
+/** The run that passed on the commit of a failed job after it. */
+export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
+
+/** Whether another run of a failed job's commit failed too, so one more says little. */
+export const failedToo = (job: Job, jobs: ReadonlyArray<Job>) => jobs.some((other) => other.id !== job.id && hasFailed(other) && sameRun(other, job));
+
+/** The newest run that passed on the commit of a failed job before it, which hints at a random cause or at the machine. */
+export const passedBefore = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((earlier) => earlier.state === "succeeded" && ended(earlier) <= ended(job) && sameRun(earlier, job));
+
+/** The later failure of the same job that somebody dismissed, which settles the earlier ones too, whatever their commit. */
+export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>
+  jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameJob(later, job) && dismissed.includes(later.id));
+
+/**
+ * The newest pass of a failed job on a commit first tried after its own. It may be another branch, so it settles nothing.
+ * A pass of a commit tried before tells that the failed one broke something.
+ */
+export function overtakenBy(job: Job, jobs: ReadonlyArray<Job>) {
+  const runs = jobs.filter((other) => sameJob(other, job));
+  const firstTried = new Map([[job.commit, job.created]]);
+  for (const { commit, created } of runs) {
+    firstTried.set(commit, Math.min(created, firstTried.get(commit) ?? Infinity));
+  }
+  return runs.find((run) => run.state === "succeeded" && !run.bytes && firstTried.get(run.commit)! > firstTried.get(job.commit)!);
+}
+
+/** Whether a job ran clearly longer than its passes do, so a longer limit would not have helped. */
+export function hung(job: Job, jobs: ReadonlyArray<Job>) {
+  const usual = usualRun(job, jobs, 1);
+  return job.started !== null && job.finished !== null && usual && job.finished - job.started > 1.5 * usual.longest ? usual : null;
+}
+
+/**
+ * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
+ * or a later failure of the same job was dismissed, or when that commit has passed since.
+ */
+export const unsettled = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
+  jobs
+    .filter(
+      (job) =>
+        hasFailed(job) &&
+        now - ended(job) < 24 * 60 * minute &&
+        !dismissed.includes(job.id) &&
+        !passedSince(job, jobs) &&
+        !dismissedSince(job, jobs, dismissed),
+    )
+    .toSorted((a, b) => ended(b) - ended(a));
+
+/** The newest run that repeats a failed job, whatever became of it. */
+export const newestRun = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.filter((later) => later.created > job.created && sameRun(later, job)).toSorted((a, b) => b.created - a.created).at(0);
+
+/** The run that repeats a failed job now, if one is under way. */
+export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
+  jobs.find((later) => later.finished === null && later.created > job.created && sameRun(later, job));
+
+/** Those failures as one entry per project and job, with the newest and how many there are. */
+export const failures = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>, now: number) =>
+  Array.from(groupBy(unsettled(jobs, dismissed, now), (job) => `${job.project}/${job.task}`).values(), (list) => ({
+    job: list[0],
+    times: list.length,
+  }));
+
 /** Reserved is the operator's hold. Paused is one that ends by itself: on battery, or disk below its reserve. */
 export type WorkerState = "Offline" | "Busy" | "Ready" | "Paused" | "Reserved";
 export type Pause = "battery" | "disk";
 
-function pauseOf(machine: Device): Pause | null {
+export function pauseOf(machine: Device): Pause | null {
   // A machine is reserved by the operator, or by its worker while it runs on battery.
   if (machine.reserved && !machine.host.reserved) {
     return "battery";
@@ -55,10 +131,7 @@ function workerState(machine: Device, assigned: number): WorkerState {
 function offered(devices: ReadonlyArray<Device>) {
   const recipes = devices
     .flatMap((machine) => machine.host.info?.offers ?? [])
-    .map((o): [string, Recipe] => [
-      `${o.project}/${o.task}/${o.head}`,
-      { project: o.project, label: o.task, commit: o.head },
-    ]);
+    .map(({ project, task, head }): [string, Recipe] => [`${project}/${task}/${head}`, { project, task, commit: head }]);
   return [...new Map(recipes).values()];
 }
 
@@ -137,12 +210,18 @@ export function work(
 export type Worker = ReturnType<typeof work>["workers"][number];
 export type ProjectQueue = ReturnType<typeof work>["projects"][number];
 
+/** Whether a worker counts as `state`. A busy one that takes no new job counts as busy and as paused. */
+export function isIn({ state, pause, machine }: Worker, wanted: WorkerState) {
+  const paused = machine.host.reserved ? "Reserved" : pause ? "Paused" : null;
+  return state === wanted || (state === "Busy" && paused === wanted);
+}
+
 /** Why a worker would not take a job now. */
 export type Block = "unavailable" | "offline" | "reserved" | Pause | "full";
 
-export function blocked(worker: Worker, task: Recipe): Block | null {
+export function blocked(worker: Worker, task: Task): Block | null {
   const { machine, free, state, pause } = worker;
-  if (!machine.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)) {
+  if (!machine.host.info?.offers.some((offer) => sameJob(offer, task))) {
     return "unavailable";
   }
   if (state === "Offline") {
@@ -154,26 +233,44 @@ export function blocked(worker: Worker, task: Recipe): Block | null {
   return pause ?? (free ? null : "full");
 }
 
+/** Whether some machine still offers a finished job, on the machine it was pinned to if it was. */
+export const offersAgain = (job: PinnedTask, devices: ReadonlyArray<Device>) =>
+  devices.some(
+    ({ name, host }) =>
+      (!job.pin || (job.pin === name && host.approved?.includes(job.project))) &&
+      host.info?.offers.some((offer) => sameJob(offer, job)),
+  );
+
 /** The workers that offer a queued job, each with what keeps it from taking the job now, or null when nothing does. */
-export function takers(job: Pick<Job, "project" | "task" | "commit" | "pin">, workers: ReadonlyArray<Worker>) {
-  return workers.flatMap((worker) => {
-    const block = blocked(worker, { project: job.project, label: job.task, commit: job.commit });
-    return block === "unavailable" || (job.pin !== null && job.pin !== worker.machine.name) ? [] : [{ worker, block }];
+export const takers = (job: PinnedTask, workers: ReadonlyArray<Worker>) =>
+  workers.flatMap((worker) => {
+    const block = blocked(worker, job);
+    const isWanted = !job.pin || job.pin === worker.machine.name;
+    return isWanted && block !== "unavailable" ? [{ worker, block }] : [];
   });
+
+/** Whether no worker would take a job now or once a slot is free: each one that offers it is paused, reserved or away. */
+export const heldUp = (job: PinnedTask, workers: ReadonlyArray<Worker>) =>
+  takers(job, workers).every(({ block }) => block && block !== "full");
+
+/** What keeps each machine that offers a project's jobs from them, or null while one of the machines would take a job. */
+export function holders(project: string, { workers, recipes }: { workers: ReadonlyArray<Worker>; recipes: ReadonlyArray<Recipe> }) {
+  const offers = recipes.filter((recipe) => recipe.project === project).flatMap((recipe) => takers(recipe, workers));
+  const held = offers.flatMap(({ worker, block }) => (block && block !== "full" ? [[worker.machine.name, block] as const] : []));
+  return offers.length && held.length === offers.length ? new Map(held) : null;
 }
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 
-/** How long the recent successful runs of a job took in milliseconds, or null with fewer than three to go by. */
-export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>) {
+/** How long the last ten successful runs of a job took in milliseconds, with the newest job first in `jobs`, or null with fewer than `least` to go by. */
+export function usualRun(job: Task, jobs: ReadonlyArray<Job>, least = 3) {
   const runs = jobs
     .flatMap((j) =>
-      j.state === "succeeded" && j.project === job.project && j.task === job.task && j.started !== null && j.finished !== null
-        ? [j.finished - j.started]
-        : [],
+      j.state === "succeeded" && sameJob(j, job) && j.started !== null && j.finished !== null ? [j.finished - j.started] : [],
     )
+    .slice(0, 10)
     .toSorted((a, b) => a - b);
-  return runs.length < 3 ? null : { median: median(runs), longest: runs.at(-1)! };
+  return runs.length < least ? null : { median: median(runs), longest: runs.at(-1)! };
 }
 
 /** Whether a job runs clearly longer than any of its recent successful runs did. */

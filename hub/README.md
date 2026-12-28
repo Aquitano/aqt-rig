@@ -91,7 +91,7 @@ Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interf
 
 ## Enroll a worker
 
-Open **Settings** and choose **Connect machine or CLI**, or choose **Connect machine** under **Machines**. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+Open **Settings** and choose **Connect machine**, or choose **Connect machine** under **Machines**. Pick **Machine** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
 
 ### With Rig
 
@@ -173,7 +173,7 @@ Neither `status` nor a dry run sends a report. The next accepted report from a n
 
 ## Submit work from an agent
 
-Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Open **Settings** and choose **Agent skill** under **Downloads** to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
+Use a separate **CLI** token, made with **New token** under **Settings › CLI**. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. The same page has the CLI and the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
 
 ```sh
 node rig-hub.cjs -c submitter.json offers --json
@@ -200,7 +200,7 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 
 ## Connect the data sources
 
-Each section in [settings.example.json](settings.example.json) is optional. **Settings › Linked services** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
+Each section in [settings.example.json](settings.example.json) is optional. **Settings › Integrations** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
 
 | View | Source and behavior |
 | --- | --- |
@@ -230,12 +230,14 @@ Merge through GitHub. While Machines › Agents is open, it refreshes the baseli
 
 ## Upgrade notes
 
-- **Five pages.** The dashboard has Overview, Machines, Forge, Models and Settings. Machines switches between Telemetry, Rig, Disk and Agents columns. Models holds Router, Tokens and Traces and shows in the navigation once the hub links one of their services. Forge's **Last hour** view shows the active (running or publishing) and queued jobs and each worker's busy slots over the last hour. Settings holds client access, linked services and downloads. Each machine's report history in its details folds an ok sync or apply that has the same result as the report before it. The old addresses `#/activity`, `#/storage`, `#/maintenance`, `#/router`, `#/tokens`, `#/traces` and `#/agents` lead to the view that took over, with their search parameters.
+- **Reload open tabs.** A dashboard tab left open across an upgrade or a return to an older hub can show the hub as unreachable until you reload it.
+- **Dashboard.** A sidebar lists every view on screens wider than 1000 px. The button beside the title, or **Ctrl B**, collapses it to icons. Narrower screens have five pages with their views as tabs. Models appears once the hub links one of its services. Settings has four pages, with the theme under **Appearance**. The addresses of the older pages, such as `#/activity` or `#/storage`, still lead to the view that took over. **Ctrl K**, or **⌘ K** on a Mac, finds things and runs actions, and **?** lists all keys.
+- **Needs attention.** A failed job stays listed for a day, or until its commit passes or somebody dismisses it. A pass never clears a job that included local changes. **Ignore** hides a project that waits for approval. Each browser keeps its own dismissals and ignores. The dashboard knows the newest 300 finished jobs, so on a busy fleet older failures drop out sooner.
 - **Project approval.** A hub with this change gives a worker jobs only for the projects approved for it. On its first start on an older database, it approves nothing: every enrolled worker's offers wait in Machines until the operator approves them, and the worker takes no job meanwhile. Before upgrading, drain the queue or expect queued jobs to wait. After the upgrade, open each worker in Machines and choose **Approve** for each project you trust it with, once its next heartbeat shows the offers. Approvals already stored stay as they are. A custom worker or submitter needs no change.
 - **Queue limit.** A hub with this change ends a job that no worker took within a day of its submission as **cancelled** and drops its patch. Its first pass after the upgrade does that to every job queued longer, including jobs waiting for a project approval. Check Forge for such jobs before upgrading.
-- **CPU and memory graphs.** The hub now keeps an hour of CPU and memory use for each machine. The graphs on Overview start empty after the upgrade and fill over the next hour. If you go back to an older hub, reload any open dashboard tab, because the newer page cannot read the older reply.
-- **Disk nearly full and reboot needed.** The hub raises the finding `disk-nearly-full` when less than 10% of a machine's volume is free, and `reboot-required` when a worker reports a pending reboot. A worker from before this change never reports one. A dashboard tab left open across the upgrade cannot read these findings and shows the hub as unreachable until you reload it.
-- **Slimmer fleet reply.** `GET /api/fleet` no longer carries each machine's report history, newest report or inventory. It carries a summary of the newest report and the findings the hub raises for each machine. A machine's report and history come from `GET /api/hosts/:id`, and the inventories with each machine's skill folders from `GET /api/agents`. A script that reads `/api/fleet` with the operator header needs these routes now. A dashboard tab left open across the upgrade cannot read the new reply and shows the hub as unreachable until you reload it. The machine charts start empty and fill again over the next hour.
+- **CPU and memory graphs.** The hub now keeps an hour of CPU and memory use for each machine. The graphs on Overview start empty after the upgrade and fill over the next hour.
+- **Disk nearly full and reboot needed.** The hub raises the finding `disk-nearly-full` when less than 10% of a machine's volume is free, and `reboot-required` when a worker reports a pending reboot. A worker from before this change never reports one.
+- **Slimmer fleet reply.** `GET /api/fleet` no longer carries each machine's report history, newest report or inventory. It carries a summary of the newest report and the findings the hub raises for each machine. A machine's report and history come from `GET /api/hosts/:id`, and the inventories with each machine's skill folders from `GET /api/agents`. A script that reads `/api/fleet` with the operator header needs these routes now. The machine charts start empty and fill again over the next hour.
 
 ## Source layout
 
@@ -251,10 +253,10 @@ Merge through GitHub. While Machines › Agents is open, it refreshes the baseli
 
 Client, server and web validate input with the Effect schemas in `src/contract`. Use Effect for new code that waits, retries, times out or holds something that must be released, such as a request, a child process or a timer. Keep calculations as plain functions in `src/domain`. The store uses the synchronous `node:sqlite` API, so its queries stay plain calls. In the dashboard, `hub/client.ts` runs each request as an Effect and pages read the results through TanStack Query.
 
-The dashboard uses TanStack Router with hash history. A page address looks like `/#/forge?project=aqt-rig`. TanStack Query polls the hub and caches the replies.
+The dashboard uses TanStack Router with hash history. A page address looks like `/#/forge?project=aqt-rig`. It also holds what is open, filters, sort orders and tabs, through `useFilter`. TanStack Query polls the hub and caches the replies.
 
 Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature CSS files sit in a lower cascade layer, so a `tw:` utility on the same element wins.
 
-Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
+Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 280 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
 
-The header and favicon share the Layers icon from AQT Pixelserife 08, in the dashboard's blue and gold. [brand.tsx](src/web/ui/brand.tsx) draws it for the header, where it follows the chosen theme, and [layers.svg](src/web/ui/layers.svg) is the favicon.
+The header and favicon share the Layers icon from AQT Pixelserife 08, in the dashboard's blue and gold. [brand.tsx](src/web/ui/brand.tsx) draws it for the sidebar and the header of a narrow screen, where it follows the chosen theme, and [layers.svg](src/web/ui/layers.svg) is the favicon.

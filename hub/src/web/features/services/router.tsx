@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useHub, usePreference } from "../../hub";
+import { useHub, useFilter, useForgotten } from "../../hub";
 import { Stack } from "../../ui/icons";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
@@ -8,6 +8,7 @@ import { Search } from "../shared";
 import { Unavailable } from "./unavailable";
 import { count } from "../../../domain/fleet";
 import { reportedModels } from "../../../domain/traffic";
+import { isText } from "../records";
 import { success, successTone } from "./format";
 
 const palette = ["var(--bar-blue)", "var(--bar-green)", "#ad9ad8", "#e7b874", "#de9086", "#66b6c8"];
@@ -16,7 +17,8 @@ export function Router() {
   const {
     sources: { router, traffic },
   } = useHub();
-  const [query, setQuery] = usePreference("router.models", "");
+  const [query, setQuery] = useFilter("find", "router.models", "", isText);
+  useForgotten("router.models");
   const catalog = router?.data;
   if (!catalog && !traffic) {
     return (
@@ -30,7 +32,7 @@ export function Router() {
   const truncated = !!traffic && traffic.models.reduce((sum, m) => sum + m.count, 0) < traffic.count;
   const listed = new Set(catalog?.models.map((m) => m.id));
   const models = [
-    ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Unspecified" })),
+    ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Company not named" })),
     ...(traffic?.models ?? []).filter((m) => !listed.has(m.name)).map((m) => ({ id: m.name, owner: "Not in the catalog" })),
   ].map((m) => ({ ...m, calls: calls.get(m.id) }));
   const needle = query.trim().toLowerCase();
@@ -63,7 +65,7 @@ export function Router() {
           {owners.map(({ name, list, shown, calls: used }, i) =>
             shown.length ? (
               <details className="owner" key={name + needle} open={!!needle}>
-                <summary>
+                <summary data-leaves>
                   <span className="inline">
                     <span className="disc" style={{ color: palette[i % palette.length] }}>
                       <Stack />
@@ -100,6 +102,7 @@ export function Router() {
           {!owners.some((owner) => owner.shown.length) && <p className="empty">No models found.</p>}
         </>
       )}
+
     </>
   );
 }

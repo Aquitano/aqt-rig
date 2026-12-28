@@ -4,14 +4,14 @@ import { Check, ChevronDown, CircleCheck, CircleDashed } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
 import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
-import { message, requests, useHub } from "../../hub";
+import { message, queryClient, requests, say, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
-import { Copy, Download } from "../../ui/icons";
+import { Copy, Download, Monitor } from "../../ui/icons";
 import { BadgeChooser, Code, download, Glyph, Modal, Tabs } from "../../ui";
 
-const roles = ["Worker", "Submitter"] as const;
+const roles = ["Machine", "CLI"] as const;
 type Role = (typeof roles)[number];
 const setups = ["Rig module", "Manual"] as const;
 
@@ -35,7 +35,7 @@ function Step({
           {title}
           {optional && <small className="tw:ml-2 tw:font-normal">Optional</small>}
         </h3>
-        <span role="status" className={`inline tw:text-[13px] ${tone}`}>
+        <span role="status" className={`inline tw:text-(length:--fs-s) ${tone}`}>
           {tone === "green" ? <CircleCheck size={15} /> : <CircleDashed size={15} />}
           {state}
         </span>
@@ -79,20 +79,35 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
   }
 }
 
-function KeepOrDiscard({ id, stay, discard }: { id: string; stay: () => void; discard: () => void }) {
+function KeepOrDiscard({
+  id,
+  used,
+  busy,
+  error,
+  stay,
+  discard,
+}: {
+  id: string;
+  used: boolean;
+  busy: boolean;
+  error: string;
+  stay: () => void;
+  discard: () => void;
+}) {
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => keep.current?.focus(), []);
   return (
     <div role="alert" className="tw:mt-5 tw:border-t tw:border-line tw:pt-3">
       <p className="tw:text-amber">
-        This token has not been saved, and the hub cannot show it again. If you discard it, revoke {id} under
-        Settings before you create a new one.
+        This token has not been saved, and the hub cannot show it again.{" "}
+        {used ? `${id} already answers with a newer token, so it stays connected.` : `Discarding it also removes ${id} from the hub.`}
       </p>
+      {error && <p role="alert">{error}</p>}
       <div className="actions tw:mt-0">
-        <button type="button" className="action" onClick={discard}>
-          Discard token
+        <button type="button" className="action" aria-disabled={busy} onClick={() => !busy && discard()}>
+          {busy ? "Discarding" : "Discard token"}
         </button>
-        <button type="button" className="action primary" ref={keep} onClick={stay}>
+        <button type="button" className="action primary" ref={keep} aria-disabled={busy} onClick={() => !busy && stay()}>
           Keep open
         </button>
       </div>
@@ -107,7 +122,7 @@ function Issued({
   leaving,
   stay,
   requestClose,
-  discard,
+  close,
 }: {
   client: ClientRef & { token: string };
   saved: boolean;
@@ -115,9 +130,9 @@ function Issued({
   leaving: boolean;
   stay: () => void;
   requestClose: () => void;
-  discard: () => void;
+  close: () => void;
 }) {
-  const { real, now } = useHub();
+  const { real, now, refresh } = useHub();
   const [copy, setCopy] = useState<"ready" | "copied" | "blocked">("ready");
   const [setup, setSetup] = useState<(typeof setups)[number]>("Rig module");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -129,34 +144,56 @@ function Issued({
   const host = real?.hosts.find((h) => h.id === id);
   const report: ReportState = host ? reportState(host, now) : { kind: "none" };
   const offers = host?.info?.offers.length ?? 0;
+  // Revoking clears when a machine was last heard, and this token never left the dialog. A machine that has answered since
+  // holds a token somebody issued for the same ID later.
+  const used = worker && !saved && !!host?.seen;
+  const discard = useMutation({
+    mutationFn: async () => {
+      // Asked anew, because the last poll can be older than another token for this ID.
+      const isReplaced = worker && !saved && (await requests.fleet()).hosts.some((h) => h.id === id && h.seen);
+      if (!isReplaced) {
+        await requests.revoke({ id, kind });
+        // Said only once the page knows, so no list still shows it.
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
+      }
+      return isReplaced;
+    },
+    onSuccess: (isReplaced) => {
+      refresh();
+      close();
+      say(isReplaced ? `${id} keeps its newer token` : `Discarded the token of ${id}`);
+    },
+  });
 
   useEffect(() => heading.current?.focus(), []);
 
   return (
     <>
       <h3 ref={heading} tabIndex={-1} className="tw:outline-none">
-        {id} · {worker ? "Worker" : "Submitter"} token created
+        {id} · {worker ? "machine" : "CLI"} token created
       </h3>
       <p>
         Save the token in a private folder outside your repositories. The hub keeps only its hash and cannot show it again.
       </p>
-      {worker && <Tabs choices={setups} value={setup} onChange={setSetup} label="Worker setup" />}
+      {worker && <div className="tw:mb-3"><Tabs choices={setups} value={setup} onChange={setSetup} label="Machine setup" /></div>}
       <div className="tw:flex tw:flex-wrap tw:gap-1.5">
         <button
           type="button"
-          className="action primary tw:p-[7px] tw:text-[13px]"
+          className="action primary tw:p-[7px] tw:text-(length:--fs-s)"
+          disabled={discard.isPending}
           onClick={() => {
             download(`${kind}.token`, token + "\n");
             onSaved();
           }}
         >
           <Download size={15} />
-          {kind}.token
+          Download {kind}.token
         </button>
         {navigator.clipboard && (
           <button
             type="button"
-            className="action tw:p-[7px] tw:text-[13px]"
+            className="action tw:p-[7px] tw:text-(length:--fs-s)"
+            disabled={discard.isPending}
             onClick={() =>
               void navigator.clipboard.writeText(token).then(
                 () => {
@@ -175,22 +212,27 @@ function Issued({
           <>
             <button
               type="button"
-              className="action tw:p-[7px] tw:text-[13px]"
+              className="action tw:p-[7px] tw:text-(length:--fs-s)"
               onClick={() => download(`${kind}.json`, config + "\n")}
             >
               <Download size={15} />
-              {kind}.json
+              Download {kind}.json
             </button>
             {!worker && (
-              <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
+              <a className="action tw:p-[7px] tw:text-(length:--fs-s)" href="/rig-hub.cjs" download>
                 <Download size={15} />
-                rig-hub.cjs
+                Argus CLI
               </a>
             )}
           </>
         )}
       </div>
       <small role="status" className={`tw:mt-2 tw:mb-4 tw:block ${saved ? "" : "tw:text-amber"}`}>
+        {!managed && (
+          <span className="tw:mb-2 tw:block tw:text-muted">
+            {kind}.json says where the hub is and reads {kind}.token beside it.{!worker && " The CLI is one file, rig-hub.cjs."}
+          </span>
+        )}
         {saved
           ? "Token saved."
           : copy === "blocked"
@@ -269,12 +311,15 @@ function Issued({
       {leaving ? (
         <KeepOrDiscard
           id={id}
+          used={used}
+          busy={discard.isPending}
+          error={discard.isError ? message(discard.error) : ""}
           stay={() => {
             stay();
             // The button returns with the next paint. Without this, focus would fall out of the dialog's content.
             requestAnimationFrame(() => done.current?.focus());
           }}
-          discard={discard}
+          discard={discard.mutate}
         />
       ) : (
         <div className="actions">
@@ -288,32 +333,42 @@ function Issued({
 }
 
 function Enroll({
+  role,
+  cancel,
   busy,
   error,
   create,
   amend,
 }: {
+  role: Role;
+  cancel: () => void;
   busy: boolean;
   error: string;
   create: (request: Registration) => void;
   /** The form changed, so the last refusal no longer describes it. */
   amend: () => void;
 }) {
-  const [mode, setMode] = useState<Role>("Worker");
+  const [mode, setMode] = useState<Role>(role);
   const [id, setId] = useState("");
   const [badge, setBadge] = useState<BadgeChoice | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [refused, setRefused] = useState(false);
   const hint = useId();
   const chooser = useId();
-  const worker = mode === "Worker";
+  const worker = mode === "Machine";
   const kind = worker ? "worker" : "submitter";
   const valid = rigId.test(id);
+  const wrong = !valid && (!!id || refused);
   const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
   return (
     <form
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && valid) {
+        if (!valid) {
+          setRefused(true);
+          event.currentTarget.querySelector("input")?.focus();
+        } else if (!busy) {
           create({ id, kind, ...(worker && badge && { badge }) });
         }
       }}
@@ -323,6 +378,7 @@ function Enroll({
         value={mode}
         onChange={(next) => {
           setMode(next);
+          setRefused(false);
           amend();
         }}
         label="Client role"
@@ -330,14 +386,14 @@ function Enroll({
       />
       <p className="explain">
         {worker
-          ? "The worker sends telemetry. Rig can send reports using the same token. Named jobs are optional."
-          : "A submitter can view, queue and cancel jobs on your fleet. Give each trusted CLI a separate token."}
+          ? "The token lets the machine send its readings and Rig reports. Running jobs on it is optional."
+          : "A CLI token can view, send and cancel jobs on your fleet. Give each computer or agent its own."}
       </p>
       <label className="field tw:mb-2">
-        {worker ? "Machine ID" : "Submitter ID"}
+        {worker ? "Machine ID" : "Name"}
         <span className="tw:flex tw:items-center tw:gap-2.5">
           {worker &&
-            (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge muted" />)}
+            (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge pending"><Monitor size={18} /></span>)}
           <input
             data-autofocus
             className="tw:flex-1"
@@ -359,18 +415,18 @@ function Enroll({
           />
         </span>
       </label>
-      <small id={hint} className={`tw:mb-3 tw:block ${id && !valid ? "tw:text-amber" : ""}`}>
-        {id && !valid
+      <small id={hint} className={`tw:mb-3 tw:block ${wrong ? "tw:text-amber" : ""}`}>
+        {wrong
           ? rule
           : worker
             ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."
-            : "Names this token under Settings."}
+            : "Names this token under Settings › CLI."}
       </small>
       {worker && (
         <>
           <button
             type="button"
-            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-sm"
+            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-(length:--fs) tw:-outline-offset-2"
             aria-expanded={choosing}
             aria-controls={chooser}
             onClick={() => setChoosing(!choosing)}
@@ -389,15 +445,18 @@ function Enroll({
       {error && <p role="alert">{error}</p>}
       {/* Never disabled, so focus is still on it when the hub refuses the request. */}
       <div className="actions tw:sticky tw:bottom-0 tw:-mx-4 tw:-mb-4 tw:mt-0 tw:border-t tw:border-line tw:bg-surface tw:p-4 tw:md:-mx-6 tw:md:-mb-6 tw:md:px-6 tw:md:pb-6">
+        <button type="button" className="action" onClick={cancel}>
+          Cancel
+        </button>
         <button type="submit" aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
-          {busy ? "Creating token" : `Create ${kind} token`}
+          {busy ? "Creating token" : `Create ${worker ? "machine" : "CLI"} token`}
         </button>
       </div>
     </form>
   );
 }
 
-export function ConnectModal({ close }: { close: () => void }) {
+export function ConnectModal({ role = "Machine", close }: { role?: Role; close: () => void }) {
   const { refresh } = useHub();
   const issue = useMutation({ mutationFn: requests.issueClient, onSuccess: refresh });
   const [saved, setSaved] = useState(false);
@@ -433,10 +492,12 @@ export function ConnectModal({ close }: { close: () => void }) {
           leaving={leaving && unsaved}
           stay={() => setLeaving(false)}
           requestClose={requestClose}
-          discard={close}
+          close={close}
         />
       ) : (
         <Enroll
+          role={role}
+          cancel={requestClose}
           busy={issue.isPending}
           error={issue.isError ? message(issue.error) : ""}
           create={issue.mutate}

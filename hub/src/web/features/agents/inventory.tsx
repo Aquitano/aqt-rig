@@ -5,7 +5,7 @@ import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
 import { Detail, Sheet } from "../../ui";
 import { Records } from "../records";
-import { MachineName } from "../shared";
+import { MachineName, useMachines } from "../shared";
 import { alignments } from "../words";
 
 const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
@@ -16,7 +16,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
   const { open } = useHub();
   const { machine, profiles } = row;
   return (
-    <Sheet title={machine.name + " · Agents"} close={close}>
+    <Sheet shows={machine.name} title={machine.name + " · Agents"} close={close}>
       <Detail name="Profile">{machine.profile}</Detail>
       <Detail name="Applied revision">
         <code>{machine.revision}</code>
@@ -34,7 +34,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
           {p.skipped.length > 0 && (
-            <small className="tw:block">Skipped, because a command is missing: {p.skipped.join(", ")}</small>
+            <small className="tw:block">Skipped because a command is missing: {p.skipped.join(", ")}</small>
           )}
         </div>
       ))}
@@ -77,7 +77,7 @@ function Alignment({ profile }: { profile?: Profile }) {
   const mark = markOf(profile);
   return (
     <>
-      <span aria-hidden="true">{marks[mark]}</span>
+      <span aria-hidden="true" className="agent-mark">{marks[mark]}</span>
       <span className="tw:sr-only">{alignments[mark].label}</span>
     </>
   );
@@ -100,6 +100,7 @@ const profileOf = (r: Inspection, name: string) => r.profiles.find((p) => agents
 
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
   const { now } = useHub();
+  const listed = useMachines();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
@@ -111,50 +112,49 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
   };
   return (
     <section>
-      <div className="section-title">
-        <h2 className="inline">
-          Agent inventory <small>{age(Math.min(...rows.map(elapsed)))}</small>
-        </h2>
-        {profiles.length > 0 && (
-          <small>
-            {compared
-              ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
-              : "Not compared with a config repository"}
-          </small>
-        )}
-      </div>
       <Records
-        rows={rows}
+        memory="agents"
+        tools={
+          <>
+            {listed.toggle}
+            <small className="tw:ml-auto tw:self-center">
+              {compared
+                ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
+                : ""}
+            </small>
+          </>
+        }
+        rows={rows.filter((r) => listed.devices.includes(r.machine))}
         id={(r) => r.machine.name}
         open={(r) => select(r.machine.name)}
         columns={[
-          { label: "Machine", cell: (r) => <MachineName machine={r.machine} /> },
+          { label: "Machine", by: (r) => r.machine.name, cell: (r) => <MachineName machine={r.machine} /> },
           {
             label: "Status",
+            by: (r) => r.label,
             className: (r) => r.tone,
             cell: (r) => (
               <>
-                {r.label}
+                {compared || r.machine.host.info?.inventoryError ? r.label : "Not compared"}
                 {r.gap && <small className="tw:block tw:text-muted">{r.gap}</small>}
               </>
             ),
           },
           ...names.map((name) => ({
             label: name,
+            by: (r: Inspection) => {
+              const profile = profileOf(r, name);
+              return profile ? ["aligned", "unknown", "differs"].indexOf(markOf(profile)) : null;
+            },
             className: (r: Inspection) => (profileOf(r, name) ? "" : "tw:max-md:hidden"),
             cell: (r: Inspection) => <Alignment profile={profileOf(r, name)} />,
           })),
-          { label: "Observed", className: "aside", cell: (r) => age(elapsed(r)) },
+          { label: "Observed", className: "aside", by: (r) => (Number.isFinite(elapsed(r)) ? -elapsed(r) : null), cell: (r) => age(elapsed(r)) },
         ]}
       />
+      {listed.none}
       <Legend />
-      {row && <Report row={row} close={() => select("")} />}
-      {!compared && (
-        <p className="explain">
-          Rig reports show linked and missing skills. Connect the config repository and report agent directories to
-          compare content.
-        </p>
-      )}
+      {row && <Report key={selected} row={row} close={() => select("")} />}
     </section>
   );
 }

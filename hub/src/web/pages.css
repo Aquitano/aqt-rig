@@ -1,73 +1,108 @@
 @layer app {
 .red, dialog p[role=alert] { color: var(--red) }
 input:not([type=radio]), select, textarea {
-  border-radius: 6px; border: 1px solid var(--track); background: var(--bg); padding: 8px 11px;
-  min-width: 0; max-width: 100%; color: var(--text); font-size: 14px;
+  border-radius: 6px; border: 1px solid var(--track); background: var(--bg); padding: 6px 10px;
+  min-width: 0; max-width: 100%; color: var(--text); font-size: var(--fs);
 }
-select { cursor: pointer }
-.field { display: grid; gap: 7px; color: var(--muted); font-size: 14px; margin-bottom: 14px }
+select {
+  appearance: none; cursor: pointer; padding-right: 30px !important; font-weight: 500; background: var(--surface) no-repeat right 9px center / 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23898a8e' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+}
+select:hover { background-color: var(--current) }
+option { background: var(--surface) }
+.field { display: grid; gap: 7px; color: var(--muted); font-size: var(--fs); margin-bottom: 14px }
 pre { margin: 10px 0 16px; padding: 12px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line) }
 details { border-top: 1px solid var(--line) }
-summary { cursor: pointer; color: var(--muted); padding-block: 15px; font-size: 14px }
-summary:hover { color: var(--blue) }
+summary { cursor: pointer; color: var(--muted); padding-block: 12px; font-size: var(--fs); list-style: none }
+summary::-webkit-details-marker { display: none }
+summary:not(.owner > *)::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 11px 1px 2px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform .14s var(--ease-out);
+}
+details[open] > summary:not(.owner > *)::before { transform: rotate(135deg) }
+summary:hover { color: var(--text) }
 details pre { max-height: 45vh; overflow-y: auto }
 .code { position: relative; margin: 10px 0 16px }
 .code pre { margin: 0; padding-right: 44px }
 .code .icon-btn { position: absolute; top: 5px; right: 5px }
 .detail + details { margin-top: 12px }
 .detail strong, .link-row, .metric-name, .metric-note, .axis, .detail, .inline, .more, .modal-body h2, dialog p { overflow-wrap: anywhere }
-.more { min-height: 49px; padding: 13px 0; border-top: 1px solid var(--line); font-size: 14px }
-.empty { color: var(--muted); padding: 30px 0; border-top: 1px solid var(--line); font-size: 14px }
+.more { min-height: 49px; padding: 13px 0; font-size: var(--fs) }
+.empty { color: var(--muted); padding: 30px 0; font-size: var(--fs) }
 .separated { margin-top: 32px }
-.unavailable { padding-block: 36px; max-width: 650px; border-top: 1px solid var(--line) }
-.views + .unavailable { padding-top: 0; border-top: 0 }
-.unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
-.notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
+.unavailable { display: grid; justify-items: center; max-width: 560px; margin-inline: auto; padding-block: 14vh 40px; text-align: center }
+/* Waits a moment, so a hub that answers at once shows no message in between. */
+.connecting { margin-top: 30vh; text-align: center; color: var(--muted); animation: appear .3s .4s ease-out backwards }
+@keyframes appear { from { opacity: 0 } }
+.unavailable .layers { margin-bottom: 26px; color: var(--muted) }
+.unavailable p, p.explain { margin: 12px 0 18px; max-width: 760px; font-size: var(--fs); color: var(--muted) }
+.notice { padding: 12px 0; color: var(--amber); font-size: var(--fs); border-top: 1px solid var(--line) }
 /* Only pictures fade, so text and controls keep their contrast while the readings are old. A chart is a keyboard
    slider with a focus outline, so only its bars fade. */
-.snapshot :is(.chart i, .spark, .usage, .meter, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
+.snapshot :is(.chart i, .spark, .usage, .meter, .gauge-bar, .ticks, progress, .forge-threads, .forge-orbit, .badge, .sigil) { opacity: .45; transition: opacity .3s }
 dialog .traffic .chart-caption { justify-content: end; margin-top: 4px; padding-top: 0; border: 0 }
 dialog .traffic .chart { height: 95px }
 dialog .traffic h2 { font-size: 16px; letter-spacing: -.015em }
 dialog .traffic .legend { flex-wrap: wrap; gap: 12px }
-dialog .traffic .legend b { font-size: 14px }
-dialog .traffic .cursor b { font-size: 13px }
+dialog .traffic .legend b { font-size: var(--fs) }
+dialog .traffic .cursor b { font-size: var(--fs-s) }
 .metric .meter { flex-shrink: 1; min-width: 0 }
 .meter i { flex-shrink: 1 }
 .machines .section-title { margin: 0 0 12px }
 .section-title h2 small { margin-left: 4px; font-weight: 400; letter-spacing: 0 }
 .machines table { table-layout: fixed }
 .machines :is(th, td):not(:first-child) { text-align: right }
-.machines th:first-child { width: 21% }
-.machines [data-mode="Resources"] th:nth-child(3) { width: 22% }
+.machines th:first-child { width: 23% }
+@media (min-width: 1001px) and (max-width: 1160px) { .machines th:first-child { width: 32% } }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .machines th:first-child { width: 25% }
+  .machines .hold { display: block }
+  .machines .since:has(+ .hold) { display: none }
+}
+.machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { text-align: left; padding-right: 28px }
+.machines [data-mode="Resources"] :is(th, td):first-child { padding-right: 12px }
+.row small { white-space: nowrap }
+.machines [data-mode="Resources"] th:nth-child(6) { width: 9% }
+.gauge { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 7px 8px }
+.gauge > :is(span, small) { white-space: nowrap }
+@media (max-width: 1380px) { .gauge-of { display: none } }
+.gauge-bar { position: relative; grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--meter) }
+.gauge-bar i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--bar-blue) }
+.gauge-bar b { position: absolute; top: -3px; width: 2px; height: 11px; margin-left: -2px; background: var(--text) }
+.gauge.amber small { color: var(--amber) }
+.gauge.amber .gauge-bar i { background: var(--amber) }
 .machines td { padding-block: 10px; text-wrap: balance }
-.machines td, .machines button { white-space: normal; overflow-wrap: anywhere }
+.machines td, .machines td button { white-space: normal; overflow-wrap: anywhere }
 .machine-views .badge { width: 45px; height: 31px }
 .machine-views .badge svg:last-child { width: 21px }
 .machines .row button { max-width: 100%; line-height: 1.34 }
-@media (max-width: 960px) {
-  .machines .row button { font-size: 14px; gap: 8px }
+@media (max-width: 1160px) {
+  .machines .row button { font-size: var(--fs); gap: 8px }
+  .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { padding-right: 14px }
+  .gauge small { font-size: 12px }
 }
 @media (max-width: 760px) {
   .machines table, .machines tbody { display: block }
   .machines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .machines thead button { visibility: hidden }
   .machines tbody { border-top: 1px solid var(--line) }
   .machines .row {
-    display: grid; grid-template-columns: 1fr 1fr .9fr minmax(76px, 1fr); gap: 12px 5px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(82px, 1fr); gap: 11px 14px;
     padding-block: 14px; border-bottom: 1px solid var(--line);
   }
-  .machines [data-mode="Resources"] .row { grid-template-columns: .6fr 2fr .5fr 2fr }
+  /* One line of four readings under each name. The peaks are in the panel, and Rig has a view of its own. */
+  .machines .row .reading { grid-row: 2; padding: 0; font-size: 13px; text-align: left }
+  .machines :is(.gauge small, .gauge-bar b) { display: none }
+  .machines .gauge { gap: 5px }
   .machines td { border: 0; padding: 0; font-size: 12px; min-width: 0 }
   .machines .numeric { letter-spacing: -.02em }
-  .machines td:first-child { grid-column: span 2 }
-  .machines td:first-child:nth-last-child(6) { grid-column: span 3 }
-  .machines td:last-child { grid-area: 1 / 4 }
-  .machines .reading { grid-row: 2 }
+  .machines td:first-child { grid-column: 1 / -1 }
+  .machines td:not(:first-child, .reading) { display: none }
   .machines td[data-label]::before { content: attr(data-label) / ""; display: block; font: 12px/1.5 Plex, sans-serif; letter-spacing: 0; color: var(--muted) }
-  .machines td:nth-child(2) { text-align: left }
 }
 .field .badge { width: 52px; height: 37px }
 .field .badge svg:last-child { width: 22px }
+.field .badge.pending { border: 1px dashed var(--track); background: none; color: var(--muted) }
+.field .badge.pending svg { width: 18px; filter: none }
 .swatch { display: grid; place-items: center; height: 32px; border: 1px solid transparent; border-radius: 6px; cursor: pointer }
 .swatch i { width: 14px; height: 14px; border-radius: 50%; background: currentColor }
 .swatch:has(:checked) { background: var(--current); border-color: var(--track) }
@@ -86,21 +121,29 @@ dialog::backdrop { transition: opacity .18s ease-out }
   dialog { transition-property: opacity }
   @starting-style { dialog[open] { transform: none } }
 }
-.disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: 14px; border-top: 1px solid var(--line) }
+.disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: var(--fs); border-top: 1px solid var(--line) }
 .disk > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.disk > span:nth-child(2) { font: 13px var(--mono) }
+.disk > span:nth-child(2) { font: var(--fs-s) var(--mono) }
 .disk progress { grid-column: span 2; height: 4px }
 .section-title + .disk { margin-top: 8px }
-.metrics.compact .readout b { font-size: clamp(26px, 3vw, 40px) }
-.last-hour .key, .heat-index, .heat > span:last-child { font: 13px Plex, sans-serif }
+.metrics.compact .readout b { font-size: 26px; white-space: normal }
+/* On a phone what the plans cost comes first, then what the usage is worth, and the requests are with each model below. */
+@media (max-width: 760px) {
+  .metrics.costs > :nth-child(1) { order: 2 }
+  .metrics.costs > :nth-child(2), .metrics.costs + .explain { display: none }
+  .metrics.costs > :nth-child(3) { grid-column: 1 / -1 }
+  .metrics.costs > :nth-child(4) { order: 1 }
+}
+@media (min-width: 761px) { .metrics.compact .readout b { font-size: clamp(19px, 1.8vw, 26px) } }
+.last-hour .key, .heat-index, .heat > span:last-child { font: var(--fs-s) Plex, sans-serif }
 .last-hour .key { margin-top: 14px; color: var(--muted) }
 .heat {
-  display: grid; align-items: center; width: 100%; grid-template-columns: minmax(105px, 18%) 1fr 56px;
-  gap: 15px; min-height: 48px; border-top: 1px solid var(--line); font-size: 14px;
+  display: grid; align-items: center; width: 100%; grid-template-columns: minmax(172px, 20%) 1fr 48px;
+  gap: 15px; min-height: 42px; padding-block: 5px; line-height: 1.35; border-top: 1px solid var(--line); font-size: var(--fs);
 }
 .heat > span:first-child { min-width: 0; overflow-wrap: anywhere }
 .heat > span:last-child { text-align: right }
-.heat-index { min-height: 35px; border-top: none; font-size: 13px; color: var(--muted) }
+.heat-index { min-height: 35px; border-top: none; font-size: var(--fs-s); color: var(--muted) }
 .spark { display: block; width: 100%; height: 28px }
 .ticks { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); gap: 2px }
 .ticks i { height: 21px; border-radius: 1px; background: var(--bar-blue) }
@@ -110,35 +153,26 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .key i:nth-child(2) { opacity: .43 }
 .key i:nth-child(3) { opacity: .72 }
 .key i:last-child { margin-right: 5px }
-.settings { align-items: start; grid-template-columns: minmax(0, 1.5fr) minmax(315px, 1fr) }
-.settings h3 { margin: 16px 0 7px }
-.settings .detail > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex-shrink: 3; text-align: left }
-.settings .detail button { white-space: nowrap }
-.linked-service { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 24px; padding-block: 16px; border-top: 1px solid var(--line); font-size: 14px }
-.linked-service h3 { margin: 0 }
-.linked-service > span { display: flex; align-items: center; gap: 7px; white-space: nowrap }
-.linked-service .links { gap: 18px }
-.linked-service .links a { display: inline-flex; align-items: center; gap: 2px; color: var(--blue) }
-.linked-service .links a:hover { color: var(--text) }
-.linked-service > :is(p, .code) { grid-column: 1 / -1; max-width: 650px; margin: 4px 0 0; color: var(--muted) }
 .provider-title { margin: 15px 0 }
-.provider-title h2 { font-size: 20px }
+.provider-title h2 { font-size: 15px }
 .searchable { margin-bottom: 14px }
 .search { position: relative; color: var(--muted) }
 .search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%) }
-.search input[type=search] { padding: 7px 8px 7px 32px; width: 232px }
+.search .icon-btn { position: absolute; top: 50%; right: 3px; width: 24px; height: 24px; transform: translateY(-50%) }
+.search .icon-btn svg { position: static; transform: none }
+.search input::-webkit-search-cancel-button { display: none }
+.search input[type=search] { padding: 5px 30px 5px 32px; width: 232px }
 .owner summary {
   display: grid; grid-template-columns: 1.4fr 1fr 1fr 16px; align-items: center;
-  font-size: 16px; gap: 15px; color: var(--text); padding-block: 17px;
+  font-size: 14px; gap: 15px; color: var(--text); padding-block: 12px;
 }
 .owner[open] summary > svg { transform: rotate(90deg) }
-.owner summary::-webkit-details-marker { display: none }
 .owner summary .inline { gap: 14px }
-.owner summary > span:last-of-type { justify-self: end; font-size: 14px }
+.owner summary > span:last-of-type { justify-self: end; font-size: var(--fs) }
 .disc { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 50% }
 .model-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 14px; color: var(--muted); padding: 4px 0 20px }
 .model-list > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
-.model-list small { font-size: 13px }
+.model-list small { font-size: var(--fs-s) }
 .chart.daily > span { flex: 1; padding-inline: .5% }
 .traffic .empty { margin-top: 23px; min-height: 150px }
 @media (max-width: 960px) {
@@ -158,21 +192,25 @@ dialog::backdrop { transition: opacity .18s ease-out }
   dialog .grid-scroll table :is(th,td):first-child { background: var(--surface) }
   .grid-scroll table :is(th,td):last-child { padding-left: 6px }
   .searchable, .machines .section-title { flex-wrap: wrap; gap: 12px }
+  .machines .section-title > small { display: none }
+  .machines .section-title:first-child { align-items: stretch; gap: 10px; margin-bottom: 14px }
+  .machines .section-title .tabs { order: 1; width: 100% }
+  .machines .section-title .tabs button { flex: 1; text-align: center }
+  .machines .section-title > select { flex: 1 }
   .machine-views .section-title { flex-wrap: wrap; gap: 4px 12px }
-  .settings section { width: 100% }
-  .linked-service { grid-template-columns: minmax(0, 1fr) auto }
-  .linked-service .links { grid-column: 1 / -1 }
-  .heat { grid-template-columns: minmax(75px, 21%) minmax(0, 1fr) 44px }
+  .heat { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding-block: 10px }
+  .heat > :nth-child(2) { grid-area: 2 / 1 / 3 / -1 }
+  .heat .inline > span:last-child { display: flex; flex-wrap: wrap; gap: 0 10px }
   .heat .sigil { width: 15px }
   .ticks i { height: 16px }
-  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
+  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: var(--fs); gap: 8px }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
   .search, .search input[type=search] { width: 100% }
   .metric .readout b { max-width: 100%; text-overflow: ellipsis; overflow: hidden }
   .metric .readout { align-items: center }
   .metric .readout > span:not(.meter) { align-self: end; padding-bottom: 3px }
-  .disk { font-size: 13px }
+  .disk { font-size: var(--fs-s) }
   .disk > span:nth-child(2) { font-size: 12px }
 }
 }

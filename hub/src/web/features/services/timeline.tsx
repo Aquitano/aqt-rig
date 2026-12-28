@@ -40,7 +40,7 @@ export function MatchedCalls({ calls }: { calls?: Traffic["sessions"][number] })
 function Event({ item }: { item: Page["items"][number] }) {
   const tool = item.kind === "tool";
   return (
-    <li className="tw:grid tw:grid-cols-[auto_16px_minmax(0,1fr)_auto] tw:items-center tw:gap-2.5 tw:border-b tw:border-line tw:py-2.5 tw:text-[14px] tw:max-[470px]:gap-1.5 tw:max-[470px]:text-[13px]">
+    <li className="tw:grid tw:grid-cols-[auto_16px_minmax(0,1fr)_auto] tw:items-center tw:gap-2.5 tw:border-b tw:border-line tw:py-2.5 tw:text-(length:--fs) tw:max-[470px]:gap-1.5 tw:max-[470px]:text-[13px]">
       <time>{item.timestamp ? clock(Date.parse(item.timestamp)) : absent}</time>
       {tool ? (
         <Wrench size={14} className={item.toolStatus === "error" ? "amber" : "muted"} />
@@ -116,7 +116,7 @@ export function Timeline({ session }: { session: Session }) {
       <div className="section-title">
         <h3>Session timeline</h3>
         <small>
-          {absent ? "Summary only" : data ? `${data.totalEvents} ${data.totalEvents === 1 ? "event" : "events"}` : ""}
+          {absent ? "Summary only" : data ? (data.items.length < data.totalEvents ? `${data.items.length} of ${data.totalEvents} events, page ${history.length + 1}` : `${data.totalEvents} ${data.totalEvents === 1 ? "event" : "events"}`) : ""}
         </small>
       </div>
       {restarted && <p role="status">The session recorded new events. The timeline starts again at page 1.</p>}

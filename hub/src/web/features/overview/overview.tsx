@@ -1,127 +1,72 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
-import { Anvil, Bars, Bot, Clock, Network, Plus, Pulse, Warning, type Icon } from "../../ui/icons";
-import type { Finding } from "../../../contract";
+import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
-import { paths, useHub, type MachineFinding, type Page } from "../../hub";
+import { firstError } from "../../../domain/brief";
+import { failures, hasFailed, overtakenBy, unsettled } from "../../../domain/work";
+import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
-import { Traffic } from "../../ui/chart";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
-import { showJobs } from "../forge/forge";
 import { Sparkline, useJobHistory, WorkerLoad } from "../forge/heat";
 import type { Section } from "../forge/jobs";
-import { presentation } from "../findings";
-import { ago, standing } from "../shared";
+import { useIssues } from "../issues";
+import { ago, Since, standing } from "../shared";
 import { DiskUse } from "../machines/disk";
-import { holdOf, named, reportStates, severities, syncStates, type Word } from "../words";
+import { holdOf, named, reportStates, severities, standstill, syncStates, type Word } from "../words";
 
-const preview = 6;
+const preview = 12;
 
-type Issue = {
-  key: string;
-  severity: Finding["severity"];
-  icon: Icon;
-  who: ReactNode;
-  label: string;
-  message: string;
-  since?: number;
-  go: () => void;
-};
+/** The line of a failed job's output that says what went wrong. An ended job keeps its output, so it is read once. */
+function ErrorLine({ id }: { id: string }) {
+  const { data } = useQuery({
+    queryKey: ["forge", "error", id],
+    queryFn: async ({ signal }) => firstError((await requests.job(id, undefined, signal)).log) ?? "",
+    staleTime: "static",
+  });
+  return data && <span className="error-line">{data}</span>;
+}
 
-/** One row per machine with its most severe finding first, then one per service that reports a problem. */
 function Attention() {
-  const { open, devices, findings, sources, now } = useHub();
+  const { devices, now, jobs, visit, open } = useHub();
+  const asking = useIssues();
+  // While the mouse is over the list no row moves, so a click reaches the row it was meant for. New ones come last.
+  const [held, hold] = useState<ReturnType<typeof useIssues> | null>(null);
+  const issues = held
+    ? [...held.map((row) => asking.find(({ key }) => key === row.key) ?? { ...row, over: true }), ...asking.filter(({ key }) => !held.some((row) => row.key === key))]
+    : asking;
+  const dismissed = useDismissed();
+  const away = unsettled(jobs, [], now).filter((job) => dismissed.includes(job.id)).length;
+  const ignoring = devices.filter((m) => m.ignored.length);
   const [all, showAll] = useState(false);
   const firstHidden = useRef<HTMLButtonElement>(null);
-  const health = routerHealth(sources, now);
-  const { traffic } = sources;
-  const routerIssue =
-    sources.router?.error ??
-    (health.tone === "amber"
-      ? traffic?.failed && health.state === "Some failed"
-        ? `${traffic.failed} of ${traffic.count} calls failed`
-        : health.state
-      : null);
-  const services = [
-    { name: "CLIProxyAPI", issue: routerIssue, icon: Network, page: "Router" },
-    { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router" },
-    { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens" },
-    { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
-  ] as const;
-  const byMachine = Map.groupBy(findings, (f) => f.id);
-  const issues: Array<Issue> = [
-    ...Array.from(byMachine, ([id, [top, ...rest]]: [string, Array<MachineFinding>]) => {
-      const machine = devices.find((m) => m.name === id);
-      return {
-        key: id,
-        severity: top.severity,
-        icon: presentation(top).icon,
-        who: (
-          <>
-            {machine && <Badge machine={machine} small />}
-            {id}
-          </>
-        ),
-        label: presentation(top).label,
-        message: rest.length ? `${top.message} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : top.message,
-        since: top.since,
-        go: () => machine && open(machine),
-      };
-    }),
-    ...devices.flatMap((machine) => {
-      const projects = [...new Set(machine.host.awaiting?.map((offer) => offer.project))];
-      return projects.length
-        ? [
-            {
-              key: `approve ${machine.name}`,
-              severity: "attention" as const,
-              icon: Anvil,
-              who: (
-                <>
-                  <Badge machine={machine} small />
-                  {machine.name}
-                </>
-              ),
-              label: "Waits for approval",
-              message: `It offers jobs for ${projects.join(", ")}. Approve the project or leave it out.`,
-              go: () => open(machine),
-            },
-          ]
-        : [];
-    }),
-    ...services.flatMap(({ name, issue, icon: Icon, page }) =>
-      issue
-        ? [
-            {
-              key: name,
-              severity: "attention" as const,
-              icon: Icon,
-              who: name,
-              label: issue,
-              message: "",
-              go: () => open(page),
-            },
-          ]
-        : [],
-    ),
-  ];
-  const failing = issues.filter((i) => i.severity === "failing").length;
+  // A button for a single hidden row would take that row's place.
+  const shown = all || (held ?? asking).length <= preview + 1 ? issues.length : preview;
+  const failing = asking.filter((i) => i.severity === "failing").length;
   if (!devices.length && !issues.length) {
     return null;
   }
   return (
-    <section className="attention">
+    <section className="attention" onPointerEnter={({ pointerType }) => pointerType === "mouse" && hold(asking)} onPointerLeave={() => hold(null)}>
       <div className="section-title">
         <h2>Needs attention</h2>
-        {issues.length > 0 && (
-          <small>
-            {failing > 0 && <span className="red">{failing} failing · </span>}
-            {issues.length - failing > 0 && <span className="amber">{issues.length - failing} to check</span>}
-          </small>
-        )}
+        <small>
+          {failing > 0 && <span className="red">{failing} failing</span>}
+          {asking.length - failing > 0 && <span className="amber">{asking.length - failing} to check</span>}
+          {away > 0 && (
+            <button type="button" onClick={() => visit("Forge", "Failed")}>
+              {away} dismissed
+            </button>
+          )}
+          {ignoring.length > 0 && (
+            <button type="button" onClick={() => open(ignoring.length > 1 ? "Telemetry" : ignoring[0])}>
+              {total(ignoring, (m) => new Set(m.ignored.map((offer) => offer.project)).size)} ignored
+            </button>
+          )}
+        </small>
       </div>
       {!issues.length && (
         <p className="all-clear green">
@@ -129,21 +74,35 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, all ? issues.length : preview).map(({ key, severity, icon: Icon, who, label, message, since, go }, i) => (
-        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" onClick={go}>
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, finding, leaves, opens, failed, over, go }, i) => (
+        <button
+          type="button"
+          key={key}
+          ref={i === preview ? firstHidden : undefined}
+          className={over ? "issue over" : "issue"}
+          data-leaves={leaves}
+          data-opens={opens}
+          onClick={() => {
+            hold(null);
+            go();
+          }}
+        >
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}
           </span>
-          <strong>{who}</strong>
+          <strong>
+            {machine && <Badge machine={machine} small />}
+            {who}
+          </strong>
           <span>
-            <b>{label}</b> {message}
+            <b>{label}</b> {message} {failed && opens && <ErrorLine id={opens} />}
           </span>
-          <small>{since !== undefined && ago(now, since)}</small>
+          <small>{machine && finding ? <Since m={machine} of={finding} /> : since === undefined ? age : ago(now, since)}</small>
           <ChevronRight size={14} />
         </button>
       ))}
-      {!all && issues.length > preview && (
+      {shown < issues.length && (
         <button
           type="button"
           className="more blue tw:w-full tw:text-left"
@@ -165,7 +124,7 @@ export function Onboarding() {
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-5 tw:py-9 tw:max-[760px]:flex-col tw:max-[760px]:items-start">
       <div>
         <h2>Connect your first machine</h2>
-        <p className="tw:mt-3 tw:max-w-[610px] tw:text-sm tw:text-muted">
+        <p className="tw:mt-3 tw:max-w-[610px] tw:text-(length:--fs) tw:text-muted">
           Register the machine under its Rig ID, then start argus-worker on it. Add named jobs when you want it to
           take Forge work.
         </p>
@@ -193,7 +152,7 @@ function Readings({ machine: m }: { machine: Device }) {
         <b>{percent(at === null ? m.cpu : cpu[at])}</b>
         <span>Memory</span>
         <Usage values={ram} at={at} />
-        <b>{percent(at === null ? m.ram : ram[at])}</b>
+        <b className={m.memoryFull && at === null ? "amber" : ""}>{percent(at === null ? m.ram : ram[at])}</b>
         <span>Disk</span>
         <DiskUse machine={m} />
       </span>
@@ -211,7 +170,7 @@ function Slots({ machine }: { machine: Device }) {
   if (!worker || worker.state === "Offline") {
     return null;
   }
-  const hold = holdOf(worker);
+  const hold = holdOf(worker.machine);
   return hold ? (
     <span className={hold.tone}>{hold.label}</span>
   ) : (
@@ -242,27 +201,24 @@ function Reported({ machine: m }: { machine: Device }) {
 }
 
 function Fleet() {
-  const { open, devices } = useHub();
-  const workers = devices.filter((m) => !reportsOnly(m.host));
-  const online = workers.filter((m) => !offline(m)).length;
+  const { open, devices, workload } = useHub();
+  const connected = devices.filter((m) => !reportsOnly(m.host));
+  // Without Forge workers the figures above, which count the machines online, are not shown.
+  const online = workload.workers.length ? "" : `${connected.filter((m) => !offline(m)).length} of ${connected.length} online · `;
   return (
     <section className="fleet">
       <div className="section-title">
         <h2>Machines</h2>
-        {workers.length > 0 && (
-          <small>
-            {online} of {workers.length} online · last hour
-          </small>
-        )}
+        {connected.length > 0 && <small>{online}last hour</small>}
         <Link className="blue" to={paths.Telemetry}>
-          All machines
+          All machines <ChevronRight size={14} />
         </Link>
       </div>
       <div className="fleet-cards">
         {devices.map((m) => {
           const { label, tone } = standing(m);
           return (
-            <button type="button" key={m.name} onClick={() => open(m)}>
+            <button type="button" key={m.name} data-opens={m.name} onClick={() => open(m)}>
               <span className="card-title">
                 <Badge machine={m} />
                 <strong>{m.name}</strong>
@@ -280,17 +236,78 @@ function Fleet() {
   );
 }
 
+/** The failed jobs under Needs attention as one figure: red, or amber when another commit has passed since each of them. */
+export function useFailures() {
+  const { workload, jobs, now, real } = useHub();
+  const asking = failures(jobs, useDismissed(), now);
+  // Only the newest finished jobs are known. An older failure could still be open.
+  const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && (real?.at ?? now) - job.finished < 3_600_000).length;
+  const more = known < workload.failed;
+  const tone = asking.some(({ job }) => !overtakenBy(job, jobs)) ? "red" : asking.length || more ? "amber" : undefined;
+  return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, tone };
+}
+
+/** The fleet and its jobs in four figures, each a way into the page behind it. */
+function Summary() {
+  const { open, visit, devices, workload, jobs } = useHub();
+  const failing = useFailures();
+  const { workers, running, publishing, queued, used, slots } = workload;
+  const history = useJobHistory();
+  const connected = devices.filter((m) => !reportsOnly(m.host));
+  if (!connected.length || !workers.length) {
+    return null;
+  }
+  const online = connected.filter((m) => !offline(m)).length;
+  // The hub sends only the newest queued jobs of a long queue.
+  const heldLine = standstill(jobs, workers, queued);
+  const show = (section: Section) => visit("Forge", section);
+  return (
+    <section className="metrics" aria-label="Summary">
+      <Metric
+        icon={Monitor}
+        label="Machines"
+        value={online}
+        unit={`/ ${connected.length} online`}
+        sub={online === connected.length ? "All reporting now" : `${connected.length - online} not reporting`}
+        chart={<Meter value={online} max={connected.length} />}
+        onClick={() => open("Telemetry")}
+      />
+      <Metric
+        icon={Anvil}
+        label="Jobs"
+        value={running + publishing}
+        unit="running"
+        sub={`${used} of ${slots} slots busy`}
+        chart={<Sparkline values={history.running} />}
+        onClick={() => show("Running")}
+      />
+      <Metric
+        icon={Clock}
+        label="Queue"
+        value={queued}
+        unit="waiting"
+        sub={heldLine ? heldLine.replace(/^a/, "A") : queued ? "Waiting for a free slot" : "Nothing waits"}
+        chart={<Sparkline values={history.queued} />}
+        onClick={() => show("Queued")}
+      />
+      <Metric
+        icon={Warning}
+        label="Failures"
+        value={failing.open}
+        unit="open"
+        sub={`${failing.failed || "None"} failed in the last hour`}
+        tone={failing.tone}
+        onClick={() => show("Failed")}
+      />
+    </section>
+  );
+}
+
 const listed = 6;
 
-/** Forge's last hour: what runs, waits and failed, how busy each worker was, and what each project has in the queue. */
+/** Forge's last hour: how busy each worker was, and what each project has in the queue. */
 function Activity() {
-  const { open, workload } = useHub();
-  const { workers, projects, running, publishing, queued, failed, used, slots } = workload;
-  const history = useJobHistory();
-  const show = (section: Section) => {
-    showJobs(section);
-    open("Forge");
-  };
+  const { workers, projects } = useHub().workload;
   if (!workers.length) {
     return (
       <p className="activity-none">
@@ -305,43 +322,8 @@ function Activity() {
         <h2>Activity</h2>
         <small>last hour</small>
         <Link className="blue" to={paths.Forge}>
-          Open Forge
+          Open Forge <ChevronRight size={14} />
         </Link>
-      </div>
-      <div className="metrics">
-        <Metric
-          icon={Anvil}
-          label="Jobs"
-          value={running + publishing}
-          unit="running"
-          chart={<Sparkline values={history.running} />}
-          onClick={() => show("Running")}
-        />
-        <Metric
-          icon={Clock}
-          label="Queue"
-          value={queued}
-          unit="waiting"
-          chart={<Sparkline values={history.queued} />}
-          onClick={() => show("Queued")}
-        />
-        <Metric
-          icon={Warning}
-          color={failed ? "var(--red)" : undefined}
-          label="Failures"
-          value={failed}
-          unit="failed"
-          tone={failed ? "red" : undefined}
-          onClick={() => show("Failed")}
-        />
-        <Metric
-          icon={Pulse}
-          label="Slots"
-          value={used}
-          unit={`/ ${slots} busy`}
-          chart={<Meter value={used} max={slots} />}
-          onClick={() => open("Forge")}
-        />
       </div>
       <div className="overview-columns">
         <div className="last-hour">
@@ -350,7 +332,7 @@ function Activity() {
         <div className="queues">
           <h3>Projects</h3>
           {projects.slice(0, listed).map((p) => (
-            <Link key={p.name} to={paths.Forge} search={{ project: p.name }} onClick={() => showJobs("All", false)}>
+            <Link key={p.name} to={paths.Forge} search={{ project: p.name }}>
               <strong>{p.name}</strong>
               <span className={p.active ? "blue" : "muted"}>{p.active} running</span>
               <span className={p.waiting ? "" : "muted"}>{p.waiting} waiting</span>
@@ -400,7 +382,7 @@ function Services() {
             state: health.state,
             tone: health.tone,
             value: traffic?.count ?? router?.data?.models.length ?? "",
-            unit: traffic ? "calls · 1h" : router?.data ? "models" : "",
+            unit: traffic ? "calls in the last hour" : router?.data ? "models" : "",
             info: traffic ? `${traffic.failed} failed` : "",
             time: recent(traffic?.seen ?? router?.at),
             page: "Router",
@@ -415,7 +397,7 @@ function Services() {
             state: turnstash.error ? "Error" : "Ready",
             tone: turnstash.error ? "amber" : "green",
             value: usage ? count(usage.inputTokens + usage.outputTokens) : "",
-            unit: usage ? "tokens · 24h" : "",
+            unit: usage ? "tokens in 24 hours" : "",
             info: "",
             time: recent(turnstash.at),
             page: "Tokens",
@@ -427,11 +409,11 @@ function Services() {
     services.push({
       name: "Rig",
       icon: Bot,
-      state: `Reports from ${current} of ${hosts.length} machines`,
+      state: `${current} of ${hosts.length} reporting`,
       tone: rig === "accepted" ? "green" : reportStates[rig].tone,
       value: total(devices, (m) => m.agents.length),
       unit: "agent profiles",
-      info: reportProblem ? reportStates[rig].label : "",
+      info: reportProblem ? `Report ${reportStates[rig].label.toLowerCase()}` : "",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Rig" : "Agents",
     });
@@ -440,7 +422,8 @@ function Services() {
     return null;
   }
   return (
-    <section className="services" aria-label="Services">
+    <section className="services">
+      <h2>Services</h2>
       {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
         <button type="button" key={name} onClick={() => open(page)}>
           <Icon />
@@ -461,8 +444,6 @@ function Services() {
 
 export function Overview() {
   const { devices } = useHub();
-  const disks = devices.filter((m) => m.total > 0);
-  const flagged = disks.find((m) => m.host.findings.some((f) => f.code.startsWith("disk-")));
   if (!devices.length) {
     return (
       <>
@@ -474,11 +455,11 @@ export function Overview() {
   }
   return (
     <>
+      <Summary />
       <Attention />
       <Fleet />
       <Activity />
       <Services />
-      {disks.length > 0 && <Traffic memory="overview" choices={disks} initial={flagged?.name} />}
     </>
   );
 }

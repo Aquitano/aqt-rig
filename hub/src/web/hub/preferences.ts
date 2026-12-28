@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
 type Area = "sessionStorage" | "localStorage";
 type Accepts<T> = (value: unknown) => value is T;
@@ -33,6 +33,15 @@ function store(area: Area, key: string, value: unknown) {
   listeners.get(id)?.forEach((listener) => listener());
 }
 
+// Another tab changed a choice that every tab shares, such as the theme.
+window.addEventListener("storage", ({ key, storageArea }) => {
+  if (key?.startsWith(prefix) && storageArea === window.localStorage) {
+    const id = `localStorage/${key.slice(prefix.length)}`;
+    values.delete(id);
+    listeners.get(id)?.forEach((listener) => listener());
+  }
+});
+
 function sameKind<T>(value: unknown, initial: T): value is T {
   if (initial === null || typeof initial !== "object") {
     return typeof value === typeof initial;
@@ -41,15 +50,18 @@ function sameKind<T>(value: unknown, initial: T): value is T {
 }
 
 // The first initial value for a key stands for its lifetime, as with useState.
+function read<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): T {
+  const id = `${area}/${key}`;
+  if (!values.has(id)) {
+    values.set(id, load(area, key, initial, accepts));
+  }
+  const value = values.get(id);
+  return accepts(value) ? value : initial;
+}
+
 function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): [T, Dispatch<SetStateAction<T>>] {
   const id = `${area}/${key}`;
-  const read = () => {
-    if (!values.has(id)) {
-      values.set(id, load(area, key, initial, accepts));
-    }
-    const value = values.get(id);
-    return accepts(value) ? value : initial;
-  };
+  const current = () => read(area, key, initial, accepts);
   const value = useSyncExternalStore(
     useCallback(
       (listener) => {
@@ -59,12 +71,12 @@ function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>):
       },
       [id],
     ),
-    read,
+    current,
   );
   return [
     value,
     (next) => {
-      const previous = read();
+      const previous = current();
       const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
       if (!Object.is(value, previous)) {
         store(area, key, value);
@@ -74,7 +86,7 @@ function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>):
 }
 
 /**
- * useState for a filter, a sort order or a tab choice. The value belongs to this browser tab: it survives a move
+ * useState for a choice such as which machine a chart shows. A filter that a link should carry uses useFilter. The value belongs to this browser tab: it survives a move
  * to another view and back, and a reload, and it never leaves the browser. Not for tokens or anything the hub sent.
  */
 export function usePreference<T>(
@@ -85,8 +97,37 @@ export function usePreference<T>(
   return useStored("sessionStorage", key, initial, accepts);
 }
 
+/** Reads a usePreference value outside a view. */
+export const getPreference = <T>(key: string, initial: T) =>
+  read("sessionStorage", key, initial, (value): value is T => sameKind(value, initial));
+
 /** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
 export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
+
+/** Drops a choice once its view is gone. The next view, or the next visit, starts with everything and shows it. */
+export const useForgotten = (key: string, initial: unknown = "") => useEffect(() => () => setPreference(key, initial), [key, initial]);
+
+const isList = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const dismissed = "dismissed-jobs";
+/** What stands for a project that waits for approval on a machine, once somebody ignored it. */
+export const offerOf = (machine: string, project: string) => `offer ${machine} ${project}`;
+const nothing: ReadonlyArray<string> = [];
+
+/** The failed jobs and offered projects somebody took off Needs attention in this browser, in any tab. */
+export const useDismissed = () => useStored("localStorage", dismissed, nothing, isList)[0];
+
+export function dismiss(id: string, off = true) {
+  const others = read("localStorage", dismissed, nothing, isList).filter((other) => other !== id);
+  store("localStorage", dismissed, off ? [id, ...others].slice(0, 1000) : others);
+}
+
+const isCollapsed = "sidebar-collapsed";
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+/** Whether the sidebar shows only its icons. This browser remembers it. */
+export const useCollapsed = () => useStored("localStorage", isCollapsed, false, isBoolean)[0];
+export const toggleSidebar = () => store("localStorage", isCollapsed, !read("localStorage", isCollapsed, false, isBoolean));
 
 export type Theme = "dark" | "light";
 const isPicked = (value: unknown): value is Theme | null => value === "dark" || value === "light" || value === null;
@@ -100,8 +141,8 @@ const watchSystem = (listener: () => void) => {
 const systemTheme = (): Theme => (lightSystem().matches ? "light" : "dark");
 
 /** The one choice that outlives the tab. Until the operator picks a theme, it follows the system. */
-export function useTheme(): [Theme, (theme: Theme) => void] {
+export function useTheme(): [Theme, (theme: Theme | null) => void, picked: Theme | null] {
   const [picked, pick] = useStored<Theme | null>("localStorage", "theme", null, isPicked);
   const system = useSyncExternalStore(watchSystem, systemTheme);
-  return [picked ?? system, pick];
+  return [picked ?? system, pick, picked];
 }

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { osName, percent } from "../../../domain/fleet";
-import { blocked } from "../../../domain/work";
-import { message, useHub } from "../../hub";
-import { blocks } from "../words";
+import { blocked, heldUp, sameJob } from "../../../domain/work";
+import { mac, message, useHub } from "../../hub";
+import { blocks, jobName } from "../words";
+import { saySent } from "./jobs";
 import { Send } from "../../ui/icons";
 import { Badge, CopyButton, Modal } from "../../ui";
 
@@ -11,26 +12,42 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const {
     workload: { workers, recipes },
     submit,
+    cancel,
   } = useHub();
   const [picked, setPicked] = useState(() => recipes.find((r) => r.project === project) ?? recipes[0]);
   const [target, setTarget] = useState("");
-  const task = recipes.find(
-    (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
-  );
+  const task = recipes.find((r) => picked && sameJob(r, picked) && r.commit === picked.commit);
+  // Whether every machine that could take it takes no jobs at all now. A full one frees a slot by itself.
+  const waits = !!task && heldUp({ ...task, pin: target }, workers);
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
-        await submit(task, target || undefined);
+        saySent(jobName(task), await submit(task, target || null), cancel);
       }
     },
     onSuccess: close,
   });
   return (
     <Modal title="Send a job" close={close}>
-      <p>This submits an advertised Git commit. Use the CLI to include changes from a local checkout.</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (task && !sending.isPending) {
+            sending.mutate();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            event.currentTarget.requestSubmit();
+          }
+        }}
+      >
+      <p>Runs the commit your machines have now. To include changes you have not committed, send the job from the CLI.</p>
       <label className="field">
-        Named job
+        Job
         <select
+          data-autofocus
           value={task ? recipes.indexOf(task) : ""}
           onChange={(event) => {
             setPicked(recipes[Number(event.target.value)]);
@@ -44,8 +61,8 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             </option>
           )}
           {recipes.map((r, i) => (
-            <option value={i} key={`${r.project}/${r.label}/${r.commit}`}>
-              {r.project} · {r.label} · {r.commit.slice(0, 8)}
+            <option value={i} key={`${r.project}/${r.task}/${r.commit}`}>
+              {r.project} · {r.task} · {r.commit.slice(0, 8)}
             </option>
           ))}
         </select>
@@ -57,18 +74,16 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             <CopyButton text={task.commit} label="Copy commit" />
           </div>
           <fieldset className="forge-targets tw:m-0 tw:mt-5 tw:min-w-0 tw:border-0 tw:p-0">
-            <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Worker</legend>
+            <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Machine</legend>
             <label>
               <input type="radio" name="worker" checked={!target} onChange={() => setTarget("")} />
               Automatic
-              <small>Matching revision, spare slots and CPU load</small>
+              <small>Prefers a free machine with this commit</small>
             </label>
             {workers.map((w) => {
               const reason = blocked(w, task);
               const m = w.machine;
-              const offered = m.host.info?.offers.some(
-                (o) => o.project === task.project && o.task === task.label && o.head === task.commit,
-              );
+              const offered = m.host.info?.offers.some((offer) => sameJob(offer, task) && offer.head === task.commit);
               return (
                 <label key={m.name}>
                   <input
@@ -82,13 +97,23 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   {m.name}
                   <small>
                     {!offered
-                      ? "Commit or job unavailable"
+                      ? reason === "unavailable" ? "Does not offer this job" : "Has another commit"
                       : reason ? blocks[reason] : `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`}
                   </small>
                 </label>
               );
             })}
           </fieldset>
+          {/* Always two lines high, so a choice never moves the rows above it. */}
+          <p className="tw:mt-3 tw:min-h-[3.2em]" role="status">
+            {waits ? (
+              <>
+                <span className="amber">{target || "No machine that offers it"} takes {target ? "no " : ""}jobs now.</span> This one waits until that changes, and is cancelled after a day.
+              </>
+            ) : (
+              `It starts as soon as ${target || "a matching machine"} has a free slot.`
+            )}
+          </p>
         </>
       )}
       {sending.isError && <p role="alert">{message(sending.error)}</p>}
@@ -97,15 +122,16 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
           Cancel
         </button>
         <button
-          type="button"
+          type="submit"
           className="action primary"
           disabled={!task || sending.isPending}
-          onClick={() => sending.mutate()}
         >
           <Send size={15} />
-          {sending.isPending ? "Submitting…" : target ? `Queue on ${target}` : "Queue job"}
+          {sending.isPending ? "Submitting…" : target ? `Send to ${target}` : "Send job"}
+          <kbd>{mac ? "⌘ Enter" : "Ctrl Enter"}</kbd>
         </button>
       </div>
+      </form>
     </Modal>
   );
 }
