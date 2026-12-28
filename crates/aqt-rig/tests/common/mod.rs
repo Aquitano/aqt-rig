@@ -77,6 +77,15 @@ export default rig({{
         self.start(args).output().unwrap()
     }
 
+    pub fn apply(&self) {
+        let output = self.rig(&["apply"]);
+        assert!(output.status.success(), "{}", said(&output));
+    }
+
+    pub fn greeting(&self) -> String {
+        fs::read_to_string(self.home().join(".greeting")).unwrap()
+    }
+
     pub fn start(&self, args: &[&str]) -> Command {
         let mut command = self.clean(Command::new(env!("CARGO_BIN_EXE_aqt-rig")));
         command
@@ -89,20 +98,42 @@ export default rig({{
     /// Runs with a git of its own that ends aqt-rig at one point of a checkout.
     #[cfg(unix)]
     pub fn cut_off(&self, args: &[&str], checkout: &str, how: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let path = std::env::var_os("PATH").unwrap();
-        let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
-        let git = git.into_iter().find(|git| git.is_file()).unwrap();
-        let programs = self.home().join("programs");
-        fs::create_dir_all(&programs).unwrap();
-        let script = format!(
-            "#!/bin/sh\ngit='{}'\ncase \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) cd \"$2\" || exit 1; for last; do case \"$last\" in --*) ;; *) to=$last;; esac; done; {how}; kill -9 $PPID; exit 1;; esac\nexec \"$git\" \"$@\"\n",
-            git.display()
+        let before = format!(
+            "case \" $* \" in *\" checkout --quiet --no-overwrite-ignore {checkout}\"*) cd \"$2\" || exit 1; for last; do case \"$last\" in --*) ;; *) to=$last;; esac; done; {how}; kill -9 $PPID; exit 1;; esac"
         );
-        fs::write(programs.join("git"), script).unwrap();
-        fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-        let paths = [programs].into_iter().chain(std::env::split_paths(&path));
-        let ended = self.start(args).env("PATH", std::env::join_paths(paths).unwrap()).output();
+        let path = path_with_git(self.home(), &before);
+        let ended = self.start(args).env("PATH", path).output();
         assert_eq!(ended.unwrap().status.code(), None, "{checkout}: {how}");
     }
+}
+
+pub fn said(output: &Output) -> String {
+    String::from_utf8_lossy(&[&*output.stdout, &*output.stderr].concat()).into_owned()
+}
+
+#[cfg(unix)]
+pub fn write_program(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A PATH that finds what is in this folder first.
+#[cfg(unix)]
+pub fn path_after(programs: &Path) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap();
+    std::env::join_paths([programs.into()].into_iter().chain(std::env::split_paths(&path))).unwrap()
+}
+
+/// A PATH whose git runs `before` and then the installed one, which is `$git` there.
+#[cfg(unix)]
+pub fn path_with_git(home: &Path, before: &str) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap();
+    let mut gits = std::env::split_paths(&path).map(|folder| folder.join("git"));
+    let git = gits.find(|git| git.is_file()).unwrap();
+    let programs = tempfile::tempdir_in(home).unwrap().keep();
+    let script = format!("#!/bin/sh\ngit='{}'\n{before}\nexec \"$git\" \"$@\"\n", git.display());
+    write_program(&programs.join("git"), &script);
+    path_after(&programs)
 }

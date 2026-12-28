@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
-use std::fs;
 
+#[allow(dead_code, reason = "other tests use the rest")]
 mod common;
 
 use common::Machine;
@@ -180,8 +180,7 @@ impl History {
         // A change of the checkout would add a line, and sync would take it for the owner's.
         let status = machine.git(&["status", "--porcelain=v2", "--branch"]);
         assert_eq!(status, format!("# branch.oid {head}\n# branch.head {branch}"));
-        let greeting = fs::read_to_string(machine.home().join(".greeting")).unwrap();
-        assert_eq!(greeting, format!("{applied}\n"));
+        assert_eq!(machine.greeting(), format!("{applied}\n"));
         let hold = Hold::read(&StateFolder::of(machine.home())).unwrap();
         assert_eq!(
             hold.map(|hold| (hold.branch, hold.target, hold.is_switching)),

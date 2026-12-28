@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 #[allow(dead_code, reason = "other tests use the rest")]
 mod common;
 
-use common::Machine;
+use common::{Machine, said};
 
 /// A `?` stands for a call that some processors do not have.
 const CALLS: &str = "trace=?rename,?renameat,renameat2,?unlink,unlinkat,?rmdir,?symlink,symlinkat,\
@@ -41,10 +41,6 @@ m.link("~/becomes-link", "files/a");
 m.text("~/becomes-text", "text\n");
 m.skills("~/.agent/skills", "skills");"#;
 
-fn text_of(output: &Output) -> String {
-    String::from_utf8_lossy(&[&output.stdout[..], &output.stderr[..]].concat()).into_owned()
-}
-
 /// A machine on which an apply of the second config is due.
 fn machine() -> Machine {
     let machine = Machine::new();
@@ -59,15 +55,10 @@ fn machine() -> Machine {
     put("repo/files/b", "b");
     put("repo/skills/one/SKILL.md", "---\nname: one\ndescription: d\n---\n");
     machine.declare(FIRST);
-    apply(&machine);
+    machine.apply();
     put("repo/skills/two/SKILL.md", "---\nname: two\ndescription: d\n---\n");
     machine.declare(SECOND);
     machine
-}
-
-fn apply(machine: &Machine) {
-    let output = machine.rig(&["apply"]);
-    assert!(output.status.success(), "{}", text_of(&output));
 }
 
 /// Runs an apply under strace, which kills it once it comes to `at`, a call and its number.
@@ -156,7 +147,7 @@ fn age_temporary_files(machine: &Machine) {
 /// What the home folder holds once every target was given back.
 fn given_back(machine: &Machine) -> BTreeMap<String, String> {
     machine.declare("");
-    apply(machine);
+    machine.apply();
     files(machine)
 }
 
@@ -168,7 +159,7 @@ fn an_apply_that_is_killed_anywhere_is_put_right_by_the_next() {
     }
     let undisturbed = machine();
     let (output, calls) = traced(&undisturbed, None);
-    assert!(output.status.success(), "{}", text_of(&output));
+    assert!(output.status.success(), "{}", said(&output));
     let expected = files(&undisturbed);
     let expected_back = given_back(&undisturbed);
     let left = Mutex::new(points(&calls));
@@ -180,13 +171,13 @@ fn an_apply_that_is_killed_anywhere_is_put_right_by_the_next() {
         while let Some(at) = next() {
             let machine = machine();
             let (output, _) = traced(&machine, Some(&at));
-            assert_eq!(output.status.signal(), Some(9), "{at:?}: {}", text_of(&output));
-            apply(&machine);
+            assert_eq!(output.status.signal(), Some(9), "{at:?}: {}", said(&output));
+            machine.apply();
             let mut found = files(&machine);
             found.retain(|name, _| !is_temporary(name));
             assert_eq!(found, expected, "killed at {at:?}, after the next apply");
             age_temporary_files(&machine);
-            apply(&machine);
+            machine.apply();
             assert_eq!(files(&machine), expected, "killed at {at:?}, after a later apply");
             assert_eq!(given_back(&machine), expected_back, "killed at {at:?}, given back");
         }
