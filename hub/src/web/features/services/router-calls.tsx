@@ -143,7 +143,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
             : `Show latest ${rows.length} ${filter === "Failed" ? "failures" : "calls"}`}
         </button>
       )}
-      {active && <CallDetail key={active.id} call={active} close={() => select(null)} />}
+      {active && <CallDetail key={active.id} call={rows.find(({ id }) => id === active.id) ?? active} close={() => select(null)} />}
     </section>
   );
 }
