@@ -30,7 +30,7 @@ const hub = Effect.gen(function* () {
     Effect.mapError((error) => new StartupError({ message: `HUB_SETTINGS: ${error.message}` })),
   );
   const config = options.github && (yield* github(store, options.github));
-  const { feeds, refresh, refreshCatalog, measurements, loadTimeline } = sources(store, options);
+  const { feeds, read, refresh, refreshRouter, refreshArchive, measurements, loadTimeline } = sources(store, options);
   const { html, cli } = yield* assets;
   const shutdown = new AbortController();
   const app = createApp({
@@ -41,6 +41,7 @@ const hub = Effect.gen(function* () {
     config,
     shutdown: shutdown.signal,
     feeds,
+    read,
     measurements,
     loadTimeline,
   });
@@ -57,11 +58,12 @@ const hub = Effect.gen(function* () {
       yield* refresh;
       // Compose starts the hub before the gateway sharing its network.
       if (options.router?.observerTokenFile && feeds.router?.error) {
-        yield* Effect.delay(refreshCatalog, 1500);
+        yield* Effect.delay(refreshRouter, 1500);
       }
     }).pipe(Effect.catchCause((cause) => Effect.logError(cause))),
   );
-  yield* every(30_000, refresh);
+  yield* every(30_000, refreshRouter);
+  yield* every(30_000, refreshArchive);
   yield* every(minute, Effect.sync(store.sweep));
 });
 

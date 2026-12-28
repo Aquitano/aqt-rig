@@ -122,7 +122,7 @@ type Options = {
   config?: GitHub;
   /** Aborted when the server stops, which answers every held claim with null. */
   shutdown?: AbortSignal;
-} & Partial<Pick<Integrations, "feeds" | "measurements" | "loadTimeline">>;
+} & Partial<Pick<Integrations, "feeds" | "read" | "measurements" | "loadTimeline">>;
 
 export function createApp({
   store,
@@ -134,6 +134,7 @@ export function createApp({
   config,
   shutdown,
   feeds,
+  read,
   measurements,
   loadTimeline,
 }: Options) {
@@ -271,12 +272,13 @@ export function createApp({
   // The dashboard sends the tag it holds itself, since every reply carries Cache-Control: no-store.
   app.use("/api/agents", etag());
   app.get("/api/agents", (c) => c.json(store.agents() satisfies AgentHosts));
-  app.get("/api/sources", (c) =>
-    c.json({
+  app.get("/api/sources", (c) => {
+    read?.();
+    return c.json({
       ...(feeds ?? { router: null, turnstash: null, traces: null }),
       traffic: measurements?.snapshot(),
-    } satisfies Sources),
-  );
+    } satisfies Sources);
+  });
   if (measurements) {
     app.post("/api/router/observe", async (c) => {
       measurements.accept(await body(c, batch));

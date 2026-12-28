@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Predicate, Schema } from "effect";
+import { Clock, Duration, Effect, Latch, Predicate, Schema } from "effect";
 import {
   daily,
   minute,
@@ -114,6 +114,9 @@ const feed = <A>(load: Effect.Effect<A, ProviderError | TimingsUnavailable>, kee
     Effect.flatMap((outcome) => Effect.map(Clock.currentTimeMillis, (at) => keep({ at, ...outcome }))),
   );
 
+// Turnstash's collectors sync this often by default, so asking sooner seldom finds anything new.
+const collectorInterval = 15 * minute;
+
 export function sources(store: Store, { router, turnstash }: Settings) {
   const { db } = store;
   const measurements = router?.observerTokenFile ? observer(db, router.observerTokenFile) : undefined;
@@ -204,7 +207,12 @@ export function sources(store: Store, { router, turnstash }: Settings) {
           feeds.router = outcome;
         })
       : Effect.void;
-  const refreshArchive =
+  // Runs with or without a reader, because the latency history and the hour limit on stored calls need it.
+  const refreshRouter = Effect.suspend(() => {
+    measurements?.expire();
+    return refreshCatalog;
+  });
+  const loadArchive = Effect.all(
     archive && turnstash
       ? [
           feed(usage(archive, turnstash), (outcome) => {
@@ -217,16 +225,22 @@ export function sources(store: Store, { router, turnstash }: Settings) {
             feeds.traces = outcome;
           }),
         ]
-      : [];
+      : [],
+    { concurrency: "unbounded", discard: true },
+  );
+  const asked = Latch.makeUnsafe();
 
   return {
     feeds,
     measurements,
-    refresh: Effect.suspend(() => {
-      measurements?.expire();
-      return Effect.all([refreshCatalog, ...refreshArchive], { concurrency: "unbounded", discard: true });
-    }),
-    refreshCatalog,
+    read: () => asked.openUnsafe(),
+    refresh: Effect.all([refreshRouter, loadArchive], { concurrency: "unbounded", discard: true }),
+    refreshRouter,
+    refreshArchive: Effect.suspend(() =>
+      feeds.turnstash?.error || feeds.traces?.error
+        ? Effect.void
+        : asked.close.pipe(Effect.andThen(asked.await), Effect.timeoutOption(collectorInterval)),
+    ).pipe(Effect.andThen(loadArchive)),
     loadTimeline:
       archive &&
       Effect.fn("Sources.timeline")(function* (query: typeof timelineQuery.Type) {
