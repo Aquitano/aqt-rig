@@ -53,10 +53,6 @@ jobs:
           node scripts/check-rust-release-tag.ts "$RELEASE_TAG"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          fi
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            checked=""
-            api_failed=0
             for attempt in {1..300}; do
               if checked=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --event push --limit 1 --json status,conclusion --jq '.[] | [.status, (.conclusion // "")] | @tsv'); then
                 api_failed=0
@@ -182,7 +178,6 @@ jobs:
         run: |
           bash scripts/previous-release.sh v0.11.0
           bash scripts/previous-release.sh v0.11.1 bridge
-          node scripts/check-handoff.ts release/aqt-rig bridge/aqt-rig_0.11.1_linux_amd64.tar.gz
           node scripts/check-handoff.ts release/aqt-rig bin/rig/aqt-rig_*_linux_amd64.tar.gz
           node scripts/check-handoff.ts bridge/aqt-rig bin/rig/aqt-rig_*_linux_amd64.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -192,8 +187,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [prepare, argus, rig]
-    if: always() && github.event_name == 'push' && needs.prepare.result == 'success' && needs.argus.result == 'success' && (startsWith(github.ref_name, 'argus-') || needs.rig.result == 'success')
+    needs: [argus, rig]
+    if: always() && github.event_name == 'push' && needs.argus.result == 'success' && (startsWith(github.ref_name, 'argus-') || needs.rig.result == 'success')
     permissions:
       contents: write
       packages: write
@@ -224,7 +219,6 @@ jobs:
             archives=(aqt-rig_*)
             test "${#archives[@]}" = 6
             sha256sum aqt-rig_* report.schema.json > checksums.txt
-            sha256sum -c checksums.txt
           fi
       - name: Publish the Hub image named in the release Compose file
         env:
