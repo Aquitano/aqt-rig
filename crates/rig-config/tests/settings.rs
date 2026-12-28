@@ -47,6 +47,19 @@ fn machine_yaml_is_read_once() {
     assert_eq!(machine.signers, Some("/allowed".into()));
 }
 
+/// Its settings are on a drive that is not there. Without them sync would take in unsigned config.
+#[cfg(unix)]
+#[test]
+fn a_machine_yaml_that_leads_nowhere_is_a_problem() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(Machine::load(home.path()), Ok(Machine::default()));
+    let file = rig_config::machine_file(home.path());
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(home.path().join("drive/machine.yaml"), &file).unwrap();
+    let problem = Machine::load(home.path()).unwrap_err().to_string();
+    assert!(problem.contains("is a link to a file that is not there"), "{problem}");
+}
+
 #[test]
 fn a_machine_yaml_with_rare_letters_is_read_back() {
     let home = tempfile::tempdir().unwrap();
