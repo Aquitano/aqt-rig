@@ -55,7 +55,6 @@ pub struct Host {
 }
 
 /// Until when a piece of work may go on.
-#[derive(Clone)]
 pub struct Allowed {
     pub until: Instant,
     pub interrupt: Interrupt,

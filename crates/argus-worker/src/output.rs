@@ -50,26 +50,12 @@ impl Tail {
         let mut pending = self.pending();
         let mut length = pending.len().min(PART);
         if !is_end || length < pending.len() {
-            length -= unfinished(pending.range(..length).copied().rev());
+            let last = pending.make_contiguous()[..length].utf8_chunks().last();
+            length -= last.map_or(0, |last| last.invalid().len());
         }
         let bytes: Vec<u8> = pending.drain(..length).filter(|byte| *byte != 0).collect();
         String::from_utf8_lossy(&bytes).into_owned()
     }
-}
-
-/// How many bytes at the end start a character without finishing it.
-fn unfinished(from_the_end: impl Iterator<Item = u8>) -> usize {
-    for (behind, byte) in from_the_end.take(4).enumerate() {
-        let needed = match byte {
-            0x80..=0xbf => continue,
-            0xc2..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf4 => 4,
-            _ => 1,
-        };
-        return if behind + 1 < needed { behind + 1 } else { 0 };
-    }
-    0
 }
 
 /// Sends a log in parts. A part that did not arrive is sent again as it was, with its number.

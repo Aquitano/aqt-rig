@@ -28,7 +28,6 @@ pub enum TelemetryError {
 /// Reads the machine and keeps what a rate or the next reading needs.
 pub struct Collector {
     system: Option<System>,
-    has_cpu_base: bool,
     sample: Sample,
     disk: Counters,
     net: Counters,
@@ -56,7 +55,6 @@ impl Collector {
         };
         Self {
             system: None,
-            has_cpu_base: false,
             sample,
             disk: Counters::default(),
             net: Counters::default(),
@@ -117,17 +115,16 @@ impl Collector {
         let used = total.saturating_sub(system.available_memory());
         self.sample.memory = (total as f64 / GIB * 100.0).round() / 100.0;
         self.sample.ram = tenths(used as f64 / total as f64 * 100.0);
-        if self.has_cpu_base {
-            system.refresh_cpu_usage();
-            self.sample.cpu = Some(tenths(system.global_cpu_usage().into()));
-        } else {
+        if system.cpus().is_empty() {
             system.refresh_cpu_list(CpuRefreshKind::nothing().with_usage());
             let brand = system.cpus().first().map_or("", |cpu| cpu.brand());
             let chip = label(brand).text;
             if !chip.is_empty() {
                 self.sample.chip = chip.into();
             }
-            self.has_cpu_base = true;
+        } else {
+            system.refresh_cpu_usage();
+            self.sample.cpu = Some(tenths(system.global_cpu_usage().into()));
         }
         Ok(())
     }

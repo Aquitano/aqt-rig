@@ -87,7 +87,7 @@ impl Files {
             config: &self.config,
             binary: &self.binary,
             is_managed: true,
-            manager: Manager::current().unwrap(),
+            manager: Manager::current(),
             programs,
             expected_policy: None,
         }

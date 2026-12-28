@@ -44,13 +44,13 @@ pub enum Manager {
 }
 
 impl Manager {
-    pub fn current() -> Option<Self> {
+    pub fn current() -> Self {
         #[cfg(target_os = "macos")]
-        return Some(Self::Launchd(rustix::process::getuid().as_raw()));
+        return Self::Launchd(rustix::process::getuid().as_raw());
         #[cfg(target_os = "linux")]
-        return Some(Self::Systemd);
+        return Self::Systemd;
         #[cfg(windows)]
-        return Some(Self::TaskScheduler);
+        return Self::TaskScheduler;
     }
 }
 
@@ -60,8 +60,6 @@ pub enum ServiceError {
     LineBreak,
     #[error("a service path is not UTF-8: {0}")]
     NotText(PathBuf),
-    #[error("ARGUS_POLICY is not valid UTF-8")]
-    PolicyEnvironment,
     #[error("Argus policy differs from the profile")]
     PolicyMismatch,
     #[error("{what} {path}: {source}")]

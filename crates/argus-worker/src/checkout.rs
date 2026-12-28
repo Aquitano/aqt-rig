@@ -47,10 +47,9 @@ fn disk(what: &'static str) -> impl Fn(io::Error) -> CheckoutError {
 #[must_use]
 pub struct JobFolder(PathBuf);
 
-/// A folder with this marker may still belong to a job whose worker was interrupted. It is never
-/// removed by a later worker without an explicit completion marker.
-pub(crate) const ACTIVE_MARKER: &str = ".aqt-rig-active";
-const DONE_MARKER: &str = ".aqt-rig-done";
+/// A folder with this marker may still belong to a job whose worker was interrupted, so a later
+/// worker leaves it in place.
+const ACTIVE_MARKER: &str = ".aqt-rig-active";
 
 impl JobFolder {
     pub fn new(folders: &Path) -> Result<Self, CheckoutError> {
@@ -65,11 +64,7 @@ impl JobFolder {
     }
 
     pub fn remove(self) -> io::Result<()> {
-        let active = self.0.join(ACTIVE_MARKER);
-        let done = self.0.join(DONE_MARKER);
-        if if_there(fs::symlink_metadata(&active))?.is_some() {
-            fs::rename(active, done)?;
-        }
+        if_there(fs::remove_file(self.0.join(ACTIVE_MARKER)))?;
         remove(&self.0)
     }
 
@@ -122,16 +117,6 @@ impl JobFolder {
     }
 }
 
-impl Drop for JobFolder {
-    fn drop(&mut self) {
-        // A live marker means the job was not confirmed complete. Leave it for the next owner to
-        // inspect rather than deleting a checkout whose process may have outlived this worker.
-        if !Self::is_active(&self.0) {
-            let _ = remove(&self.0);
-        }
-    }
-}
-
 /// Git with a hooks folder that is empty, so no hook of the owner runs for a job.
 struct NoHooks<'a> {
     host: &'a Host,
@@ -171,19 +156,21 @@ fn option(start: &str, path: &Path) -> OsString {
 /// clone's origin/* refs are what the last fetch of the repository left, rather than its local
 /// branches, which clone records there. A repository without origin leaves the clone without one.
 fn point_origin_upstream(quiet: &NoHooks<'_>, repo: &Path, work: &Path) -> Result<(), GitError> {
-    let upstream = match quiet.git(repo, &words(&["remote", "get-url", "origin"])) {
+    let upstream = match quiet.git(repo, &["remote", "get-url", "origin"].map(OsStr::new)) {
         Ok(url) => Some(upstream_url(repo, String::from_utf8_lossy(&url).trim())),
         Err(GitError::Failed { code: Some(2), .. }) => None,
         Err(error) => return Err(error),
     };
     let fields = "--format=%(objectname)%00%(refname)%00%(symref)%00";
     let refs = match &upstream {
-        Some(_) => quiet.git(repo, &words(&["for-each-ref", fields, "refs/remotes/origin/"]))?,
+        Some(_) => {
+            quiet.git(repo, &["for-each-ref", fields, "refs/remotes/origin/"].map(OsStr::new))?
+        }
         None => Vec::new(),
     };
-    quiet.git(work, &words(&["remote", "remove", "origin"]))?;
+    quiet.git(work, &["remote", "remove", "origin"].map(OsStr::new))?;
     let Some(upstream) = upstream else { return Ok(()) };
-    let add = [&words(&["remote", "add", "origin"])[..], &[&upstream]].concat();
+    let add = [&["remote", "add", "origin"].map(OsStr::new)[..], &[&upstream]].concat();
     quiet.git(work, &add)?;
 
     let (mut create, mut links) = (Vec::new(), Vec::new());
@@ -200,21 +187,17 @@ fn point_origin_upstream(quiet: &NoHooks<'_>, repo: &Path, work: &Path) -> Resul
             links.push([name, leads_to].map(|name| String::from_utf8_lossy(name).into_owned()));
         }
     }
-    quiet.git_with(work, &words(&["update-ref", "--stdin"]), create)?;
+    quiet.git_with(work, &["update-ref", "--stdin"].map(OsStr::new), create)?;
     for [name, leads_to] in links {
         quiet.git(work, &["symbolic-ref".as_ref(), name.as_ref(), leads_to.as_ref()])?;
     }
     Ok(())
 }
 
-fn words<'a>(args: &[&'a str]) -> Vec<&'a OsStr> {
-    args.iter().copied().map(OsStr::new).collect()
-}
-
 /// Makes a relative local path, which git reads from `repo`, absolute. Git takes a text whose first
 /// colon comes before its first slash for a URL or `host:path`.
 fn upstream_url(repo: &Path, url: &str) -> OsString {
-    let url = shown_url(url.trim());
+    let url = shown_url(url);
     let before_slash = url.split('/').next().unwrap_or_default();
     if before_slash.contains(':') || Path::new(&url).is_absolute() {
         return url.into();

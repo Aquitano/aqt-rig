@@ -8,14 +8,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
 
-use argus_worker::{Host, Manager, Registration, Service, ServiceError, Setup, Timing, Worker};
+use argus_worker::{Host, Manager, Registration, Service, Setup, Timing, Worker};
 use clap::{Parser, Subcommand};
 use rig_system::SystemPrograms;
 use rig_tools::{Environment, Http, Interrupt};
 use rig_worker::{Authority, Digest, Gate, ManagedWorker, Policy, Standalone};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-/// The release that was built.
 const VERSION: &str = match option_env!("ARGUS_WORKER_VERSION") {
     Some(version) => version,
     None => "dev",
@@ -117,16 +116,11 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
         let worker = ManagedWorker::new(config.clone());
         Ok(Authority::Managed { worker, binary: Digest::of(&fs::read(&binary)?) })
     };
-    let parent = match args.task {
-        Task::Service { task: ServiceTask::Run } => {
-            Some(Parent::find().ok_or("the program that started the worker is gone")?)
-        }
-        Task::Run | Task::Check | Task::Service { .. } => None,
-    };
     let done = |what| Ok(format!("argus-worker {VERSION}: {what} OK ({})\n", config.display()));
     let (registration, what) = match args.task {
         Task::Run | Task::Service { task: ServiceTask::Run } => {
-            let start = if parent.is_some() { Worker::scheduled } else { Worker::new };
+            let is_scheduled = matches!(args.task, Task::Service { .. });
+            let start = if is_scheduled { Worker::scheduled } else { Worker::new };
             let (worker, stop) = start(Setup {
                 authority: authority()?,
                 host: Host::new(home, environment.clone()),
@@ -139,7 +133,8 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
                 log: Arc::new(say),
                 interrupt,
             })?;
-            if let Some(parent) = parent {
+            if is_scheduled {
+                let parent = Parent::find().ok_or("the program that started the worker is gone")?;
                 let stop = stop.clone();
                 thread::Builder::new().name("parent".into()).spawn(move || {
                     parent.wait();
@@ -163,23 +158,17 @@ fn run(args: &Args) -> Result<String, Box<dyn Error>> {
         Task::Service { task: ServiceTask::Status } => (Registration::Status, "status"),
         Task::Service { task: ServiceTask::Uninstall } => (Registration::Uninstall, "uninstall"),
     };
-    let manager = Manager::current().ok_or(
-        "the Rust worker has no service manager for this operating system; start it with `run`",
-    )?;
-    let expected_policy = match std::env::var_os("ARGUS_POLICY") {
-        None => None,
-        Some(value) => {
-            Some(value.into_string().map_err(|_| ServiceError::PolicyEnvironment)?.into_bytes())
-        }
-    };
+    let expected_policy = std::env::var_os("ARGUS_POLICY")
+        .map(|value| value.into_string().map_err(|_| "ARGUS_POLICY is not valid UTF-8"))
+        .transpose()?;
     let service = Service {
         home: &home,
         config: &config,
         binary: &binary,
         is_managed: args.managed,
-        manager,
+        manager: Manager::current(),
         programs: &programs,
-        expected_policy: expected_policy.as_deref(),
+        expected_policy: expected_policy.as_deref().map(str::as_bytes),
     };
     service.manage(registration)?;
     done(what)
