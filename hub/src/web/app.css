@@ -476,6 +476,7 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
 .table-tools > * { margin-bottom: 8px }
 .shortcuts { margin: 0 }
 .names { margin: 0 0 24px }
+@media (min-width: 761px) { .help { display: grid; grid-template-columns: 1fr 1fr; gap: 36px } .help section:first-child { order: 1 } }
 .names > div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: var(--fs) }
 .names dd { margin: 0; color: var(--muted) }
 .shortcuts > div { display: flex; align-items: center; min-height: 34px; border-top: 1px solid var(--line); font-size: var(--fs) }

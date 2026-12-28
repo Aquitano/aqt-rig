@@ -116,29 +116,35 @@ export function Shortcuts({ close }: { close: () => void }) {
     ["Show this help", "?"],
   ];
   return (
-    <Modal title="Help" close={close}>
-      <h3>What the names mean</h3>
-      <dl className="names">
-        {names.map(([name, meaning]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{meaning}</dd>
-          </div>
-        ))}
-      </dl>
-      <h3>Keyboard shortcuts</h3>
-      <dl className="shortcuts">
-        {rows.map(([name, ...keys]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>
-              {keys.map((key) => (
-                <kbd key={key}>{key}</kbd>
-              ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
+    <Modal title="Help" close={close} wide>
+      <div className="help">
+        <section>
+          <h3>What the names mean</h3>
+          <dl className="names">
+            {names.map(([name, meaning]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        <section>
+          <h3>Keyboard shortcuts</h3>
+          <dl className="shortcuts">
+            {rows.map(([name, ...keys]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  {keys.map((key) => (
+                    <kbd key={key}>{key}</kbd>
+                  ))}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      </div>
     </Modal>
   );
 }
