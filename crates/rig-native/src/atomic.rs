@@ -105,13 +105,6 @@ pub fn overwrite_private(path: &Path, data: &[u8]) -> io::Result<()> {
         if !opened.is_file() {
             return Err(invalid());
         }
-        #[cfg(unix)]
-        if let Some(before) = before {
-            use std::os::unix::fs::MetadataExt;
-            if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
-                return Err(io::Error::other("the record changed while opening it"));
-            }
-        }
         file.write_all(data)?;
         file.set_len(data.len() as u64)?;
         file.sync_all()
@@ -287,10 +280,7 @@ struct Displaced {
 impl Displaced {
     fn of(folder: &Path, name: &OsStr) -> Option<Self> {
         let (before, original) = name.to_str()?.split_once(DISPLACED)?;
-        let original = Path::new(original);
-        if original.file_name()? != original.as_os_str() {
-            return None;
-        }
+        let original = Path::new(original).file_name()?;
         let aside = folder.join(name);
         let saved = fs::symlink_metadata(&aside).and_then(|info| info.modified()).ok()?;
         let marks = before.rsplit('.').next().and_then(Marks::read);
@@ -768,7 +758,7 @@ mod system {
     #![allow(unsafe_code)]
 
     use std::ffi::{OsStr, OsString};
-    use std::io::{self, ErrorKind};
+    use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
@@ -835,9 +825,6 @@ mod system {
     pub fn wide(path: &Path) -> io::Result<Vec<u16>> {
         const LONGEST_FOLDER: usize = 248;
         let mut name: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
-        if name.contains(&0) {
-            return Err(ErrorKind::InvalidInput.into());
-        }
         let starts =
             |prefix: &str| name.iter().copied().take(prefix.len()).eq(prefix.encode_utf16());
         if name.len() >= LONGEST_FOLDER && !starts(r"\\?\") && !starts(r"\\.\") {

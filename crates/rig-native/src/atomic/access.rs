@@ -4,7 +4,6 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::mem::{size_of, zeroed};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
@@ -116,9 +115,9 @@ impl Access {
         check(unsafe {
             SetKernelObjectSecurity(file.as_raw_handle(), DACL_SECURITY_INFORMATION, descriptor)
         })
-        .and_then(
-            |()| if Self::of(file)?.is(self)? { Ok(()) } else { Err(other("it is not kept")) },
-        )
+        .and_then(|()| {
+            if Self::of(file)?.is(self)? { Ok(()) } else { Err(io::Error::other("it is not kept")) }
+        })
         .map_err(during("keep who may open the file"))
     }
 
@@ -133,7 +132,9 @@ impl Access {
         let Some(now) = Self::at(replaced)? else { return Ok(()) };
         match Self::at(staged)? {
             Some(staged) if staged.is(&now)? => Ok(()),
-            Some(_) | None => Err(other("who may open the file changed in the meantime")),
+            Some(_) | None => {
+                Err(io::Error::other("who may open the file changed in the meantime"))
+            }
         }
     }
 
@@ -152,8 +153,7 @@ impl Access {
         if is_there == 0 || list.is_null() {
             return Ok(None);
         }
-        // SAFETY: it is a structure of numbers, for which zero is a value.
-        let mut size: ACL_SIZE_INFORMATION = unsafe { zeroed() };
+        let mut size = ACL_SIZE_INFORMATION::default();
         // SAFETY: the list lies in the descriptor, and the result has the size that is passed.
         check(unsafe {
             GetAclInformation(
@@ -190,10 +190,6 @@ impl Access {
     fn descriptor(&mut self) -> *mut core::ffi::c_void {
         self.0.as_mut_ptr().cast()
     }
-}
-
-fn other(why: &str) -> io::Error {
-    io::Error::other(why)
 }
 
 /// Says what failed, since a file that can be read and written is refused here all the same.

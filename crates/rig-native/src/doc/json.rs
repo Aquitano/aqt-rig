@@ -212,11 +212,7 @@ fn write(out: &mut String, value: &Value, indent: Option<usize>) -> Result<(), P
         Value::Bytes(_) => return Err(Problem::NotUtf8),
         Value::Integer(number) => {
             let decimal = || integer(number).map(|n| n.to_string());
-            out.push_str(
-                &json_number(number)
-                    .or_else(|| json_number(&decimal()?))
-                    .ok_or(Problem::NoJsonForm)?,
-            );
+            out.push_str(&json_number(number).or_else(decimal).ok_or(Problem::NoJsonForm)?);
         }
         Value::Float(number) => {
             let plain = number.replace('_', "");
