@@ -131,11 +131,20 @@ function memoryFull(host: Host, now: number) {
   return recent.length === 5 && recent.every((n) => n >= fullMemory);
 }
 
-/** Since when a full memory has been full. Null means longer than the hour of readings there is. */
+/** Since when a full memory is known to be full. Null means for the whole hour of readings. One minute may lack one. */
 export function fullSince(host: Pick<Host, "readings">, now: number) {
   const ram = usage(host, "ram", now);
-  const before = ram.findLastIndex((n) => n !== null && n < fullMemory);
-  return before < 0 ? null : (lastHour(now)[before + 1] ?? now);
+  let first = ram.length;
+  for (let i = first - 1; i >= 0 && first - i <= 2; i--) {
+    const reading = ram[i];
+    if (reading !== null) {
+      if (reading < fullMemory) {
+        break;
+      }
+      first = i;
+    }
+  }
+  return first <= 1 ? null : (lastHour(now)[first] ?? now);
 }
 
 export function io(machine: Device, now = Date.now()) {

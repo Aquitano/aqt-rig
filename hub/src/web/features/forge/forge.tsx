@@ -23,7 +23,7 @@ export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (t
 /** What Forge needs before it can take a job, when no connected machine offers one. */
 function NoOffers() {
   const { open, devices } = useHub();
-  const waiting = devices.find((m) => m.host.awaiting?.length);
+  const waiting = devices.find((m) => m.host.awaiting?.length || m.ignored.length);
   return (
     <div className="tw:grid tw:justify-items-center tw:gap-3.5 tw:py-[52px] tw:text-center tw:text-muted">
       <CircleDashed />

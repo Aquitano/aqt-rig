@@ -471,8 +471,8 @@ export function JobDialog({ id }: { id: string }) {
           )}
         </ul>
       )}
-      {failed && (
-        <div className="callout red">
+      {(failed || job.error) && (
+        <div className={failed ? "callout red" : "callout amber"}>
           <Warning size={18} />
           <div>
             <p>

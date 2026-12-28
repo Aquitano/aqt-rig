@@ -1,5 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { LucideProvider, X } from "lucide-react";
 import { Refresh, Search as Glass } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
@@ -80,19 +81,22 @@ function Dialogs() {
 /** What an action from the search did. A popover, so it also shows over an open panel. */
 function Notice() {
   const notice = useNotice();
-  return (
-    notice && (
-      <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
-        {notice.text}
-        {/* Under an open panel the browser lets nobody press it, and the panel has the button itself. */}
-        {notice.undo && !document.querySelector("dialog[open]") && (
-          <button type="button" onClick={notice.undo}>
-            Undo
-          </button>
-        )}
-      </p>
-    )
+  if (!notice) {
+    return null;
+  }
+  const text = (
+    <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
+      {notice.text}
+      {notice.undo && (
+        <button type="button" onClick={notice.undo}>
+          Undo
+        </button>
+      )}
+    </p>
   );
+  // The browser lets nobody press what lies outside an open panel, so there the button goes into it.
+  const over = notice.undo && [...document.querySelectorAll("dialog[open]")].at(-1);
+  return over ? createPortal(text, over) : text;
 }
 
 /** What to check when the hub has not answered once since the page opened. */

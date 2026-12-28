@@ -45,9 +45,10 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
   const [held, hold] = useState<ReadonlyArray<string | number> | null>(null);
   const table = useRef<HTMLElement>(null);
   const order = useRef<ReadonlyArray<string | number>>([]);
+  const pressed = useRef(false);
   useEffect(() => {
     order.current = held ?? idsOf(rows);
-    if (held && !table.current?.contains(document.activeElement)) {
+    if (held && !pressed.current && !table.current?.contains(document.activeElement)) {
       hold(null);
     }
   }, [held, idsOf, rows]);
@@ -56,20 +57,32 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
       return;
     }
     const enter = () => hold(order.current);
-    // Between two rows the focus is nowhere for a moment. An order let go then would move a row away from under a click.
+    // Between two rows the focus is nowhere for a moment, and a press on a cell takes it away before the click. An order
+    // let go then would move the row away from under the click.
     const leave = () =>
       setTimeout(() => {
-        if (!node.contains(document.activeElement)) {
+        if (!pressed.current && !node.contains(document.activeElement)) {
           hold(null);
         }
       });
+    const down = () => (pressed.current = true);
+    const up = () => {
+      pressed.current = false;
+      leave();
+    };
     table.current = node;
     node.addEventListener("focusin", enter);
     node.addEventListener("focusout", leave);
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
     return () => {
       table.current = null;
       node.removeEventListener("focusin", enter);
       node.removeEventListener("focusout", leave);
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
     };
   }, []);
   return { held, body };

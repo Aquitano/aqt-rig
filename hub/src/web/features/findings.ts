@@ -104,7 +104,7 @@ export function memoryWarning({ host, ram, memory }: Device, now: number) {
   return {
     label: "Memory nearly full",
     icon: Pulse,
-    message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? ", for more than an hour" : ""}.`,
+    message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? " for the last hour" : ""}.`,
     since: since ?? undefined,
   };
 }

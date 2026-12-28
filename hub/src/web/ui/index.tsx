@@ -415,6 +415,9 @@ export function Twice({ ask, act, busy, className, children, label }: {
           setAsked(!asked);
           if (asked) {
             act();
+          } else {
+            // Safari gives a pressed button no focus, and without it neither Escape nor a press elsewhere takes the question back.
+            button.current?.focus();
           }
         }}
       >

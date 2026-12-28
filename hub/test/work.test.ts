@@ -364,6 +364,7 @@ void test("memory counts as nearly full after five minutes, not after one peak o
   assert.equal(full([96, 97, 96, 98, 97], { seen: now - 10 * minute }), false);
   const since = (ram: Array<number>) => fullSince({ readings: { from: now - (ram.length - 1) * minute, read: [], write: [], busy: [], cpu: [], ram } }, now);
   assert.equal(since([97, 60, 96, 97, 96, 98, 97]), now - 4 * minute);
+  assert.equal(since([96, 97, 96, 98, 97]), now - 4 * minute);
   assert.equal(since(Array.from({ length: 60 }, () => 97)), null);
 });
 

@@ -78,7 +78,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
             <label>
               <input type="radio" name="worker" checked={!target} onChange={() => setTarget("")} />
               Automatic
-              <small>A free machine that has this commit</small>
+              <small>Prefers a free machine with this commit</small>
             </label>
             {workers.map((w) => {
               const reason = blocked(w, task);

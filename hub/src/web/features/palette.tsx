@@ -41,7 +41,8 @@ function rank({ kind, label, note, words: more = "" }: Entry, words: ReadonlyArr
     return null;
   }
   const [first = ""] = words;
-  return name.startsWith(first) ? 0 : name.includes(first) ? 1 : 2;
+  // A machine, project or view of that name comes before a problem of it.
+  return name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
 }
 
 /** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
@@ -91,8 +92,7 @@ const alsoCalled: Partial<Record<Page, string>> = {
 function warnOf(job: { project: string; task: string; commit: string; pin: string | null }, workers: Parameters<typeof heldUp>[1]) {
   return heldUp(job, workers)
     ? {
-        note: `${job.pin ? `${job.pin} takes no` : "No machine that offers it takes"} jobs now`,
-        confirm: `Queue ${job.project} · ${job.task} anyway?`,
+        confirm: `Queue ${job.project} · ${job.task} at ${job.commit.slice(0, 8)} anyway?`,
         warning: `${job.pin ?? "Every machine that offers it"} is paused or away. The job waits, and is cancelled after a day.`,
       }
     : null;
@@ -230,7 +230,7 @@ function useEntries(): Array<Entry> {
       icon: <Send />,
       kind: "Action" as const,
       label: `Send ${recipe.project} · ${recipe.label}`,
-      note: `Commit ${recipe.commit.slice(0, 8)} on any free machine`,
+      note: `Commit ${recipe.commit.slice(0, 8)}, ${heldUp({ ...recipe, task: recipe.label, pin: null }, workload.workers) ? "but no machine that offers it takes jobs now" : "on any free machine"}`,
       ...warnOf({ ...recipe, task: recipe.label, pin: null }, workload.workers),
       typed: true,
       go: () => act(() => submit(recipe).then(() => `Sent ${recipe.project} · ${recipe.label}`)),

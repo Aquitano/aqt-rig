@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import type { BadgeChoice, Host, Job, ReportEvent } from "../../../contract";
@@ -298,7 +299,9 @@ function Awaiting({ host }: { host: Host }) {
         <button
           type="button"
           className="action"
-          onClick={() => {
+          onClick={(event) => {
+            // The button goes, so the focus moves to the title of the panel, as when it opens.
+            event.currentTarget.closest("dialog")?.querySelector("h2")?.focus({ preventScroll: true });
             dismiss(offerOf(host.id, project));
             say(`Ignored. ${project} stays listed under Forge here`);
           }}
@@ -343,9 +346,9 @@ function Projects({ m: { host, ignored } }: { m: Device }) {
             type="button"
             className="quiet"
             onClick={(event) => {
-              const top = event.currentTarget.closest(".sheet-body");
-              dismiss(offerOf(host.id, project), false);
-              top?.scrollTo({ top: 0 });
+              const panel = event.currentTarget.closest("dialog");
+              flushSync(() => dismiss(offerOf(host.id, project), false));
+              panel?.querySelector<HTMLElement>(`[aria-label="${CSS.escape(`Approve ${project}`)}"]`)?.focus();
             }}
           >
             Review
