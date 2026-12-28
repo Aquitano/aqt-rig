@@ -118,7 +118,7 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => Order, rows: ReadonlyArra
       window.removeEventListener("pointercancel", up, true);
     };
   }, []);
-  return { held, selected: selected !== null, body };
+  return { held, selected: selected !== null, pointed: pointed?.sort === sort, body };
 }
 
 /** Sorts a table by its columns. The address names the choice under `param`, and this browser tab remembers it under `memory`. */
@@ -172,7 +172,7 @@ export function useSort<T>(
     </select>
   );
   const now = arranged(rows, columns, sort);
-  const { held, selected, body } = useHeld((shown) => shown.map(id), now, sort, filling);
+  const { held, selected, pointed, body } = useHeld((shown) => shown.map(id), now, sort, filling);
   const place = (row: T, index: number) => {
     const at = held?.indexOf(id(row, index)) ?? -1;
     return at < 0 ? Infinity : at;
@@ -180,7 +180,9 @@ export function useSort<T>(
   const steady = held ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
   /** Whether the rows are not in the order the head names, because one of them is selected. */
   const waits = selected && steady.some((row, i) => row !== now[i]);
-  return { rows: steady, body, head, sorted, select, waits };
+  /** How many rows came since the mouse is over the table. They stand last until it leaves. */
+  const fresh = pointed ? now.filter((row, i) => place(row, i) === Infinity).length : 0;
+  return { rows: steady, body, head, sorted, select, waits, fresh };
 }
 
 /** Says that a table waits with its order. In a panel Escape closes the panel. */

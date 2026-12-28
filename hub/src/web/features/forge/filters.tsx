@@ -72,7 +72,9 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
       </span>
       <span>
         <i className="available" />
-        Available, on hover
+        <span>
+          Available<span className="hovered">, on hover</span>
+        </span>
       </span>
       {low > 0 && (
         <button type="button" className="tw:ml-auto tw:text-amber tw:hover:text-blue tw:max-[760px]:ml-0" onClick={inspectLow}>

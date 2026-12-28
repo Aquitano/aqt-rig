@@ -25,6 +25,7 @@
 .forge-legend .dash { border-top-style: dashed }
 .forge-legend .dots { border-top-style: dotted }
 .forge-legend .available { border-top-width: 1px; opacity: .6 }
+.forge-map:not(:has(.forge-link:is(.running, .publishing, .waiting))) .hovered { display: none }
 
 .forge-flow { display: grid; grid-template-columns: minmax(0, 28fr) minmax(0, 37fr) minmax(0, 35fr); margin: 22px 0 15px; row-gap: 11px }
 .forge-flow h2 { font-size: 14px }

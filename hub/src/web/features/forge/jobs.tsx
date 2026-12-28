@@ -154,6 +154,11 @@ export function Jobs({
           <Held panel={!limit} />
         </p>
       )}
+      {sort.fresh > 0 && (
+        <p className="held more muted">
+          {sort.fresh} new {sort.fresh === 1 ? "job" : "jobs"}, listed once the mouse leaves
+        </p>
+      )}
       {footer}
     </>
   );
@@ -580,7 +585,7 @@ export function JobDialog({ id }: { id: string }) {
           <Warning size={18} />
           <div>
             <p>
-              {job.error ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
+              {job.error?.replace(/\.?$/, ".") ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
               {limit}
               {culprit && " The first line that reads like an error:"}
             </p>

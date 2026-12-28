@@ -97,7 +97,7 @@ export function keepPlace(inside: Element) {
 export function placeOf(dialog: HTMLElement) {
   const origin = originOf(dialog);
   const own = origin?.entries[origin.at];
-  const entry = own?.isConnected ? own : own && alike(dialog, opens(own) ?? "").at(0);
+  const entry = own?.isConnected ? own : alike(dialog, (own && opens(own)) ?? dialog.dataset.shows ?? "").at(0);
   return entry?.closest("tr") ?? entry;
 }
 

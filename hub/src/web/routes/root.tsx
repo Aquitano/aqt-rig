@@ -86,13 +86,15 @@ function Dialogs() {
 /** What the last actions did. A popover, so it also shows over an open panel. */
 function Notices() {
   const notices = useNotices();
-  if (!notices.length) {
+  const newest = notices.at(-1);
+  if (!newest) {
     return null;
   }
   const texts = (
-    <div ref={(element) => element?.showPopover()} popover="manual" role="status" className="toast">
+    // Drawn anew for each message, because only a popover that opens lies over the panels opened before it.
+    <div key={`${newest.about} ${newest.until}`} ref={(element) => element?.showPopover()} popover="manual" role="status" className="toast">
       {notices.map((notice) => (
-        <p key={notice.text} className={notice.bad ? "red" : undefined}>
+        <p key={notice.about} className={notice.bad ? "red" : undefined}>
           {notice.text}
           {notice.undo && (
             <button type="button" onClick={() => undoNotice(notice)}>
