@@ -144,13 +144,13 @@ export function MachineName({ machine }: { machine: Device }) {
         <span className="tw:line-clamp-3" title={machine.name}>
           {machine.name}
         </span>
-        <small>
+        <small className="tw:whitespace-normal">
           <i className={`dot ${tone}`} />{" "}
           {label !== "Online" && <span className={tone}>{label}</span>}
           {!quiet && (
-            <span className={label === "Online" || label === "Offline" ? "" : "since"}>
-              {label !== "Online" && " · "}
-              {hold ? <span className={hold.tone}>{hold.label}</span> : ago(now, machine.host.seen)}
+            <span className={hold || label === "Online" || label === "Offline" ? "" : "since"}>
+              {label !== "Online" && "\u00a0· "}
+              {hold ? <span className={`tw:whitespace-nowrap ${hold.tone}`}>{hold.label}</span> : ago(now, machine.host.seen)}
             </span>
           )}
         </small>

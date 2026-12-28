@@ -517,7 +517,7 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
 .names dd { margin: 0; color: var(--muted) }
 .shortcuts > div { display: flex; align-items: center; min-height: 34px; border-top: 1px solid var(--line); font-size: var(--fs) }
 .shortcuts dd { display: flex; gap: 4px; margin: 0 0 0 auto }
-.sort { vertical-align: middle; display: inline-flex; align-items: center; gap: 4px }
+.sort { text-align: inherit; vertical-align: middle; display: inline-flex; align-items: center; gap: 4px }
 [aria-sort] .sort { color: var(--text) }
 th:not([aria-sort]) .sort svg { opacity: .6; transition: opacity .12s ease }
 .sort:is(:hover, :focus-visible) { color: var(--text) }

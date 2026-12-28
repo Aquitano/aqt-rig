@@ -51,7 +51,7 @@ dialog .traffic .cursor b { font-size: var(--fs-s) }
 .section-title h2 small { margin-left: 4px; font-weight: 400; letter-spacing: 0 }
 .machines table { table-layout: fixed }
 .machines :is(th, td):not(:first-child) { text-align: right }
-.machines th:first-child { width: 21% }
+.machines th:first-child { width: 23% }
 @media (min-width: 761px) and (max-width: 1160px) { .machines th:first-child { width: 25% } }
 .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { text-align: left; padding-right: 28px }
 .machines [data-mode="Resources"] :is(th, td):first-child { padding-right: 12px }
