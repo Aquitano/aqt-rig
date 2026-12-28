@@ -25,7 +25,6 @@ pub fn put(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// One run on one home folder.
 #[derive(Clone, Debug, Default)]
 pub struct Run {
     pub home: PathBuf,

@@ -253,11 +253,7 @@ pub struct FileChange {
     pub target: String,
     #[serde(serialize_with = "path_text::one")]
     pub path: PathBuf,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "path_text::optional"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "path_text::optional")]
     pub moved_to: Option<PathBuf>,
 }
 

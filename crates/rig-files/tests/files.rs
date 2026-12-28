@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use common::{Declared, NOTE, Run, SETTINGS, put};
 use rig_domain::Kept;
 use rig_files::{
-    Addresses, Consent, Difference, Effect, FileError, Held, Outcome, Point, SettingsError, State,
-    TargetFile,
+    Addresses, AfterRelease, Consent, Difference, Effect, FileError, Held, Outcome, Point,
+    SettingsError, State, TargetFile,
 };
 use rig_native::atomic::write_private;
 use rig_native::records::{LinkRecord, StateError};
@@ -201,13 +201,11 @@ fn a_yes_covers_only_what_it_was_given_for() {
     put(&machine.settings, "{\"model\": \"mine\"}");
     settings(&machine.run, json!({"model": "opus"})).on_files(|mut files, declared| {
         files.consent = Consent::to(files.questions(declared));
-        assert_eq!(
-            files.decide(&declared[0]).outcome().addresses.effects(),
-            [Effect::Wrote { reset: false }]
-        );
+        let effects =
+            || files.preview(&declared[0], &mut AfterRelease::default()).addresses.effects();
+        assert_eq!(effects(), [Effect::Wrote { reset: false }]);
         put(&machine.settings, "{\"model\": \"newer\"}");
-        let kept = [Effect::Kept(Kept::InTheWay)];
-        assert_eq!(files.decide(&declared[0]).outcome().addresses.effects(), kept);
+        assert_eq!(effects(), [Effect::Kept(Kept::InTheWay)]);
     });
 
     put(&machine.note.join("kept"), "the owner's");

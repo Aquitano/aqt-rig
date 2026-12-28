@@ -112,18 +112,10 @@ pub struct LinkChange {
     #[serde(serialize_with = "path_text::one")]
     pub path: PathBuf,
     /// Where a made link points.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "path_text::optional"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "path_text::optional")]
     pub source: Option<PathBuf>,
     /// Where the file or folder that was in the way went.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "path_text::optional"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "path_text::optional")]
     pub moved_to: Option<PathBuf>,
 }
 
@@ -138,15 +130,11 @@ pub enum SkillAction {
 pub struct SkillChange {
     pub action: SkillAction,
     /// The folder as the config names it, or `None` for one that no agent has any more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     pub skill: String,
     #[serde(serialize_with = "path_text::one")]
     pub path: PathBuf,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "path_text::optional"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "path_text::optional")]
     pub moved_to: Option<PathBuf>,
 }

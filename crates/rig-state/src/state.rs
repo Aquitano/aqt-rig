@@ -323,7 +323,6 @@ pub struct SkillLayout {
     pub dirs: Vec<PathBuf>,
 }
 
-/// A release that could not be installed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfUpgradeFailure {
     pub release: String,

@@ -3,12 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rig_domain::Kept;
+use rig_domain::{Decision, Kept};
 use rig_native::doc;
 use rig_native::links::{Found, Seen, reach};
 
 use crate::decide::{Files, Place, stays};
-use crate::outcome::{Effect, State};
 use crate::render::render;
 use crate::store::Held;
 use crate::target::TargetFile;
@@ -80,8 +79,7 @@ impl Files<'_> {
     /// Asks about everything that stands in the way of files that could be written otherwise. What
     /// `--overwrite` names needs no yes.
     pub fn questions(&self, files: &[TargetFile<'_>]) -> Vec<Question> {
-        let unasked = Self { consent: Consent::default(), ..self.clone() };
-        files.iter().flat_map(|file| unasked.questions_of(file)).collect()
+        files.iter().flat_map(|file| self.questions_of(file)).collect()
     }
 
     fn questions_of(&self, file: &TargetFile<'_>) -> Vec<Question> {
@@ -104,29 +102,20 @@ impl Files<'_> {
             }
             return vec![ask(about, subject)];
         }
-        if self.overwrite.contains(&file.target) {
-            return Vec::new();
-        }
-        let decided = self.decide_at(file, rendering, place);
-        let Some(facts) = &decided.facts else { return Vec::new() };
-        if matches!(decided.outcome.state, State::Created) {
-            return Vec::new();
-        }
-        let in_the_way = facts.addresses().into_iter().filter(|address| {
-            address.effect == Effect::Kept(Kept::InTheWay) && address.why.is_none()
-        });
-        in_the_way
-            .filter_map(|address| {
-                let answer = facts.answers.iter().find(|answer| answer.key == address.name)?;
+        let Some(facts) = self.decide_at(file, rendering, place).facts else { return Vec::new() };
+        let answers = facts.answers.into_iter();
+        answers
+            .filter(|answer| matches!(answer.decision, Decision::Keep(Kept::InTheWay)))
+            .map(|answer| {
                 let about = if facts.tree.is_none() {
                     About::Text
                 } else if facts.hides {
                     About::SecretKey
                 } else {
-                    About::Key(address.name.clone())
+                    About::Key(answer.key.clone())
                 };
                 let held = answer.seen.live().cloned();
-                Some(ask(about, Subject::Value { key: address.name, held }))
+                ask(about, Subject::Value { key: answer.key, held })
             })
             .collect()
     }

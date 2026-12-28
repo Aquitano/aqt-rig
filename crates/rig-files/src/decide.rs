@@ -27,7 +27,6 @@ use crate::store::{Done, FileStore, Held, Job, Staged, backup_of, is_taken};
 use crate::target::{Part, TargetFile};
 
 /// The home folder of a machine and all that deciding its files reads.
-#[derive(Clone)]
 pub struct Files<'a> {
     pub home: &'a Path,
     pub repo: &'a Path,
@@ -57,8 +56,6 @@ pub(crate) struct Place {
     pub seen: Seen,
     /// The content, when it is not the one at the path now.
     pub content: Option<Vec<u8>>,
-    /// A copy that a release moves away before the file is written.
-    pub freed: Option<PathBuf>,
 }
 
 impl<'a> Files<'a> {
@@ -117,7 +114,7 @@ impl<'a> Files<'a> {
     pub(crate) fn look(&self, path: &Path) -> Result<Place, LinkError> {
         let seen = Seen::at(path)?;
         let found = inspect(path, self.repo, self.links.contains(path))?;
-        Ok(Place { path: path.into(), found, seen, content: None, freed: None })
+        Ok(Place { path: path.into(), found, seen, content: None })
     }
 
     /// Decides a file whose target is free, or whose link or folder there may be replaced.
@@ -151,7 +148,7 @@ impl<'a> Files<'a> {
                 State::BrokenRendering(Unusable::new(error, format, secret).into())
             }
         })?;
-        let Place { path, found, seen, content, freed } = place;
+        let Place { path, found, seen, content } = place;
         let live = match content {
             Some(content) => Some(content),
             None => self.read_live(&path, &found).map_err(State::Unreadable)?,
@@ -210,10 +207,9 @@ impl<'a> Files<'a> {
         let content = content.map_err(|error| State::BrokenRendering(error.into()))?;
 
         let writes = plan.writes();
-        let changes = writes && (live.is_none() || content != live);
+        let changes = writes && content != live;
         let removes = writes && live.is_some() && content.is_none();
         let copies = changes
-            && !removes
             && found == Found::RealFile
             && live.as_ref().is_some_and(|live| !live.is_empty())
             && !stored.kept.created
@@ -256,7 +252,7 @@ impl<'a> Files<'a> {
             return Ok(Decided { outcome, facts: Some(facts), step: None });
         }
         if copies {
-            outcome.copy = Some(backup_of(&file.path(self.home), freed.as_deref()));
+            outcome.copy = Some(backup_of(&file.path(self.home), Some(&outcome.path)));
         }
         let leaves_room = removes || !is_taken(&outcome.path);
         if facts.rendering.is_nothing() && !moved_to.is_empty() && leaves_room {
@@ -279,11 +275,10 @@ impl<'a> Files<'a> {
             job,
             saves: Rc::default(),
         };
-        let (home, repo, state) = (self.home, self.repo, self.state);
         Ok(Decided {
             outcome,
             facts: Some(facts),
-            step: Some(Step { home, repo, state, plan, journal, stored, finds_secret }),
+            step: Some(Step { plan, journal, stored, finds_secret }),
         })
     }
 
@@ -352,7 +347,7 @@ impl<'a> Files<'a> {
                 profile: self.profile.into(),
                 key: key.clone(),
             });
-            let record = held.get(&key).cloned();
+            let record = held.remove(&key);
             asked.addresses.push(Asked {
                 key,
                 intent: Intent::Declare { value, mode },
@@ -360,12 +355,9 @@ impl<'a> Files<'a> {
                 agreed,
             });
         }
-        let mut known: BTreeSet<_> = asked.kept.iter().map(|kept| kept.key.clone()).collect();
         for record in &stored.kept.records {
             let key = key_of(record);
-            if !known.insert(key.clone()) {
-                continue;
-            }
+            let Some(held) = held.remove(&key) else { continue };
             asked.why.insert(key.clone(), self.why_gone(file, &key, &record.profile));
             asked.kept.push(Kept {
                 key: key.clone(),
@@ -374,8 +366,7 @@ impl<'a> Files<'a> {
                 profile: record.profile.clone(),
             });
             let intent = Intent::Release(release_of(file.format, rendering, &key));
-            let record = held.get(&key).cloned();
-            asked.addresses.push(Asked { key, intent, record, agreed: None });
+            asked.addresses.push(Asked { key, intent, record: Some(held), agreed: None });
         }
         Ok(asked)
     }
@@ -460,11 +451,6 @@ pub(crate) fn in_the_way<'a>(file: &TargetFile<'_>, path: PathBuf, way: InTheWay
 }
 
 impl Decided<'_> {
-    /// What [`Decided::apply`] would do.
-    pub fn outcome(&self) -> &Outcome {
-        &self.outcome
-    }
-
     /// Writes what was decided and saves the records around it. `passed` learns of each point where
     /// the run may be cut off.
     pub fn apply(self, passed: &mut dyn FnMut(Point)) -> Outcome {
