@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Effect } from "effect";
+import { gunzipSync } from "node:zlib";
+import { Effect, Schema } from "effect";
+import { minute, sources as sourcesReply } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
 import { sources } from "../src/server/sources.ts";
@@ -403,4 +405,64 @@ await test("the observer accepts only its own metrics, deduplicates delivery and
   measurements.expire();
   assert.equal(measurements.snapshot().count, 0);
   assert.equal(store.db.prepare("SELECT count(*) n FROM observations").get()?.n, 0);
+});
+
+const readSources = async (reply: Response) =>
+  Schema.decodeUnknownSync(sourcesReply)(JSON.parse(gunzipSync(Buffer.from(await reply.arrayBuffer())).toString()));
+
+await test("the sources reply answers its own tag with 304 until a feed or the observer reports again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100 * minute });
+  let serving = true;
+  t.mock.method(globalThis, "fetch", async () =>
+    serving ? Response.json({ data: [{ id: "local" }] }) : new Response(null, { status: 503 }),
+  );
+  const store = openStore(":memory:");
+  const tmp = await mkdtemp(join(tmpdir(), "rig-sources-"));
+  t.after(async () => {
+    store.db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const observerTokenFile = join(tmp, "observer");
+  await writeFile(observerTokenFile, "observe");
+  const integration = sources(store, { router: { url: "http://localhost", observerTokenFile } });
+  await Effect.runPromise(integration.refresh);
+  const app = createApp({ store, html: "", ...integration, proxySecret: "proxy" });
+  const beat = () =>
+    app.request("/api/router/observe", {
+      method: "POST",
+      headers: { authorization: "Bearer observe" },
+      body: JSON.stringify({ records: [], dropped: 0 }),
+    });
+  const proxy = { "X-Rig-Hub-Proxy": "proxy", "Accept-Encoding": "gzip" };
+  const get = (headers: Record<string, string> = {}) =>
+    app.request("/api/sources", { headers: { ...proxy, "X-Rig-Hub": "operator", ...headers } });
+  assert.equal((await beat()).status, 204);
+  const first = await get();
+  const tag = first.headers.get("ETag") ?? "";
+  const held = await readSources(first);
+  assert.match(tag, /^W\/"[0-9a-f]+"$/);
+  assert.equal(`W/${(await get({ "Accept-Encoding": "identity" })).headers.get("ETag")}`, tag);
+
+  t.mock.timers.tick(5000);
+  const unchanged = await get({ "If-None-Match": tag });
+  assert.deepEqual([unchanged.status, (await unchanged.arrayBuffer()).byteLength], [304, 0]);
+  assert.equal((await app.request("/api/sources", { headers: { ...proxy, "If-None-Match": tag } })).status, 403);
+
+  t.mock.timers.tick(70_000);
+  assert.equal((await get({ "If-None-Match": tag })).status, 304);
+  assert.equal(routerHealth(held, Date.now()).state, "Observer stale");
+  await beat();
+  const alive = await get({ "If-None-Match": tag });
+  assert.equal(alive.status, 200);
+  assert.equal(routerHealth(await readSources(alive), Date.now()).state, "No calls");
+
+  // A check that fails the way the last one did changes only its time.
+  serving = false;
+  await Effect.runPromise(integration.refresh);
+  const failed = (await get()).headers.get("ETag") ?? "";
+  t.mock.timers.tick(30_000);
+  await Effect.runPromise(integration.refresh);
+  const refreshed = await get({ "If-None-Match": failed });
+  assert.equal(refreshed.status, 200);
+  assert.equal((await readSources(refreshed)).router?.at, Date.now());
 });
