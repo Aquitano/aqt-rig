@@ -87,7 +87,8 @@ pub fn pending<S: SyncSource>(
         for change in changes.iter().filter(|change| change.path.is_or_is_in(ready)) {
             let path = change.path.local(root);
             let is_file = fs::symlink_metadata(&path).is_ok_and(|found| found.is_file());
-            if !is_file || scope.skill_of(&change.path).is_some_and(|skill| skill != ready) {
+            // The commit of a skill that became a group holds the skills in it too.
+            if !is_file {
                 continue;
             }
             let read = unless_missing(fs::read(&path)).map_err(unreadable(&path))?;
@@ -100,7 +101,10 @@ pub fn pending<S: SyncSource>(
                 None => None,
             };
             if let Some((line, kind)) = find(&data, &known.unwrap_or_default()) {
-                pending.secrets.push(Secret { path: change.path.clone(), line, kind });
+                let secret = Secret { path: change.path.clone(), line, kind };
+                if !pending.secrets.contains(&secret) {
+                    pending.secrets.push(secret);
+                }
                 held.push(ready.clone());
             }
         }

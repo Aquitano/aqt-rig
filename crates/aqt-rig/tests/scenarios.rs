@@ -726,6 +726,18 @@ fn Test_s96_a_secret_is_never_committed_unasked() {
 }
 
 #[test]
+fn Test_s97_a_secret_stays_out_of_the_commit_of_a_skill_that_became_a_group() {
+    let (a, _b) = Machine::pair("");
+    let token = format!("{}{}", "ghp_", "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xYzAbC");
+    fs::remove_file(a.repo.join(SKILL)).unwrap();
+    a.put("common/agents/skills/own/inner/SKILL.md", "inner");
+    a.put("common/agents/skills/own/inner/notes", &token);
+    settle(&a.repo.join("common/agents/skills"));
+    assert!(a.expect(&["sync"], 0).contains("inner/notes:1 looks like"));
+    assert!(!a.git(&["log", "-p", "origin/main"]).contains(&token));
+}
+
+#[test]
 fn Test_s60_one_mark_per_path() {
     let m = Machine::single(
         r#"m.link("~/rc","common",{sync:true});m.link("~/inner","common/agents",{sync:true});"#,
