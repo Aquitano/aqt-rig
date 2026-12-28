@@ -155,19 +155,20 @@ export const fleetQuery = queryOptions({
 });
 
 const most = 300;
-type Past = { jobs: ReadonlyArray<Job>; ended?: number; at: number };
+type Past = { jobs: ReadonlyArray<Job>; ended?: string; at: number };
 
 /**
  * The newest finished jobs, further back than the fleet's few. What became of a failure stays known however many jobs
- * follow it. It is read again once another job ended, and now and then because the hub also drops old jobs, so the count
- * can stay the same.
+ * follow it. It is read again once another job ended. The hub also drops old jobs, so the count can stay the same, and the
+ * fleet can miss a job that ran for long, so it is read now and then as well.
  */
 export const pastQuery = queryOptions({
   queryKey: ["past"],
   queryFn: async ({ signal, client }): Promise<Past> => {
-    const ended = client
-      .getQueryData(fleetQuery.queryKey)
-      ?.real.jobStats?.finishedByProject.reduce((sum, { count }) => sum + count, 0);
+    const real = client.getQueryData(fleetQuery.queryKey)?.real;
+    const count = real?.jobStats?.finishedByProject.reduce((sum, project) => sum + project.count, 0);
+    const last = real?.jobs.reduce((latest, { finished }) => Math.max(latest, finished ?? 0), 0);
+    const ended = count === undefined ? undefined : `${count} ${last}`;
     const known = client.getQueryData<Past>(["past"]);
     if (known && ended !== undefined && known.ended === ended && Date.now() - known.at < 10 * 60_000) {
       return known;

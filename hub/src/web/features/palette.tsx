@@ -335,17 +335,20 @@ function useEntries(): Array<Entry> {
 }
 
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+const times = (words: ReadonlyArray<string>, word: string) => words.filter((other) => other === word).length;
 
 /** Whether Enter would run something although only a name was typed, not what to do. */
 function surprises({ kind, typed, label }: Entry, words: ReadonlyArray<string>) {
   const own = wordsOf(label);
   const again = own.at(-1) === "again";
   const [verb = "", ...name] = again ? own.slice(0, -1) : own;
-  // A word of the name is never the verb. Three letters of the verb do when it comes first, and after the name it must be whole.
+  // A word the name accounts for is not the verb. Three letters of the verb do when it comes first, and after the name it must be whole.
   const isAsked = words.some(
-    (word, i) => !name.includes(word) && (word === verb || (again && word === "again") || (i === 0 && word.length > 2 && verb.startsWith(word))),
+    (word) => times(words, word) > times(name, word) && (word === verb || (again && word === "again") || (word === words[0] && word.length > 2 && verb.startsWith(word))),
   );
-  return kind === "Action" && !!typed && !isAsked;
+  // "send send test" means the project named send, not the test of another one.
+  const isOther = words.some((word) => times(words, word) > Math.max(1, times(own, word)));
+  return kind === "Action" && !!typed && (!isAsked || isOther);
 }
 
 function matching(entries: ReadonlyArray<Entry>, query: string, open: ReadonlyArray<string | undefined>) {
