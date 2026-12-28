@@ -42,7 +42,7 @@ COPY --from=build /src/hub/dist/index.html /src/hub/dist/server.mjs /src/hub/dis
 ENV NODE_ENV=production HUB_DATA=/app/data PORT=8787
 USER node
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=3s CMD ["node","-e","fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1))"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=30s CMD ["node","-e","fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1))"]
 
 FROM runtime AS pilot
 COPY --from=proxy /src/cli-proxy-api /src/LICENSE /rig-hub.so /opt/pilot/
