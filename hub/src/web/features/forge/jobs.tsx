@@ -313,6 +313,10 @@ export function QueueDialog({
     workload,
   } = useHub();
   const { recipes } = workload;
+  const offerers = (project: string) => {
+    const own = recipes.filter((recipe) => recipe.project === project);
+    return [...new Set(own.flatMap(({ label, commit }) => takers({ project, task: label, commit, pin: null }, workload.workers).map(({ worker }) => worker.machine.name)))].join(" or ");
+  };
   const snapshot = useMemo(
     () => jobs.filter((j) => (!project || j.project === project) && inSection(j, section)),
     [jobs, project, section],
@@ -320,7 +324,7 @@ export function QueueDialog({
   return (
     <Sheet
       title={project ?? "All jobs"}
-      about={!project ? "Of every project" : isHeld(project, workload) ? "Every machine that offers its jobs is paused or away" : "Jobs of this project"}
+      about={!project ? "Of every project" : isHeld(project, workload) ? `Runs on ${offerers(project)}, paused or away now` : "Jobs of this project"}
       close={close}
       wide
       footer={
@@ -543,7 +547,7 @@ export function JobDialog({ id }: { id: string }) {
         </ul>
       )}
       {(failed || job.error) && (
-        <div className={failed && stands.tone !== "amber" ? "callout red" : "callout amber"}>
+        <div className={`callout ${failed ? stands.tone : "amber"}`}>
           <Warning size={18} />
           <div>
             <p>
@@ -562,7 +566,7 @@ export function JobDialog({ id }: { id: string }) {
       {job.state === "queued" ? (
         <Wait job={job} />
       ) : (
-        <div className={failed ? "log failed" : "log"}>
+        <div className={failed && stands.tone === "red" ? "log failed" : "log"}>
           <div>
             <span>Output</span>
             {job.trimmed && <small>Earlier output was trimmed</small>}

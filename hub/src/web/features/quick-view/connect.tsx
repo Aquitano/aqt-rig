@@ -4,7 +4,7 @@ import { Check, ChevronDown, CircleCheck, CircleDashed } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
 import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
-import { message, requests, say, useHub } from "../../hub";
+import { message, queryClient, requests, say, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
@@ -151,6 +151,8 @@ function Issued({
     mutationFn: async () => {
       if (!used) {
         await requests.revoke({ id, kind });
+        // Said only once the page knows, so no list still shows it.
+        await queryClient.invalidateQueries({ queryKey: ["fleet"] });
       }
     },
     onSuccess: () => {

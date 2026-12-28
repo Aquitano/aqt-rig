@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import type { Sources } from "../../contract";
-import { offersAgain, unsettled } from "../../domain/work";
-import { mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
+import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
+import { act, dismiss, flipped, mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, notePress } from "../ui/origin";
 import { modelViews } from "./services/models";
@@ -34,19 +34,38 @@ let going = -Infinity;
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources, devices, jobs, workload, now } = useHub();
+  const { visit, sources, devices, jobs, workload, now, reserve, submit, setJobId } = useHub();
   const dismissed = useDismissed();
-  // Whether a key would do something in the panel of a row.
-  const works = useEffectEvent((key: string, id: string) => {
-    if (key === "p") {
-      return !location.hash.startsWith(`#${paths.Agents}`) && workload.workers.some(({ machine }) => machine.name === id);
+  // What P, R and E do in the panel of a row, without opening it.
+  const onRow = useEffectEvent((key: string, row: HTMLElement) => {
+    const id = row.dataset.opens;
+    const machine = workload.workers.find((worker) => worker.machine.name === id)?.machine;
+    if (key === "p" && machine && !location.hash.startsWith(`#${paths.Agents}`)) {
+      act(() => reserve(machine), () => reserve(flipped(machine)));
     }
     const job = jobs.find((job) => job.id === id);
-    return (
-      !!job &&
-      ((key === "r" && job.finished !== null && !job.bytes && offersAgain(job, devices)) ||
-        (key === "e" && unsettled(jobs, dismissed, now).includes(job)))
-    );
+    if (!job) {
+      return;
+    }
+    if (key === "r" && job.finished !== null && !job.bytes && offersAgain(job, devices)) {
+      const rerun = rerunOf(job, jobs);
+      if (rerun) {
+        setJobId(rerun.id);
+      } else if (heldUp(job, workload.workers)) {
+        say("No machine takes it now. Open it with Enter to send it anyway.");
+      } else {
+        act(() => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined).then(() => `Sent ${job.project} · ${job.task} again`));
+      }
+    }
+    if (key === "e" && unsettled(jobs, dismissed, now).includes(job)) {
+      // The row can go, so the focus moves on before.
+      step(content(), 1);
+      if (document.activeElement === row) {
+        step(content(), -1);
+      }
+      dismiss(job.id);
+      say(`Dismissed ${job.project} · ${job.task}`, false, () => dismiss(job.id, false));
+    }
   });
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
@@ -92,9 +111,9 @@ export function useShortcuts() {
         }
       } else {
         const button = over?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-        const row = !over && document.activeElement?.closest<HTMLElement>("[data-opens]")?.dataset.opens;
-        if (row && works(key, row)) {
-          say(`${key.toUpperCase()} works once it is open. Press Enter first.`);
+        const row = document.activeElement?.closest<HTMLElement>("[data-opens]");
+        if (!over && row && !event.repeat) {
+          onRow(key, row);
         }
         if (!button || event.repeat) {
           return;
@@ -133,9 +152,9 @@ export function Shortcuts({ close }: { close: () => void }) {
     ["Open it", "Enter"],
     ["Close the panel", "Esc"],
     ["Filter the list, or search", "/"],
-    ["In a job, run it again", "R"],
-    ["In a failed job, dismiss it", "E"],
-    ["In a machine, pause or resume it", "P"],
+    ["On a job, run it again", "R"],
+    ["On a failed job, dismiss it", "E"],
+    ["On a machine, pause or resume it", "P"],
     ["In a panel, copy for agent", "C"],
     ...[...goes].flatMap(([key, page]): Array<[string, string, string]> =>
       reachable(page, sources)

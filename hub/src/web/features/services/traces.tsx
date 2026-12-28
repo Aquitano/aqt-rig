@@ -11,6 +11,10 @@ import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
 
 
+/** Marks a cell whose text is cut, so that it shows the whole of it while the mouse or the focus is on it. */
+const markCut = ({ currentTarget }: { currentTarget: HTMLElement }) =>
+  currentTarget.toggleAttribute("data-cut", [...currentTarget.querySelectorAll("button, small span")].some((part) => part.scrollWidth > part.clientWidth));
+
 export function Traces() {
   const {
     sources: { turnstash, traces, traffic },
@@ -77,12 +81,12 @@ export function Traces() {
             label: "Project",
             by: (s) => s.projectKey,
             cell: (s) => (
-              <div>
+              <div data-whole={[s.projectKey, s.gitBranch].filter(Boolean).join(" · ")} onPointerEnter={markCut} onFocus={markCut}>
                 <button type="button" aria-haspopup="dialog">
-                  {s.projectKey || s.id.slice(0, 10)}
+                  {s.projectKey || "No project"}
                 </button>
                 <small>
-                  <span>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</span>
+                  <span>{s.gitBranch || s.id.slice(0, 10)}</span>
                   <time dateTime={s.startedAt}>{momentOf(Date.parse(s.startedAt))}</time>
                 </small>
               </div>

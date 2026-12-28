@@ -17,9 +17,11 @@
   .steady .sort { white-space: normal }
   .steady td:first-child button { display: block }
   .steady td:first-child :is(button, small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  /* The row under the mouse or the focus shows its whole name, over the cells beside it. */
-  .steady .row:is(:hover, :focus-within) td:first-child > div { position: relative; z-index: 1; width: max-content; min-width: 100%; padding-right: 10px; background: var(--hover) }
-  .steady .row:is(:hover, :focus-within) td:first-child :is(button, small) { max-width: none }
+  .steady [data-cut] { position: relative }
+  .steady [data-cut]:is(:hover, :focus-within)::after {
+    content: attr(data-whole) / ""; position: absolute; left: -10px; bottom: calc(100% + 4px); z-index: 2; padding: 4px 10px;
+    border: 1px solid var(--track); border-radius: 6px; background: var(--surface); font-size: var(--fs-s); white-space: nowrap;
+  }
 }
 /* A long branch is cut, never the time that tells sessions apart. */
 .steady td:first-child small { display: flex; white-space: nowrap }

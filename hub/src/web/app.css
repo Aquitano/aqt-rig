@@ -553,7 +553,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li[aria-selected=true] { background: var(--current) }
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; text-align: right }
 .palette li[data-asked] { flex-wrap: wrap; row-gap: 2px }
 .palette li[data-asked] > span:not(.sigil) { flex: 1; max-width: none }
 .palette li[data-asked] > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
