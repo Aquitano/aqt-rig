@@ -74,6 +74,11 @@ export interface Status {
       readonly path: string;
       readonly why: "copied-skill" | "quiet" | "staged" | "outside-skills" | "nested-repo";
     }[] | null;
+    readonly secrets?: readonly {
+      readonly path: string;
+      readonly line: number;
+      readonly kind: string;
+    }[];
     readonly hint?: string;
     readonly error?: string;
   };

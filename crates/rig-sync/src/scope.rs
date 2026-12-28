@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::path::RepoPath;
 use crate::report::{Waiting, Why};
+use crate::secrets::Secret;
 use crate::source::{LocalChange, TreeFile};
 
 /// The file that makes a folder a skill.
@@ -30,7 +31,7 @@ pub enum ScopeError {
     Manifest(serde_json::Error),
 }
 
-fn unreadable(path: &Path) -> impl FnOnce(io::Error) -> ScopeError {
+pub(crate) fn unreadable(path: &Path) -> impl FnOnce(io::Error) -> ScopeError {
     move |source| ScopeError::Unreadable { path: path.into(), source }
 }
 
@@ -199,6 +200,8 @@ pub struct Pending {
     pub skills: Vec<RepoPath>,
     pub marks: Vec<RepoPath>,
     pub waiting: Vec<Waiting>,
+    /// Why a skill or a marked file that is quiet is in neither list, one for each file.
+    pub secrets: Vec<Secret>,
 }
 
 pub(crate) fn sort_changes(

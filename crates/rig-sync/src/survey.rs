@@ -1,12 +1,14 @@
+use std::fs;
 use std::path::Path;
 use std::thread;
 use std::time::SystemTime;
 
-use rig_native::joined;
+use rig_native::{joined, unless_missing};
 
 use crate::git::{CHANGES, Git, GitError, may_have_history};
 use crate::path::RepoPath;
-use crate::scope::{MANIFEST, Pending, Scope, ScopeError, sort_changes};
+use crate::scope::{MANIFEST, Pending, Scope, ScopeError, sort_changes, unreadable};
+use crate::secrets::{Secret, find};
 use crate::source::{Distance, LocalChange, Revision, SyncSource};
 
 /// Where a checkout stands, as of the last time it heard from the remote.
@@ -65,7 +67,8 @@ pub enum SurveyError<E> {
 }
 
 /// Sorts changes into what the next run commits and what waits. A skill that is gone from disk still
-/// counts as one while `head` has it.
+/// counts as one while `head` has it. What looks like a secret waits too, unless `head` has it: then
+/// the owner committed it.
 pub fn pending<S: SyncSource>(
     source: &S,
     root: &Path,
@@ -78,7 +81,33 @@ pub fn pending<S: SyncSource>(
     if let Some(head) = head.filter(|_| !changes.is_empty()) {
         scope.add_skills_of(&source.files(head, &scope.folders).map_err(SurveyError::Source)?);
     }
-    Ok(sort_changes(root, changes, &scope, now)?)
+    let mut pending = sort_changes(root, changes, &scope, now)?;
+    let mut held = Vec::new();
+    for ready in pending.skills.iter().chain(&pending.marks) {
+        for change in changes.iter().filter(|change| change.path.is_or_is_in(ready)) {
+            let path = change.path.local(root);
+            let is_file = fs::symlink_metadata(&path).is_ok_and(|found| found.is_file());
+            if !is_file || scope.skill_of(&change.path).is_some_and(|skill| skill != ready) {
+                continue;
+            }
+            let read = unless_missing(fs::read(&path)).map_err(unreadable(&path))?;
+            let data = read.unwrap_or_default();
+            if find(&data, b"").is_none() {
+                continue;
+            }
+            let known = match head {
+                Some(head) => source.read(head, &change.path).map_err(SurveyError::Source)?,
+                None => None,
+            };
+            if let Some((line, kind)) = find(&data, &known.unwrap_or_default()) {
+                pending.secrets.push(Secret { path: change.path.clone(), line, kind });
+                held.push(ready.clone());
+            }
+        }
+    }
+    pending.skills.retain(|path| !held.contains(path));
+    pending.marks.retain(|path| !held.contains(path));
+    Ok(pending)
 }
 
 /// The paths for which sync does not publish `tip..at` by itself. A folder is a skill when it is one

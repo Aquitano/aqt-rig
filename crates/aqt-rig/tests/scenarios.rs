@@ -700,6 +700,32 @@ fn Test_s52_marked_link_quiet() {
 }
 
 #[test]
+fn Test_s96_a_secret_is_never_committed_unasked() {
+    let (a, b) = Machine::pair(MARK);
+    a.apply();
+    let token = format!("{}{}", "ghp_", "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xYzAbC");
+    a.edit("config", &format!("theme = dark\ntoken = {token}\n"));
+    a.edit("common/agents/skills/own/notes", &format!("use {token}"));
+    a.edit(OTHER, "clean");
+    settle(&a.repo.join("common/agents/skills"));
+    let said = a.expect(&["sync"], 0);
+    assert!(said.contains("config:2 looks like a GitHub token"), "{said}");
+    let status = a.expect(&["status"], 0);
+    assert!(status.contains("skills/own/notes:1 looks like"), "{status}");
+    assert!(!said.contains(&token) && !status.contains(&token));
+    assert!(!a.git(&["log", "-p", "origin/main"]).contains(&token));
+    b.sync();
+    assert_eq!(b.read(OTHER), "clean");
+
+    // The owner says that it may be in the repo.
+    a.git(&["commit", "-qm", "an example token", "config"]);
+    a.edit("config", &format!("theme = light\ntoken = {token}\n"));
+    a.sync();
+    b.sync();
+    assert!(b.read("config").contains("light"));
+}
+
+#[test]
 fn Test_s60_one_mark_per_path() {
     let m = Machine::single(
         r#"m.link("~/rc","common",{sync:true});m.link("~/inner","common/agents",{sync:true});"#,

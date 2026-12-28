@@ -8,6 +8,7 @@ It never fetches and changes nothing, and exits 0 whenever it can read the state
 - `sync.state` and `sync.reason` (`code`, `message`, `files`): how the last sync ended and why it stopped.
 - `repo.unpushed`, `repo.behind` and `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch. `repo.local_only` is true when the repo has no remote, which is no fault.
 - `waiting.files`: changed files sync leaves alone, each with `path` and `why`.
+- `waiting.secrets` is there only when a skill or marked file holds what looks like a token or private key, each with `path`, `line` and `kind`. Sync commits none of that skill or file until it is gone. Never commit it to get past this. Tell the owner, who takes it out, or commits it when it is an example.
 - `apply.state`, `apply.failed`, `apply.in_the_way` and `apply.undo_waiting`. `apply.changes` is what the last apply changed, as `steps`, `links`, `skills` and `files`. It covers that one run, and only when it applied this checkout, so a quiet run after a busy one, or a run of another checkout, shows none.
 - `files.differ`: the generated files that differ from what the profile wants, each with `difference`.
 - `skills.agents`: per agent folder, how many skills are linked and `not_linked`, each with `why`.

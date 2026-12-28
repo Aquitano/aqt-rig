@@ -10,13 +10,13 @@ use rig_native::records::{StateError, StateFolder};
 use rig_state::{
     AgentSkills, Hold, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
 };
-use rig_sync::{Pending, Scope, Survey, SurveyError, Surveyed, Why, config_ahead, pending};
+use rig_sync::{Pending, Scope, Secret, Survey, SurveyError, Surveyed, Why, config_ahead, pending};
 use rig_tools::{LOCAL, LoadError, Place, Tools, Values, profile_header};
 
 use crate::document::{
     Agent, Apply, Difference, Extensions, Facts, FileDifference, Files, Logs, Machine, NotLinked,
-    NotLinkedWhy, Repo, Rollback, Skills, Sync, Timer, TimerState, Upgrade, WaitCounts, Waiting,
-    WaitingFile,
+    NotLinkedWhy, Repo, Rollback, SecretFile, Skills, Sync, Timer, TimerState, Upgrade, WaitCounts,
+    Waiting, WaitingFile,
 };
 use crate::record::{pin_check, sync_log};
 
@@ -218,6 +218,10 @@ impl WaitCounts {
         let names = pending.skills.iter().map(|skill| String::from_utf8_lossy(skill.name()).into());
         let marks = pending.marks.iter().map(ToString::to_string);
         counts.own_skills_ready = names.chain(marks).collect();
+        let secrets = pending.secrets.into_iter();
+        counts.secrets = secrets
+            .map(|Secret { path, line, kind }| SecretFile { path: path.local(root), line, kind })
+            .collect();
         for file in pending.waiting {
             let is_mark = scope.mark_of(&file.path).is_some();
             *match file.why {

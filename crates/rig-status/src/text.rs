@@ -8,8 +8,8 @@ use rig_sync::{Held, Setting, SettingState, State, list};
 
 use crate::document::{
     Agent, Apply, ApplyState, Difference, Extensions, Facts, FileDifference, Machine, NotLinked,
-    NotLinkedWhy, Repo, Rollback, Sync, SyncState, Timer, TimerState, Upgrade, UpgradeState,
-    WaitCounts,
+    NotLinkedWhy, Repo, Rollback, SecretFile, Sync, SyncState, Timer, TimerState, Upgrade,
+    UpgradeState, WaitCounts,
 };
 use crate::health::{count, extension_name};
 
@@ -275,6 +275,10 @@ impl Text<'_> {
             let next =
                 if has_commit { format!(", the next sync commits {them}") } else { String::new() };
             parts.push(format!("{} ready{next}", list(ready)));
+        }
+        for SecretFile { path, line, kind } in &waiting.secrets {
+            let file = self.in_repo([path]);
+            parts.push(format!("{file}:{line} looks like {kind}, so sync does not commit it"));
         }
         if parts.is_empty() {
             return self.line("waiting", "nothing");

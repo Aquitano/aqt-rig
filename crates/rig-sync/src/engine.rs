@@ -14,6 +14,7 @@ use crate::report::{
     one_line,
 };
 use crate::scope::Scope;
+use crate::secrets::Secret;
 use crate::source::{
     Advanced, Checkout, Combined, Distance, PlansSync, Published, Revision, ShareCommit, SyncSource,
 };
@@ -122,6 +123,8 @@ impl<S: SyncSource> Files for S {
 pub enum Step<'a> {
     /// These wait, by the skills and marks of the scope.
     Waits(&'a [Waiting], &'a Scope),
+    /// These would be committed, but for what looks like a secret in them.
+    HoldsSecrets(&'a [Secret]),
     /// These are ready, but the first revision of a repo is the owner's.
     LeftToOwner(&'a [String]),
     Recorded(&'a str),
@@ -277,6 +280,9 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
         self.report.waiting = pending.waiting;
         if !self.report.waiting.is_empty() {
             self.steps.tell(Step::Waits(&self.report.waiting, scope));
+        }
+        if !pending.secrets.is_empty() {
+            self.steps.tell(Step::HoldsSecrets(&pending.secrets));
         }
         let skills = pending.skills.into_iter().map(|path| {
             let name = String::from_utf8_lossy(path.name()).into_owned();
