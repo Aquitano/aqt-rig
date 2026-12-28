@@ -1,7 +1,7 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { LucideProvider, X } from "lucide-react";
+import { CircleQuestionMark, LucideProvider, X } from "lucide-react";
 import { Refresh, Search as Glass } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { SendTask } from "../features/forge/send";
@@ -191,6 +191,9 @@ function Frame() {
             </button>
             <button type="button" aria-label="Refresh readings" title="Refresh readings" className="icon-btn" onClick={refresh}>
               <Refresh key={revision} className={revision ? "turn" : ""} />
+            </button>
+            <button type="button" aria-label="Help" aria-haspopup="dialog" className="icon-btn tw:xl:hidden" onClick={() => open("Shortcuts")}>
+              <CircleQuestionMark size={18} />
             </button>
           </div>
         </div>

@@ -415,7 +415,7 @@ function Enroll({
         <>
           <button
             type="button"
-            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-(length:--fs)"
+            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-(length:--fs) tw:-outline-offset-2"
             aria-expanded={choosing}
             aria-controls={chooser}
             onClick={() => setChoosing(!choosing)}

@@ -110,14 +110,15 @@ export const timerStates = {
 
 export const upgradeStates = {
   ok: word("OK"),
-  failed: word("Failed", "red"),
+  // Rig counts it as something to look at, not as a failing machine.
+  failed: word("Failed", "amber"),
   never: word("Never run", "muted"),
 } satisfies Record<Status["upgrade"]["state"], Word>;
 
 export const managerOutcomes = {
   ran: word("Ran"),
   skipped: word("Skipped", "muted"),
-  failed: word("Failed", "red"),
+  failed: word("Failed", "amber"),
 } satisfies Record<NonNullable<Status["upgrade"]["managers"]>[number]["outcome"], Word>;
 
 export const pinVerdicts = {

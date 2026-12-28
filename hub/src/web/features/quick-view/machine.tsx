@@ -531,7 +531,11 @@ export function MachineDialog({ id }: { id: string }) {
           title="Change icon and color"
           aria-expanded={choosing}
           aria-controls={chooser}
-          onClick={() => setChoosing(!choosing)}
+          onClick={(event) => {
+            setChoosing(!choosing);
+            // It opens at the top of the panel, which may be scrolled away.
+            event.currentTarget.closest("dialog")?.querySelector(".sheet-body")?.scrollTo({ top: 0 });
+          }}
         >
           <Palette size={17} />
         </button>
