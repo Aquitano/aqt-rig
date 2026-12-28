@@ -162,11 +162,13 @@ const most = 300;
  */
 export const pastQuery = queryOptions({
   queryKey: ["past"],
-  queryFn: async ({ signal, client }): Promise<{ jobs: ReadonlyArray<Job>; ended?: number }> => {
-    const ended = client
-      .getQueryData(fleetQuery.queryKey)
-      ?.real.jobStats?.finishedByProject.reduce((sum, { count }) => sum + count, 0);
-    const known = client.getQueryData<{ jobs: ReadonlyArray<Job>; ended?: number }>(["past"]);
+  queryFn: async ({ signal, client }): Promise<{ jobs: ReadonlyArray<Job>; ended?: string }> => {
+    const real = client.getQueryData(fleetQuery.queryKey)?.real;
+    const count = real?.jobStats?.finishedByProject.reduce((sum, project) => sum + project.count, 0);
+    // The hub also drops old jobs, so the count alone can stay the same.
+    const last = real?.jobs.reduce((latest, { finished }) => Math.max(latest, finished ?? 0), 0);
+    const ended = count === undefined ? undefined : `${count} ${last}`;
+    const known = client.getQueryData<{ jobs: ReadonlyArray<Job>; ended?: string }>(["past"]);
     if (known && ended !== undefined && known.ended === ended) {
       return known;
     }

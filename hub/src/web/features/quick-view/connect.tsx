@@ -149,16 +149,19 @@ function Issued({
   const used = worker && !saved && !!host?.seen;
   const discard = useMutation({
     mutationFn: async () => {
-      if (!used) {
+      // Asked anew, because the last poll can be older than another token for this ID.
+      const isReplaced = worker && !saved && (await requests.fleet()).hosts.some((h) => h.id === id && h.seen);
+      if (!isReplaced) {
         await requests.revoke({ id, kind });
         // Said only once the page knows, so no list still shows it.
         await queryClient.invalidateQueries({ queryKey: ["fleet"] });
       }
+      return isReplaced;
     },
-    onSuccess: () => {
+    onSuccess: (isReplaced) => {
       refresh();
       close();
-      say(used ? `${id} keeps its newer token` : `Discarded the token of ${id}`);
+      say(isReplaced ? `${id} keeps its newer token` : `Discarded the token of ${id}`);
     },
   });
 
@@ -349,18 +352,23 @@ function Enroll({
   const [id, setId] = useState("");
   const [badge, setBadge] = useState<BadgeChoice | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [refused, setRefused] = useState(false);
   const hint = useId();
   const chooser = useId();
   const worker = mode === "Machine";
   const kind = worker ? "worker" : "submitter";
   const valid = rigId.test(id);
+  const wrong = !valid && (!!id || refused);
   const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
   return (
     <form
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && valid) {
+        if (!valid) {
+          setRefused(true);
+          event.currentTarget.querySelector("input")?.focus();
+        } else if (!busy) {
           create({ id, kind, ...(worker && badge && { badge }) });
         }
       }}
@@ -370,6 +378,7 @@ function Enroll({
         value={mode}
         onChange={(next) => {
           setMode(next);
+          setRefused(false);
           amend();
         }}
         label="Client role"
@@ -406,8 +415,8 @@ function Enroll({
           />
         </span>
       </label>
-      <small id={hint} className={`tw:mb-3 tw:block ${id && !valid ? "tw:text-amber" : ""}`}>
-        {id && !valid
+      <small id={hint} className={`tw:mb-3 tw:block ${wrong ? "tw:text-amber" : ""}`}>
+        {wrong
           ? rule
           : worker
             ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."

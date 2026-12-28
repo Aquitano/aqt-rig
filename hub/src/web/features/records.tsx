@@ -158,7 +158,7 @@ export function useSort<T>(
   };
   // A phone shows no column heads to sort by.
   const select = labels.length > 0 && rows.length > 1 && (
-    <select className="tw:md:hidden" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
+    <select className="sort-by" aria-label="Sort by" value={sort} onChange={(event) => setSort(event.target.value)}>
       <option value="">Sort by…</option>
       {labels.flatMap((label) => [
         <option key={label} value={label}>
@@ -212,7 +212,8 @@ export function Records<T>({
 }: {
   columns: ReadonlyArray<Column<T>>;
   rows: ReadonlyArray<T>;
-  id?: (row: T) => string;
+  /** Names a row. While the order is held, a row keeps its place by it. */
+  id: (row: T) => string;
   open?: (row: T) => void;
   /** Where this browser tab remembers the table's sort order. */
   memory: string;
@@ -222,7 +223,7 @@ export function Records<T>({
   /** Keeps the columns where they are when a filter changes the rows. */
   steady?: boolean;
 }) {
-  const sort = useSort(rows, columns, memory, (row, index) => id?.(row) ?? index, param);
+  const sort = useSort(rows, columns, memory, id, param);
   return (
     <div className="records-scroll tw:overflow-x-auto">
       <div className="table-tools">

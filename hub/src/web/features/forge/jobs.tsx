@@ -219,7 +219,8 @@ function Queue({
   const [match, setMatch] = useFilter("match", remembered, "", isText);
   // The filter ends with its list. The next one can come from a figure such as "1 failed" and must show it.
   useForgotten(remembered);
-  useForgotten(`jobs:${project ?? "queue"}:sort`);
+  const memory = project ? `project:${project}` : "queue";
+  useForgotten(`jobs:${memory}:sort`);
   const { real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -308,7 +309,7 @@ function Queue({
         {(sorted || match) && hasNextPage && <small role="status">{deeper ? "Reading older jobs…" : `Covers the newest ${loaded.length} jobs`}</small>}
       </div>
       <Jobs
-        memory={project ?? "queue"}
+        memory={memory}
         list={list}
         project={project}
         filling={deeper || isFetchingNextPage}
@@ -687,7 +688,9 @@ function Wait({ job }: { job: Job }) {
           throw new Error(`It already ended, so it was not sent to ${job.pin} again.`);
         }
         await submit(job, job.pin);
-        await cancel(sentTo);
+        await cancel(sentTo).catch((error: unknown) => {
+          throw new Error(`It waits for ${job.pin} again, but the job sent to any machine goes on. ${message(error)}`);
+        });
         return `It waits for ${job.pin} again`;
       };
       await cancel(job.id).then(

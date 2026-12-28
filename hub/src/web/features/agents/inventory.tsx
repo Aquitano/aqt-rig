@@ -135,7 +135,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
             className: (r) => r.tone,
             cell: (r) => (
               <>
-                {compared ? r.label : "Not compared"}
+                {compared || r.machine.host.info?.inventoryError ? r.label : "Not compared"}
                 {r.gap && <small className="tw:block tw:text-muted">{r.gap}</small>}
               </>
             ),

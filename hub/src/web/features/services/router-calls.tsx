@@ -48,8 +48,8 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   );
 }
 
-// The hub sends no ID, and several calls can arrive in one moment.
-const idOf = (call: Call) => JSON.stringify(call);
+// The hub sends no ID, and several calls can arrive in one moment. The session of a call can become known later.
+const idOf = ({ sessionId: _, ...call }: Call) => JSON.stringify(call);
 
 export function RouterCalls({ data }: { data: Traffic }) {
   const { now } = useHub();

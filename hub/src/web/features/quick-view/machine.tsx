@@ -21,7 +21,7 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { act, dismiss, flipped, message, offerOf, requests, say, useDismissed, useHub, useSession } from "../../hub";
+import { act, dismiss, flipped, message, offerOf, requests, say, useDismissed, useHub, useSession, topDialog } from "../../hub";
 import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
 import { ran, stateOf } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
@@ -267,6 +267,9 @@ const Tasks = ({ offers }: { offers: NonNullable<Host["info"]>["offers"] }) => (
   </span>
 );
 
+/** Before the button with the focus goes, the focus moves to the title of its panel, as when that opens. */
+const focusTitle = () => topDialog()?.querySelector("h2")?.focus({ preventScroll: true });
+
 /** The projects that wait for the operator, among the machine's problems, because nothing of theirs runs until then. */
 function Awaiting({ host }: { host: Host }) {
   const { now } = useHub();
@@ -292,16 +295,18 @@ function Awaiting({ host }: { host: Host }) {
           label={`Approve ${project}`}
           ask={`Let it run on ${host.id}`}
           busy={change.isPending}
-          act={() => change.mutate({ project, approved: true })}
+          act={() => {
+            focusTitle();
+            change.mutate({ project, approved: true });
+          }}
         >
           Approve
         </Twice>
         <button
           type="button"
           className="action"
-          onClick={(event) => {
-            // The button goes, so the focus moves to the title of the panel, as when it opens.
-            event.currentTarget.closest("dialog")?.querySelector("h2")?.focus({ preventScroll: true });
+          onClick={() => {
+            focusTitle();
             dismiss(offerOf(host.id, project));
             say(`Ignored ${project} on ${host.id}`, false, () => dismiss(offerOf(host.id, project), false), offerOf(host.id, project));
           }}

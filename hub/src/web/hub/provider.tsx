@@ -144,8 +144,12 @@ function useHubValue(): Hub {
         if (!machine.host.reserved) {
           return `${name} is paused and takes no new jobs`;
         }
+        // The page could not read the fleet again, so it does not know what else pauses the machine.
+        if (!after || after.host.reserved) {
+          return `${name} is no longer paused by you`;
+        }
         // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.
-        const pause = after && pauseOf(after);
+        const pause = pauseOf(after);
         return pause
           ? `${name} resumes once ${pause === "battery" ? "it is plugged in" : "its disk has room"}`
           : `${name} takes new jobs again`;

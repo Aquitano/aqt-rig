@@ -33,6 +33,8 @@
   .steady th:first-child { width: 37.5% }
   .steady th:last-child { width: 15% }
   .steady .sort { white-space: nowrap }
+  /* It also sorts by the column that is hidden. */
+  .records-scroll:has(.steady) .sort-by { display: block }
   .steady:not(:has(th:nth-child(5)[aria-sort])) :is(th, td):nth-child(5) { display: none }
   /* The duration makes room when the requests set the order. */
   .steady:has(th:nth-child(5)[aria-sort]) :is(th, td):nth-child(4) { display: none }

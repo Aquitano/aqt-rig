@@ -13,7 +13,7 @@ export function brief(job: JobDetail, { state, system, passed, notes = [] }: { s
   const lines = job.log.trimEnd().split("\n");
   const shown = lines.slice(-most);
   // The output can hold a fence of its own, and only a longer one keeps it whole.
-  const ticks = Math.max(2, ...Array.from(job.log.matchAll(/`{3,}/g), ([run]) => run.length));
+  const ticks = shown.flatMap((line) => line.match(/`{3,}/g) ?? []).reduce((longest, run) => Math.max(longest, run.length), 2);
   const fence = "`".repeat(ticks + 1);
   const facts = [
     ["Project", job.project],

@@ -379,7 +379,7 @@ export function Flow({
       <div className="forge-nodes">
         {projects.map((p, i) => {
           const held = holders(p.name, workload);
-          const still = standstill(jobs.filter((job) => job.project === p.name), workers, p.waiting) || (held && !p.active ? (p.waiting ? "on hold" : "On hold") : "");
+          const still = standstill(jobs.filter((job) => job.project === p.name), workload.workers, p.waiting) || (held && !p.active ? (p.waiting ? "on hold" : "On hold") : "");
           return (
           <button
             type="button"

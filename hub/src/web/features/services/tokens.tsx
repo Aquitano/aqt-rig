@@ -200,7 +200,7 @@ export function Tokens() {
         <h2>Usage · Last 24 hours</h2>
         <Tabs label="Group usage" choices={usageBy} value={by} onChange={setBy} />
       </div>
-      {by === "Models" && <Records memory="tokens" rows={ranked} columns={modelColumns} />}
+      {by === "Models" && <Records memory="tokens" rows={ranked} id={(m) => `${m.modelId} ${m.route}`} columns={modelColumns} />}
       {by === "Machines" && (
         <>
           <Machines machines={byMachine} />
@@ -212,7 +212,7 @@ export function Tokens() {
       )}
       {by === "Projects" &&
         (byProject?.length ? (
-          <Records memory="tokens" rows={byProject.toSorted((a, b) => b.costUsd - a.costUsd)} columns={projectColumns} />
+          <Records memory="tokens" rows={byProject.toSorted((a, b) => b.costUsd - a.costUsd)} id={(p) => p.projectKey} columns={projectColumns} />
         ) : (
           <p className="empty">Turnstash reported no project totals for this period.</p>
         ))}

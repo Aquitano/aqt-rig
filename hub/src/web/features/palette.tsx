@@ -339,8 +339,9 @@ const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boole
 /** Whether Enter would run something although only a name was typed, not what to do. */
 function surprises({ kind, typed, label }: Entry, words: ReadonlyArray<string>) {
   const own = wordsOf(label);
-  // The verb can follow the name, but then it must be whole, as names have parts that could begin one.
-  const isAsked = own[0]?.startsWith(words[0] ?? "") || [own[0], own.at(-1) === "again" ? "again" : ""].some((verb) => !!verb && words.includes(verb));
+  // Three letters of the verb do when it comes first and is not the name itself. After the name it must be whole.
+  const [first = ""] = words;
+  const isAsked = (first.length > 2 && own[0]?.startsWith(first) && !own.includes(first, 1)) || [own[0], own.at(-1) === "again" ? "again" : ""].some((verb) => !!verb && words.includes(verb));
   return kind === "Action" && !!typed && !isAsked;
 }
 

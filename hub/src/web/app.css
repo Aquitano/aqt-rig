@@ -519,6 +519,8 @@ body:has(dialog.sheet[open]) .toast { bottom: 84px }
 .shortcuts dd { display: flex; gap: 4px; margin: 0 0 0 auto }
 .sort { text-align: inherit; vertical-align: middle; display: inline-flex; align-items: center; gap: 4px }
 [aria-sort] .sort { color: var(--text) }
+/* In place of the column heads where a table is a list. */
+@media (min-width: 761px) { .sort-by { display: none } }
 th:not([aria-sort]) .sort svg { opacity: .6; transition: opacity .12s ease }
 .sort:is(:hover, :focus-visible) { color: var(--text) }
 .sort:is(:hover, :focus-visible) svg { opacity: 1 !important }

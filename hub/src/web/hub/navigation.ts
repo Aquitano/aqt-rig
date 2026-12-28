@@ -35,6 +35,8 @@ const same = (a: Search, b: Search, keys: ReadonlyArray<keyof Search>) => keys.e
 
 // One for the page, so moves made together by several filters and panels stay one step.
 let pending: Move | null = null;
+// J and K close one panel and open the next in one step, which then takes its place.
+let swaps = false;
 
 /** What the address names for the views, and the one way to change it. */
 export function useNavigation() {
@@ -50,13 +52,17 @@ export function useNavigation() {
         return;
       }
       if (pending) {
+        const closed = pending;
+        swaps ||= panels.some((key) => closed[key] === null) && panels.some((key) => change[key]);
         Object.assign(pending, change);
         return;
       }
       pending = { ...change };
       queueMicrotask(() => {
         const wanted = pending ?? {};
+        const swapped = swaps;
         pending = null;
+        swaps = false;
         const { pathname, search, state } = router.state.location;
         const from = pageAt(pathname);
         const page = wanted.page ?? from;
@@ -108,7 +114,7 @@ export function useNavigation() {
           return;
         }
         // Another tab of the open queue is still the same panel.
-        const opens = panels.some(
+        const opens = !swapped && panels.some(
           (key) => next[key] !== undefined && next[key] !== search[key] && !(key === "queue" && (search.queue || search.project)),
         );
         void router.navigate({

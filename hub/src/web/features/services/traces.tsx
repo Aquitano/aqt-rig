@@ -144,7 +144,7 @@ export function Traces() {
               <Detail name="Requests">{selected.requestCount}</Detail>
               <Detail name="At API prices">{usd(selected.costUsd)}</Detail>
               <Detail name="Session ID">
-                <code>{selected.id.slice(0, 8)}</code> <CopyButton text={selected.id} label="Copy session ID" />
+                <code>{navigator.clipboard ? selected.id.slice(0, 8) : selected.id}</code> <CopyButton text={selected.id} label="Copy session ID" />
               </Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
               {data.url && (
