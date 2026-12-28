@@ -280,8 +280,11 @@ mod tests {
         let (_inbox, queue) = mpsc::sync_channel(1);
         let auth = HeaderValue::from_static("Bearer test");
         thread::spawn(move || forward(queue, Arc::default(), &url, auth));
-        let mut connection = BufReader::new(hub.accept().unwrap().0);
-        connection.get_ref().set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+        let limit = Duration::from_secs(120);
+        let (accepted, first) = mpsc::channel();
+        thread::spawn(move || accepted.send(hub.accept().unwrap().0));
+        let mut connection = BufReader::new(first.recv_timeout(limit).expect("no heartbeat"));
+        connection.get_ref().set_read_timeout(Some(limit)).unwrap();
         for _ in 0..2 {
             let mut request = Vec::new();
             connection.read_until(b'}', &mut request).unwrap();
