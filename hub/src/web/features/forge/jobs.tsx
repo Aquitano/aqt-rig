@@ -7,7 +7,7 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { brief, firstError } from "../../../domain/brief";
 import type { Device } from "../../../domain/fleet";
 import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, sameJob, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { act, dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
+import { act, dismiss, message, queryClient, requests, say, useDismissed, useFilter, useForgotten, useHub, type Hub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
@@ -694,9 +694,8 @@ function Wait({ job }: { job: Job }) {
         return `It waits for ${job.pin} again`;
       };
       try {
-        await cancel(job.id);
         // It can have started while the new one was sent.
-        const { state } = await requests.job(job.id);
+        const state = await cancel(job.id);
         const became = state === "cancelled" ? "is cancelled" : `had already started and ${state === "cancelling" ? "is being cancelled" : "ended"}`;
         say(`Sent to any machine. The job for ${job.pin} ${became}`, false, state === "cancelled" && offersAgain(job, devices) ? () => act(undo) : undefined, sentTo);
       } catch (error) {
@@ -808,7 +807,7 @@ function JobFacts({ job }: { job: Job }) {
 }
 
 /** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
-export async function stop(id: string, name: string, cancel: (id: string) => Promise<void>) {
+export async function stop(id: string, name: string, cancel: Hub["cancel"]) {
   try {
     await cancel(id);
   } catch (error) {
@@ -834,10 +833,10 @@ export async function stop(id: string, name: string, cancel: (id: string) => Pro
 }
 
 /** Says that a job was sent. Its Undo cancels it. */
-export const saySent = (name: string, id: string, cancel: (id: string) => Promise<void>) => say(`Sent ${name}`, false, () => void stop(id, name, cancel), id);
+export const saySent = (name: string, id: string, cancel: Hub["cancel"]) => say(`Sent ${name}`, false, () => void stop(id, name, cancel), id);
 
 /** The same for a job sent from where nothing else says why it failed. */
-export const sent = (name: string, submitted: Promise<string>, cancel: (id: string) => Promise<void>) =>
+export const sent = (name: string, submitted: Promise<string>, cancel: Hub["cancel"]) =>
   submitted.then(
     (id) => saySent(name, id, cancel),
     (error: unknown) => say(message(error), true),

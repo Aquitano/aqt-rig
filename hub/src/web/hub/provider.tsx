@@ -47,7 +47,7 @@ export type Hub = {
   setQueue: (section: Section | null) => void;
   /** Opens the new job and gives its ID. */
   submit: (recipe: Recipe, pin?: string | null) => Promise<string>;
-  cancel: (id: string) => Promise<void>;
+  cancel: (id: string) => Promise<Job["state"]>;
   /** Pauses a machine or lifts the pause, and tells what holds from then on. */
   reserve: (machine: Device) => Promise<string>;
   /** Shows the choice at once and saves it. Null returns the machine to its automatic badge. */
@@ -131,9 +131,10 @@ function useHubValue(): Hub {
         return result.id;
       },
       async cancel(id: string) {
-        await requests.cancel(id);
+        const { state } = await requests.cancel(id);
         hideNotice(id);
         refresh();
+        return state;
       },
       async reserve(machine: Device) {
         await requests.reserve({ id: machine.name, reserved: !machine.host.reserved });

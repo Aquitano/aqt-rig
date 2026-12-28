@@ -113,7 +113,7 @@ export function useShortcuts() {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = topDialog();
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b") {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b" && hasSidebar()) {
         event.preventDefault();
         if (!event.repeat) {
           toggleSidebar();
@@ -184,6 +184,9 @@ export function useShortcuts() {
   }, [visit, sources]);
 }
 
+/** A narrow window shows tabs instead. */
+const hasSidebar = () => window.matchMedia("(min-width: 1001px)").matches;
+
 /** Models holds only the services the hub links. Every other view is always there. */
 const reachable = (page: Page, sources: Sources) =>
   sectionOf[page] !== "Models" || modelViews(sources).some((view) => view === page);
@@ -214,7 +217,7 @@ export function Shortcuts({ close }: { close: () => void }) {
         ? [[`Go to ${page === "Machine access" ? "Settings" : page}`, "G", key.toUpperCase()]]
         : [],
     ),
-    ["Collapse or expand the sidebar", mac ? "⌘ B" : "Ctrl B"],
+    ...(hasSidebar() ? [["Collapse or expand the sidebar", mac ? "⌘ B" : "Ctrl B"] satisfies [string, string]] : []),
     ["Show this help", "?"],
   ];
   return (
