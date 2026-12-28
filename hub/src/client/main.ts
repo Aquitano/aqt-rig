@@ -101,14 +101,12 @@ const patiently = Effect.retry({
 });
 
 function follow(api: Client, id: string) {
-  let after = 0;
+  // With --json only the last request needs the output. The polls send the highest offset a hub accepts and get none.
+  let after = json() ? Number.MAX_SAFE_INTEGER : 0;
   let last = "";
   // A hub without logEnd sends all the output it kept every time, and drops its start past 524,288 characters.
   const fresh = (job: JobDetail) => {
     if (job.logEnd === undefined) {
-      if (json()) {
-        return { missed: false, text: "" };
-      }
       const known = overlap(last, job.log);
       const missed = last !== "" && known === 0;
       last = job.log;
@@ -122,13 +120,14 @@ function follow(api: Client, id: string) {
     patiently,
     Effect.tap((job) =>
       Effect.sync(() => {
-        const { missed, text } = fresh(job);
-        if (!json()) {
-          if (missed) {
-            line("[earlier output trimmed]", process.stderr);
-          }
-          process.stdout.write(text);
+        if (json()) {
+          return;
         }
+        const { missed, text } = fresh(job);
+        if (missed) {
+          line("[earlier output trimmed]", process.stderr);
+        }
+        process.stdout.write(text);
       }),
     ),
     Effect.repeat({ schedule: Schedule.spaced("900 millis"), until: (job) => job.finished !== null }),
