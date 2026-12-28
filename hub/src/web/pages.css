@@ -73,6 +73,7 @@ dialog .traffic .cursor b { font-size: var(--fs-s) }
 @media (max-width: 1160px) {
   .machines .row button { font-size: var(--fs); gap: 8px }
   .machines .since { display: none }
+  .machines .hold { display: block }
   .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { padding-right: 14px }
   .gauge small { font-size: 12px }
 }

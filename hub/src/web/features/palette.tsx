@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { useRouterState } from "@tanstack/react-router";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Finding } from "../../contract";
-import type { Device } from "../../domain/fleet";
+import { offline, type Device } from "../../domain/fleet";
 import { act, dismiss, flipped, mac, offerOf, requests, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page, type Search as Address } from "../hub";
 import { groupBy, hasFailed, heldUp, offersAgain, pauseOf } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
@@ -13,10 +13,10 @@ import { useIssues } from "./issues";
 import { withdrawn } from "./quick-view/machine";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
-import { severities } from "./words";
+import { blocks, severities } from "./words";
 import { about } from "../sidebar";
 
-type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or job it acts on. */ on?: string; go: () => void };
+type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or job it acts on. */ on?: string; /** An older run of a job, whose newest one says more. */ older?: boolean; go: () => void };
 
 const most = 12;
 const again = window.matchMedia("(pointer: coarse)").matches ? "Tap\u00a0again\u00a0to\u00a0confirm" : "Enter\u00a0again\u00a0to\u00a0confirm";
@@ -39,7 +39,7 @@ export function useSearchKey() {
 }
 
 /** How well an entry answers the words typed: 0 is best, null is not at all. */
-function rank({ kind, label, note, words: more = "", on }: Entry, words: ReadonlyArray<string>, open: ReadonlyArray<string | undefined>) {
+function rank({ kind, label, note, words: more = "", on, older }: Entry, words: ReadonlyArray<string>, open: ReadonlyArray<string | undefined>) {
   const name = label.toLowerCase();
   const all = `${name} ${kind} ${note} ${more}`.toLowerCase();
   if (!words.every((word) => all.includes(word))) {
@@ -49,6 +49,10 @@ function rank({ kind, label, note, words: more = "", on }: Entry, words: Readonl
   // A machine, project or view of that name comes before a problem of it.
   // A session is named after its project, and there are many of them, so they come last.
   const place = kind === "Session" ? 3 : name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
+  // The newest run comes after the problem of a job, and the older ones after what can be done.
+  if (kind === "Job" && place < 2) {
+    return older ? 1.6 : Math.max(place, 0.6);
+  }
   // Among actions, those on the open machine or job come first. What only opens something stays before them, because
   // Enter runs an action.
   return on ? place + (open.includes(on) ? 0.1 : 0.2) : place;
@@ -140,13 +144,14 @@ function useEntries(): Array<Entry> {
       }),
     ...devices.map((machine) => {
       const { label, tone } = standing(machine);
+      const pause = machine.slots && !offline(machine) && !machine.host.reserved ? pauseOf(machine) : null;
       return {
         key: `machine ${machine.name}`,
         icon: <Badge machine={machine} small />,
         label: machine.name,
         kind: "Machine" as const,
-        note: label,
-        words: `${machine.system} ${pauseOf(machine) ?? ""} ${machine.host.reserved ? "paused" : ""}`,
+        note: pause ? `${label} · ${blocks[pause]}, resumes by itself` : label,
+        words: `${machine.system} ${machine.host.reserved ? "paused" : ""}`,
         tone,
         go: () => show(machine),
       };
@@ -202,6 +207,7 @@ function useEntries(): Array<Entry> {
       note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
       tone: stateOf(job, jobs, dismissed).tone,
       typed: i >= 30,
+      older: jobs.findIndex((other) => other.project === job.project && other.task === job.task) < i,
       go: () => {
         setMachineId(null);
         setJobId(job.id);
@@ -283,7 +289,8 @@ function useEntries(): Array<Entry> {
           : [{ ...common, key: `cancel ${job.id}`, icon: <X size={16} />, label: `Cancel ${name}`, confirm: `Cancel ${name}${job.worker ? ` on ${job.worker}` : ""}?`, go: () => void stop(job.id, name, cancel) }];
       }
       // The dashboard cannot send a patch again.
-      return job.bytes || !offersAgain(job, devices)
+      const twin = jobs.find((other) => other.finished !== null && !other.bytes && other.project === job.project && other.task === job.task && other.commit === job.commit && other.pin === job.pin);
+      return job.bytes || twin !== job || !offersAgain(job, devices)
         ? []
         : [
             {

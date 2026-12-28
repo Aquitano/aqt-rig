@@ -515,6 +515,8 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
 .table-tools > * { margin-bottom: 8px }
 /* In view at the lower edge, however long the list is. */
 .held { position: sticky; bottom: 0; background: var(--bg) }
+/* Under a short list it takes no room, so nothing below it moves. */
+.held.apart { position: absolute; bottom: auto; margin: 5px 0 0; font-size: var(--fs-s) }
 .table-tools > small { margin-left: auto; align-self: center; color: var(--muted); font-size: var(--fs-s) }
 .shortcuts { margin: 0 }
 .names { margin: 0 0 24px }

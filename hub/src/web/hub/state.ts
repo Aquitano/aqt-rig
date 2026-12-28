@@ -87,6 +87,9 @@ export const carryNotice = () => useSession.setState(({ notices }) => (notices.l
 
 export const hideNotice = (notice: Notice) => useSession.setState(({ notices }) => ({ notices: notices.filter((other) => other !== notice) }));
 
+/** Takes away the message about something that is settled, such as the Undo of a job that was cancelled. */
+export const hideAbout = (about: string) => useSession.setState(({ notices }) => ({ notices: notices.filter((notice) => notice.about !== about) }));
+
 /** Takes back what a message tells of, and the message with it. */
 export function undoNotice(notice: Notice) {
   hideNotice(notice);

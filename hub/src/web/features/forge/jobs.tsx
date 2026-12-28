@@ -11,7 +11,7 @@ import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../u
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
 import { ago, Search } from "../shared";
-import { blocks, jobStates, waitWord } from "../words";
+import { blocks, jobStates, waitWord, type Word } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
 // A job sends its last output for a moment only, and All has it too.
@@ -155,12 +155,12 @@ export function Jobs({
         </table>
       </div>
       {sort.waits && (
-        <p className="held more muted">
+        <p className={limit ? "held apart muted" : "held more muted"}>
           <Held panel={!limit} />
         </p>
       )}
       {fresh > 0 && (
-        <p className="held more muted">
+        <p className={limit ? "held apart muted" : "held more muted"}>
           {fresh} new {fresh === 1 ? "job" : "jobs"}, {cut ? "listed once the mouse leaves" : "at the end until the mouse leaves"}
         </p>
       )}
@@ -170,7 +170,7 @@ export function Jobs({
 }
 
 /** A job's state, and for a failure whether it still matters. */
-export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) {
+export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>): Word & { why?: string } {
   const { label, tone } = jobStates[job.state];
   const settled =
     hasFailed(job) &&
@@ -179,13 +179,13 @@ export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyA
     return { label: `${label} · ${settled}`, tone: "muted" };
   }
   // Amber as under Needs attention, once another commit has passed.
-  return { label, tone: hasFailed(job) && overtakenBy(job, jobs) ? "amber" : tone };
+  return hasFailed(job) && overtakenBy(job, jobs) ? { label, tone: "amber", why: "A newer commit passed" } : { label, tone };
 }
 
 function State({ job }: { job: Job }) {
-  const { label, tone } = stateOf(job, useHub().jobs, useDismissed());
+  const { label, tone, why } = stateOf(job, useHub().jobs, useDismissed());
   return (
-    <td className={tone}>
+    <td className={tone} title={why}>
       <i className="dot" /> {label}
     </td>
   );

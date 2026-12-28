@@ -9,7 +9,7 @@ import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
 import { offerOf, useDismissed } from "./preferences";
-import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, pastQuery, setPanel, useSession, type Panel } from "./state";
+import { fleetQuery, hideAbout, inTurn, isBehind, queryClient, sourcesQuery, isPanel, pastQuery, setPanel, useSession, type Panel } from "./state";
 
 type Section = JobQuery["section"];
 export type Open = (view: Page | Panel | Device) => void;
@@ -136,6 +136,7 @@ function useHubValue(): Hub {
       },
       async cancel(id: string) {
         await requests.cancel(id);
+        hideAbout(id);
         refresh();
       },
       async reserve(machine: Device) {
