@@ -76,7 +76,7 @@ impl Files<'_> {
             // Most have the same name, and the disk is slow to ask about every pair.
             let declared = of_its_format().any(|declared| declared.target == file.target) || {
                 let path = file.path(self.home);
-                of_its_format().any(|declared| same_place(&declared.path(self.home), &path))
+                of_its_format().any(|declared| is_same_file(&declared.path(self.home), &path))
             };
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
@@ -109,7 +109,7 @@ impl Files<'_> {
         let listing = self.state.all_records()?;
         Ok(listing.read.into_iter().find(|records| {
             records.target != file.target
-                && same_place(&expand_home(Path::new(&records.target), self.home), &path)
+                && is_same_file(&expand_home(Path::new(&records.target), self.home), &path)
         }))
     }
 
@@ -225,4 +225,14 @@ fn encoded(held: &Held) -> Result<Box<RawValue>, serde_json::Error> {
         Held::Key(value) => to_typed(value),
         Held::Whole(text) => to_typed(&doc::Value::text(text.clone())),
     })
+}
+
+/// Whether two targets are one file under two spellings. A link is not the file it leads to: each has
+/// its own content from before, so each needs its own records.
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    let is_one_name = || {
+        let folders = a.parent().zip(b.parent()).is_some_and(|(a, b)| same_place(a, b));
+        folders && a.file_name().zip(b.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    };
+    same_place(a, b) && (!(a.is_symlink() || b.is_symlink()) || is_one_name())
 }

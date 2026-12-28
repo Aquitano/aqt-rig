@@ -111,6 +111,37 @@ fn a_long_directory_link_stays_when_replacement_is_refused() {
     assert_eq!(fs::read_link(path).unwrap(), real);
 }
 
+/// `~/.bash_profile` is often a link to `~/.bashrc`. Each has its own text from before.
+#[cfg(unix)]
+#[test]
+fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let declare = |target: &str, text: &str| Declared {
+        target: target.into(),
+        format: "text".into(),
+        doc: json!(text),
+    };
+    let (file, link) = (declare("~/.bashrc", "ours\n"), declare("~/.bash_profile", "login\n"));
+    for (name, first) in
+        [("both", vec![file.clone(), link.clone()]), ("the file alone", vec![file.clone()])]
+    {
+        let run = Run { agree: true, ..Run::at(&folder.path().join(name)) };
+        let (bashrc, profile) = (run.home.join(".bashrc"), run.home.join(".bash_profile"));
+        put(&bashrc, "owner\n");
+        std::os::unix::fs::symlink(".bashrc", &profile).unwrap();
+        let first = Run { calls: first, ..run.clone() };
+        first.apply();
+        first.apply();
+        assert_eq!(read(&bashrc), "ours\n", "{name}");
+
+        let last = Run { calls: vec![link.clone()], ..run };
+        last.apply();
+        // The first run changed what the link leads to, so the yes no longer covers it.
+        last.apply();
+        assert_eq!((&*read(&bashrc), &*read(&profile)), ("owner\n", "login\n"), "{name}");
+    }
+}
+
 #[test]
 fn a_key_kept_for_another_format_is_not_held() {
     let machine = Machine::new();
