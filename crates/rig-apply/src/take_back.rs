@@ -132,6 +132,10 @@ impl TakeBack<'_> {
                 TakenBack::Taken
             }
         };
+        // The file here goes only while the repo holds the same.
+        if fs::read(&record.source)? != live {
+            return Ok(TakenBack::Waits);
+        }
         for outcome in plan.execute(false) {
             if let Some(error) = outcome.error() {
                 return Ok(TakenBack::Failed(error.to_string()));

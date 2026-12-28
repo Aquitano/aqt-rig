@@ -362,13 +362,14 @@ fn tell_taken(
     dry_run: bool,
 ) {
     let was = format!("{target}: an app replaced the link with a file of its own");
-    let would = if dry_run { "would be " } else { "" };
     match became {
+        TakenBack::Taken if dry_run => screen.ok("link", format!("{was}; would be copied to {source}, linked again and committed, which the rest of this preview leaves out")),
         TakenBack::Taken => {
-            screen.ok("link", format!("{was}; {would}copied to {source} and linked again"));
+            screen.ok("link", format!("{was}; copied to {source} and linked again"));
         }
         TakenBack::LinkedAgain => {
-            screen.ok("link", format!("{was} that holds what {source} does; {would}linked again"));
+            let linked = if dry_run { "would be linked again" } else { "linked again" };
+            screen.ok("link", format!("{was} that holds what {source} does; {linked}"));
         }
         TakenBack::Waits => {
             let why = "it or the repo's file changed a moment ago, so a later sync takes it";

@@ -58,10 +58,16 @@ impl State {
         let mut linked = BTreeMap::new();
         for record in &self.links {
             let Some(path) = record.path.to_str() else { continue };
-            let shown = if still_made(&record.path, record).unwrap_or(false) {
-                fs::read(&record.source).ok().map(|data| content_hash(&data))
+            let is_made = || still_made(&record.path, record).unwrap_or(false);
+            let read = if is_made() && is_file(&record.source) {
+                fs::read(&record.source).ok()
             } else {
-                self.linked.get(path).cloned()
+                None
+            };
+            // An app may have replaced the link while the file was read.
+            let shown = match read.filter(|_| is_made()) {
+                Some(data) => Some(content_hash(&data)),
+                None => self.linked.get(path).cloned(),
             };
             linked.extend(shown.map(|shown| (path.to_owned(), shown)));
         }
@@ -88,7 +94,6 @@ impl State {
         if is_link(&found) || same_place(path, source) {
             return None;
         }
-        let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
         if !found.is_file() || !is_file(source) {
             return Some(Replaced::NoFile);
         }
@@ -116,6 +121,10 @@ impl State {
             self.linked.insert(path.to_owned(), content_hash(data));
         }
     }
+}
+
+fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
 }
 
 fn content_hash(data: &[u8]) -> String {
