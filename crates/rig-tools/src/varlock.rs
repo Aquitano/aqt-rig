@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -80,7 +79,7 @@ pub enum Unread {
     #[error("varlock could not load {SCHEMA}: mise has no version of varlock for this folder; {}", or_pin(.hint.as_deref(), "in a mise file the profile links"))]
     NoMiseVersion { hint: Option<String> },
     #[error("varlock could not read {0}{SEE_WHY}")]
-    File(EnvFile),
+    File(&'static str),
     #[error("varlock could not load {SCHEMA}{SEE_WHY}")]
     Schema,
     #[error("varlock could not load {SCHEMA}: {0}")]
@@ -91,13 +90,6 @@ pub enum Unread {
         "{SCHEMA}:{line} still says @currentEnv=$RIG_PROFILE, which aqt-rig no longer supports, so no value is read until that line goes; aqt-rig validate says where the values of .env.<profile> files go"
     )]
     ProfileHeader { line: usize },
-}
-
-/// A file Varlock reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EnvFile {
-    Schema,
-    Local,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -113,15 +105,6 @@ pub enum CodegenError {
     /// The schema or the types could not be written or read.
     #[error(transparent)]
     Files(#[from] io::Error),
-}
-
-impl Display for EnvFile {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Schema => SCHEMA,
-            Self::Local => LOCAL,
-        })
-    }
 }
 
 fn after_semicolon(hint: Option<&str>) -> String {
@@ -329,9 +312,9 @@ fn written<'de: 'a, 'a, D: Deserializer<'de>>(value: D) -> Result<Option<&'a Raw
 /// Its message is not taken over, since it can quote what the schema's loader printed.
 fn root_error(messages: &[String]) -> Unread {
     let named = messages.iter().find_map(|message| {
-        [EnvFile::Schema, EnvFile::Local].into_iter().find(|file| {
-            message.strip_prefix(&file.to_string()).is_some_and(|rest| rest.starts_with(':'))
-        })
+        [SCHEMA, LOCAL]
+            .into_iter()
+            .find(|file| message.strip_prefix(file).is_some_and(|rest| rest.starts_with(':')))
     });
     named.map_or(Unread::Schema, Unread::File)
 }

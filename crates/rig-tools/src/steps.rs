@@ -65,7 +65,6 @@ pub enum Why {
     Changed(String),
     NeverSucceeded,
     Missing(String),
-    /// -1 for a check that a signal ended.
     Exited(i32),
     CheckFailed(String),
 }
@@ -199,7 +198,7 @@ impl Writers {
     }
 }
 
-/// Runs steps in the repo's folder with bash, the extended tool path and `DOTFILES`.
+/// Runs steps in the repo's folder, with the extended tool path and `DOTFILES`.
 pub struct Runner<'a> {
     pub place: &'a Place,
     pub http: &'a Http,
@@ -422,13 +421,9 @@ impl Runner<'_> {
             ("DOTFILES", self.place.repo.path.as_os_str()),
             ("HOME", self.place.home.as_os_str()),
         ];
-        let is_own = |name: &str| own.iter().any(|(other, _)| *other == name);
-        let mut set: Vec<(&str, &OsStr)> = env
-            .iter()
-            .filter(|(name, _)| !is_own(name))
-            .map(|(name, value)| (name.as_str(), value.as_ref()))
-            .collect();
-        set.extend(own);
+        // The last value of a name wins.
+        let env = env.iter().map(|(name, value)| (name.as_str(), value.as_ref()));
+        let set: Vec<(&str, &OsStr)> = env.chain(own).collect();
         match self.place.run(program, args, self.place.environment.with(&set), how) {
             Ok(_) => Ok(()),
             Err(RunError { failure, .. }) => Err(match failure {

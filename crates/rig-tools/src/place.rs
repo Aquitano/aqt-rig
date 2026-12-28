@@ -47,7 +47,6 @@ impl Environment {
         kept.cloned().collect()
     }
 
-    /// The variables whose name `matches`.
     pub(crate) fn matching(&self, matches: impl Fn(&str) -> bool) -> Vec<(&str, &OsStr)> {
         let named = self.0.iter().filter_map(|(name, value)| Some((name.to_str()?, &**value)));
         named.filter(|(name, _)| matches(name)).collect()
@@ -120,8 +119,6 @@ impl Interrupt {
     }
 }
 
-/// How a program runs.
-#[derive(Clone, Default)]
 pub(crate) struct How {
     /// With a limit it ends with its process tree. Without one it shares the terminal, where someone
     /// can stop it.

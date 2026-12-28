@@ -23,7 +23,6 @@ const ESCAPED: AsciiSet = CONTROLS
     .add(b'|')
     .add(b'}');
 
-/// Something to send to a server that awaits it.
 pub struct Post<'a> {
     pub headers: &'a [(&'static str, &'a str)],
     /// Goes into the Authorization header.
@@ -38,7 +37,6 @@ pub struct Reply {
     pub location: Option<String>,
 }
 
-/// An answer with its body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub status: StatusCode,
@@ -52,8 +50,6 @@ pub enum SendError {
     Address,
     #[error("the token holds a character that no header can hold")]
     Token,
-    #[error("a header holds a character that it cannot hold")]
-    Header,
     #[error(transparent)]
     Proxy(#[from] UnusableProxy),
     #[error(transparent)]
@@ -61,7 +57,6 @@ pub enum SendError {
 }
 
 impl Http {
-    /// Asks for the headers of an address.
     pub fn head(&self, url: &str, limit: Duration) -> Result<Reply, SendError> {
         let agent = self.0.as_ref().map_err(|error| *error)?;
         let answer = once(|url| agent.head(url), url, limit)?.call();
@@ -103,8 +98,7 @@ impl Http {
         let agent = self.0.as_ref().map_err(|error| *error)?;
         let mut request = once(|url| agent.post(url), url, limit)?;
         for (name, value) in post.headers {
-            let value = HeaderValue::from_str(value).map_err(|_| SendError::Header)?;
-            request = request.header(*name, value);
+            request = request.header(*name, *value);
         }
         if let Some(token) = post.token {
             let bearer = format!("Bearer {}", token.expose());

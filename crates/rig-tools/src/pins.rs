@@ -60,8 +60,6 @@ const PINS: [(Tool, &str, &str, u64, &str); 22] = [
 ];
 
 impl Tool {
-    pub const ALL: [Self; 3] = [Varlock, TypeScript, Node];
-
     pub fn name(self) -> &'static str {
         match self {
             Varlock => "varlock",

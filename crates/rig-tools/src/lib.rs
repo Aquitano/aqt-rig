@@ -31,6 +31,5 @@ pub use typescript::{Mapper, TypeCheck, TypeCheckError};
 pub use unpack::UnpackError;
 pub use values::{AskError, Audience, LoadError, Prompter, Values, declare_hint};
 pub use varlock::{
-    Cause, CodegenError, EnvFile, Item, ItemProblem, LOCAL, Loaded, SCHEMA, Unread, or_pin,
-    profile_header,
+    Cause, CodegenError, Item, ItemProblem, LOCAL, Loaded, SCHEMA, Unread, or_pin, profile_header,
 };
