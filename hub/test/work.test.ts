@@ -388,6 +388,8 @@ await test("a failed job asks for attention until somebody dismisses it, and aga
   assert.deepEqual(rows([`job-${now - 3}`, `job-${now - 4}`]), [["Go tests", `job-${now - 1}`, 1]]);
   assert.deepEqual(rows([`job-${now - 1}`, `job-${now - 4}`]), []);
   assert.deepEqual(failures([finished(now), failed(now - 1)], [], later), []);
+  const patched = failed(now - 1, { bytes: 7 });
+  assert.equal(failures([{ ...finished(now), bytes: 7 }, patched], [], later).length, 1, "another patch of the same size may have passed");
   const other = failed(now - 5, { commit: "0dd" });
   assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), []);
   assert.deepEqual(failures([failed(now - 1), other], [other.id], later), [{ job: failed(now - 1), times: 1 }]);

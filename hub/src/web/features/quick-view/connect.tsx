@@ -146,7 +146,7 @@ function Issued({
   const offers = host?.info?.offers.length ?? 0;
   // Revoking clears when a machine was last heard, and this token never left the dialog. A machine that has answered since
   // holds a token somebody issued for the same ID later.
-  const used = !saved && !!host?.seen;
+  const used = worker && !saved && !!host?.seen;
   const discard = useMutation({
     mutationFn: async () => {
       if (!used) {

@@ -560,7 +560,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 /* The heading of a group hangs above its first entry. It is not read out as part of that entry. */
 .palette li[data-group] { position: relative; margin-top: 30px }
 .palette li[data-group]::before { content: attr(data-group) / ""; position: absolute; left: 10px; bottom: 100%; padding-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: default }
-.palette li[aria-selected=true] { background: var(--current) }
+.palette li:is([aria-selected=true], :hover) { background: var(--current) }
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .palette li > small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

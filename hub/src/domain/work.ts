@@ -29,8 +29,9 @@ const busy = (job: Job) => {
 
 export const hasFailed = ({ state }: Pick<Job, "state">) => state === "failed" || state === "timed-out" || state === "lost";
 
+/** Whether two jobs ran the same code. Of a patch only the size is known, so a job with one is like no other. */
 const sameRun = (a: Job, b: Job) =>
-  a.project === b.project && a.task === b.task && a.commit === b.commit && a.bytes === b.bytes;
+  a.project === b.project && a.task === b.task && a.commit === b.commit && !a.bytes && !b.bytes;
 const ended = (job: Job) => job.finished ?? job.created;
 
 /** The run that passed on the commit of a failed job after it. */
@@ -44,8 +45,7 @@ const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task
 
 /** The newest run that passed on the commit of a failed job before it, which hints at a random cause or at the machine. */
 export const passedBefore = (job: Job, jobs: ReadonlyArray<Job>) =>
-  // Only the size of a patch is known, so another one could have passed.
-  job.bytes ? undefined : jobs.find((earlier) => earlier.state === "succeeded" && ended(earlier) <= ended(job) && sameRun(earlier, job));
+  jobs.find((earlier) => earlier.state === "succeeded" && ended(earlier) <= ended(job) && sameRun(earlier, job));
 
 /** The later failure of the same job that somebody dismissed, which settles the earlier ones too, whatever their commit. */
 export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>

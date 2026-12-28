@@ -458,7 +458,8 @@ export function Palette({ close }: { close: () => void }) {
             data-long={entry.kind === "Problem" || undefined}
             data-group={!words.length && entry.kind !== found[i - 1]?.kind ? `${entry.kind}s` : undefined}
             onPointerMove={() => {
-              if (i !== current) {
+              // Enter must not run an action that only the mouse chose.
+              if (i !== current && !surprises(entry, words)) {
                 setAt(entry.key);
                 ask(undefined);
               }
