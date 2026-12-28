@@ -84,7 +84,6 @@ impl Hub {
         self.seen().into_iter().filter(|request| request.is(end)).collect()
     }
 
-    /// Waits until the requests so far give something.
     pub fn wait<T>(&self, what: &str, found: impl Fn(&[Request]) -> Option<T>) -> T {
         let end = Instant::now() + PATIENCE;
         let mut seen = self.shared.seen.lock().unwrap();
@@ -98,12 +97,10 @@ impl Hub {
         }
     }
 
-    /// The body of the first request that ends in `end`.
     pub fn first(&self, end: &str) -> Value {
         self.wait(end, |seen| Some(seen.iter().find(|request| request.is(end))?.body.clone()))
     }
 
-    /// Waits for a heartbeat that comes after the ones so far.
     pub fn next_beat(&self) -> Value {
         let before = self.of("heartbeat").len();
         self.wait("another heartbeat", |seen| {
@@ -166,7 +163,6 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
     );
 }
 
-/// The answers of a Hub that hands out `jobs` one after the other and otherwise has nothing to say.
 pub fn hands_out(mut jobs: Vec<Value>) -> impl FnMut(&Request) -> Answer + Send {
     move |request| {
         Answer::Json(if request.is("claim") {
@@ -322,7 +318,6 @@ impl Machine {
         self.log.lock().unwrap().join("\n")
     }
 
-    /// The job folders that are still there.
     pub fn job_folders(&self) -> Vec<PathBuf> {
         let configs = fs::read_dir(self.home().join(".argus-jobs")).unwrap();
         let folders = configs.flat_map(|config| fs::read_dir(config.unwrap().path()).unwrap());

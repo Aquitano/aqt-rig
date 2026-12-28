@@ -34,7 +34,6 @@ function under(dialog: Element) {
   return entriesIn(panel ?? document.getElementById("content") ?? document.body);
 }
 
-/** Those of them that open one thing. */
 const alike = (dialog: Element, id: string) => under(dialog).filter((entry) => opens(entry) === id);
 
 // What was pressed last, until the dialog it opens takes it.

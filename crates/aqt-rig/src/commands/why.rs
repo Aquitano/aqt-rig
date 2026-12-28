@@ -101,7 +101,6 @@ fn declares(call: &Call, path: &str, home: &Path) -> bool {
     !target.is_empty() && at(target) == at(path)
 }
 
-/// The calls that declare a path, as `--json` prints them.
 #[derive(Serialize)]
 struct Declared {
     path: String,

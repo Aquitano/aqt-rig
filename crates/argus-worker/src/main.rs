@@ -75,7 +75,6 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-/// The program that started this one.
 struct Parent {
     system: System,
     id: Pid,

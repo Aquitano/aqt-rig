@@ -26,7 +26,6 @@ const JOBS: [&str; 3] = ["build", "test", "typecheck"];
 const TASK: &str = "RIG_WORKER_TEST_TASK";
 const HOME: &str = "RIG_WORKER_TEST_HOME";
 
-/// A machine with a managed worker.
 struct Machine {
     home: PathBuf,
     /// Not in the helper, which works in the folder of another process.
@@ -71,7 +70,6 @@ impl Machine {
         Gate::new(authority, self.home.clone())
     }
 
-    /// Withdraws, puts `config` in place and publishes, as an apply does.
     fn apply(&self, config: &str) {
         let withdrawn = self.worker().withdraw().unwrap();
         self.write(config);

@@ -82,7 +82,6 @@ impl Compiled {
         Ok(Self { version: VERSION, aqt_rig, revision, is_exact, plan })
     }
 
-    /// Its name, and the bytes that name stands for.
     fn encoded(&self) -> Result<(CompiledId, Vec<u8>), CompiledError> {
         let bytes = serde_json::to_vec(self)?;
         Ok((CompiledId::of(&bytes), bytes))
@@ -125,7 +124,6 @@ impl CompiledStore {
         Ok(id)
     }
 
-    /// `None` when there is none with this name.
     pub fn read(&self, id: &CompiledId) -> Result<Option<Compiled>, CompiledError> {
         let path = self.file(id);
         let bytes = match if_there(fs::read(&path)) {

@@ -8,7 +8,6 @@ export type Word = { label: string; tone: Tone };
 
 const word = (label: string, tone: Tone = ""): Word => ({ label, tone });
 
-/** A code such as `not-linked`, as words. */
 export const spoken = (code: string) => code.charAt(0).toUpperCase() + code.slice(1).replaceAll("-", " ");
 
 /** How the page names a job everywhere. */
@@ -70,7 +69,6 @@ export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word & { rea
     : { ...word(`First free of ${offers.length}`, "muted"), reason: "It goes to whichever is free first" };
 }
 
-/** A worker's state with the reason it is paused, such as "Paused · on battery". */
 export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): Word {
   const { label, tone } = workerStates[state];
   return state === "Paused" && pause ? word(blocks[pause], tone) : word(label, tone);

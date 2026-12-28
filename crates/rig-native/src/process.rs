@@ -105,7 +105,6 @@ pub enum Sink {
     OwnStderr,
 }
 
-/// What a program reads, where its output goes, and who sees it while the program runs.
 #[derive(Clone, Default)]
 pub struct Streams {
     pub input: Input,
@@ -147,7 +146,6 @@ pub enum Failure {
     Wait(#[source] io::Error),
 }
 
-/// A program that did not start or did not succeed.
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {failure}{}", shown(.program, .args), said(.output))]
 pub struct RunError {
@@ -174,7 +172,6 @@ fn said(output: &Output) -> String {
     after_colon(String::from_utf8_lossy(&output.stderr.kept).trim())
 }
 
-/// Runs a program without input to its end and captures its output. See [`start`].
 pub fn run(command: Command, limits: Limits) -> Result<Output, RunError> {
     start(command, limits, Streams::default())?.wait()
 }

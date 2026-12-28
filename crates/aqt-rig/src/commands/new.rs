@@ -159,7 +159,6 @@ impl New {
         })
     }
 
-    /// Asks at a terminal for what no flag says.
     fn ask(&self, session: &mut Session<'_>, choices: &mut Choices) -> Result<(), Failure> {
         let Some(person) = &mut session.machine.terminal else { return Ok(()) };
         if self.agents.is_none() {
@@ -213,7 +212,6 @@ impl New {
     }
 }
 
-/// The profile this machine takes in place of the one it remembers.
 struct OtherProfile {
     remembered: String,
     default: String,

@@ -56,7 +56,6 @@ pub enum Value {
 }
 
 impl Value {
-    /// Text of any bytes, such as a whole file.
     pub fn text(bytes: Vec<u8>) -> Self {
         String::from_utf8(bytes).map_or_else(|e| Self::Bytes(e.into_bytes()), Self::String)
     }
@@ -337,7 +336,6 @@ fn utf8(format: Format, data: &[u8]) -> Result<&str, ParseError> {
     })
 }
 
-/// Gives new lines the line ending the file already uses.
 fn with_line_breaks_of(file: &str, text: String) -> String {
     if file.contains("\r\n") { text.replace('\n', "\r\n") } else { text }
 }
@@ -350,7 +348,6 @@ fn position(members: &Members, key: &str) -> Option<usize> {
     members.iter().position(|(name, _)| name == key)
 }
 
-/// The value under `key`, which is `new` when there was none.
 fn at_or<'a>(members: &'a mut Members, key: &str, new: Value) -> &'a mut Value {
     let at = position(members, key).unwrap_or_else(|| {
         members.push((key.into(), new));

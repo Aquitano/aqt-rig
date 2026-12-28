@@ -1213,7 +1213,6 @@ fn a_profile_step_can_install_the_global_skill() {
     assert!(m.home.join(".agents/skills/aqt-rig/SKILL.md").is_file());
 }
 
-/// Ends aqt-rig where it is about to commit, as a killed process would.
 #[cfg(unix)]
 fn killed_before_commit(m: &Machine) {
     let before = r#"case " $* " in *" commit -q "*) kill -9 $PPID; exit 1;; esac"#;

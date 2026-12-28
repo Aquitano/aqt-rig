@@ -308,7 +308,6 @@ impl Event {
     }
 }
 
-/// When a report was sent, and why it did not arrive.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportResult {
     pub at: Moment,

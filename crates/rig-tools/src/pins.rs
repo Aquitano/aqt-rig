@@ -16,7 +16,6 @@ pub enum Packing {
     Zip,
 }
 
-/// One download of a release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub url: String,
@@ -148,7 +147,6 @@ fn is_musl(loader: &str) -> bool {
     loader.rsplit('/').next().is_some_and(|name| name.contains("ld-musl"))
 }
 
-/// The loader an ELF program names.
 #[cfg(target_os = "linux")]
 fn loader_of(program: &str) -> Option<String> {
     use object::read::elf::{ElfFile64, ProgramHeader};

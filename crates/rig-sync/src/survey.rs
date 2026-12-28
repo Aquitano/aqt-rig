@@ -20,7 +20,6 @@ pub struct Standing {
     pub upstream: Option<Tracked>,
 }
 
-/// What the branch follows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tracked {
     /// The whole name of the ref, such as refs/remotes/origin/main.

@@ -69,7 +69,6 @@ enum Known {
     },
     /// The function profile().
     Profile,
-    /// A type of such an argument.
     MachineType,
     /// The type of a function that takes one.
     ModuleType,
@@ -257,7 +256,6 @@ impl Conditions<'_> {
             .unwrap_or("value")
     }
 
-    /// Notes what the names in `pattern` stand for once it holds `known`.
     fn bind(&mut self, pattern: &BindingPattern<'_>, mut known: Known) {
         match pattern {
             BindingPattern::BindingIdentifier(name) => {
@@ -282,7 +280,6 @@ impl Conditions<'_> {
         }
     }
 
-    /// Notes that `function` gets a machine.
     fn takes_machine(&mut self, function: &Expression<'_>) {
         let function = plain(function);
         let parameters: &FormalParameters<'_> =

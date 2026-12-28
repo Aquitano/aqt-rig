@@ -148,7 +148,6 @@ impl World {
         self.source().share(&self.head(), &files, "share", attendance).unwrap()
     }
 
-    /// What the owner has staged, changed or not added.
     fn status(&self) -> String {
         git(&self.root, &["status", "--porcelain", "-uall"])
     }
@@ -625,7 +624,6 @@ fn git_works_on_its_own_checkout_and_gets_no_token() {
     assert!(!seen.contains("op-secret"), "{seen}");
 }
 
-/// Every file below a folder with its content.
 fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut folders = vec![root.to_path_buf()];

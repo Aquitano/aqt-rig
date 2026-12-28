@@ -7,12 +7,9 @@ const formatter = (options: Intl.DateTimeFormatOptions) => {
   return (at: number) => (Number.isFinite(at) ? format.format(at) : absent);
 };
 
-/** The time of day to the second, such as 20:31:06. */
 export const clock = formatter({ hour: "2-digit", minute: "2-digit", second: "2-digit" });
-/** The time of day to the minute. */
 export const minuteOf = formatter({ hour: "2-digit", minute: "2-digit" });
 const dayAndTime = formatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-/** The time of day, with the date when it is not today's. */
 export const momentOf = (at: number) =>
   new Date(at).toDateString() === new Date().toDateString() ? minuteOf(at) : dayAndTime(at);
 /** A date and time, such as 19 Dec 2026, 20:31. */
@@ -39,5 +36,4 @@ export function span(ms: number) {
   return `${Math.floor(seconds / 3600)}h${minutes ? ` ${minutes}m` : ""}`;
 }
 
-/** How long something ran from `start` to `end`. Something that never started has no duration. */
 export const elapsed = (start: number | null, end: number) => (start === null ? absent : span(end - start));

@@ -6,14 +6,12 @@ use super::Job;
 use crate::programs::Call;
 use crate::report::COLLECT_LIMIT;
 
-/// One file of a job's definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobFile {
     pub path: PathBuf,
     pub data: Vec<u8>,
 }
 
-/// The scheduler of one operating system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scheduler {
     /// Runs the job as a oneshot service that a timer of the user's systemd starts. The timer fires a

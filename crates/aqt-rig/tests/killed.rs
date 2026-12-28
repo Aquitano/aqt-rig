@@ -144,7 +144,6 @@ fn age_temporary_files(machine: &Machine) {
     }
 }
 
-/// What the home folder holds once every target was given back.
 fn given_back(machine: &Machine) -> BTreeMap<String, String> {
     machine.declare("");
     machine.apply();

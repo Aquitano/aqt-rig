@@ -126,7 +126,6 @@ impl Node {
         self.anchor.is_some()
     }
 
-    /// What a key is called: its text, the name of an alias, and nothing for a list or a mapping.
     pub fn name(&self) -> &str {
         match &self.data {
             NodeData::Scalar { text, .. } => text,
@@ -227,7 +226,6 @@ pub fn parse(data: &[u8]) -> Result<Documents, SyntaxError> {
         return Ok(Documents { first: None, second: None });
     };
     let mut composer = Composer { events: first.events.into_iter(), anchors: HashMap::new() };
-    // Go gives a second document that does not parse the line of the first.
     let second = documents.next().map(|second| second.map_or(first.line, |second| second.line));
     Ok(Documents { first: composer.node(0)?, second })
 }

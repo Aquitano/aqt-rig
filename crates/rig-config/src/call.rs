@@ -312,7 +312,6 @@ impl Call {
         }
     }
 
-    /// The target of a link or a file.
     pub fn target(&self) -> Option<&str> {
         match &self.kind {
             CallKind::Link(link) => Some(&link.target),
@@ -365,7 +364,6 @@ impl Action {
         }
     }
 
-    /// The file of the repo it reads.
     pub fn repo_file(&self) -> Option<&str> {
         match self {
             Self::Unchanged(path) | Self::Script(path) => Some(path),
@@ -509,7 +507,6 @@ fn written<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Box<RawV
 }
 
 impl RawCall {
-    /// Reads the call, or says with its id what is wrong.
     pub fn read(self) -> Result<Call, String> {
         let id = match self.id.split_once(':') {
             Some((kind @ ("link" | "file"), target)) => format!("{kind}:{}", one_spelling(target)),

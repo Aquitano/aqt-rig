@@ -481,7 +481,6 @@ const historyRow = (entry: ReportEvent, i: number) => (
   </li>
 );
 
-/** The machine's reports, with each ok sync or apply that has the same result as the report before it folded away. */
 function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
   const { shown, quiet } = eventful(log.map((entry) => ({ ...entry, id })));
   return (

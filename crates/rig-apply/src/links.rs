@@ -66,7 +66,6 @@ pub fn is_real(found: &Found) -> bool {
     }
 }
 
-/// What of the owner is where the link goes.
 pub fn in_the_way(action: &Action) -> Option<&Found> {
     if let Action::InTheWay(found) = action { Some(found) } else { None }
 }
@@ -90,7 +89,6 @@ pub fn is_failed(outcome: &Outcome) -> bool {
     matches!(outcome.entry.action, Action::SourceMissing) || outcome.error().is_some()
 }
 
-/// What a link changed on the machine.
 pub fn change_of(outcome: &Outcome) -> Option<LinkChange> {
     let is_made = match &outcome.entry.action {
         Action::Create | Action::Relink => outcome.error().is_none(),
@@ -213,7 +211,6 @@ impl<'a> Run<'a> {
         Ok(plan)
     }
 
-    /// Carries out a plan, or looks at what it would meet.
     pub fn execute(&mut self, plan: links::Plan, replace: bool) -> Vec<Outcome> {
         if self.is_preview {
             return plan.preview();

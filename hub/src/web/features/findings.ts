@@ -102,7 +102,6 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
   return { next, run: check };
 }
 
-// What lists the programs that use the most memory, and the largest folders.
 const topMemory = {
   linux: "ps aux --sort=-%mem | head",
   mac: "ps aux -m | head",

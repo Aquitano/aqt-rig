@@ -41,7 +41,6 @@ enum State {
     Active { generation: Generation, policy: Digest, binary: Digest },
 }
 
-/// Why the activation record allows no work.
 #[derive(Debug, thiserror::Error)]
 pub enum Inactive {
     #[error("aqt-rig has not activated this worker")]
@@ -62,7 +61,6 @@ pub enum Inactive {
     OtherBinary,
 }
 
-/// Why a withdrawal or an activation did not take effect.
 #[derive(Debug, thiserror::Error)]
 pub enum ActivationError {
     #[error(transparent)]

@@ -25,7 +25,6 @@ const WORKFLOW: &str = ".github/workflows/aqt-rig.yml";
 const RIG: &str = "rig.yaml";
 const BASE: &str = "modules/base.ts";
 
-/// Where the agent skill of a new repo goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillPlace {
     Local,
@@ -95,7 +94,6 @@ pub fn is_empty_folder(path: &Path) -> Result<bool, NewError> {
 }
 
 impl Building {
-    /// Writes the example as the choices want it.
     pub fn start(to: &Path, choices: &Choices) -> Result<Self, NewError> {
         let is_there = is_empty_folder(to)?;
         let beside = to.parent().unwrap_or(to);
@@ -209,7 +207,6 @@ fn write_all(folder: &Dir<'_>, to: &Path) -> Result<(), NewError> {
     Ok(())
 }
 
-/// Writes a file for this user alone.
 fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -218,7 +215,6 @@ fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     options.open(path)?.write_all(data)
 }
 
-/// Says that something appeared at a path, or why the move failed otherwise.
 fn appeared(path: &Path, error: io::Error) -> NewError {
     if [ErrorKind::AlreadyExists, ErrorKind::DirectoryNotEmpty].contains(&error.kind()) {
         NewError::Appeared(path.display().to_string())

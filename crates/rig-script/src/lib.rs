@@ -41,7 +41,6 @@ const PRINTED: usize = 1 << 20;
 /// Bytes of the plan.
 const RESULT: usize = 16 << 20;
 
-/// What one run of `rig.ts` may use.
 #[derive(Clone, Debug)]
 pub struct Limits {
     /// Bytes the engine holds, a hundred times what a config needs.
@@ -57,7 +56,6 @@ impl Default for Limits {
     }
 }
 
-/// What `rig.ts` built.
 #[derive(Debug)]
 pub struct Built {
     /// The plan of every profile, as JSON.

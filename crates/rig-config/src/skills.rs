@@ -129,7 +129,6 @@ fn patterns(reader: &mut Reader<'_>, node: Option<&Node>) -> Vec<Pattern> {
     patterns
 }
 
-/// Why skills cannot come from a folder of the repo.
 pub(crate) fn source_problem(tree: &Tree, from: &str) -> Option<&'static str> {
     if from == "." {
         Some("must be a folder inside the repo, not the repo root")

@@ -195,7 +195,6 @@ fn read_report(fields: &Fields<'_>, reader: &mut Reader<'_>) -> Option<String> {
     url
 }
 
-/// Reads a setting that is on or off.
 fn read_switch(key: &str, fields: &Fields<'_>, reader: &mut Reader<'_>) -> Option<bool> {
     let node = fields.get(key)?;
     let mut reader = reader.within(key);

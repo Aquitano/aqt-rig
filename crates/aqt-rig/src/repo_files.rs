@@ -30,7 +30,6 @@ impl<'r> Changes<'r> {
         Ok(())
     }
 
-    /// The files that changed, in the order they did.
     pub fn into_files(self) -> Vec<String> {
         self.made.into_iter().map(|change| change.file).collect()
     }

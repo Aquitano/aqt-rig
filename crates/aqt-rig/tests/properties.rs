@@ -53,7 +53,6 @@ struct History {
     steps: Vec<String>,
 }
 
-/// A failed check shows the steps that led to it.
 impl Drop for History {
     fn drop(&mut self) {
         if std::thread::panicking() {

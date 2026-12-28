@@ -1,4 +1,3 @@
-//! Folders, environments and an HTTPS server for the tests.
 #![allow(dead_code, clippy::unwrap_used, reason = "every test uses a part of it")]
 
 use std::ffi::OsString;
@@ -14,7 +13,6 @@ use rig_tools::{Environment, Http, Interrupt, Place};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-/// A home folder and a repo in a folder that goes when the test ends.
 pub struct Scratch {
     pub root: TempDir,
 }
@@ -50,7 +48,6 @@ impl Scratch {
         self.place(&[("PATH", &std::env::var("PATH").unwrap())])
     }
 
-    /// Writes an executable shell script, or any other file.
     pub fn write(&self, path: &str, text: &str) -> PathBuf {
         let path = self.root.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -108,7 +105,6 @@ impl Server {
         Self { url, certificate: cert.der().to_vec(), asked }
     }
 
-    /// Answers every path with 200 and the same content.
     pub fn giving(content: Vec<u8>) -> Self {
         Self::start(move |_| ok(&content))
     }

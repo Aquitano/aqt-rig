@@ -82,7 +82,6 @@ export const assets = attempt("Read the built dashboard and CLI from dist", () =
 const drain = 5000;
 function close(server: Server | ServerType) {
   return Effect.callback<void>((resume) => {
-    // Requests in flight get a few seconds to end before their connections are cut.
     const cut = setTimeout(() => "closeAllConnections" in server && server.closeAllConnections(), drain);
     server.close(() => {
       clearTimeout(cut);

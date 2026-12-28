@@ -23,7 +23,6 @@ pub const DEFAULT_TIMER_NAME: &str = "aqt-rig";
 /// Marks the timer's sync, the only one that also upgrades.
 pub const SCHEDULED_FLAG: &str = "--scheduled";
 
-/// What the timer runs and how often.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     binary: String,
@@ -56,7 +55,6 @@ impl Job {
     }
 }
 
-/// The machine the job is scheduled on.
 #[derive(Clone, Debug)]
 pub struct Host {
     pub os: Os,
@@ -126,7 +124,6 @@ enum Name {
     Never,
 }
 
-/// Turns the job on and off and reads whether it is on.
 pub struct Timer<'a> {
     programs: &'a dyn Programs,
     scheduler: Scheduler,

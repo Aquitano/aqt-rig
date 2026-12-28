@@ -107,7 +107,6 @@ struct Met {
     given_back: usize,
 }
 
-/// A failed check shows the steps that led to it.
 impl Drop for History {
     fn drop(&mut self) {
         if std::thread::panicking() {

@@ -19,13 +19,11 @@ use crate::store::{FileStore, Job, is_taken};
 pub enum Point {
     /// The records are saved, and nothing is written yet or at all.
     Claimed,
-    /// The file is written.
     Written,
     /// The records of a file that was written hold what is there now.
     Based,
 }
 
-/// What carries a decision out.
 pub(crate) struct Step<'a> {
     pub plan: Plan<FileStore<'a>>,
     pub journal: FileJournal<'a>,

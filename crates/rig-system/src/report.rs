@@ -95,7 +95,6 @@ struct Uncollected<'a> {
     error: &'a str,
 }
 
-/// The machine behind a report.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Sender<'a> {
     /// Of `status --json`.

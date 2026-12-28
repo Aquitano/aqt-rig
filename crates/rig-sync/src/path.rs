@@ -30,7 +30,6 @@ impl RepoPath {
         Self([&self.0, b"/".as_slice(), name].concat())
     }
 
-    /// What follows `folder/` in this path, for a path inside the folder.
     pub fn below(&self, folder: &Self) -> Option<&[u8]> {
         self.0.strip_prefix(folder.0.as_slice())?.strip_prefix(b"/")
     }
@@ -39,7 +38,6 @@ impl RepoPath {
         self == other || self.below(other).is_some()
     }
 
-    /// The path in a checkout at `root`.
     pub fn local(&self, root: &Path) -> PathBuf {
         root.join(os_name(&self.0))
     }

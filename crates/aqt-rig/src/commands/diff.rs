@@ -165,7 +165,6 @@ struct Leaf {
 }
 
 impl Differing {
-    /// `None` for a file that does not differ.
     fn new(format: FileFormat, comparison: Comparison, show_content: bool) -> Option<Self> {
         let Comparison { target, difference: found } = comparison;
         let difference = rig_status::Difference::of(&found)?;
@@ -287,7 +286,6 @@ impl From<KeyDifference> for Leaf {
 }
 
 impl Leaf {
-    /// What apply does about it.
     fn then(&self) -> String {
         let text = match self.effect {
             Effect::GaveBack => {

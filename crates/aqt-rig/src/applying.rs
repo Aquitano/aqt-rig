@@ -41,7 +41,6 @@ pub enum By {
 }
 
 impl<'a> Applying<'a> {
-    /// A whole apply that someone asked for, which replaces nothing in the way unasked.
     pub fn by_hand(
         command: Event,
         place: &'a Place,
@@ -169,7 +168,6 @@ impl Session<'_> {
         CompiledStore::of(&self.state()).save(&compiled).map(Some)
     }
 
-    /// Warns that a step reaches this machine also from another home folder.
     pub fn warn_of_other_home(&mut self) {
         if self.is_own_home() {
             return;
@@ -203,7 +201,6 @@ impl<'a> Decisions<'a> {
         }
     }
 
-    /// A run that stopped before it decided anything.
     pub fn none(dry_run: bool) -> Self {
         Self { dry_run, profile: "", complete: false, incomplete: &[Gap::Stopped], items: &[] }
     }

@@ -36,7 +36,6 @@ pub fn unless_missing<T>(done: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// What a thread gave. A panic in it goes on in this one.
 pub fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
     thread.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
@@ -61,12 +60,10 @@ pub(crate) fn check(done: i32) -> io::Result<()> {
     if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Bytes as text, in lower case.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// What a message adds about `text`, which is nothing when there is none.
 pub fn after_colon(text: &str) -> String {
     if text.is_empty() { String::new() } else { format!(": {text}") }
 }

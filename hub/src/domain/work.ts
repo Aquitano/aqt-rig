@@ -38,7 +38,6 @@ export const sameJob = (a: Task, b: Task) => a.project === b.project && a.task =
 export const sameRun = (a: Job, b: Job) => sameJob(a, b) && a.commit === b.commit && !a.bytes && !b.bytes;
 const ended = (job: Job) => job.finished ?? job.created;
 
-/** The run that passed on the commit of a failed job after it. */
 export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.state === "succeeded" && ended(later) > ended(job) && sameRun(later, job));
 
@@ -92,7 +91,6 @@ export const unsettled = (jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<str
 export const newestRun = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.filter((later) => later.created > job.created && sameRun(later, job)).toSorted((a, b) => b.created - a.created).at(0);
 
-/** The run that repeats a failed job now, if one is under way. */
 export const rerunOf = (job: Job, jobs: ReadonlyArray<Job>) =>
   jobs.find((later) => later.finished === null && later.created > job.created && sameRun(later, job));
 
@@ -216,7 +214,6 @@ export function isIn({ state, pause, machine }: Worker, wanted: WorkerState) {
   return state === wanted || (state === "Busy" && paused === wanted);
 }
 
-/** Why a worker would not take a job now. */
 export type Block = "unavailable" | "offline" | "reserved" | Pause | "full";
 
 export function blocked(worker: Worker, task: Task): Block | null {
@@ -273,7 +270,6 @@ export function usualRun(job: Task, jobs: ReadonlyArray<Job>, least = 3) {
   return runs.length < least ? null : { median: median(runs), longest: runs.at(-1)! };
 }
 
-/** Whether a job runs clearly longer than any of its recent successful runs did. */
 export function overdue(job: Job, jobs: ReadonlyArray<Job>, now: number) {
   const usual = job.started !== null && job.finished === null ? usualRun(job, jobs) : null;
   return usual !== null && now - job.started! > 1.5 * usual.longest;

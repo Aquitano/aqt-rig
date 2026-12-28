@@ -45,7 +45,6 @@ impl Display for Release {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pin {
     Exact(Release),
-    /// This release and every later one.
     Minimum(Release),
     /// What this release cannot read, such as a pin that a newer one wrote. It holds every run back.
     Unreadable(String),
@@ -80,7 +79,6 @@ impl Pin {
         }
     }
 
-    /// The release it names, which is the lowest one of a minimum.
     pub fn release(&self) -> Option<&Release> {
         match self {
             Self::Exact(release) | Self::Minimum(release) => Some(release),
@@ -92,7 +90,6 @@ impl Pin {
         !PinCheck::new(Some(self.clone()), Some(release.clone())).holds()
     }
 
-    /// How to install a release that may apply the repo.
     pub fn how_to_install(&self) -> Option<String> {
         let (release, latest) = match self {
             Self::Exact(release) => (release, ""),
@@ -268,7 +265,6 @@ pub fn with_pin(data: &[u8], pin: &Pin) -> Result<Vec<u8>, SetPinError> {
     if only_pin_changed(top.as_ref(), &out, pin) { Ok(out) } else { Err(cannot) }
 }
 
-/// The comment behind a value on its line, with a space before it.
 fn comment_after(line: &[u8], value: &Node) -> String {
     let line = String::from_utf8_lossy(line);
     let line = line.strip_prefix('\u{feff}').unwrap_or(&line);

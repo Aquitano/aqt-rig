@@ -212,7 +212,6 @@ impl SkillPlan {
         Ok(Self { agents, source: None })
     }
 
-    /// The links to ask `rig_native::links` for.
     pub fn wants(&self, home: &Path) -> Vec<Want> {
         let mut wants = Vec::new();
         for agent in &self.agents {

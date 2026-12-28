@@ -64,7 +64,6 @@ pub enum Withheld {
 #[error("{}", .0.iter().map(|name| format!("env.{name} is sensitive, so it may go only into a file's content")).collect::<Vec<_>>().join("; "))]
 pub struct Exposed(pub Vec<String>);
 
-/// Whether the conditions of a call hold on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision<'c> {
     Holds,
@@ -113,7 +112,6 @@ impl From<Value> for Resolved {
     }
 }
 
-/// Adds each name that is not there yet.
 pub fn add_new(names: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     for name in more {
         if !names.contains(&name) {
@@ -123,7 +121,6 @@ pub fn add_new(names: &mut Vec<String>, more: impl IntoIterator<Item = String>) 
 }
 
 impl Resolved {
-    /// Takes the value and keeps the names in `all`.
     fn noted_in(self, all: &mut Self) -> Value {
         add_new(&mut all.missing, self.missing);
         add_new(&mut all.sensitive, self.sensitive);

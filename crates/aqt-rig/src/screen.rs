@@ -81,7 +81,6 @@ impl Screen {
         print(&self.streams.err, &shown(level, label, text.as_ref(), false));
     }
 
-    /// Prints a text on standard error as it is.
     pub fn complain(&self, text: &str) {
         print(&self.streams.err, text);
     }
@@ -133,7 +132,6 @@ pub fn print(to: &Writer, text: &str) {
     let _ = to.write_all(text.as_bytes()).and_then(|()| to.flush());
 }
 
-/// The level of a line that `rig_system` gives.
 pub fn level_of(level: rig_system::Level) -> Level {
     match level {
         rig_system::Level::Ok => Level::Ok,

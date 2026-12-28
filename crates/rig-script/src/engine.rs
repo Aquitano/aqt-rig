@@ -252,7 +252,6 @@ struct Run<'js> {
     shared: Shared,
 }
 
-/// Why the run ended early: a value rig.ts threw, or something that is already explained.
 enum Stop<'js> {
     Thrown(Value<'js>),
     Explained(BuildError),
@@ -269,7 +268,6 @@ impl<'js> Run<'js> {
         })
     }
 
-    /// Runs one of aqt-rig's own scripts, and gives its function.
     fn script(&self, script: &Compiled) -> Step<'js, Function<'js>> {
         let (module, done) = self.caught(script.declare(&self.ctx).and_then(Module::eval))?;
         self.settled(&done)?;

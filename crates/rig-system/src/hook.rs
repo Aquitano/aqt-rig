@@ -70,7 +70,6 @@ impl Hook {
         }
     }
 
-    /// What a command says about it, when there is something to say.
     pub fn message(&self) -> Option<String> {
         let path = self.path.display();
         match self.place {
@@ -100,7 +99,6 @@ pub enum HookError {
     Io { doing: &'static str, path: PathBuf, source: io::Error },
 }
 
-/// What is at the path of the hook.
 #[derive(PartialEq, Eq)]
 enum Found {
     Nothing,

@@ -45,7 +45,6 @@ pub struct Item {
     pub is_set: bool,
 }
 
-/// Why a value cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemProblem {
     pub cause: Cause,
@@ -122,12 +121,10 @@ pub fn or_pin(hint: Option<&str>, place: &str) -> String {
 struct Ran {
     stdout: Vec<u8>,
     stderr: String,
-    /// `None` for one that succeeded.
     failure: Option<Failure>,
 }
 
 impl Ran {
-    /// Whether the first line is the one of a mise shim that has no version for the folder.
     fn is_refused_by_mise(&self) -> bool {
         let line = self.stderr.lines().map(str::trim).find(|line| !line.is_empty());
         line == Some("mise ERROR No version is set for shim: varlock")
@@ -439,7 +436,6 @@ impl Cause {
     }
 }
 
-/// The function that `name(): ` at the start names, and what follows.
 fn after_function(message: &str) -> Option<(&str, &str)> {
     let (name, rest) = message.split_once("(): ")?;
     is_word(name).then_some((name, rest))

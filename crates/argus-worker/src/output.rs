@@ -74,7 +74,6 @@ impl<'a> Sender<'a> {
         Self { hub, path: format!("{job}/output"), tail, interrupt, part }
     }
 
-    /// Sends one part, if there is anything to send.
     pub fn send_some(&mut self) -> Result<(), OutputError> {
         if self.part.log.is_empty() {
             self.part.log = self.tail.take(false);

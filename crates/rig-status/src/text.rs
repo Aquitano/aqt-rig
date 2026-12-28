@@ -451,7 +451,6 @@ fn not_linked_text(agent: &str, NotLinked { skill, why }: &NotLinked) -> String 
     }
 }
 
-/// What to do when the timer runs only while `user` is logged in.
 pub fn linger_hint(user: &str) -> String {
     format!(
         "runs only while you are logged in; to run it at boot: sudo loginctl enable-linger {user}"

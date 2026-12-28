@@ -11,7 +11,6 @@ import skill from "../../../../skills/rig-hub/SKILL.md?raw";
 
 const settingsPages = ["Machine access", "CLI", "Integrations", "Appearance"] as const satisfies ReadonlyArray<Page>;
 
-/** The settings, one page per subject, with their own menu beside them. */
 export function Settings() {
   return (
     <div className="settings">

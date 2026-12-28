@@ -36,7 +36,6 @@ impl Environment {
         self.0.iter().find(|(other, _)| same(other)).map(|(_, value)| value.clone())
     }
 
-    /// The first of `names` that holds a text.
     pub(crate) fn text(&self, names: &[&str]) -> Option<String> {
         let mut values = names.iter().filter_map(|name| self.get(name)?.into_string().ok());
         values.find(|value| !value.is_empty())
@@ -135,7 +134,6 @@ impl How {
 }
 
 impl Place {
-    /// Whether the tool path has the program.
     pub fn has_command(&self, program: &str) -> bool {
         self.find(program, &self.tool_path()).is_some()
     }

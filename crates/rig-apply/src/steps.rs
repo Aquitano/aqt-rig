@@ -58,7 +58,6 @@ impl Steps {
     }
 }
 
-/// A step the plan declares, with whether it holds here.
 #[derive(Clone, Copy)]
 struct Declared<'c> {
     step: &'c rig_config::Step,
@@ -86,7 +85,6 @@ enum Fate {
     Released(Why),
 }
 
-/// The steps of a plan.
 struct Plan<'c> {
     profile: &'c str,
     known: &'c Known,

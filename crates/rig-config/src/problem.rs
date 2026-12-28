@@ -42,7 +42,6 @@ impl Problems {
         }
     }
 
-    /// `value` when there is no problem.
     pub fn or<T>(self, value: T) -> Result<T, Self> {
         if self.is_empty() { Ok(value) } else { Err(self) }
     }
@@ -62,7 +61,6 @@ impl fmt::Display for Problems {
 
 impl std::error::Error for Problems {}
 
-/// Why a command cannot use the config.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     #[error(transparent)]

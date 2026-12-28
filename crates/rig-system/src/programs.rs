@@ -19,7 +19,6 @@ pub enum Level {
     Fail,
 }
 
-/// One start of a program.
 #[derive(Clone)]
 pub struct Call<'a> {
     /// A name on the tool path, or an absolute path.
@@ -64,7 +63,6 @@ impl Display for Call<'_> {
     }
 }
 
-/// A program that did not succeed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{command}: {why}{}", after_colon(.stderr))]
 pub struct CallError {
@@ -101,7 +99,6 @@ pub(crate) fn text_of(limit: Duration) -> String {
     }
 }
 
-/// The programs of a machine.
 pub trait Programs {
     fn find(&self, program: &str) -> Option<PathBuf>;
     /// Runs a program to its end and returns what it wrote to its standard output.

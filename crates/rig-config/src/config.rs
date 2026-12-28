@@ -126,7 +126,6 @@ pub struct Shared {
     pub marks: Vec<RepoPath>,
 }
 
-/// The profile a machine uses, and what chose it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub profile: String,
@@ -349,7 +348,6 @@ impl Config {
         Ok(problems.or(plan)?)
     }
 
-    /// Describes a profile before a machine gives its values.
     pub fn describe(&self, profile: &str) -> Result<ProfilePlan, ConfigError> {
         self.problems().or(())?;
         let (os, found) = self.checked(profile)?;
@@ -390,7 +388,6 @@ impl Config {
         Ok(links)
     }
 
-    /// Fails when the repo declares no profile.
     fn declared(&self) -> Result<(), ConfigError> {
         if !self.has_rig_file {
             return Err(ConfigError::NoRigFile(self.tree.root().into()));
@@ -529,7 +526,6 @@ impl Config {
         self.defaults.get(&os).map_or(Ok(None), |name| chosen(name, ChosenBy::Default))
     }
 
-    /// Why a machine with this OS has no default profile.
     pub fn no_default(&self, os: Os) -> ConfigError {
         if let Err(error) = self.declared() {
             return error;
@@ -552,7 +548,6 @@ impl Config {
         self.profiles.iter().filter(for_os).map(|(name, _)| name.as_str()).collect()
     }
 
-    /// The profiles, one per line with the OS each is for.
     pub fn list_profiles(&self) -> String {
         let width = self.profiles.keys().map(String::len).max().unwrap_or_default();
         let line = |(name, profile): (&String, &Profile)| {

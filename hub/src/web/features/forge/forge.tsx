@@ -19,7 +19,6 @@ const mapKey = "forge.map";
 /** Opens Forge's worker map on its last hour, the view that took over from Activity. */
 export const openLastHour = () => setPreference(mapKey, "Last hour" satisfies (typeof maps)[number]);
 
-/** What Forge needs before it can take a job, when no connected machine offers one. */
 function NoOffers() {
   const { open, devices } = useHub();
   const waiting = devices.find((m) => m.host.awaiting?.length || m.ignored.length);

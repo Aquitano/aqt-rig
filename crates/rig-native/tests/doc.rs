@@ -63,7 +63,6 @@ fn whole_file_records_keep_arbitrary_bytes() {
     let value = Value::text(bytes);
     assert_eq!(from_typed(to_typed(&value).as_bytes()).unwrap(), value);
 }
-/// A parse error says where, and what stands in for it says nothing of the file.
 #[test]
 fn a_parse_error_names_the_line_and_can_be_withheld() {
     for (format, data) in [
@@ -78,7 +77,6 @@ fn a_parse_error_names_the_line_and_can_be_withheld() {
     }
 }
 
-/// Go reads a document nested 10,000 deep. A fixed stack does not, so it is an error, never a crash.
 #[test]
 fn deep_nesting_is_an_error() {
     let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);

@@ -115,7 +115,6 @@ struct SkillInstall {
     stop: Option<Failure>,
 }
 
-/// Says what an install did at one folder.
 pub fn tell_installed(screen: &mut Screen, installed: &Installed) {
     let Installed { shown, outcome, previous, version } = installed;
     match (outcome, previous) {

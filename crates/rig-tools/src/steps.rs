@@ -258,7 +258,6 @@ impl Runner<'_> {
         }
     }
 
-    /// Runs the undo of a step, and says how long it ran.
     pub fn undo(&self, undo: &Command, env: &Env) -> Result<Duration, CommandFailed> {
         self.timed(&Action::Command(undo.clone()), env)
     }

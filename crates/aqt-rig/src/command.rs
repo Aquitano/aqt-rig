@@ -34,7 +34,6 @@ pub trait Command: clap::Args {
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer;
 }
 
-/// What a command takes beside its flags.
 #[derive(Clone, Copy, Debug)]
 pub enum Operands {
     None,
@@ -210,7 +209,6 @@ impl Named {
         Failure::operands(text)
     }
 
-    /// The commands below this one that the help names, with what each does.
     fn listed(&self) -> Vec<(&'static str, &'static str)> {
         let shown = self.entry().children.iter().filter(|child| !child.is_hidden);
         let mut listed: Vec<_> = shown.map(|child| (child.name(), child.about)).collect();
@@ -336,7 +334,6 @@ impl Outcome for Text {
     }
 }
 
-/// A command line that was read.
 struct Line {
     named: Named,
     flags: Flags,

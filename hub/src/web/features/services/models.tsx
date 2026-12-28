@@ -19,7 +19,6 @@ export const modelViews = (sources: Sources) => views.filter((view) => linked[vi
 /** Those views and the open one, so an old address of a view without its service still shows where it is. */
 export const listedViews = (sources: Sources, page: Page) => views.filter((view) => linked[view](sources) || view === page);
 
-/** What Models shows until the hub has said which services it links. */
 export const LoadingServices = () => (
   <p className="empty" role="status">
     Loading services…

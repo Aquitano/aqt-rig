@@ -110,7 +110,6 @@ pub enum CallChange {
     },
 }
 
-/// What a build gave that cannot be compared.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CompareError {
     #[error("read what rig.ts built: {0}")]

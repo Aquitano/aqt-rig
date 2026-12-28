@@ -92,7 +92,6 @@ export function Since({ m, of }: { m: Device; of: Finding }) {
   return start === null ? seen(now, (rig ? m.host.lastReport?.at : m.host.seen) ?? null) : ago(now, start);
 }
 
-/** Where a machine's rig reports stand, with how long ago the hub last heard of one. */
 export function reportLine(report: ReportState, now: number) {
   const { label } = reportStates[report.kind];
   switch (report.kind) {
@@ -138,7 +137,6 @@ export function standing(m: Device): Word {
 export const accepting = (w: Worker) =>
   w.state !== "Offline" && w.free > 0 && !holdOf(w.machine);
 
-/** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
 /** What keeps a machine from new jobs, or null for one that is offline or offers none. */

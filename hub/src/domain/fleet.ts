@@ -89,7 +89,6 @@ export function eventful<R extends Pick<ReportEvent, "event" | "verdict" | "head
 }
 /** A machine has profile, sync and apply values only from a full status. */
 export const reported = (machine: Device) => rigStatus(machine.host) !== null;
-/** The agents that read a skills folder, or the folder itself when no known agent does. */
 export const agentsOf = (folder: string): ReadonlyArray<string> =>
   agentsByFolder.get(folder.replaceAll("\\", "/")) ?? [folder];
 /** How a machine card names a skills folder no inventory entry covers, such as "Codex / OpenCode". */

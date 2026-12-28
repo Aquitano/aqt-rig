@@ -87,7 +87,6 @@ impl Session<'_> {
     }
 }
 
-/// The failure of a clone that also could not be removed.
 fn unremoved(failure: Failure, partial: &Path, error: &io::Error) -> Failure {
     let why = failure.message.unwrap_or_default();
     let message = format!("{why}\n{} is left of the clone: {error}", partial.display());

@@ -137,7 +137,6 @@ pub struct Attended<'a> {
     pub overwrite: Vec<String>,
 }
 
-/// How much of the profile a run applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
     Everything,
@@ -151,7 +150,6 @@ pub enum Extent {
 pub struct Options<'a> {
     pub attendance: Attendance<'a>,
     pub extent: Extent,
-    /// Says what a run would do and writes nothing.
     pub dry_run: bool,
 }
 
@@ -384,7 +382,6 @@ impl Run<'_> {
         }
     }
 
-    /// What a dry run would do, or what a run did.
     pub fn would<'t>(&self, planned: &'t str, done: &'t str) -> &'t str {
         if self.is_preview { planned } else { done }
     }
@@ -532,7 +529,6 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Writes the files that are edited key by key.
     fn settings(&mut self, config: &Config, mut plan: Plan) -> Result<(), Stopped> {
         plan.calls.retain(|call| match &call.kind {
             CallKind::File(file) => file.format.is_edited_by_key(),
@@ -739,7 +735,6 @@ pub fn files_of<'f>(
 }
 
 impl Calls<'_> {
-    /// The paths that are the targets of files.
     pub fn file_paths(&self, home: &Path) -> BTreeSet<PathBuf> {
         self.files.iter().map(|file| file.path(home)).collect()
     }

@@ -447,7 +447,6 @@ pub fn remove_checked(path: &Path, expected: &[u8]) -> Result<(), ChangeError> {
     Err(restore(aside, path).unwrap_or(why))
 }
 
-/// One change of the owner's file.
 struct Change<'a> {
     path: &'a Path,
     new: &'a [u8],

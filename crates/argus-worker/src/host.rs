@@ -54,7 +54,6 @@ pub struct Host {
     path: OsString,
 }
 
-/// Until when a piece of work may go on.
 pub struct Allowed {
     pub until: Instant,
     pub interrupt: Interrupt,
@@ -70,7 +69,6 @@ impl Allowed {
     }
 }
 
-/// Why git gave no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("cancelled")]
@@ -169,7 +167,6 @@ impl Host {
         }
     }
 
-    /// The commit a repository has checked out, when it can be read.
     pub fn head(&self, repo: &Path, allowed: &Allowed) -> Option<String> {
         let args = ["rev-parse", "--verify", "HEAD"].map(OsStr::new);
         let head = String::from_utf8(self.git(repo, &args, Vec::new(), allowed).ok()?).ok()?;

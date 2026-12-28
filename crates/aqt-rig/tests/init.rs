@@ -84,7 +84,6 @@ fn real_git(before: &str) -> String {
     format!("PATH='{path}'; export PATH\n{before}\nexec '{}' \"$@\"", installed_git().display())
 }
 
-/// A repo with `rig.yaml` and `rig.ts` in one commit.
 fn committed(repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     fs::write(repo.join("rig.yaml"), "").unwrap();

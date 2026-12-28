@@ -9,7 +9,6 @@ use rig_system::{UNATTENDED_LIMIT, Upgrade, UpgradeError, UpgradeNote, is_due};
 use crate::screen::{Screen, level_of};
 use crate::session::Session;
 
-/// Says one step of an upgrade under the name of its package manager.
 pub fn tell(screen: &mut Screen, note: &UpgradeNote) {
     screen.line(level_of(note.step.level()), note.manager.name(), note.step.to_string());
 }

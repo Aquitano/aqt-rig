@@ -97,7 +97,6 @@ impl Sync {
         self.hint = hint(report);
     }
 
-    /// Whether the last sync stopped for the release that the repo pins.
     pub(crate) fn held_for_pin(&self) -> bool {
         self.reason.as_ref().is_some_and(|reason| reason.code == Code::RigVersion)
     }

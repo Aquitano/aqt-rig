@@ -34,7 +34,6 @@ pub struct Skills {
 }
 
 impl Skills {
-    /// Keeps what stood in the way of the links that a yes covers.
     pub fn agree(&mut self, plan: links::Plan, agreed: &BTreeSet<PathBuf>) {
         for entry in plan.entries {
             if let Action::InTheWay(found) = entry.action

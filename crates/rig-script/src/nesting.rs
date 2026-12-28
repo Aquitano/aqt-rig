@@ -29,7 +29,6 @@ pub fn stack_for(source: &str) -> usize {
     tokens.saturating_mul(TOKEN_STACK)
 }
 
-/// Runs `read` on a thread with a stack of `size` bytes, or says why it did not end.
 pub fn on_stack<T: Send>(size: usize, read: impl FnOnce() -> T + Send) -> io::Result<T> {
     thread::scope(|scope| {
         let reader = thread::Builder::new().stack_size(size).spawn_scoped(scope, read)?;
@@ -37,7 +36,6 @@ pub fn on_stack<T: Send>(size: usize, read: impl FnOnce() -> T + Send) -> io::Re
     })
 }
 
-/// The first place that is nested too deeply.
 pub fn too_deep(program: &Program<'_>) -> Option<OxcDiagnostic> {
     let mut depth = Depth { now: 0, found: None };
     depth.visit_program(program);

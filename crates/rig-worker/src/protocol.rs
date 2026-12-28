@@ -17,7 +17,6 @@ const MAX_PATCH: usize = 4 << 20;
 const MAX_ERROR: usize = 4096;
 const MAX_LABEL: usize = 200;
 
-/// The Hub's body was not what the protocol says.
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
     #[error("decode the hub's reply: {0}")]
@@ -239,7 +238,6 @@ pub struct OutputPart {
     pub publishing: bool,
 }
 
-/// The Hub's answer to a part of a log.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct OutputReply {
@@ -258,7 +256,6 @@ fn decode<'de, T: Deserialize<'de> + Default>(body: &'de [u8]) -> Result<T, Prot
     Ok(reply.map(|Object(reply)| reply).unwrap_or_default())
 }
 
-/// How a job ended. Only a failure has an exit code of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Succeeded,

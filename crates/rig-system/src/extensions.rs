@@ -89,7 +89,6 @@ fn is_name(name: &str) -> bool {
     name.bytes().next().is_some_and(plain) && name.bytes().all(|b| plain(b) || b == b'-')
 }
 
-/// Whether the commit that `repo` is on has an extension.
 pub fn has_extension(repo: &Path) -> Result<bool> {
     let failed = |source| ExtensionError::Read { repo: repo.into(), source };
     let Some((commits, head)) = Commits::checked_out(repo).map_err(failed)? else {
@@ -268,7 +267,6 @@ fn remove_others(at: &Path, install: &str) -> Result<()> {
     result
 }
 
-/// Where the node is looked for that extensions run with.
 pub struct NodeSearch<'a> {
     pub programs: &'a dyn Programs,
     pub folder: &'a StateFolder,
@@ -292,7 +290,6 @@ pub enum NodeError {
     Io { path: PathBuf, source: io::Error },
 }
 
-/// Why the node of the tool path runs no extension.
 #[derive(Debug, thiserror::Error)]
 pub enum NoNode {
     #[error("; found none")]
@@ -347,7 +344,6 @@ impl NodeSearch<'_> {
     }
 }
 
-/// Whether the version that `node --version` prints runs `.ts` files.
 fn runs_typescript(version: &str) -> bool {
     let parts = version.strip_prefix('v').unwrap_or(version).split('.').map(str::parse::<u32>);
     let Ok(parts) = parts.collect::<Result<Vec<_>, _>>() else { return false };
@@ -358,7 +354,6 @@ fn runs_typescript(version: &str) -> bool {
     }
 }
 
-/// What the installed extensions run with.
 pub struct ExtensionRun<'a> {
     pub node: NodeSearch<'a>,
     /// The commands the run was, in order. A sync that also upgraded was two.
@@ -366,7 +361,6 @@ pub struct ExtensionRun<'a> {
     /// What `status --json` prints.
     pub status: &'a [u8],
     pub now: &'a dyn Fn() -> Moment,
-    /// Gets what the extensions print.
     pub output: Watch,
 }
 

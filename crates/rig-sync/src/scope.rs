@@ -144,7 +144,6 @@ pub(crate) fn skill_folders(files: &[TreeFile], dirs: &[RepoPath]) -> Vec<RepoPa
         .collect()
 }
 
-/// Every folder where a skill could be, whether it is one or not.
 pub(crate) fn possible_skills(files: &[TreeFile], dirs: &[RepoPath]) -> BTreeSet<RepoPath> {
     files.iter().flat_map(|file| dirs.iter().flat_map(|dir| two_levels(&file.path, dir))).collect()
 }

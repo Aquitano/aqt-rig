@@ -47,7 +47,6 @@ pub struct Declared {
 }
 
 impl Run {
-    /// A run on a new home folder below `root`.
     pub fn at(root: &Path) -> Self {
         let run = Self {
             home: root.join("home"),
@@ -108,7 +107,6 @@ impl Run {
         Known { values, ..Known::default() }
     }
 
-    /// Gives `act` the home folder of the run and the files it declares.
     pub fn on_files<T>(&self, act: impl FnOnce(Files<'_>, &[TargetFile<'_>]) -> T) -> T {
         let (plan, known, state) = (self.plan(), self.known(), StateFolder::of(&self.home));
         let files = Files {

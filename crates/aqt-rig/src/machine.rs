@@ -22,7 +22,6 @@ pub type Clock = dyn Fn() -> Moment + Send + Sync;
 /// Runs another release of aqt-rig in place of this process and returns its exit code.
 pub type HandOver = dyn Fn(&Path, &[OsString]) -> io::Result<u8>;
 
-/// Where a command prints.
 #[derive(Clone)]
 pub struct Streams {
     pub out: Writer,
@@ -109,7 +108,6 @@ impl Machine {
         self.http.get_or_init(|| (self.make_http)(&self.environment))
     }
 
-    /// A variable that holds a text.
     pub(crate) fn variable(&self, name: &str) -> Option<String> {
         self.environment.get(name)?.into_string().ok().filter(|value| !value.is_empty())
     }
@@ -126,7 +124,6 @@ impl Machine {
     }
 }
 
-/// The running program, with links resolved.
 fn executable() -> Option<PathBuf> {
     let path = std::env::current_exe().ok()?;
     Some(resolve(&path).unwrap_or(path))
@@ -150,7 +147,6 @@ fn uid() -> u32 {
     0
 }
 
-/// The release that was built, with the commit and the day, or `dev`.
 fn version() -> String {
     let release = option_env!("AQT_RIG_VERSION").unwrap_or("dev");
     let commit = option_env!("AQT_RIG_COMMIT").map(|commit| format!("commit {commit}"));

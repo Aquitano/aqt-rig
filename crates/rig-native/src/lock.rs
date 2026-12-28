@@ -14,7 +14,6 @@ pub enum LockError {
     Io { path: PathBuf, source: io::Error },
 }
 
-/// A held lock. Dropping it lets the next holder in.
 #[derive(Debug)]
 #[must_use]
 pub struct Lock {
@@ -95,14 +94,12 @@ impl Lock {
         }
     }
 
-    /// Takes the lock at `path` once no other process holds it.
     pub fn wait(path: &Path) -> Result<Self, LockError> {
         let file = open(path)?;
         file.lock().map_err(|source| failed(path, source))?;
         Ok(Self { file })
     }
 
-    /// Takes the lock at `path`, checking `stopped` while another process holds it.
     pub fn wait_until(
         path: &Path,
         mut stopped: impl FnMut() -> bool,

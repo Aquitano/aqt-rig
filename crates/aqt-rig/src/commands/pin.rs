@@ -55,7 +55,6 @@ impl Command for Pin {
 }
 
 impl Pin {
-    /// The pin to write and the release it names, which is this one when no other is given.
     fn wanted(
         &self,
         named: Option<&str>,

@@ -275,7 +275,6 @@ fn open_log(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// A sync that ran.
 struct Synced {
     result: SyncResult,
     applied: Option<ApplyReport>,

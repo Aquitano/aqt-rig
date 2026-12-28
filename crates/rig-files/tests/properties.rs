@@ -137,7 +137,6 @@ fn owners(run: &Run) -> Vec<Option<Value>> {
     held
 }
 
-/// Compares two homes by the files that differ.
 fn assert_same(is: &BTreeMap<String, String>, wanted: &BTreeMap<String, String>, why: &str) {
     let names = is.keys().chain(wanted.keys()).filter(|name| is.get(*name) != wanted.get(*name));
     let differ: BTreeMap<_, _> =

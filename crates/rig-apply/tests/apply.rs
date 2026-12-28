@@ -28,7 +28,6 @@ struct Home {
     agents: &'static [&'static str],
 }
 
-/// A checkout without a commit.
 enum NoCommit {
     AsHead,
     Departed,
@@ -63,7 +62,6 @@ impl Source for NoCommit {
     }
 }
 
-/// Says yes and keeps what it was asked.
 #[derive(Default)]
 struct Yes(Vec<String>);
 
@@ -179,7 +177,6 @@ impl Home {
     }
 }
 
-/// A home folder with two agents that get the skill alpha.
 fn two_agents(calls: Value) -> Home {
     let home = Home { agents: &["agents", "claude"], ..Home::new(calls) };
     home.write("repo/skills/alpha/SKILL.md", "---\nname: alpha\n---\n");

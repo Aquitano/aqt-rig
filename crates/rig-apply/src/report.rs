@@ -8,7 +8,6 @@ use serde::Serialize;
 use crate::item::Item;
 use crate::run::Stopped;
 
-/// How a printed line reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
@@ -47,7 +46,6 @@ pub struct Report {
     pub items: Vec<Item>,
     /// The parts of the run that were not evaluated, so `items` does not say all.
     pub incomplete: Vec<Gap>,
-    /// Why the run stopped before its end.
     pub stopped: Option<Stopped>,
 }
 

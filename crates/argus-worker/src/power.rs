@@ -1,5 +1,3 @@
-//! Whether the machine runs on its battery.
-
 use std::time::Duration;
 
 use rig_system::Programs;

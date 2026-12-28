@@ -16,7 +16,6 @@ use crate::machine::Machine;
 use crate::outcome::{ErrorCode, Failure};
 use crate::screen::{Log, Screen};
 
-/// The flags every command takes.
 #[derive(Clone, Debug, clap::Args)]
 pub struct Flags {
     #[arg(long, global = true, value_name = "string", help = "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)", value_parser = folder("repo"))]
@@ -81,7 +80,6 @@ impl<'m> Session<'m> {
         self.flags.json
     }
 
-    /// The repo `--repo` or `AQT_RIG_REPO` names.
     pub(crate) fn named_repo(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         let variable = self.machine.variable("AQT_RIG_REPO").map(PathBuf::from);
         (self.flags.repo.clone(), variable)
@@ -102,7 +100,6 @@ impl<'m> Session<'m> {
         format!(" --home {}", shell_path(&self.home.to_string_lossy()))
     }
 
-    /// Writes each line from now on into a log too.
     pub(crate) fn log_to(&mut self, file: File) {
         self.screen.log_to(Log { file, now: self.machine.now.clone() });
     }
@@ -155,7 +152,6 @@ impl<'m> Session<'m> {
         process::find(OsStr::new("ssh-keygen"), &path, variable)
     }
 
-    /// Fails once someone interrupted the run.
     pub fn go_on(&self) -> Result<(), Failure> {
         if self.machine.interrupt.is_raised() { Err(Failure::interrupted()) } else { Ok(()) }
     }

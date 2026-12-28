@@ -62,7 +62,6 @@ pub struct SelfUpgrade<'a> {
     pub limit: Option<Duration>,
 }
 
-/// A release of aqt-rig and its binary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     pub release: Release,
@@ -232,7 +231,6 @@ fn selected(listed: &[Listed]) -> Option<Release> {
         .reduce(|newest, one| if newest.is_older_than(&one) { one } else { newest })
 }
 
-/// `release`, or the newer one mise runs when `pin` allows it.
 fn choose(listed: &[Listed], release: &Release, pin: Option<&Pin>) -> Release {
     let newer = selected(listed).filter(|current| {
         release.is_older_than(current) && pin.is_some_and(|pin| pin.allows(current))

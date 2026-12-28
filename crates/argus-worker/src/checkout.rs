@@ -26,7 +26,6 @@ pub enum CheckoutError {
 }
 
 impl CheckoutError {
-    /// Why git stopped, when it was git.
     pub fn git(&self) -> Option<&GitError> {
         match self {
             Self::Unavailable { source, .. } | Self::Git { source, .. } => Some(source),

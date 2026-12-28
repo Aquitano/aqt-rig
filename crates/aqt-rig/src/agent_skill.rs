@@ -123,7 +123,6 @@ pub fn install_local(
     install(&path, format!("{folder}/{NAME}").replace('\\', "/"), release)
 }
 
-/// What is at the folder of the skill.
 enum Found {
     Nothing,
     /// A copy of aqt-rig's, with what each file holds that this program ships.
@@ -183,7 +182,6 @@ fn look(folder: &Path, wanted: &[(&str, Vec<u8>)]) -> Result<Found, SkillError> 
     Ok(Found::Copy { version, files: files.collect::<Result<_, _>>()? })
 }
 
-/// The content of a file, or `None` when there is none, or something else.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SkillError> {
     match if_there(path.symlink_metadata()).map_err(SkillError::at("look at", path))? {
         Some(found) if found.is_file() => {
@@ -244,7 +242,6 @@ fn version_of(text: &str) -> Option<String> {
     (!version.is_empty()).then(|| version.into())
 }
 
-/// Splits a text behind its front matter.
 fn front_matter(text: &str) -> Option<(&str, &str)> {
     const END: &str = "\n---\n";
     let start = "---\n".len();

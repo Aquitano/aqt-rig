@@ -43,7 +43,6 @@ function group(calls: ReadonlyArray<Call>, key: (c: Call) => string) {
   );
 }
 
-/** How many models, busiest first, the traffic summary lists. */
 export const reportedModels = 50;
 
 export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped: number, limited = false): Traffic {
@@ -68,7 +67,6 @@ export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped
 
 // A model API fails a few calls in a normal hour. Only a larger share of failures is worth a look.
 const failureLimit = 0.05;
-/** Whether calls failed often enough to look into. */
 export const failingOften = ({ failed, count }: { failed: number; count: number }) =>
   count > 0 && failed / count > failureLimit;
 

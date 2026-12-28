@@ -13,7 +13,6 @@ use crate::text::{clean, fold_case, inside, quote};
 use crate::tree::Tree;
 use crate::value::{Data, Leaf, Mode, Value};
 
-/// Adds a problem on the line of a call.
 pub(crate) fn at(found: &mut Problems, site: &Site, message: impl Into<String>) {
     found.add_once(Problem::new(clean(&site.file), site.line(), message));
 }
@@ -33,7 +32,6 @@ impl AtCall<'_> {
 /// The folders of aqt-rig's own files: machine.yaml with the report token, and the state.
 const OWN_FOLDERS: [&str; 2] = ["~/.config/aqt-rig", "~/.local/state/aqt-rig"];
 
-/// Says how a target touches a folder of aqt-rig's own.
 pub(crate) fn touches_own_folder(target: &str, os: Os) -> Option<String> {
     let written = target_key(target, os);
     OWN_FOLDERS.into_iter().find_map(|folder| {

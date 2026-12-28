@@ -32,7 +32,6 @@ pub fn supported(name: &str) -> bool {
     [".json", ".toml", ".yaml", ".yml"].iter().any(|end| name.ends_with(end))
 }
 
-/// The JSON of a data file, whose name says its format.
 pub fn to_json(name: &str, data: &[u8]) -> Answer<String> {
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     let text = std::str::from_utf8(data).map_err(|_| Refused::new(1, "expected UTF-8 data"))?;

@@ -292,7 +292,6 @@ export function createApp({
       if (Option.isNone(query)) {
         throw new Invalid({ message: "Invalid timeline request" });
       }
-      // An aborted request cancels the read from Turnstash.
       return c.json(await Effect.runPromise(loadTimeline(query.value), { signal: c.req.raw.signal }));
     });
   }

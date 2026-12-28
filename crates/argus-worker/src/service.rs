@@ -25,7 +25,6 @@ $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue -ErrorVariable lookup
 if ($lookup -and $lookup[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $lookup[0] }";
 
-/// What to do with the registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Registration {
     Install,
@@ -33,13 +32,11 @@ pub enum Registration {
     Uninstall,
 }
 
-/// Who runs the service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Manager {
     Systemd,
     /// launchd, for the user with this number.
     Launchd(u32),
-    /// The current user's Windows Task Scheduler registration.
     TaskScheduler,
 }
 
@@ -172,7 +169,6 @@ impl Service<'_> {
         })
     }
 
-    /// Whether the installed file is the running program, or a copy of it.
     fn matching_source(&self) -> Result<Option<Vec<u8>>, ServiceError> {
         let installed = self.installed();
         let running =

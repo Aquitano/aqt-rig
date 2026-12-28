@@ -192,7 +192,6 @@ impl Init {
         let os = session.os();
         let choice = config.choose_profile(remembered, os);
         if let Some(flag) = &self.profile {
-            // The assignment wins at the next sync.
             if let Ok(Some(choice)) = choice
                 && choice.by == ChosenBy::Assignment
                 && choice.profile != *flag
@@ -227,7 +226,6 @@ fn is_flag(name: &str) -> bool {
     name == "help" || command.get_arguments().any(|flag| flag.get_long() == Some(name))
 }
 
-/// Lists the profiles of the repo that init would work on, for a `--profile` without a name.
 fn needs_name(session: &Session<'_>) -> Failure {
     let list = || {
         let found = session.find_repo()?;
@@ -290,12 +288,10 @@ impl Fleet {
     }
 }
 
-/// A flag with an empty value counts as left out.
 fn given(flag: Option<&String>) -> Option<&String> {
     flag.filter(|value| !value.is_empty())
 }
 
-/// The branch the checkout is on, or nothing when git cannot tell.
 fn branch_of(repo: &Repo) -> String {
     let git = Git::new(repo.path.clone(), String::new(), None);
     let args = ["symbolic-ref", "-q", "--short", "HEAD"].map(OsStr::new);

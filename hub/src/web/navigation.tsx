@@ -18,7 +18,6 @@ const link =
   "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--blue)] " +
   "tw:aria-[current=page]:[&_svg]:text-blue tw:max-xs:[&_svg]:hidden tw:max-2xs:gap-[3px] tw:max-2xs:text-[13px]";
 
-/** How many things need the operator, red when one of them is failing. */
 export function IssueCount({ issues }: { issues: ReadonlyArray<Issue> }) {
   const failing = issues.some((issue) => issue.severity === "failing");
   return (

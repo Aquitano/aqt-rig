@@ -36,7 +36,6 @@ pub struct Request<'a> {
 pub struct Sources<'a, S> {
     /// Asked only about a repo the user chose, since the git config of a repo can start programs.
     pub checkout: &'a S,
-    /// `None` where there is nothing to ask.
     pub scheduler: Option<&'a (dyn Scheduler + std::marker::Sync)>,
 }
 

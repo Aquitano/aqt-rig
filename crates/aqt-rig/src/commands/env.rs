@@ -96,7 +96,6 @@ impl Outcome for Hint {
 }
 
 struct Declared {
-    /// Whether the repo had no schema.
     made_schema: bool,
     /// Whether the schema did not have the name.
     is_new: bool,

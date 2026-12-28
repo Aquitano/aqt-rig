@@ -1378,7 +1378,6 @@ fn rollback_applies_no_edit_that_git_keeps_across_the_checkout() {
     machine.apply();
 }
 
-/// A machine that was rolled back from `second` to `first`.
 fn rolled_back() -> Machine {
     let (machine, id) = two_runs();
     let done = machine.rig(&["rollback", &id]);
@@ -1615,7 +1614,6 @@ fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
     assert!(job().contains("/0.13.0"), "{}", job());
 }
 
-/// What a dry run and a real rollback to a run answer when both refuse, with nothing changed.
 fn refuses(machine: &Machine, id: &str, why: &str) {
     let before = machine.shot();
     for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
@@ -2015,7 +2013,6 @@ fn a_rollback_looks_at_the_skill_of_a_worker_policy_again_before_its_first_chang
     assert_eq!(machine.runs()[0]["ended"]["end"], "failed");
 }
 
-/// A skill beside the one with the policy goes and comes, and the one with the policy stays.
 #[cfg(unix)]
 #[test]
 fn a_rollback_links_and_unlinks_the_skills_beside_a_worker_policy() {

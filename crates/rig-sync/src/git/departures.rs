@@ -99,7 +99,6 @@ pub struct Flagged {
     pub is_changed: bool,
 }
 
-/// What the ref of a branch starts with.
 const HEADS: &str = "refs/heads/";
 
 /// Keep every read. A file imported by rig.ts can also select a profile or supply a preference.

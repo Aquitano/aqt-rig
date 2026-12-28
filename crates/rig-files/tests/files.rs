@@ -46,7 +46,6 @@ fn settings(run: &Run, doc: Json) -> Run {
     run.declaring("json", SETTINGS, doc)
 }
 
-/// Applies the one file of a run and calls `meanwhile` at each point.
 fn apply(run: &Run, meanwhile: &mut dyn FnMut(Point)) -> Outcome {
     run.on_files(|files, declared| files.decide(&declared[0]).apply(meanwhile))
 }

@@ -53,7 +53,6 @@ fn commands(manager: Manager) -> Commands {
     }
 }
 
-/// What a person should know of one manager.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpgradeNote {
     pub manager: Manager,
@@ -114,7 +113,6 @@ pub enum UpgradeError {
     Save(#[source] StateError),
 }
 
-/// An upgrade of some package managers, in turn.
 pub struct Upgrade<'a> {
     pub programs: &'a dyn Programs,
     pub managers: &'a [Manager],
@@ -240,7 +238,6 @@ impl Upgrade<'_> {
                     (!active.is_empty()).then(|| (tool, active.join(", ")))
                 })
                 .collect()),
-            // The linked version, or the newest installed one when none is linked.
             Manager::BrewFormulae => Ok(read::<Brew<BrewInstalled>>("brew info", &list)?
                 .formulae
                 .unwrap_or_default()

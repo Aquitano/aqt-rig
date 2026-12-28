@@ -45,7 +45,6 @@ pub enum Period {
     Weekly,
 }
 
-/// A package manager that upgrades run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Manager {

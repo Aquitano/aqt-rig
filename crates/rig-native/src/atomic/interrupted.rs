@@ -49,7 +49,6 @@ enum App {
 const APPS: [App; 4] =
     [App::Renames, App::WritesInPlace, App::SavesAndDeletes, App::DeletesAndSaves];
 
-/// What the app did to the file.
 #[derive(Default)]
 struct Saved {
     count: usize,

@@ -43,7 +43,6 @@ export function useJobHistory() {
   );
 }
 
-/** How many jobs ran and waited, and how busy each worker's slots were, in each minute of the last hour. */
 export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
   const history = useJobHistory();
   return (
@@ -63,7 +62,6 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
   );
 }
 
-/** One row per worker with how busy its slots were in each minute of the last hour. */
 export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
   const { now, open } = useHub();
   return (

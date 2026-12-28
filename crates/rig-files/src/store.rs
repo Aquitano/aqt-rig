@@ -178,7 +178,6 @@ impl Job<'_> {
         self.replace(content)
     }
 
-    /// Puts `content` at the path, and removes the copy again when that fails.
     fn replace(&mut self, content: &[u8]) -> Written {
         if let Err(error) = replace_checked(&self.path, self.live.as_deref(), content) {
             // Without the write the copy is only clutter, and why the write failed is the news.

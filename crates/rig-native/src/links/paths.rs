@@ -202,7 +202,6 @@ fn link_text(at: &Path, source: &Path) -> PathBuf {
     relative(&parent(at), source, cfg!(windows)).unwrap_or_else(|| source.into())
 }
 
-/// What is at `path`, a link itself and not what it leads to, or `None` for nothing.
 pub(super) fn look_at(path: &Path) -> Result<Option<Metadata>, LinkError> {
     unless_missing(fs::symlink_metadata(path)).map_err(LinkError::io("look at", path))
 }
@@ -213,7 +212,6 @@ pub(super) use system::{linkable, remove_link};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Identity(u64, u64);
 
-/// The identity of what is at `path`, or of what it leads to, or `None` for nothing.
 pub(super) fn identity(path: &Path, follow: bool) -> Result<Option<Identity>, LinkError> {
     unless_missing(system::identity(path, follow)).map_err(LinkError::io("look at", path))
 }

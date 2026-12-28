@@ -195,7 +195,6 @@ impl Commits {
         }
     }
 
-    /// Everything a commit holds, or what it holds in one folder.
     pub fn entries(&self, commit: &str, folder: Option<&str>) -> Result<Vec<Entry>> {
         let spec = format!(":(literal){}", folder.unwrap_or_default());
         let args = ["ls-tree", "-z", "-r", "--full-tree", "--end-of-options", commit, "--", &spec];

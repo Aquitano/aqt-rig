@@ -66,7 +66,6 @@ impl Preference {
     }
 }
 
-/// The file of a shared value.
 pub(crate) struct PreferenceFile {
     pub name: String,
     /// What it held, or `None` for one that is not there.

@@ -53,7 +53,6 @@ impl Outcome for Listed {
     }
 }
 
-/// One run on one line.
 fn described(run: &Run) -> String {
     let revision = run.revision.as_ref().map_or("no commit", |at| at.short());
     let changes = if run.is_exact { "" } else { " with local changes" };

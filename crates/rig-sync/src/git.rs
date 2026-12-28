@@ -129,7 +129,6 @@ const UNASKED: [(&str, &str); 4] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
 ];
 
-/// Lists what differs from the last commit.
 pub(crate) const CHANGES: [&str; 5] = ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"];
 
 /// The files that mark a git command left half done, with its name.
@@ -365,7 +364,6 @@ impl<M: Mode> Git<M> {
         Ok(refusal(message))
     }
 
-    /// How git signs commits here: `None` when it does not, or the format.
     fn signing_format(&self) -> Result<Option<String>> {
         let sign = self.ask(["config", "--type=bool", "--get", "commit.gpgSign"])?;
         if sign.as_deref() != Some("true") {

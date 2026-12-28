@@ -139,7 +139,6 @@ export function useSort<T>(
     return !low && !rows.some((row) => isText(by?.(row)));
   };
   const wayOf = (label: string) => (falls(label) === sort.startsWith("-") ? "ascending" : "descending");
-  /** The head cell of a column, with the button that sorts by it. */
   const head = (label: string, props?: ComponentProps<"th">) => {
     const way = sort.replace(/^-/, "") === label ? wayOf(label) : undefined;
     const Way = { ascending: ArrowUp, descending: ArrowDown, none: ChevronsUpDown }[way ?? "none"];
@@ -218,7 +217,6 @@ export function Records<T>({
   /** Where this browser tab remembers the table's sort order. */
   memory: string;
   param?: "sort" | "order";
-  /** Controls above the table. */
   tools?: ReactNode;
   /** Keeps the columns where they are when a filter changes the rows. */
   steady?: boolean;

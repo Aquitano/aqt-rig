@@ -179,7 +179,6 @@ pub fn strip(
     })
 }
 
-/// The language of a file, or `None` for one that is no TypeScript or JavaScript.
 pub fn language_of(name: &str) -> Option<Language> {
     match Path::new(name).extension()?.to_str()? {
         "js" | "mjs" => Some(Language::JavaScript),
@@ -525,7 +524,6 @@ impl VisitMut<'_> for AtEnd {
     }
 }
 
-/// The names a file has for its constants, for its enums, and for anything that starts as `HOLDER`.
 #[derive(Default)]
 struct Names {
     constants: HashSet<String>,

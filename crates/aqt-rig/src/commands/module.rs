@@ -225,7 +225,6 @@ fn unbuilt(text: &str, error: &BuildError) -> Failure {
     if error.problem.is_some() { failure.coded(ErrorCode::InvalidConfig) } else { failure }
 }
 
-/// The commands that bring the copies and the manifest back to what git has.
 fn go_back(repo: &Path, copies: &[String]) -> String {
     let git = format!("git -C {}", shell_path(&repo.to_string_lossy()));
     let paths = copies.iter().map(|path| shell_path(path)).collect::<Vec<_>>().join(" ");
