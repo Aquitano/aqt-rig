@@ -746,6 +746,22 @@ fn Test_s97_a_secret_stays_out_of_the_commit_of_a_skill_that_became_a_group() {
     assert!(!a.git(&["log", "-p", "origin/main"]).contains(&token));
 }
 
+// Windows allows no colon in a file name.
+#[cfg(unix)]
+#[test]
+fn Test_s100_a_secret_in_a_file_named_like_a_pattern_holds_back_only_itself() {
+    let (a, b) = Machine::pair("");
+    let token = format!("{}{}", "ghp_", "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xYzAbC");
+    a.declare(r#"m.link("~/rc",":(glob)config",{sync:true});"#);
+    a.edit(":(glob)config", &token);
+    a.edit(OTHER, "clean");
+    let said = a.expect(&["sync"], 0);
+    assert!(said.contains(":(glob)config:1 looks like a GitHub token"), "{said}");
+    assert!(a.expect(&["status"], 0).contains(":(glob)config:1 looks like"));
+    b.sync();
+    assert_eq!(b.read(OTHER), "clean");
+}
+
 #[test]
 fn Test_s60_one_mark_per_path() {
     let m = Machine::single(
