@@ -48,14 +48,9 @@ pub fn check(tools: &Tools<'_>, editor: &EditorTypes<'_>, are_values_unread: boo
             }
             Types::Checked(found)
         }
-        Err(TypeCheckError::NotFound) => {
+        Err(error @ TypeCheckError::NotFound) => {
             let hint = tools.missing_hint(Tool::TypeScript).map(|hint| format!("; {hint}"));
-            let why = format!(
-                "no tsc {} is on the tool path or in aqt-rig's state folder{}",
-                Tool::TypeScript.version(),
-                hint.unwrap_or_default()
-            );
-            unchecked(why)
+            unchecked(format!("{error}{}", hint.unwrap_or_default()))
         }
         Err(error @ (TypeCheckError::Stopped | TypeCheckError::NotRun(_))) => {
             failed(error.to_string())

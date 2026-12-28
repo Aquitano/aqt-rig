@@ -36,7 +36,6 @@ pub fn held_back(sync: Option<&SyncRecord>, repo: &Path, pin: Option<&Pin>, vers
     pin_check(sync, repo, pin, version).holds() || pin_check(None, repo, pin, version).holds()
 }
 
-/// Where sync writes its log.
 pub fn sync_log(state: &StateFolder) -> PathBuf {
     state.path().join("sync.log")
 }

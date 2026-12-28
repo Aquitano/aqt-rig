@@ -202,7 +202,6 @@ impl Code {
     }
 }
 
-/// Judges a machine at the time `now`.
 pub fn judge(facts: &Facts, now: Moment) -> Health {
     let findings: Vec<_> = Code::ALL
         .into_iter()
