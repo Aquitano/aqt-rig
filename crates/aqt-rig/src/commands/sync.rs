@@ -168,6 +168,7 @@ impl Sync {
             let stopped = host.unreadable(&problems.into());
             Report { state: stopped.state, reason: Some(stopped), ..Report::default() }
         };
+        host.settle_rest();
         if let Some(stopped) = &report.reason {
             tell_stop(&mut host.session.screen, stopped);
         }

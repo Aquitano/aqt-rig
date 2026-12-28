@@ -26,13 +26,13 @@ pub enum TakenBack {
     Diverged,
     /// One of the two is a folder, which nothing here merges.
     NoFile,
-    /// The repo's file changed at the same moment, so the app's version is in this copy.
+    /// The repo's file changed before a commit had the app's version, which is in this copy.
     Copied(PathBuf),
     Failed(String),
 }
 
 /// The app's version beside the link. Another program may write the repo's file at any moment, so this
-/// stays until sync is past its commits.
+/// stays until a commit has the content, or until sync is done with the checkout.
 #[derive(Debug)]
 pub struct SafeCopy {
     path: PathBuf,
@@ -42,15 +42,20 @@ pub struct SafeCopy {
 }
 
 impl SafeCopy {
-    /// Removes the copy when the last commit or the repo's file has its content, and otherwise returns
-    /// where it is.
-    pub fn settle(self, committed: Option<&[u8]>) -> Result<Option<PathBuf>, ChangeError> {
-        let is_kept = committed == Some(&self.content[..])
-            || fs::read(&self.kept).is_ok_and(|now| now == self.content);
-        if !is_kept {
-            return Ok(Some(self.path));
+    pub fn holds(&self, content: &[u8]) -> bool {
+        self.content == content
+    }
+
+    pub fn remove(self) -> Result<(), ChangeError> {
+        remove_checked(&self.path, &self.content)
+    }
+
+    /// Removes the copy when the repo's file has its content, and otherwise returns where it is.
+    pub fn settle(self) -> Result<Option<PathBuf>, ChangeError> {
+        if fs::read(&self.kept).is_ok_and(|now| self.holds(&now)) {
+            return self.remove().map(|()| None);
         }
-        remove_checked(&self.path, &self.content).map(|()| None)
+        Ok(Some(self.path))
     }
 }
 
@@ -172,6 +177,6 @@ impl TakeBack<'_> {
             }
         }
         let Some(stays) = stays else { return Ok(took(Some(copy))) };
-        Ok(copy.settle(None)?.map_or(stays, TakenBack::Copied))
+        Ok(copy.settle()?.map_or(stays, TakenBack::Copied))
     }
 }

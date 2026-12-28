@@ -35,7 +35,7 @@ pub struct Syncing<'s, 'm> {
     pub dry_run: bool,
     /// What `rig.ts` gave at the start, for a run that does not move the checkout.
     config: Option<Config>,
-    /// The files that apps saved in place of a link, until this run is past its commits.
+    /// The files that apps saved in place of a link, until a commit has them or the run is over.
     taken: Vec<(String, RepoPath, SafeCopy)>,
     /// A dry run planned a revision of its own.
     has_planned: bool,
@@ -118,20 +118,35 @@ impl<'s, 'm> Syncing<'s, 'm> {
         pinned.is_some_and(|data| Rig::parse(&data).0.pin == self.rig.pin)
     }
 
-    /// Lets go of the copies of what apps saved, now that git had its turn to record it.
-    fn settle_taken(&mut self) {
+    /// Lets go of the copies whose content the last commit has. A filter of git can hide a change from
+    /// it, and then the update from the remote may replace the repo's file, so the others stay.
+    fn settle_committed(&mut self) {
+        if self.taken.is_empty() {
+            return;
+        }
+        let head = self.git.head().ok().flatten();
         for (target, source, copy) in std::mem::take(&mut self.taken) {
-            let head = self.git.head().ok().flatten();
-            let committed = head.and_then(|head| self.git.read(&head, &source).ok().flatten());
-            let became = match copy.settle(committed.as_deref()) {
-                Ok(None) => continue,
-                Ok(Some(copy)) => TakenBack::Copied(copy),
-                Err(error) => {
-                    self.session.screen.warn("link", format!("{target}: {error}"));
-                    continue;
+            let committed =
+                head.as_ref().and_then(|head| self.git.read(head, &source).ok().flatten());
+            if !committed.is_some_and(|committed| copy.holds(&committed)) {
+                self.taken.push((target, source, copy));
+            } else if let Err(error) = copy.remove() {
+                self.session.screen.warn("link", format!("{target}: {error}"));
+            }
+        }
+    }
+
+    /// Lets go of the other copies once the run is over, and names those that hold the only version.
+    pub fn settle_rest(&mut self) {
+        for (target, source, copy) in std::mem::take(&mut self.taken) {
+            let screen = &mut self.session.screen;
+            match copy.settle() {
+                Ok(None) => {}
+                Ok(Some(copy)) => {
+                    tell_taken(screen, &target, &source, &TakenBack::Copied(copy), false);
                 }
-            };
-            tell_taken(&mut self.session.screen, &target, &source, &became, false);
+                Err(error) => screen.warn("link", format!("{target}: {error}")),
+            }
         }
     }
 
@@ -335,7 +350,7 @@ impl Host for Syncing<'_, '_> {
             return;
         }
         if let Step::PastCommits = step {
-            return self.settle_taken();
+            return self.settle_committed();
         }
         self.has_planned |= self.dry_run && matches!(step, Step::Recorded(_));
         tell(&mut self.session.screen, step, self.dry_run);
@@ -408,7 +423,7 @@ fn tell_taken(
         TakenBack::NoFile => screen.warn("link", format!("{target}: something that is no single file replaced the link, and both are kept; merge it into {source}, move it away, and run aqt-rig apply")),
         TakenBack::Copied(copy) => {
             let copy = copy.display();
-            screen.warn("link", format!("{was}, and {source} changed at the same moment; the app's version is in {copy}"));
+            screen.warn("link", format!("{was}, and {source} changed before a commit had that; the app's version is in {copy}"));
         }
         TakenBack::Failed(why) => screen.warn("link", format!("{was}, which stays: {why}")),
     }

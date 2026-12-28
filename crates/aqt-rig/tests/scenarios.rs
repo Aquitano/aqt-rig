@@ -844,6 +844,23 @@ fn Test_s101_what_an_app_saved_outlives_a_write_just_before_the_commit() {
 }
 
 #[test]
+fn Test_s103_what_an_app_saved_outlives_an_update_when_a_filter_hides_it_from_git() {
+    let (a, b) = Machine::pair(MARK);
+    a.apply();
+    b.apply();
+    write(&a.repo.join(".git/info/attributes"), "config filter=same");
+    a.git(&["config", "filter.same.clean", "sed s/changed/initial/"]);
+    let rc = a.home.join("rc");
+    // As long as what it replaces, since git takes another size for a change without the filter.
+    app_replaces(&rc, "changed");
+    age(&rc);
+    b.edit("config", "there");
+    b.sync();
+    assert!(a.expect(&["sync"], 0).contains("rc.pre-aqt-rig"));
+    assert_eq!((a.read("config"), a.live("rc.pre-aqt-rig")), ("there".into(), "changed".into()));
+}
+
+#[test]
 fn Test_s95_status_names_a_replaced_link() {
     let m = Machine::single(r#"m.link("~/rc","config");"#);
     m.apply();
