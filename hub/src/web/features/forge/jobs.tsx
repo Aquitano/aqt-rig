@@ -179,7 +179,7 @@ export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyA
     return { label: `${label} · ${settled}`, tone: "muted" };
   }
   // Amber as under Needs attention, once another commit has passed.
-  return hasFailed(job) && overtakenBy(job, jobs) ? { label, tone: "amber", why: "A newer commit passed" } : { label, tone };
+  return hasFailed(job) && overtakenBy(job, jobs) ? { label: `${label} · newer passed`, tone: "amber", why: "A newer commit passed" } : { label, tone };
 }
 
 function State({ job }: { job: Job }) {
@@ -338,8 +338,9 @@ export function QueueDialog({
         <>
           Runs only on{" "}
           {[...held].map(([name, block]) => (
-            <button type="button" key={name} className="amber" onClick={() => setMachineId(name)}>
-              {name} ({blocks[block].toLowerCase()}) <ChevronRight size={12} />
+            <button type="button" key={name} className="holder amber" onClick={() => setMachineId(name)}>
+              {name} ({blocks[block].toLowerCase()})
+              <ChevronRight size={12} />
             </button>
           ))}
         </>
@@ -459,7 +460,9 @@ export function JobDialog({ id }: { id: string }) {
       ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
       : before && job.state === "failed" && !failedToo(job, jobs) && offersAgain(job, devices)
         ? "Run it again first, because this commit passed before. If it fails again, give it to an agent with Copy for agent."
-        : (stuck ?? advice.get(job.state)));
+        : before && job.state === "failed"
+          ? "Compare its output with the run that passed. Copy for agent tells an agent about both."
+          : (stuck ?? advice.get(job.state)));
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
   const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
   useEffect(() => {
@@ -488,48 +491,9 @@ export function JobDialog({ id }: { id: string }) {
     );
   }
   const stands = stateOf(job, jobs, dismissed);
-  return (
-    <Sheet
-      shows={id}
-      title={`${job.project} · ${job.task}`}
-      status={<Pill tone={stands.tone}>{stands.label}</Pill>}
-      about={<JobTimes job={job} />}
-      close={close}
-      footer={
-        <>
-          <span className="job-id">
-            Job&nbsp;
-            <code title={job.id}>{job.id.slice(0, 8)}</code>
-            <CopyButton text={job.id} label="Copy job ID" />
-          </span>
-          {job.finished === null && (
-            <Twice
-              className="action"
-              label="Cancel job"
-              ask={job.worker ? `Stop it on ${job.worker}` : "Take it out of the queue"}
-              busy={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
-              act={() => stopping.mutate()}
-            >
-              {job.state === "cancelling" ? "Cancelling…" : "Cancel job"}
-            </Twice>
-          )}
-          {!rerun && (
-            // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
-            <RunAgain job={job} quiet={!!newest || outdated} meant={() => performance.now() - ended.current > 1500} />
-          )}
-          {/* It keeps its place and its meaning when that run ends. */}
-          {newest && (
-            <button type="button" className="action primary" data-key={rerun ? "r" : undefined} aria-label="Open the newest run" onClick={(event) => goTo(event.currentTarget, newest.id)}>
-              Newest run
-            </button>
-          )}
-        </>
-      }
-    >
-      {alert}
-      <JobFacts job={job} />
-      {failed && (rerun || passed || before || pass || asks || stood) && (
-        <ul className="stands">
+  // An error that still matters stands first. Else what became of the job since does.
+  const fate = failed && (rerun || passed || before || pass || asks || stood) && (
+        <ul key="fate" className="stands">
           {rerun && <li>{again(rerun, now)}</li>}
           {passed && (
             <li>
@@ -543,7 +507,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {before && (
             <li>
-              This commit passed before, {ago(now, before.finished)} on {before.worker}. The cause may be random, or the machine.
+              This commit passed before, {ago(now, before.finished)} on {before.worker}. The cause may be random{before.worker !== job.worker && `, or ${job.worker}`}.
               <button type="button" className="action" onClick={(event) => goTo(event.currentTarget, before.id)}>
                 Open that run
               </button>
@@ -586,9 +550,9 @@ export function JobDialog({ id }: { id: string }) {
             </li>
           )}
         </ul>
-      )}
-      {(failed || job.error) && (
-        <div className={`callout ${failed ? stands.tone : "amber"}`}>
+      );
+  const fault = (failed || job.error) && (
+        <div key="fault" className={`callout ${failed ? stands.tone : "amber"}`}>
           <Warning size={18} />
           <div>
             <p>
@@ -604,7 +568,48 @@ export function JobDialog({ id }: { id: string }) {
             )}
           </div>
         </div>
-      )}
+      );
+  return (
+    <Sheet
+      shows={id}
+      title={`${job.project} · ${job.task}`}
+      status={<Pill tone={stands.tone}>{stands.label}</Pill>}
+      about={<JobTimes job={job} />}
+      close={close}
+      footer={
+        <>
+          <span className="job-id">
+            Job&nbsp;
+            <code title={job.id}>{job.id.slice(0, 8)}</code>
+            <CopyButton text={job.id} label="Copy job ID" />
+          </span>
+          {job.finished === null && (
+            <Twice
+              className="action"
+              label="Cancel job"
+              ask={job.worker ? `Stop it on ${job.worker}` : "Take it out of the queue"}
+              busy={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
+              act={() => stopping.mutate()}
+            >
+              {job.state === "cancelling" ? "Cancelling…" : "Cancel job"}
+            </Twice>
+          )}
+          {!rerun && (
+            // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
+            <RunAgain job={job} quiet={!failed || !!newest || outdated} meant={() => performance.now() - ended.current > 1500} />
+          )}
+          {/* It keeps its place and its meaning when that run ends. */}
+          {newest && (
+            <button type="button" className="action primary" data-key={rerun ? "r" : undefined} aria-label="Open the newest run" onClick={(event) => goTo(event.currentTarget, newest.id)}>
+              Newest run
+            </button>
+          )}
+        </>
+      }
+    >
+      {alert}
+      <JobFacts job={job} />
+      {stands.tone === "red" ? [fault, fate] : [fate, fault]}
       {job.state === "queued" ? (
         <Wait job={job} />
       ) : (
@@ -620,7 +625,7 @@ export function JobDialog({ id }: { id: string }) {
                 label="Copy for agent"
                 text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed,
                   notes: [
-                    before ? `The same commit passed before on ${before.worker}, so the cause may be random, such as a race, or the machine.` : "",
+                    before ? `The same commit passed before on ${before.worker}, so the cause may be random, such as a race${before.worker === job.worker ? "" : `, or ${job.worker}`}.` : "",
                     pass ? `A newer commit of the same job, ${pass.commit}, passed, so check first whether the cause is already fixed there.` : "",
                     usual ? `Runs that passed took about ${span(usual.median)}, so this one probably hung.` : "",
                   ].filter(Boolean),
@@ -674,12 +679,15 @@ function Wait({ job }: { job: Job }) {
       const recipe = { project: job.project, label: job.task, commit: job.commit };
       const sentTo = await submit(recipe);
       const undo = async () => {
+        if ((await requests.job(sentTo)).finished !== null) {
+          throw new Error(`It already ran, so it was not sent to ${job.pin} again.`);
+        }
         await submit(recipe, job.pin ?? undefined);
         await cancel(sentTo);
         return `It waits for ${job.pin} again`;
       };
       await cancel(job.id).then(
-        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`, false, () => act(undo), sentTo),
+        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`, false, offersAgain(job, devices) ? () => act(undo) : undefined, sentTo),
         (error: unknown) => say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
       );
     },
@@ -771,7 +779,7 @@ function JobFacts({ job }: { job: Job }) {
         tone={late ? "amber" : ""}
         note={
           job.exitCode ? (
-            <span className="red">exit code {job.exitCode}</span>
+            <span className={hasFailed(job) ? "red" : undefined}>exit code {job.exitCode}</span>
           ) : (
             pace.filter(Boolean).join(", ")
           )

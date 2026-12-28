@@ -339,7 +339,12 @@ function useEntries(): Array<Entry> {
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** Whether Enter would run something although only a name was typed, not what to do. */
-const surprises = ({ kind, typed, label }: Entry, [first = ""]: ReadonlyArray<string>) => kind === "Action" && !!typed && !label.toLowerCase().startsWith(first);
+function surprises({ kind, typed, label }: Entry, words: ReadonlyArray<string>) {
+  const own = wordsOf(label);
+  // The verb can follow the name, but then it must be whole, as names have parts that could begin one.
+  const isAsked = own[0]?.startsWith(words[0] ?? "") || [own[0], own.at(-1) === "again" ? "again" : ""].some((verb) => !!verb && words.includes(verb));
+  return kind === "Action" && !!typed && !isAsked;
+}
 
 function matching(entries: ReadonlyArray<Entry>, query: string, open: ReadonlyArray<string | undefined>) {
   const words = wordsOf(query);

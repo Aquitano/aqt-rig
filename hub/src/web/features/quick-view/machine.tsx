@@ -21,7 +21,7 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { act, dismiss, flipped, message, offerOf, requests, say, useDismissed, useHub } from "../../hub";
+import { act, dismiss, flipped, message, offerOf, requests, say, useDismissed, useHub, useSession } from "../../hub";
 import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
 import { ran, stateOf } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
@@ -505,6 +505,7 @@ function heard(m: Device, now: number): ReactNode {
 /** The machine the address names, over the view and any job it was opened from. */
 export function MachineDialog({ id }: { id: string }) {
   const { devices, real, setMachineId, setBadge, now } = useHub();
+  const asks = useSession((state) => state.lead === id);
   const [choosing, setChoosing] = useState(false);
   const chooser = useId();
   const m = devices.find((d) => d.name === id);
@@ -557,8 +558,10 @@ export function MachineDialog({ id }: { id: string }) {
           {badge.isError && <p role="alert">{message(badge.error)}</p>}
         </div>
       )}
+      {/* What was opened stands first. */}
+      {asks && <Awaiting host={m.host} />}
       <Findings m={m} />
-      <Awaiting host={m.host} />
+      {!asks && <Awaiting host={m.host} />}
       {m.host.info && (
         <>
           <Vitals m={m} />

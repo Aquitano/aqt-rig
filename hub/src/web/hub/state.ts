@@ -18,6 +18,8 @@ type Session = {
   panel: Panel | null;
   /** What the last action did, or why it failed, after the earlier ones that can still be undone. */
   notices: ReadonlyArray<Notice>;
+  /** The machine whose panel starts with the projects that wait for approval, because that was opened. */
+  lead: string | null;
   revision: number;
   /** A badge the operator chose that the hub has not confirmed yet, by machine. It shows at once, in every view. */
   badges: Record<string, { choice: BadgeChoice | null }>;
@@ -27,6 +29,7 @@ type Session = {
 export const useSession = create<Session>(() => ({
   panel: null,
   notices: [],
+  lead: null,
   revision: 0,
   badges: {},
 }));

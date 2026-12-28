@@ -2,7 +2,7 @@ import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
 import { failures, overtakenBy, passedBefore, rerunOf, takers } from "../../domain/work";
-import { useHub, useDismissed, type MachineFinding } from "../hub";
+import { useHub, useDismissed, useSession, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
@@ -113,7 +113,10 @@ export function useIssues(): Array<Issue> {
               label: "Waits for approval",
               age: seen(now, machine.host.seen),
               message: `It offers jobs for ${projects.join(", ")}.`,
-              go: () => open(machine),
+              go: () => {
+                open(machine);
+                useSession.setState({ lead: machine.name });
+              },
             },
           ]
         : [];

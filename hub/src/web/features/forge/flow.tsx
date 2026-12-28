@@ -17,7 +17,7 @@ import { percent } from "../../../domain/fleet";
 import { blocked, groupBy, holders, takers, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
-import { blocks, holdOf, workerWord } from "../words";
+import { blocks, holdOf, standstill, workerWord } from "../words";
 
 const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
 // Curves are laid out on a square of this size and stretched over the measured column, so the fan keeps its proportions.
@@ -379,6 +379,7 @@ export function Flow({
       <div className="forge-nodes">
         {projects.map((p, i) => {
           const held = holders(p.name, workload);
+          const still = standstill(jobs.filter((job) => job.project === p.name), workers) || (held && !p.active && !p.waiting ? "On hold" : "");
           return (
           <button
             type="button"
@@ -393,7 +394,8 @@ export function Flow({
               <strong>{p.name}</strong>
               <small>
                 {p.active ? `${p.active} active · ` : ""}
-                {held && !p.active ? <span className="amber">{p.waiting ? `${p.waiting} waiting, held` : "Cannot run now"}</span> : `${p.waiting} waiting`}
+                {(p.waiting > 1 || !still) && `${p.waiting} waiting${still && ", "}`}
+                {still && <span className="amber">{still}</span>}
               </small>
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />

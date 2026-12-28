@@ -286,6 +286,7 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .sheet > header { display: flex; align-items: center; gap: 14px; padding: 20px 20px 18px 26px; border-bottom: 1px solid var(--line) }
 .sheet > header > div { flex: 1; min-width: 0 }
 .sheet > header small { display: block; margin-top: 3px; overflow-wrap: anywhere }
+.holder { display: inline-flex; align-items: center; gap: 2px; margin-right: 14px }
 .sheet-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px }
 .sheet-title h2 { font-size: 20px; overflow-wrap: anywhere }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 26px 32px; display: flex; flex-direction: column; gap: 30px }
@@ -484,32 +485,27 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .wordmark .mark { width: 22px; height: 22px }
 .find { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
 .find:hover { background: var(--current) }
-.toast button { margin-left: 12px; color: var(--blue); font-weight: 550 }
+.toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); width: max-content; max-width: 90vw; border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
 .toast div { display: flex; align-items: center }
 .toast div + div { margin-top: 6px }
-.toast button:nth-last-child(2) { margin-left: auto; padding-left: 12px }
-.toast button:last-child { color: var(--muted) }
-.toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); width: max-content; max-width: 90vw; border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
-/* A message on a wide screen takes the place of the line about the view. */
-@media (min-width: 1001px) { body:has(.toast) .bar > p { visibility: hidden } }
-/* Beside a panel, or in it above its footer where nothing is left beside it. */
-body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; width: max-content; max-width: 90vw }
+.toast button { margin-left: auto; padding-left: 12px; color: var(--blue); font-weight: 550 }
+.toast button + button { margin-left: 0; color: var(--muted) }
+/* Above the footer of a panel. */
+body:has(dialog.sheet[open]) .toast { bottom: 84px }
+@media (min-width: 761px) and (max-width: 1000px) { body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px) } }
 /* The pages stay in reach on a phone. The row with the name scrolls away. */
 @media (max-width: 767px) {
   .app > header { position: sticky; top: -50px; z-index: 3; background: var(--bg) }
   .bar { position: static }
 }
-@media (max-width: 760px) { body:has(dialog.sheet[open]) .toast { left: 50% } }
-/* On a wide screen always at the top: in the bar of the view, or beside the open panel. */
+/* Beside the page, in the empty part of the sidebar, a message covers nothing, with or without a panel. */
 @media (min-width: 1001px) {
-  body:not(:has(dialog.sheet[open])) .toast { inset: 13px 84px auto auto; transform: none; padding-block: 7px }
-  body:has(dialog.sheet[open]:not(.wide)) .toast { inset: 13px 656px auto auto; max-width: min(560px, 100vw - 668px - var(--side)); transform: none }
-}
-@media (min-width: 1300px) {
-  /* Side by side they stay in the bar and cover nothing below it. */
-  body:not(:has(dialog.sheet[open])) .toast:popover-open:not(:has(> :nth-child(3))) { max-width: calc(100vw - var(--side) - 330px); display: flex; flex-wrap: wrap; gap: 6px 26px }
-  body:not(:has(dialog.sheet[open])) .toast:not(:has(> :nth-child(3))) div { margin: 0 }
-  body:has(dialog.sheet.wide[open]):not(:has(dialog.sheet[open]:not(.wide))) .toast { inset: 13px 916px auto auto; max-width: calc(100vw - 928px); transform: none }
+  .toast, body:has(dialog.sheet[open]) .toast { inset: auto auto 84px 10px; transform: none; width: calc(var(--side) - 20px); padding: 9px 11px }
+  .toast div { flex-wrap: wrap }
+  .toast div + div { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line) }
+  .toast span { flex: 1 0 100%; overflow-wrap: anywhere }
+  .toast button { margin: 3px auto 0 0; padding: 0 }
+  .toast button + button { margin: 3px 0 0 auto }
 }
 .table-tools { display: flex; flex-wrap: wrap; gap: 0 8px }
 .table-tools > * { margin-bottom: 8px }

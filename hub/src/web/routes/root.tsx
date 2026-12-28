@@ -122,14 +122,15 @@ function Notices() {
         }
       }}
       onBlur={({ currentTarget, relatedTarget }) => {
-        if (relatedTarget && !currentTarget.contains(relatedTarget)) {
+        // Somebody went elsewhere, also when that is an empty part of the page. Another window keeps it.
+        if (document.hasFocus() && !currentTarget.contains(relatedTarget)) {
           from.current = null;
         }
       }}
     >
       {notices.map((notice) => (
         <div key={notice.about} className={notice.bad ? "red" : undefined}>
-          {notice.text}
+          <span>{notice.text}</span>
           {notice.undo && (
             <>
               <button type="button" onClick={() => press(() => undoNotice(notice))}>

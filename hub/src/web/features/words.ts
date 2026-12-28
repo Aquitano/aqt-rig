@@ -1,6 +1,6 @@
 import type { Change, Finding, Job, ReportEvent, Status, Timeline } from "../../contract";
 import type { ReportState } from "../../domain/fleet";
-import { takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
+import { heldUp, takers, type Block, type Pause, type Worker, type WorkerState } from "../../domain/work";
 
 /** A CSS class that colours a word by what it means. The empty tone is plain text. */
 export type Tone = "green" | "blue" | "amber" | "red" | "muted" | "";
@@ -39,11 +39,22 @@ export const blocks = {
   full: "All slots in use",
 } satisfies Record<Block, string>;
 
+/** Queued jobs that nothing would start now: no machine offers them, or each one that does is paused or away. */
+export function standstill(jobs: ReadonlyArray<Job>, workers: ReadonlyArray<Worker>) {
+  const waiting = jobs.filter((job) => job.state === "queued" && heldUp(job, workers));
+  const stuck = waiting.filter((job) => !takers(job, workers).length).length;
+  const held = waiting.length - stuck;
+  return [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
+}
+
 /** A queued job's wait in a few words, for a list. */
 export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word & { reason: string } {
   const offers = takers(job, workers);
   if (!offers.length) {
     return { ...word("Cannot start", "amber"), reason: job.pin ? `${job.pin} does not offer it` : "No machine offers it" };
+  }
+  if (heldUp(job, workers)) {
+    return { ...word("On hold", "amber"), reason: offers.map(({ worker, block }) => `${worker.machine.name}: ${block ? blocks[block] : ""}`).join(", ") };
   }
   const [{ worker: { machine } }] = offers;
   return offers.length === 1

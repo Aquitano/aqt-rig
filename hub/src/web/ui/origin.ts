@@ -4,7 +4,7 @@ import { getPreference, setPreference } from "../hub";
  * The entry of a list that a dialog was opened from. J and K go on from it, and closing the dialog goes back to it.
  * The entries keep the order they had then, because a list can sort by a value that moves.
  */
-type Origin = { entries: ReadonlyArray<HTMLElement>; at: number; /** Found by the address. The list may still be loading, so it is read again each time. */ found?: boolean };
+type Origin = { entries: ReadonlyArray<HTMLElement>; at: number; /** Found by the address. The list may still be loading, so it is read again until somebody goes on from it. */ found?: boolean };
 
 /** Everything in a view or panel that stands for one thing and opens it. */
 const stops = ".row td:first-child button, .issue, .fleet-cards button, .run, .services button, .owner > summary";
@@ -96,7 +96,8 @@ function near(dialog: HTMLElement, { entries, at }: Origin, by: 1 | -1) {
 /** The next dialog takes the place of the one around `inside` in its list, as a new run does of the job it repeats. */
 export function keepPlace(inside: Element) {
   const dialog = inside.closest<HTMLElement>("dialog");
-  pressed = (dialog && originOf(dialog)) ?? null;
+  const origin = dialog && originOf(dialog);
+  pressed = origin ? { entries: origin.entries, at: origin.at } : null;
 }
 
 /** The row or card a dialog belongs to. One that the list has drawn anew is found by what it opens. */
@@ -136,6 +137,6 @@ export function follow(dialog: HTMLElement, by: 1 | -1) {
     // What Escape does. A panel under this one stays.
     dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
     origin.entries[at].click();
-    pressed = { ...origin, at };
+    pressed = { entries: origin.entries, at };
   }
 }

@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
 import { firstError } from "../../../domain/brief";
-import { failures, hasFailed, overtakenBy, takers, unsettled } from "../../../domain/work";
+import { failures, hasFailed, overtakenBy, unsettled } from "../../../domain/work";
 import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
@@ -16,7 +16,7 @@ import type { Section } from "../forge/jobs";
 import { useIssues } from "../issues";
 import { ago, Since, standing } from "../shared";
 import { DiskUse } from "../machines/disk";
-import { holdOf, named, reportStates, severities, syncStates, type Word } from "../words";
+import { holdOf, named, reportStates, severities, standstill, syncStates, type Word } from "../words";
 
 const preview = 12;
 
@@ -258,12 +258,8 @@ function Summary() {
     return null;
   }
   const online = connected.filter((m) => !offline(m)).length;
-  const waiting = jobs.filter((job) => job.state === "queued");
-  const offers = waiting.map((job) => takers(job, workers));
-  const stuck = offers.filter((list) => !list.length).length;
-  const held = offers.filter((list) => list.length && list.every(({ block }) => block && block !== "full")).length;
   // The hub sends only the newest queued jobs of a long queue.
-  const heldLine = [stuck && `${stuck} cannot start`, held && `${held} on hold`].filter(Boolean).join(" · ");
+  const heldLine = standstill(jobs, workers);
   const show = (section: Section) => visit("Forge", section);
   return (
     <section className="metrics" aria-label="Summary">
@@ -290,7 +286,7 @@ function Summary() {
         label="Queue"
         value={queued}
         unit="waiting"
-        sub={heldLine ? (queued > waiting.length ? `At least ${heldLine}` : heldLine) : queued ? "Waiting for a free slot" : "Nothing waits"}
+        sub={heldLine ? (queued > jobs.filter((job) => job.state === "queued").length ? `At least ${heldLine}` : heldLine) : queued ? "Waiting for a free slot" : "Nothing waits"}
         chart={<Sparkline values={history.queued} />}
         onClick={() => show("Queued")}
       />

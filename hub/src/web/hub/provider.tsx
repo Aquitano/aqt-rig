@@ -104,6 +104,7 @@ function useHubValue(): Hub {
     const setMachineId = (id: string | null) => move({ machine: id });
     const open: Open = (view) => {
       if (typeof view === "object") {
+        useSession.setState({ lead: null });
         setMachineId(view.name);
       } else if (isPanel(view)) {
         setPanel(view);
