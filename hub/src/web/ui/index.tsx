@@ -219,7 +219,7 @@ function StaleNote() {
     stale &&
     real && (
       <p className="notice" role="status">
-        The hub does not answer. This is from {clock(real.at)}.
+        The hub is not answering. This data is from {clock(real.at)}.
       </p>
     )
   );
@@ -346,7 +346,7 @@ export function CopyButton({
         if (shortcut && !detail) {
           say("Copied for an agent");
         }
-      }, () => say("The browser did not allow to copy this", true))}
+      }, () => say("The browser blocked the copy", true))}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
       {shown && name}

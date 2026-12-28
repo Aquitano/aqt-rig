@@ -283,7 +283,7 @@ function Awaiting({ host }: { host: Host }) {
           project run commands there.
         </p>
         <p className="next">
-          <b>Next</b> Argus is not told the commands. Read them in the worker config on {host.id}, then approve. Ignore takes it off
+          <b>Next</b> Argus cannot see the commands. Read them in the worker config on {host.id}, then approve. Ignore removes it from
           Needs attention on this device.
         </p>
         <span className="choices">

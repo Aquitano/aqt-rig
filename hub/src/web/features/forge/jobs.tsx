@@ -530,7 +530,7 @@ export function JobDialog({ id }: { id: string }) {
       )}
       {asks && (
         <li>
-          {off ? "Dismissed on this device." : `${outdated ? "Still under" : "Under"} Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
+          {off ? "Dismissed on this device." : `${outdated ? "Still listed" : "Listed"} under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
           <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
             {off ? "Undo" : "Dismiss"}
           </button>
@@ -719,7 +719,7 @@ function Wait({ job }: { job: Job }) {
             <p>
               {job.pin
                 ? `The sender chose ${job.pin}, which does not offer this job.`
-                : "No connected machine offers this job for a project you approved."}{" "}
+                : "No connected machine that is approved for this project offers this job."}{" "}
               It is cancelled after a day.
             </p>
             {move}

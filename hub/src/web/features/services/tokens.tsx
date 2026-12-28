@@ -153,8 +153,8 @@ export function Tokens() {
         />
       </div>
       <p className="explain">
-        The value at API prices is what this usage would have cost without your plans. Turnstash, which records your coding
-        agents’ sessions, reports the last 24 hours in detail and the value of 14 days.
+        The value at API prices is what this usage would have cost without your plans. Turnstash records your coding
+        agents’ sessions. It reports the last 24 hours in detail and daily totals for 14 days.
       </p>
       <div className="overview-columns">
         <Chart
@@ -221,7 +221,7 @@ export function Tokens() {
           <>
             <Records memory="tokens" rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
             <p className="explain">
-              What your plans cost is their price for this period only. Each amount keeps its original currency.
+              Plan costs are for this period only. Each amount keeps its original currency.
             </p>
           </>
         ) : (

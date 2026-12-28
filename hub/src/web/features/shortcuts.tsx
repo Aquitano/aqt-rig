@@ -187,7 +187,7 @@ const names = [
   ["Rig", "Keeps the config of all your machines the same, from one Git repository"],
   ["Hub", "The server behind this page"],
   ["Turnstash", "An archive of your coding agents’ sessions. Tokens and Traces read from it"],
-  ["CLIProxyAPI", "Passes AI calls from your tools on to the companies. Router reads from it"],
+  ["CLIProxyAPI", "Sends AI calls from your tools to the AI companies. Router reads from it"],
 ] as const;
 
 export function Shortcuts({ close }: { close: () => void }) {

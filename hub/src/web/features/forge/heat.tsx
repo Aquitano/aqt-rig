@@ -27,10 +27,10 @@ export function Sparkline({ values, gold = false }: { values: ReadonlyArray<numb
 function busySummary(data: ReadonlyArray<number | undefined>) {
   const reported = data.filter((n) => n !== undefined);
   if (!reported.length) {
-    return "No report in the last hour";
+    return "No reading in the last hour";
   }
   const average = reported.reduce((sum, n) => sum + n, 0) / reported.length;
-  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
+  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a reading`;
 }
 
 /** The jobs that ran or published and those that waited in each minute of the last hour. */
@@ -97,7 +97,7 @@ export function WorkerLoad({ workers }: { workers: ReadonlyArray<Worker> }) {
               {data.map((n, i) => (
                 <i
                   key={i}
-                  title={`${59 - i}m ago · ${n === undefined ? "No report" : Math.round(n * 100) + "% busy"}`}
+                  title={`${59 - i}m ago · ${n === undefined ? "No reading" : Math.round(n * 100) + "% busy"}`}
                   style={{
                     opacity: n === undefined ? 0 : n === 0 ? 1 : 0.24 + n * 0.76,
                     background: n === 0 ? "var(--track)" : undefined,

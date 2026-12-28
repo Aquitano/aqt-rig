@@ -333,11 +333,11 @@ await test("a skill Rig skipped for a missing command is listed apart and is no 
     label: "Partial data",
     aligned: null,
     skipped: ["deploy (kubectl)"],
-    observations: ["3 linked by rig."],
+    observations: ["3 linked by Rig."],
   });
   const blocked = inspected(missing, { skill: "review", why: "in-the-way" });
   assert.equal(blocked.label, "Skills differ");
-  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by rig."]);
+  assert.deepEqual(blocked.observations, ["review · in-the-way", "3 linked by Rig."]);
 });
 
 void test("a disk reads as full only when nothing is free", () => {

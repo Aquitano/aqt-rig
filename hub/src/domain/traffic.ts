@@ -86,7 +86,7 @@ export function routerHealth({ router, traffic }: Sources, now: number) {
     return { state: "Calls not measured", tone: "blue" };
   }
   if (traffic.seen === null) {
-    return { state: "Awaiting observer", tone: "muted" };
+    return { state: "Waiting for the observer", tone: "muted" };
   }
   if (now - traffic.seen > 65_000) {
     return { state: "Observer stale", tone: "amber" };

@@ -26,7 +26,7 @@ export function brief(job: JobDetail, { state, system, passed, notes = [] }: { s
   ].flatMap(([name, value]) => (value ? [`- ${name}: ${value}`] : []));
   return [
     `The job "${job.task}" of ${job.project} did not succeed. Find the cause and fix it.`,
-    ...(passed ? ["The same commit passed in a later run, so the cause may be random, such as a race or the machine."] : []),
+    ...(passed ? ["The same commit passed later, so the cause may be random, such as a race, or the machine."] : []),
     ...notes,
     "",
     ...facts,
@@ -46,7 +46,7 @@ type Problem = { label: string; code: string; message: string; next?: string; ru
 export function machineBrief(name: string, system: string, problems: ReadonlyArray<Problem>) {
   return [
     `The machine ${name} (${system}) needs attention. Find the cause of each problem and fix it.`,
-    "Ask before you delete files, push, restart or upgrade anything, or need more rights. If the aqt-rig skill is installed, it explains the codes.",
+    "Ask before you delete files, push, restart or upgrade anything, and when you need more rights. If the aqt-rig skill is installed, it explains the codes.",
     ...problems.flatMap(({ label, code, message, next, run }, i) => [
       "",
       `${i + 1}. ${label} (${code}): ${message}`,

@@ -34,7 +34,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
           <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
           {p.skipped.length > 0 && (
-            <small className="tw:block">Skipped, because a command is missing: {p.skipped.join(", ")}</small>
+            <small className="tw:block">Skipped because a command is missing: {p.skipped.join(", ")}</small>
           )}
         </div>
       ))}

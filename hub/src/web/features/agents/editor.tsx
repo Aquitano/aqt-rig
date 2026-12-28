@@ -172,7 +172,7 @@ export function Editor({
             </p>
           )}
           {review && (
-            <p>This creates one review branch and pull request. Machines can pick up the file after the merge.</p>
+            <p>This creates a review branch and a pull request. Machines can pick up the file after the merge.</p>
           )}
           <div className="actions">
             {review ? (

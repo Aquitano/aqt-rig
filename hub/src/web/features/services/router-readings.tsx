@@ -41,7 +41,7 @@ export function RouterReadings() {
         <Pill tone={tone}>{state}</Pill>
       </div>
       <p className="explain">
-        It passes calls from your tools on to the AI companies, so every tool can use one address.
+        It sends calls from your tools to the AI companies, so every tool can use one address.
         {!t && (
           <>
             {" "}

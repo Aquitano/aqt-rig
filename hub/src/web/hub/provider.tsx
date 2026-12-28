@@ -147,7 +147,7 @@ function useHubValue(): Hub {
         // On battery or with a full disk a machine pauses itself, and lifting the operator's pause does not end that.
         const pause = after && pauseOf(after);
         return pause
-          ? `${name} resumes once ${pause === "battery" ? "it is off battery" : "its disk has room"}`
+          ? `${name} resumes once ${pause === "battery" ? "it is plugged in" : "its disk has room"}`
           : `${name} takes new jobs again`;
       },
       async setBadge(machine: Device, choice: BadgeChoice | null) {

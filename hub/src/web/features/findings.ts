@@ -67,7 +67,7 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
   }
   if (isOldRig(finding)) {
     return {
-      next: "This upgrades a Rig that mise installed. The timer keeps the path of the old one, so it goes off before and on after. If you installed Rig another way, replace the second line with that.",
+      next: "This upgrades a Rig that mise installed. The timer keeps the path of the old one, so the first and last lines turn it off and on again. If you installed Rig another way, replace the second line.",
       run: "aqt-rig timer off\nmise use -g --pin github:Aquitano/aqt-rig@latest\naqt-rig --version\naqt-rig timer on",
     };
   }
@@ -77,7 +77,7 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
         ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json"`
         : "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json";
     return {
-      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, the" : "The"} first command shows whether its worker runs, and the second starts it. Both are for a worker that Rig installed. If rig.ts sets managed: true for it, add --managed before service.`,
+      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, the" : "The"} first command shows whether its worker runs, and the second starts it. They are for a worker that Rig installed. If rig.ts sets managed: true, add --managed before service.`,
       run: ["status", "install"].map((command) => `${worker} service ${command}`).join("\n"),
     };
   }
@@ -129,7 +129,7 @@ export function memoryWarning({ host, ram, memory, os, reserved }: Device, now: 
     message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? " for the last hour" : ""}.`,
     since: since ?? undefined,
     age: "Over 1h ago",
-    next: `${run ? "This lists what uses the most. Close what you do not need" : "Close what uses the most memory"}${reserved ? "." : ", or pause new jobs until it recovers."}`,
+    next: `${run ? "This lists what uses the most memory. Close what you do not need" : "Close what uses the most memory"}${reserved ? "." : ", or pause new jobs until it recovers."}`,
     run,
   };
 }

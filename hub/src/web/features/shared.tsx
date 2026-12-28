@@ -48,7 +48,12 @@ export function useMachines(pool?: ReadonlyArray<Device>) {
 export const ago = (now: number, at: number | null) => age(at === null ? Infinity : (now - at) / 1000);
 
 /** Stands for the age of a problem nobody knows the start of: that it goes on, or when it was last seen. */
-export const seen = (now: number, at: number | null) => (at !== null && now - at < 60_000 ? "Ongoing" : `Seen ${ago(now, at)}`);
+export const seen = (now: number, at: number | null) => {
+  if (at === null) {
+    return "Never seen";
+  }
+  return now - at < 60_000 ? "Ongoing" : `Seen ${ago(now, at)}`;
+};
 
 /** The machine's whole report, read when it is needed and again only after a new one arrived. */
 export const reportQuery = (m: Device) =>

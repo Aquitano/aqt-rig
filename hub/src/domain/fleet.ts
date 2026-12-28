@@ -169,7 +169,7 @@ export function device(host: Host, now: number) {
     os,
     arch: reading?.arch ?? "",
     chip: reading?.chip ?? absent,
-    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No heartbeat yet"),
+    system: reading?.system ?? (reportsOnly(host) ? "Reports only" : "No reading yet"),
     cores: reading?.cores ?? 0,
     cpu: current?.cpu ?? null,
     gpu: current?.gpu ?? null,
