@@ -163,7 +163,7 @@ export function Telemetry() {
             {showArchive && <th role="columnheader">Turnstash</th>}
           </tr>
         </thead>
-        <tbody role="rowgroup" {...sort.holding}>
+        <tbody role="rowgroup" ref={sort.body}>
           {sort.rows.map(({ machine: m, readings }) => (
             <tr role="row" key={m.name} data-opens={m.name} className="row" onClick={() => open(m)}>
               <td role="cell">

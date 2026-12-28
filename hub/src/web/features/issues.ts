@@ -80,7 +80,7 @@ export function useIssues(): Array<Issue> {
       icon: Anvil,
       who: `${job.project} · ${job.task}`,
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
-      message: [job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}.`, rerun(job)].join(" "),
+      message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), rerun(job)].join(" "),
       since: job.finished ?? undefined,
       opens: job.id,
       go: () => setJobId(job.id),

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { osName, percent } from "../../../domain/fleet";
-import { blocked } from "../../../domain/work";
+import { blocked, takers } from "../../../domain/work";
 import { mac, message, useHub } from "../../hub";
 import { blocks } from "../words";
 import { Send } from "../../ui/icons";
@@ -17,8 +17,8 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const task = recipes.find(
     (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
   );
-  const chosen = workers.find((w) => w.machine.name === target);
-  const hold = chosen && task ? blocked(chosen, task) : null;
+  // Whether every machine that could take it takes no jobs at all now. A full one frees a slot by itself.
+  const waits = !!task && takers({ project: task.project, task: task.label, commit: task.commit, pin: target || null }, workers).every(({ block }) => block && block !== "full");
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
@@ -110,9 +110,9 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
           </fieldset>
           {/* Always two lines high, so a choice never moves the rows above it. */}
           <p className="tw:mt-3 tw:min-h-[3.2em]" role="status">
-            {hold && hold !== "full" ? (
+            {waits ? (
               <>
-                <span className="amber">{target} takes no jobs now.</span> This one waits until it does, and is cancelled after a day.
+                <span className="amber">{target || "No machine that offers it"} takes {target ? "no " : ""}jobs now.</span> This one waits until that changes, and is cancelled after a day.
               </>
             ) : (
               `It starts as soon as ${target || "a matching machine"} has a free slot.`

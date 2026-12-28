@@ -3,6 +3,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { listedViews } from "./features/services/models";
 import type { Issue } from "./features/issues";
 import { IssueCount } from "./navigation";
+import { CircleQuestionMark } from "lucide-react";
 import { mac, pageAt, paths, sectionOf, useHub, type Page } from "./hub";
 import { Mark } from "./ui/brand";
 import { pageIcons, Search, Wrench } from "./ui/icons";
@@ -72,6 +73,11 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
           <Wrench />
           Settings
         </Link>
+        <button type="button" aria-haspopup="dialog" onClick={() => open("Shortcuts")}>
+          <CircleQuestionMark size={16} />
+          Help
+          <kbd>?</kbd>
+        </button>
       </nav>
     </aside>
   );

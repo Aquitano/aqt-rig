@@ -111,7 +111,7 @@ export function Jobs({
               ))}
             </tr>
           </thead>
-          <tbody {...sort.holding}>
+          <tbody ref={sort.body}>
             {sort.rows.map((j) => (
               <tr key={j.id} data-opens={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>

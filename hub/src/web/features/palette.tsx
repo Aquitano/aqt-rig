@@ -112,7 +112,7 @@ function useEntries(): Array<Entry> {
       note: "",
       go: () => setTheme(light ? "dark" : "light"),
     },
-    { key: "shortcuts", icon: <Keyboard />, kind: "Action", label: "Keyboard shortcuts", note: "?", go: () => open("Shortcuts") },
+    { key: "shortcuts", icon: <Keyboard />, kind: "Action", label: "Help and keyboard shortcuts", note: "?", go: () => open("Shortcuts") },
     ...views.map((page) => {
       const Icon = pageIcons[page];
       const parent = sectionOf[page] === page ? "" : sectionOf[page];

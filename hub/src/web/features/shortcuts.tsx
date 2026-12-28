@@ -87,6 +87,15 @@ export function useShortcuts() {
 const reachable = (page: Page, sources: Sources) =>
   sectionOf[page] !== "Models" || modelViews(sources).some((view) => view === page);
 
+const names = [
+  ["Forge", "Sends builds and tests to your machines and shows how they went"],
+  ["Worker", "The program on a machine that reports to Argus and runs its jobs"],
+  ["Rig", "Keeps the config of all your machines the same, from one Git repository"],
+  ["Hub", "The server behind this page"],
+  ["Turnstash", "An archive of your coding agents’ sessions. Tokens and Traces read from it"],
+  ["CLIProxyAPI", "Passes AI calls from your tools on to the companies. Router reads from it"],
+] as const;
+
 export function Shortcuts({ close }: { close: () => void }) {
   const { sources } = useHub();
   const rows: Array<[string, ...Array<string>]> = [
@@ -104,10 +113,20 @@ export function Shortcuts({ close }: { close: () => void }) {
         ? [[`Go to ${page === "Machine access" ? "Settings" : page}`, "G", key.toUpperCase()]]
         : [],
     ),
-    ["Show this list", "?"],
+    ["Show this help", "?"],
   ];
   return (
-    <Modal title="Keyboard shortcuts" close={close}>
+    <Modal title="Help" close={close}>
+      <h3>What the names mean</h3>
+      <dl className="names">
+        {names.map(([name, meaning]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{meaning}</dd>
+          </div>
+        ))}
+      </dl>
+      <h3>Keyboard shortcuts</h3>
       <dl className="shortcuts">
         {rows.map(([name, ...keys]) => (
           <div key={name}>

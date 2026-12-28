@@ -1,4 +1,4 @@
-import { useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useFilter } from "../hub";
 
@@ -34,6 +34,40 @@ function arranged<T>(rows: ReadonlyArray<T>, columns: ReadonlyArray<Sortable<T>>
     }
     return turn * (isText(x) || isText(y) ? String(x).localeCompare(String(y), undefined, { numeric: true }) : y - x);
   });
+}
+
+/**
+ * The order of a table's rows while one of them has the focus. It stays then, though the value it sorts by moves, and
+ * new rows come last. React misses the focus that a closing dialog gives back and a focused row that goes away, so this
+ * listens itself and looks again after every change.
+ */
+function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | number>, rows: ReadonlyArray<T>) {
+  const [held, hold] = useState<ReadonlyArray<string | number> | null>(null);
+  const table = useRef<HTMLElement>(null);
+  const order = useRef<ReadonlyArray<string | number>>([]);
+  useEffect(() => {
+    order.current = held ?? idsOf(rows);
+    if (held && !table.current?.contains(document.activeElement)) {
+      hold(null);
+    }
+  }, [held, idsOf, rows]);
+  const body = useCallback((node: HTMLTableSectionElement | null) => {
+    if (!node) {
+      return;
+    }
+    // From one row to the next is a leave and an enter in one go, which keeps the order.
+    const enter = () => hold(order.current);
+    const leave = () => hold(null);
+    table.current = node;
+    node.addEventListener("focusin", enter);
+    node.addEventListener("focusout", leave);
+    return () => {
+      table.current = null;
+      node.removeEventListener("focusin", enter);
+      node.removeEventListener("focusout", leave);
+    };
+  }, []);
+  return { held, body };
 }
 
 /** Sorts a table by its columns. The address names the choice under `param`, and this browser tab remembers it under `memory`. */
@@ -85,18 +119,13 @@ export function useSort<T>(
     </select>
   );
   const now = arranged(rows, columns, sort);
-  // A row under the keyboard stays where it is, though the value it sorts by moves. New rows come last until then.
-  const [held, hold] = useState<ReadonlyArray<string | number> | null>(null);
+  const { held, body } = useHeld((shown) => shown.map(id), now);
   const place = (row: T, index: number) => {
     const at = held?.indexOf(id(row, index)) ?? -1;
     return at < 0 ? Infinity : at;
   };
   const steady = held && sort ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
-  const holding = {
-    onFocus: () => hold((order) => order ?? now.map(id)),
-    onBlur: ({ currentTarget, relatedTarget }: FocusEvent) => !currentTarget.contains(relatedTarget) && hold(null),
-  };
-  return { rows: steady, holding, head, sorted, select };
+  return { rows: steady, body, head, sorted, select };
 }
 
 function classOf<T>({ className, numeric }: Column<T>, row: T) {
@@ -147,7 +176,7 @@ export function Records<T>({
             ))}
           </tr>
         </thead>
-        <tbody {...sort.holding}>
+        <tbody ref={sort.body}>
           {sort.rows.map((row, index) => (
             <tr key={id?.(row) ?? index} data-opens={id?.(row)} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (

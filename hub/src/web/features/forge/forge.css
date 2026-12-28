@@ -1,7 +1,7 @@
 @layer app {
 /* The columns stay where they are while jobs come and go. */
-.jobs th:nth-child(1) { width: 25% }
-.jobs th:nth-child(2) { width: 15% }
+.jobs th:nth-child(1) { width: 24% }
+.jobs th:nth-child(2) { width: 14% }
 .jobs th:nth-child(3) { width: 21% }
 .jobs th:nth-child(4) { width: 14% }
 .jobs th:nth-child(5) { width: 12% }
