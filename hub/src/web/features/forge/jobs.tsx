@@ -678,9 +678,6 @@ function Wait({ job }: { job: Job }) {
   const movable = !!job.pin && !job.bytes && offersAgain({ ...job, pin: null }, devices.filter(({ name }) => name !== job.pin));
   const moving = useMutation({
     mutationFn: async () => {
-      if ((await requests.job(job.id)).state !== "queued") {
-        throw new Error("It no longer waits, so it was not sent again.");
-      }
       const sentTo = await submit(job, null, job.id);
       const undo = async () => {
         await submit(job, job.pin, sentTo);

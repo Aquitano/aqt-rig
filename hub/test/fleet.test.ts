@@ -302,7 +302,7 @@ await test("revoking a named token leaves one issued since for the same ID alone
   assert.equal(store.identify(current), undefined);
 });
 
-await test("a job sent in place of another cancels it, unless the new one is refused or the old one ended", (t) => {
+await test("a job sent in place of a queued one cancels it, unless the new one is refused or a worker took the old one", (t) => {
   const { store, enroll } = hub(t);
   enroll("build");
   store.heartbeat("build", beat(commit));
@@ -312,12 +312,12 @@ await test("a job sent in place of another cancels it, unless the new one is ref
 
   const moved = store.submit({ ...input(), replaces: pinned.id });
   assert.deepEqual([store.getJob(pinned.id).state, moved.state], ["cancelled", "queued"]);
-  assert.throws(() => store.submit({ ...input(), replaces: pinned.id }), /already ended/);
-  assert.equal(store.db.prepare("SELECT count(*) AS jobs FROM jobs").get()?.jobs, 2);
+  assert.throws(() => store.submit({ ...input(), replaces: pinned.id }), /no longer waits/);
 
   assert.equal(store.claim("build", crypto.randomUUID())?.id, moved.id);
-  store.submit({ ...input(), replaces: moved.id });
-  assert.equal(store.getJob(moved.id).state, "cancelling");
+  assert.throws(() => store.submit({ ...input(), replaces: moved.id }), /no longer waits/);
+  assert.equal(store.getJob(moved.id).state, "running");
+  assert.equal(store.db.prepare("SELECT count(*) AS jobs FROM jobs").get()?.jobs, 2);
 });
 
 await test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {

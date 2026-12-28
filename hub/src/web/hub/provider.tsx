@@ -46,7 +46,7 @@ export type Hub = {
   setProject: (name: string | null) => void;
   setQueue: (section: Section | null) => void;
   /** Opens the new job and gives its ID. */
-  submit: (recipe: Recipe, pin?: string | null, /** An unfinished job it takes the place of. */ replaces?: string) => Promise<string>;
+  submit: (recipe: Recipe, pin?: string | null, /** A queued job it takes the place of. */ replaces?: string) => Promise<string>;
   cancel: (id: string) => Promise<void>;
   /** Pauses a machine or lifts the pause, and tells what holds from then on. */
   reserve: (machine: Device) => Promise<string>;
