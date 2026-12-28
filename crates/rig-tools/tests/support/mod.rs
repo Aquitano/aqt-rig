@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -25,9 +25,6 @@ impl Scratch {
         for name in ["home", "repo"] {
             let folder = root.path().join(name);
             fs::create_dir(&folder).unwrap();
-            #[cfg(unix)]
-            fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
         }
         Self { root }
     }
@@ -150,7 +147,7 @@ pub fn proxy() -> (String, Arc<Mutex<Vec<String>>>) {
     let seen = Arc::clone(&asked);
     thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream: TcpStream = stream.unwrap();
+            let mut stream = stream.unwrap();
             if let Some(target) = path_asked(&mut stream) {
                 seen.lock().unwrap().push(target);
                 let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
@@ -168,7 +165,7 @@ pub fn socks_proxy() -> (String, Arc<Mutex<Vec<String>>>) {
     let seen = Arc::clone(&asked);
     thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream: TcpStream = stream.unwrap();
+            let mut stream = stream.unwrap();
             let mut read = |count: u8| {
                 let mut bytes = vec![0; count.into()];
                 stream.read_exact(&mut bytes).map(|()| bytes)
@@ -200,9 +197,7 @@ pub fn listing(folder: &Path) -> Vec<String> {
             let mode = std::os::unix::fs::PermissionsExt::mode(&info.permissions()) & 0o777;
             #[cfg(windows)]
             let mode = 0;
-            if info.is_symlink() {
-                out.push(format!("{name} -> {}", fs::read_link(&path).unwrap().display()));
-            } else if info.is_dir() {
+            if info.is_dir() {
                 out.push(format!("{name}/ {mode:o}"));
                 walk(root, &path, out);
             } else {
