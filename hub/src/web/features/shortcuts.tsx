@@ -3,7 +3,7 @@ import type { Sources } from "../../contract";
 import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
 import { act, dismiss, flipped, mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
-import { entriesIn, follow, isListed, notePress } from "../ui/origin";
+import { entriesIn, follow, isListed, notePress, noteRow } from "../ui/origin";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -31,13 +31,15 @@ function step(scope: Element, by: 1 | -1) {
 
 // When G was pressed, in the time of keyboard events.
 let going = -Infinity;
+// The jobs R sends again now. The hub can take a while to answer, and a second R must not send another.
+const sending = new Set<string>();
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
   const { visit, sources, devices, jobs, workload, now, reserve, submit, setJobId } = useHub();
   const dismissed = useDismissed();
-  // What P, R and E do in the panel of a row, without opening it.
-  const onRow = useEffectEvent((key: string, row: HTMLElement) => {
+  // What P, R and E do in the panel of a row, from the row itself.
+  const onRow = useEffectEvent((key: string, row: HTMLElement, scope: Element) => {
     const id = row.dataset.opens;
     const machine = workload.workers.find((worker) => worker.machine.name === id)?.machine;
     if (key === "p" && machine && !location.hash.startsWith(`#${paths.Agents}`)) {
@@ -50,18 +52,25 @@ export function useShortcuts() {
     if (key === "r" && job.finished !== null && !job.bytes && offersAgain(job, devices)) {
       const rerun = rerunOf(job, jobs);
       if (rerun) {
+        noteRow(row);
         setJobId(rerun.id);
       } else if (heldUp(job, workload.workers)) {
         say("No machine takes it now. Open it with Enter to send it anyway.");
-      } else {
-        act(() => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined).then(() => `Sent ${job.project} · ${job.task} again`));
+      } else if (!sending.has(job.id)) {
+        sending.add(job.id);
+        noteRow(row);
+        act(() =>
+          submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)
+            .then(() => `Sent ${job.project} · ${job.task} again`)
+            .finally(() => sending.delete(job.id)),
+        );
       }
     }
     if (key === "e" && unsettled(jobs, dismissed, now).includes(job)) {
       // The row can go, so the focus moves on before.
-      step(content(), 1);
-      if (document.activeElement === row) {
-        step(content(), -1);
+      step(scope, 1);
+      if (row.contains(document.activeElement)) {
+        step(scope, -1);
       }
       dismiss(job.id);
       say(`Dismissed ${job.project} · ${job.task}`, false, () => dismiss(job.id, false));
@@ -112,8 +121,8 @@ export function useShortcuts() {
       } else {
         const button = over?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
         const row = document.activeElement?.closest<HTMLElement>("[data-opens]");
-        if (!over && row && !event.repeat) {
-          onRow(key, row);
+        if (!button && row && !event.repeat) {
+          onRow(key, row, over ?? content());
         }
         if (!button || event.repeat) {
           return;

@@ -41,7 +41,8 @@ const sameJob = (a: Job, b: Job) => a.project === b.project && a.task === b.task
 
 /** The newest run that passed on the commit of a failed job before it, which hints at a random cause or at the machine. */
 export const passedBefore = (job: Job, jobs: ReadonlyArray<Job>) =>
-  jobs.find((earlier) => earlier.state === "succeeded" && ended(earlier) <= ended(job) && sameRun(earlier, job));
+  // Only the size of a patch is known, so another one could have passed.
+  job.bytes ? undefined : jobs.find((earlier) => earlier.state === "succeeded" && ended(earlier) <= ended(job) && sameRun(earlier, job));
 
 /** The later failure of the same job that somebody dismissed, which settles the earlier ones too, whatever their commit. */
 export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>

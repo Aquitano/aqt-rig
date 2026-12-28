@@ -527,7 +527,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {asks && (
             <li>
-              {off ? "Dismissed on this device." : "Under Needs attention for a day, or until this commit passes."}
+              {off ? "Dismissed on this device." : `Under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
               <button type="button" className="action" data-key="e" onClick={() => dismiss(id, !off)}>
                 {off ? "Undo" : "Dismiss"}
               </button>

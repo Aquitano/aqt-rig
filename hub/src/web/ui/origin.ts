@@ -25,7 +25,14 @@ const origins = new WeakMap<Element, Origin>();
 
 export function notePress(event: MouseEvent) {
   const path = event.composedPath();
-  const entry = entriesIn(document.body).find((one) => path.includes(one.closest("tr") ?? one));
+  note((row) => path.includes(row));
+}
+
+/** Notes a row whose key opens something, as a press on it would. */
+export const noteRow = (row: Element) => note((other) => other === row);
+
+function note(isPressed: (row: Element) => boolean) {
+  const entry = entriesIn(document.body).find((one) => isPressed(one.closest("tr") ?? one));
   const list = entry?.closest("tbody, section, dialog");
   // The entries that lead to another view open no panel.
   const entries = list ? entriesIn(list).filter((one) => !one.dataset.leaves) : [];
