@@ -221,15 +221,6 @@ function Queue({
     () => [...(real?.jobs ?? []).map((j) => `${j.id}:${j.state}`), ...(queues ?? []).map((q) => `${q.project}=${q.count}`)].join(),
     [real?.jobs, queues],
   );
-  const settled = useRef(moved);
-  useEffect(() => {
-    if (settled.current === moved) {
-      return;
-    }
-    settled.current = moved;
-    void client.invalidateQueries({ queryKey: jobKeys.queues });
-  }, [moved, client]);
-
   const failed = history.isError && !history.isFetching;
   // An order, and a filter that finds nothing, go on to older jobs than the ones loaded, up to a few hundred.
   const { hasNextPage, isFetching, fetchNextPage } = history;
@@ -240,6 +231,15 @@ function Queue({
       void fetchNextPage();
     }
   }, [deeper, isFetching, fetchNextPage]);
+  // One read after another. A change must not start a long list over while it is still being read.
+  const settled = useRef(moved);
+  useEffect(() => {
+    if (settled.current === moved || isFetching || deeper) {
+      return;
+    }
+    settled.current = moved;
+    void client.invalidateQueries({ queryKey: jobKeys.queues });
+  }, [moved, isFetching, deeper, client]);
   return (
     <div aria-busy={history.isPending}>
       {failed && (

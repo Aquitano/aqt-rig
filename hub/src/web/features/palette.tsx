@@ -239,7 +239,7 @@ function useEntries(): Array<Entry> {
         setTraceId(session.id);
       },
     })),
-    ...waiting.map(({ machine, project, tasks }) => ({
+    ...waiting.map(({ machine, project, tasks, ignored }) => ({
       key: `approve ${project} ${machine.name}`,
       icon: <Check size={16} />,
       label: `Approve ${project} on ${machine.name}`,
@@ -258,8 +258,9 @@ function useEntries(): Array<Entry> {
           },
           async () => {
             await requests.approve({ id: machine.name, project, approved: false });
+            dismiss(offerOf(machine.name, project), ignored);
             refresh();
-            return `${project} waits for approval on ${machine.name} again`;
+            return ignored ? `${project} is not approved on ${machine.name}` : `${project} waits for approval on ${machine.name} again`;
           },
         ),
     })),

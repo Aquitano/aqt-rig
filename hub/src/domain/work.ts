@@ -39,7 +39,7 @@ export const passedSince = (job: Job, jobs: ReadonlyArray<Job>) =>
 
 /** The later failure of a failed job's commit that somebody dismissed, which settles the earlier ones too. */
 export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) =>
-  jobs.find((later) => hasFailed(later) && dismissed.includes(later.id) && ended(later) > ended(job) && sameRun(later, job));
+  jobs.find((later) => hasFailed(later) && ended(later) > ended(job) && sameRun(later, job) && dismissed.includes(later.id));
 
 /**
  * The jobs that failed in the last day and still ask for somebody, the last to fail first. A failure is settled when it
@@ -229,7 +229,7 @@ export const heldUp = (job: Pick<Job, "project" | "task" | "commit" | "pin">, wo
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 
-/** How long the recent successful runs of a job took in milliseconds, or null with fewer than three to go by. */
+/** How long the last ten successful runs of a job took in milliseconds, with the newest job first in `jobs`, or null with fewer than three to go by. */
 export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>) {
   const runs = jobs
     .flatMap((j) =>
@@ -237,6 +237,7 @@ export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray
         ? [j.finished - j.started]
         : [],
     )
+    .slice(0, 10)
     .toSorted((a, b) => a - b);
   return runs.length < 3 ? null : { median: median(runs), longest: runs.at(-1)! };
 }

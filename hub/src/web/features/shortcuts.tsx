@@ -40,6 +40,7 @@ export function useShortcuts() {
       // Chrome closes every dialog that opened without a press since the last one, such as after a reload. Escape means one.
       if (event.key === "Escape" && over && !event.defaultPrevented && !event.isComposing) {
         event.preventDefault();
+        going = -Infinity;
         if (!event.repeat) {
           over.dispatchEvent(new Event("cancel", { cancelable: true }));
         }

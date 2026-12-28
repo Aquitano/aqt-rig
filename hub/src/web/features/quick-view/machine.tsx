@@ -236,7 +236,18 @@ function useApproval(id: string) {
       // A project just withdrawn is a decision made, not one that waits.
       dismiss(offerOf(id, project), !approved);
       refresh();
-      say(approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}`);
+      if (!approved) {
+        // Its waiting jobs may be cancelled by now, and approving it again would not bring them back.
+        say(`${id} takes no more jobs of ${project}`);
+        return;
+      }
+      say(`Approved ${project} on ${id}`, false, () =>
+        act(async () => {
+          await requests.approve({ id, project, approved: false });
+          refresh();
+          return `${project} waits for approval on ${id} again`;
+        }),
+      );
     },
   });
 }
