@@ -12,14 +12,20 @@
 @media (min-width: 761px) {
   .steady { table-layout: fixed }
   .steady th:first-child { width: 25% }
-  .steady :is(th, td):first-child { padding-right: 4px }
+  .steady :is(th, td):first-child { padding-right: 14px }
   .steady th:last-child { width: 14% }
   .steady .sort { white-space: normal }
-  .steady td:first-child :is(button, small) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .steady td:first-child button { display: block }
+  .steady td:first-child :is(button, small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   /* The row under the mouse or the focus shows its whole name, over the cells beside it. */
   .steady .row:is(:hover, :focus-within) td:first-child > div { position: relative; z-index: 1; width: max-content; min-width: 100%; padding-right: 10px; background: var(--hover) }
   .steady .row:is(:hover, :focus-within) td:first-child :is(button, small) { max-width: none }
 }
+/* A long branch is cut, never the time that tells sessions apart. */
+.steady td:first-child small { display: flex; white-space: nowrap }
+.steady td:first-child small span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.steady td:first-child small time { flex: none }
+.steady small span:not(:empty) + time::before { content: "·"; margin-inline: 5px }
 .records .row:has(button:focus-visible) { background: var(--hover) }
 @media (max-width: 760px) {
   .records { display: block; white-space: normal }
@@ -41,6 +47,13 @@
     font: 12px/1.5 var(--mono); color: var(--muted);
   }
   .records .row button { font-size: 15px }
+  /* What a session shows needs no labels, so each takes two lines. */
+  .steady tbody tr { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 3px 14px }
+  .steady .row button { min-height: 0 }
+  .steady tbody tr:has(.aside) td:first-child { grid-area: 1 / 1 / 2 / -2 }
+  .steady tbody td.aside { grid-area: 1 / 4 }
+  .steady tbody td:not(:first-child, .aside) { color: var(--muted) }
+  .steady tbody td[data-label]::before { display: none }
 }
 
 .timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }

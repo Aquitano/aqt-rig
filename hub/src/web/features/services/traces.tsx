@@ -29,9 +29,11 @@ export function Traces() {
   const names = new Map(turnstash?.data?.byMachine.map((m) => [m.id, m.name]));
   const machines = (s: Session) => s.machineIds.map((id) => names.get(id) ?? id).join(", ") || absent;
   const needle = query.trim().toLowerCase();
-  const sessions = data.sessions.filter((s) =>
-    [s.provider, s.projectKey, s.id, s.gitBranch, machines(s)].join(" ").toLowerCase().includes(needle),
-  );
+  const words = needle.split(/\s+/);
+  const sessions = data.sessions.filter((s) => {
+    const all = [s.provider, s.projectKey, s.id, s.gitBranch, machines(s)].join(" ").toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
   return (
     <>
       <div className="metrics compact">
@@ -79,7 +81,10 @@ export function Traces() {
                 <button type="button" aria-haspopup="dialog">
                   {s.projectKey || s.id.slice(0, 10)}
                 </button>
-                <small>{[s.gitBranch || (s.projectKey && s.id.slice(0, 10)), momentOf(Date.parse(s.startedAt))].filter(Boolean).join(" · ")}</small>
+                <small>
+                  <span>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</span>
+                  <time dateTime={s.startedAt}>{momentOf(Date.parse(s.startedAt))}</time>
+                </small>
               </div>
             ),
           },

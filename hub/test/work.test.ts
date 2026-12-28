@@ -413,7 +413,8 @@ await test("the first error of an output is found among lines that only mention 
 
 await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {
   const log = [...Array.from({ length: 300 }, (_, i) => `line ${i}`), "````", "FAIL conflict"].join("\n");
-  const text = brief({ ...job("Atlas", 1, "failed"), exitCode: 1, log }, { state: "Failed", system: "Ubuntu 26.04" });
+  const text = brief({ ...job("Atlas", 1, "failed"), exitCode: 1, log }, { state: "Failed", system: "Ubuntu 26.04", notes: ["Another commit passed."] });
+  assert.match(text, /fix it\.\nAnother commit passed\.\n\n- Project/);
   assert.match(text, /- Machine: Atlas \(Ubuntu 26\.04\)\n- Result: Failed, exit code 1\n/);
   assert.match(text, /Last 200 lines/);
   assert.ok(text.endsWith("\n````\nFAIL conflict\n`````\n"));

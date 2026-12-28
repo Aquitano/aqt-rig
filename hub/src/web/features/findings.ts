@@ -71,12 +71,13 @@ export function remedy(finding: Finding, machine: Device): Remedy | null {
     };
   }
   if (code === "offline") {
+    const worker =
+      os === "windows"
+        ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json"`
+        : "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json";
     return {
-      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, see" : "See"} whether its worker runs. This command is for a worker that Rig installed.`,
-      run:
-        os === "windows"
-          ? String.raw`& "$HOME\.local\share\argus\argus-worker.exe" --config "$HOME\.config\argus\rig-worker.json" service status`
-          : "~/.local/share/argus/argus-worker --config ~/.config/argus/rig-worker.json service status",
+      next: `${aliveSince(host) === null ? "Wake the machine. If it is on, the" : "The"} first command shows whether its worker runs, and the second starts it. Both are for a worker that Rig installed.`,
+      run: ["status", "install"].map((command) => `${worker} service ${command}`).join("\n"),
     };
   }
   if (code === "disk-below-reserve") {

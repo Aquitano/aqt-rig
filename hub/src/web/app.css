@@ -494,7 +494,7 @@ body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px); bottom: 84px; w
 /* On a wide screen always at the top: in the bar of the view, or beside the open panel. */
 @media (min-width: 1001px) {
   body:not(:has(dialog.sheet[open])) .toast { inset: 13px 84px auto auto; transform: none; padding-block: 7px }
-  body:has(dialog.sheet[open]:not(.wide)) .toast { inset: 13px 656px auto auto; max-width: min(440px, 100vw - 668px - var(--side)); transform: none }
+  body:has(dialog.sheet[open]:not(.wide)) .toast { inset: 13px 656px auto auto; max-width: min(560px, 100vw - 668px - var(--side)); transform: none }
 }
 @media (min-width: 1300px) {
   body:has(dialog.sheet.wide[open]):not(:has(dialog.sheet[open]:not(.wide))) .toast { inset: 13px 916px auto auto; max-width: max(240px, 100vw - 928px - var(--side)); transform: none }
@@ -620,7 +620,6 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .services button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 14px; gap: 3px 10px; padding-block: 10px }
   .services span:last-of-type { grid-area: 2 / 2 / 3 / 4; margin: 0; font-size: var(--fs-s) }
   .services svg:last-child { grid-area: 1 / 4 / 3 / 5 }
-  .activity .heat { grid-template-columns: 118px minmax(0, 1fr) 36px }
   .activity .heat .ticks { gap: 0 }
   .vitals > div:not(.vital-disk) small { display: none }
   dialog.sheet, dialog.sheet.wide { width: 100vw; border: 0 }

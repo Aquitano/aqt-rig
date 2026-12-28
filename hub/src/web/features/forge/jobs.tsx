@@ -160,7 +160,11 @@ export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyA
   const settled =
     hasFailed(job) &&
     (passedSince(job, jobs) ? "passed since" : (dismissed.includes(job.id) || dismissedSince(job, jobs, dismissed)) && "dismissed");
-  return settled ? { label: `${label} · ${settled}`, tone: "muted" } : { label, tone };
+  if (settled) {
+    return { label: `${label} · ${settled}`, tone: "muted" };
+  }
+  // Amber as under Needs attention, once another commit has passed.
+  return { label, tone: hasFailed(job) && overtakenBy(job, jobs) ? "amber" : tone };
 }
 
 function State({ job }: { job: Job }) {
@@ -539,7 +543,7 @@ export function JobDialog({ id }: { id: string }) {
         </ul>
       )}
       {(failed || job.error) && (
-        <div className={failed ? "callout red" : "callout amber"}>
+        <div className={failed && stands.tone !== "amber" ? "callout red" : "callout amber"}>
           <Warning size={18} />
           <div>
             <p>
@@ -568,7 +572,12 @@ export function JobDialog({ id }: { id: string }) {
                 className="action tw:ml-auto"
                 shortcut="c"
                 label="Copy for agent"
-                text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed })}
+                text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed,
+                  notes: [
+                    pass ? `Commit ${pass.commit} of the same job passed later, so check first whether the cause is already fixed there.` : "",
+                    usual ? `It usually takes ${span(usual.median)}, so it probably hung.` : "",
+                  ].filter(Boolean),
+                })}
               />
             )}
             <CopyButton text={job.log} label="Copy log" />

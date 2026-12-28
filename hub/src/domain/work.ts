@@ -49,9 +49,11 @@ export const dismissedSince = (job: Job, jobs: ReadonlyArray<Job>, dismissed: Re
  */
 export function overtakenBy(job: Job, jobs: ReadonlyArray<Job>) {
   const runs = jobs.filter((other) => sameJob(other, job));
-  const firstTried = (commit: string) => Math.min(...runs.flatMap((run) => (run.commit === commit ? [run.created] : [])));
-  const since = Math.min(firstTried(job.commit), job.created);
-  return runs.find((run) => run.state === "succeeded" && !run.bytes && run.commit !== job.commit && firstTried(run.commit) > since);
+  const firstTried = new Map([[job.commit, job.created]]);
+  for (const { commit, created } of runs) {
+    firstTried.set(commit, Math.min(created, firstTried.get(commit) ?? Infinity));
+  }
+  return runs.find((run) => run.state === "succeeded" && !run.bytes && firstTried.get(run.commit)! > firstTried.get(job.commit)!);
 }
 
 /** Whether a job ran clearly longer than its passes do, so a longer limit would not have helped. */
