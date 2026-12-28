@@ -484,7 +484,6 @@ fn a_draining_worker_does_not_overwrite_an_active_job_with_a_refusal() {
             claims += 1;
             return match claims {
                 1 => Answer::Json(job.clone()),
-                // Leave a pending claim for the next heartbeat, where replacement is observed.
                 2 | 3 => Answer::Status(503, "", String::new()),
                 _ => Answer::Json(job.clone()),
             };
@@ -503,8 +502,10 @@ fn a_draining_worker_does_not_overwrite_an_active_job_with_a_refusal() {
     fs::write(&binary, "old").unwrap();
     let worker = machine.start(setup);
     hub.wait("the running job", is_running);
-    // Let the first claim's retry finish and leave its pending assignment in the worker.
-    thread::sleep(Duration::from_secs(1));
+    // The next try of the third claim gets the job that runs.
+    hub.wait("the third claim", |seen| {
+        (seen.iter().filter(|request| request.is("claim")).count() >= 3).then_some(())
+    });
     fs::write(machine.home().join("new"), "new").unwrap();
     fs::rename(machine.home().join("new"), &binary).unwrap();
     hub.wait("the active duplicate refusal", |_| {

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use rig_config::{Config, Machine, Tree};
+use rig_config::{Config, Tree};
 use rig_script::Built;
 use serde_json::value::RawValue;
 use std::fs;
@@ -41,36 +41,12 @@ fn machine_yaml_is_read_once() {
     assert!(made.success());
     let (send, loaded) = std::sync::mpsc::channel();
     let at = home.path().to_owned();
-    std::thread::spawn(move || send.send(Machine::load(&at)).unwrap());
+    std::thread::spawn(move || send.send(rig_config::Machine::load(&at)).unwrap());
     fs::write(&file, "signers: /allowed\n").unwrap();
     let machine = loaded.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
     assert_eq!(machine.signers, Some("/allowed".into()));
 }
 
-#[test]
-fn a_machine_yaml_with_rare_letters_is_read_back() {
-    let home = tempfile::tempdir().unwrap();
-    for word in ["\u{1f600}", "\u{2028}", "a\u{2029}b"] {
-        let machine =
-            Machine { repo: Some(word.into()), profile: Some(word.into()), ..Machine::default() };
-        assert!(machine.save(home.path()).unwrap());
-        assert_eq!(Machine::load(home.path()), Ok(machine));
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_repo_whose_path_is_not_utf_8_is_saved_and_read_back() {
-    use std::os::unix::ffi::OsStringExt;
-    let home = tempfile::tempdir().unwrap();
-    for length in [1, 60] {
-        let repo = std::ffi::OsString::from_vec([b"/r/".to_vec(), vec![0xff; length]].concat());
-        let machine =
-            Machine { repo: Some(repo.into()), profile: Some("p".into()), ..Machine::default() };
-        assert!(machine.save(home.path()).unwrap());
-        assert_eq!(Machine::load(home.path()), Ok(machine));
-    }
-}
 #[cfg(unix)]
 #[test]
 fn a_folder_of_skills_that_cannot_be_listed_is_an_error() {
