@@ -118,4 +118,15 @@ jobs:
           ARGUS_WORKER: ${{ github.workspace }}/target/release/argus-worker
       - run: mise run observer
       - run: docker build --target hub hub
+      # Without a start period Docker runs the first health check after 30 seconds.
+      - name: Start the hub the way its README does
+        run: |
+          mkdir settings
+          openssl rand -hex 32 > settings/proxy.secret
+          printf '{}\n' > settings/settings.json
+          docker compose build
+          timeout 20 docker compose up -d --wait
+          docker compose down -v
+          rm -r settings
+        working-directory: hub
       - run: docker build --target gateway hub
