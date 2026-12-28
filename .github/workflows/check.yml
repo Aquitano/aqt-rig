@@ -93,6 +93,12 @@ jobs:
           install_args: rust node
       - run: cargo fmt --check
       - run: node scripts/check-contracts.ts
+      - name: Package the Hub as a release does, with empty workers
+        run: |
+          mkdir -p bin/argus
+          touch bin/argus/argus-worker-{linux,mac}_{amd64,arm64} bin/argus/argus-worker-windows_{amd64,arm64}.exe
+          bash scripts/argus-release.sh v0.0.0 bin/argus
+          test "$(docker compose -f bin/argus/argus-compose.yaml config --images)" = "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/argus:v0.0.0"
 
   hub:
     runs-on: ubuntu-24.04
