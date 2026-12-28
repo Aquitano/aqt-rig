@@ -104,6 +104,26 @@ const routeTree = root.addChildren([
   moved("/agents", "Agents"),
 ]);
 
+// The router puts back how far something was scrolled by its place in the document. Each panel lies in the same place, so
+// what scrolls in one gets a name of its own, and the next one opens at its top.
+let scrolled = 0;
+const opened = Date.now();
+const seen = new WeakSet<EventTarget>();
+window.addEventListener(
+  "scroll",
+  ({ target }) => {
+    if (!target || seen.has(target)) {
+      return;
+    }
+    seen.add(target);
+    const inside = [...document.querySelectorAll<HTMLElement>("dialog[open] *")].find((element) => element === target);
+    if (inside) {
+      inside.dataset.scrollRestorationId = `${opened}-${++scrolled}`;
+    }
+  },
+  true,
+);
+
 export const router = createRouter({
   routeTree,
   history: createHashHistory(),

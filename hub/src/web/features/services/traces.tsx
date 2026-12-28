@@ -81,7 +81,7 @@ export function Traces() {
             label: "Project",
             by: (s) => s.projectKey,
             cell: (s) => (
-              <div data-whole={[s.projectKey, s.gitBranch].filter(Boolean).join(" · ")} ref={(cell) => markCut(cell)}>
+              <div data-whole={[s.projectKey, s.gitBranch, momentOf(Date.parse(s.startedAt))].filter(Boolean).join(" · ")} ref={(cell) => markCut(cell)}>
                 <button type="button" aria-haspopup="dialog">
                   {s.projectKey || "No project"}
                 </button>

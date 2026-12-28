@@ -9,6 +9,7 @@ import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, S
 import { stateOf } from "./forge/jobs";
 import { cause, presentation } from "./findings";
 import { useIssues } from "./issues";
+import { withdrawn } from "./quick-view/machine";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
 import { jobStates, severities } from "./words";
@@ -282,7 +283,7 @@ function useEntries(): Array<Entry> {
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
-        note: held ? "" : pause ? "Paused by itself now. This holds it until you resume" : "Running jobs finish first",
+        note: held ? "" : pause ? "Already paused by itself. This keeps it so" : "Running jobs finish first",
         typed: true,
         go: () => act(() => reserve(machine), () => reserve(flipped(machine))),
       };
@@ -329,7 +330,7 @@ function useEntries(): Array<Entry> {
               await requests.approve({ id: machine.name, project, approved: false });
               dismiss(offerOf(machine.name, project));
               refresh();
-              return `${machine.name} takes no more jobs of ${project}`;
+              return withdrawn(machine.name, project);
             },
             async () => {
               await requests.approve({ id: machine.name, project, approved: true });

@@ -13,11 +13,13 @@ export type Column<T> = {
   cell: (row: T) => ReactNode;
   /** Makes the column sortable: numbers start with the highest, names with A. */
   by?: (row: T) => Key;
+  /** Starts with the lowest number instead, because that one matters most. */
+  low?: boolean;
   className?: string | ((row: T) => string);
   numeric?: boolean;
 };
 
-type Sortable<T> = { label: string; by?: (row: T) => Key };
+type Sortable<T> = Pick<Column<T>, "label" | "by" | "low">;
 
 export function isText<T>(value: T | string): value is string {
   return typeof value === "string";
@@ -25,7 +27,7 @@ export function isText<T>(value: T | string): value is string {
 
 /** The rows in the order the operator picked: a column's label, with a minus in front for the reverse. */
 function arranged<T>(rows: ReadonlyArray<T>, columns: ReadonlyArray<Sortable<T>>, sort: string) {
-  const by = columns.find(({ label }) => label === sort.replace(/^-/, ""))?.by;
+  const { by, low } = columns.find(({ label }) => label === sort.replace(/^-/, "")) ?? {};
   if (!by) {
     return rows;
   }
@@ -35,31 +37,45 @@ function arranged<T>(rows: ReadonlyArray<T>, columns: ReadonlyArray<Sortable<T>>
     if (x === null || y === null) {
       return Number(x === null) - Number(y === null);
     }
-    return turn * (isText(x) || isText(y) ? String(x).localeCompare(String(y), undefined, { numeric: true }) : y - x);
+    return turn * (isText(x) || isText(y) ? String(x).localeCompare(String(y), undefined, { numeric: true }) : low ? x - y : y - x);
   });
 }
 
+type Order = ReadonlyArray<string | number>;
+
 /**
- * The order of a table's rows while one of them has the focus. It stays then, though the value it sorts by moves, and
- * new rows come last. React misses the focus that a closing dialog gives back and a focused row that goes away, so this
- * listens itself and looks again after every change.
+ * The order of a table's rows while the mouse is over them, so a click reaches the row it was meant for, and of a sorted
+ * table while one of them has the focus. It stays then, though the value it sorts by moves, and new rows come last. React
+ * misses the focus that a closing dialog gives back and a focused row that goes away, so this listens itself and looks
+ * again after every change.
  */
-function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | number>, rows: ReadonlyArray<T>) {
-  const [held, hold] = useState<ReadonlyArray<string | number> | null>(null);
+function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => Order, rows: ReadonlyArray<T>, sort: string, filling: boolean) {
+  const [focused, hold] = useState<Order | null>(null);
+  const [pointed, point] = useState<{ sort: string; ids: Order } | null>(null);
+  const selected = sort ? focused : null;
+  const held = pointed?.sort === sort ? pointed.ids : selected;
   const table = useRef<HTMLElement>(null);
-  const order = useRef<ReadonlyArray<string | number>>([]);
+  const order = useRef<{ sort: string; ids: Order; filling: boolean }>({ sort, ids: [], filling });
   const pressed = useRef(false);
   useEffect(() => {
-    order.current = held ?? idsOf(rows);
-    if (held && !pressed.current && !table.current?.contains(document.activeElement)) {
+    order.current = { sort, ids: held ?? idsOf(rows), filling };
+    if (focused && !pressed.current && !table.current?.contains(document.activeElement)) {
       hold(null);
     }
-  }, [held, idsOf, rows]);
+  }, [focused, held, idsOf, rows, sort, filling]);
   const body = useCallback((node: HTMLTableSectionElement | null) => {
     if (!node) {
       return;
     }
-    const enter = () => hold(order.current);
+    const enter = () => hold(order.current.ids);
+    const over = ({ pointerType }: PointerEvent) => {
+      const { filling: more, ...shown } = order.current;
+      if (pointerType === "mouse" && !more) {
+        point((before) => (before?.sort === shown.sort ? before : shown));
+      }
+    };
+    // Whoever goes on with the keyboard wants to see what it did, wherever the mouse rests.
+    const away = () => point(null);
     // Between two rows the focus is nowhere for a moment, and a press on a cell takes it away before the click. An order
     // let go then would move the row away from under the click.
     const leave = () =>
@@ -83,6 +99,9 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
     node.addEventListener("keydown", key);
     node.addEventListener("focusin", enter);
     node.addEventListener("focusout", leave);
+    node.addEventListener("pointermove", over);
+    node.addEventListener("pointerleave", away);
+    window.addEventListener("keydown", away, true);
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("pointercancel", up, true);
@@ -91,12 +110,15 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
       node.removeEventListener("keydown", key);
       node.removeEventListener("focusin", enter);
       node.removeEventListener("focusout", leave);
+      node.removeEventListener("pointermove", over);
+      node.removeEventListener("pointerleave", away);
+      window.removeEventListener("keydown", away, true);
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", up, true);
     };
   }, []);
-  return { held, body };
+  return { held, selected: selected !== null, body };
 }
 
 /** Sorts a table by its columns. The address names the choice under `param`, and this browser tab remembers it under `memory`. */
@@ -106,6 +128,8 @@ export function useSort<T>(
   memory: string,
   id: (row: T, index: number) => string | number,
   param: "sort" | "order" | "jobs" = "sort",
+  /** While more rows are being read, their order does not hold under the mouse. */
+  filling = false,
 ) {
   const labels = columns.flatMap(({ label, by }) => (by ? [label] : []));
   const [sort, setSort] = useFilter(
@@ -114,13 +138,13 @@ export function useSort<T>(
     "",
     (value): value is string => isText(value) && (value === "" || labels.includes(value.replace(/^-/, ""))),
   );
-  const numbers = (label: string) => {
-    const by = columns.find((column) => column.label === label)?.by;
-    return !rows.some((row) => isText(by?.(row)));
+  const falls = (label: string) => {
+    const { by, low } = columns.find((column) => column.label === label) ?? {};
+    return !low && !rows.some((row) => isText(by?.(row)));
   };
   /** What `aria-sort` says of a column. */
   const sorted = (label: string) =>
-    sort.replace(/^-/, "") !== label ? undefined : numbers(label) === sort.startsWith("-") ? "ascending" : "descending";
+    sort.replace(/^-/, "") !== label ? undefined : falls(label) === sort.startsWith("-") ? "ascending" : "descending";
   const head = (label: string) => {
     if (!labels.includes(label)) {
       return label;
@@ -148,14 +172,14 @@ export function useSort<T>(
     </select>
   );
   const now = arranged(rows, columns, sort);
-  const { held, body } = useHeld((shown) => shown.map(id), now);
+  const { held, selected, body } = useHeld((shown) => shown.map(id), now, sort, filling);
   const place = (row: T, index: number) => {
     const at = held?.indexOf(id(row, index)) ?? -1;
     return at < 0 ? Infinity : at;
   };
-  const steady = held && sort ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
+  const steady = held ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
   /** Whether the rows are not in the order the head names, because one of them is selected. */
-  const waits = steady.some((row, i) => row !== now[i]);
+  const waits = selected && steady.some((row, i) => row !== now[i]);
   return { rows: steady, body, head, sorted, select, waits };
 }
 

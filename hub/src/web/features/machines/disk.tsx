@@ -43,6 +43,7 @@ export function Disk() {
             {
               label: "Free",
               by: (m) => m.free,
+              low: true,
               numeric: true,
               className: (m) => (m.free < m.reserve ? "amber" : ""),
               cell: (m) => `${capacity(m.free)} of ${capacity(m.total)}`,

@@ -228,6 +228,9 @@ function Forge({ m }: { m: Device }) {
   );
 }
 
+/** The hub keeps the approval. That nobody wants to be asked again is known only here. */
+export const withdrawn = (id: string, project: string) => `${id} takes no more jobs of ${project}. Other devices list it as waiting for approval`;
+
 function useApproval(id: string) {
   const { refresh } = useHub();
   return useMutation({
@@ -236,7 +239,7 @@ function useApproval(id: string) {
       // A project just withdrawn is a decision made, not one that waits.
       dismiss(offerOf(id, project), !approved);
       refresh();
-      say(approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}`, false, () =>
+      say(approved ? `Approved ${project} on ${id}` : withdrawn(id, project), false, () =>
         act(async () => {
           await requests.approve({ id, project, approved: !approved });
           dismiss(offerOf(id, project), false);

@@ -93,10 +93,12 @@ export function keepPlace(inside: Element) {
   pressed = (dialog && originOf(dialog)) ?? null;
 }
 
-/** What the entry opens that a dialog belongs to. */
+/** The row or card a dialog belongs to. One that the list has drawn anew is found by what it opens. */
 export function placeOf(dialog: HTMLElement) {
   const origin = originOf(dialog);
-  return origin && opens(origin.entries[origin.at]);
+  const own = origin?.entries[origin.at];
+  const entry = own?.isConnected ? own : own && alike(dialog, opens(own) ?? "").at(0);
+  return entry?.closest("tr") ?? entry;
 }
 
 /** Where focus goes when a dialog closes: to its own entry, or to the next one when that left the list. */

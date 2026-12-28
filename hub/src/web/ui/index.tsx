@@ -110,7 +110,6 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
-  const mark = useRef<HTMLStyleElement>(null);
   // A layout effect cleans up while the dialog is still in the document. Only then does close() return focus to
   // the control that opened it.
   useLayoutEffect(() => {
@@ -148,10 +147,9 @@ export function Dialog({
   }, []);
   // Marks its entry in the list behind it, also when J and K go on. An entry can stand for another run after a while.
   useEffect(() => {
-    const own = placeOf(ref.current!) ?? shows;
-    if (own) {
-      mark.current!.textContent = `[data-opens="${CSS.escape(own)}"] { --marked: var(--blue); background: var(--current) }`;
-    }
+    const place = placeOf(ref.current!);
+    place?.toggleAttribute("data-marked", true);
+    return () => void place?.toggleAttribute("data-marked", false);
   }, [children, shows]);
   return (
     <dialog
@@ -174,7 +172,6 @@ export function Dialog({
       }}
     >
       {children}
-      <style ref={mark} />
     </dialog>
   );
 }

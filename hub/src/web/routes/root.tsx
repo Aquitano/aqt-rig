@@ -22,7 +22,7 @@ import {
   useBackCloses,
   useConnection,
   useHub,
-  useNotice,
+  useNotices,
   usePanel,
   usePreference,
   useTheme,
@@ -83,25 +83,29 @@ function Dialogs() {
   );
 }
 
-/** What an action from the search did. A popover, so it also shows over an open panel. */
-function Notice() {
-  const notice = useNotice();
-  if (!notice) {
+/** What the last actions did. A popover, so it also shows over an open panel. */
+function Notices() {
+  const notices = useNotices();
+  if (!notices.length) {
     return null;
   }
-  const text = (
-    <p key={notice.text} ref={(element) => element?.showPopover()} popover="manual" role="status" className={notice.bad ? "toast red" : "toast"}>
-      {notice.text}
-      {notice.undo && (
-        <button type="button" onClick={undoNotice}>
-          Undo
-        </button>
-      )}
-    </p>
+  const texts = (
+    <div ref={(element) => element?.showPopover()} popover="manual" role="status" className="toast">
+      {notices.map((notice) => (
+        <p key={notice.text} className={notice.bad ? "red" : undefined}>
+          {notice.text}
+          {notice.undo && (
+            <button type="button" onClick={() => undoNotice(notice)}>
+              Undo
+            </button>
+          )}
+        </p>
+      ))}
+    </div>
   );
-  // The browser lets nobody press what lies outside an open panel, so there the button goes into it.
-  const over = notice.undo && [...document.querySelectorAll("dialog[open]")].at(-1);
-  return over ? createPortal(text, over) : text;
+  // The browser lets nobody press what lies outside an open panel, so there the buttons go into it.
+  const over = notices.some(({ undo }) => undo) && [...document.querySelectorAll("dialog[open]")].at(-1);
+  return over ? createPortal(texts, over) : texts;
 }
 
 /** What to check when the hub has not answered once since the page opened. */
@@ -240,7 +244,7 @@ function Frame() {
         </div>
       </main>
       <Dialogs />
-      <Notice />
+      <Notices />
     </div>
   );
 }

@@ -12,10 +12,12 @@ export type Panel = (typeof panels)[number];
 export const isPanel = (view: string): view is Panel => panels.some((panel) => panel === view);
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
+export type Notice = { text: string; bad: boolean; undo?: () => void; until: number };
+
 type Session = {
   panel: Panel | null;
-  /** What an action from the search did, or why it failed. */
-  notice: { text: string; bad: boolean; undo?: () => void; until: number } | null;
+  /** What the last action did, or why it failed, after the earlier ones that can still be undone. */
+  notices: ReadonlyArray<Notice>;
   revision: number;
   /** A badge the operator chose that the hub has not confirmed yet, by machine. It shows at once, in every view. */
   badges: Record<string, { choice: BadgeChoice | null }>;
@@ -24,7 +26,7 @@ type Session = {
 // What this tab holds besides the hub's answers.
 export const useSession = create<Session>(() => ({
   panel: null,
-  notice: null,
+  notices: [],
   revision: 0,
   badges: {},
 }));
@@ -56,11 +58,14 @@ export function waits(run: () => void) {
   return waiting !== null;
 }
 
+/** The messages whose action can still be undone. The next message must not take that away. */
+const undoable = () => useSession.getState().notices.filter(({ undo, until }) => undo && until > Date.now());
+
 // Connect may hold a token the hub cannot show again, so it asks before Back closes it, and stays through any other move.
 // What an earlier action said would read as an answer to the next one.
 export function setPanel(panel: Panel | null) {
   if (!panel || !waits(() => setPanel(panel))) {
-    useSession.setState(panel ? { panel, notice: null } : { panel });
+    useSession.setState(panel ? { panel, notices: undoable() } : { panel });
   }
 }
 
@@ -72,16 +77,18 @@ export function toggleSearch() {
 }
 
 /** Says for a moment what became of an action whose result may be out of sight. */
-export const say = (text: string, bad = false, undo?: () => void) => useSession.setState({ notice: { text, bad, undo, until: Date.now() + (bad || undo ? 9000 : 4000) } });
+export const say = (text: string, bad = false, undo?: () => void) =>
+  useSession.setState({
+    notices: [...undoable().filter((notice) => notice.text !== text).slice(-2), { text, bad, undo, until: Date.now() + (bad || undo ? 9000 : 4000) }],
+  });
 
-/** Shows the message again once a panel opened or closed, because its button must lie in the topmost one. */
-export const carryNotice = () => useSession.setState(({ notice }) => (notice?.undo ? { notice: { ...notice } } : {}));
+/** Shows the messages again once a panel opened or closed, because their buttons must lie in the topmost one. */
+export const carryNotice = () => useSession.setState(({ notices }) => (notices.some(({ undo }) => undo) ? { notices: [...notices] } : {}));
 
-/** Takes back what the message tells of, and the message with it. */
-export function undoNotice() {
-  const { notice } = useSession.getState();
-  useSession.setState({ notice: null });
-  notice?.undo?.();
+/** Takes back what a message tells of, and the message with it. */
+export function undoNotice(notice: Notice) {
+  useSession.setState(({ notices }) => ({ notices: notices.filter((other) => other !== notice) }));
+  notice.undo?.();
 }
 
 /** Runs an action that has no view of its own to answer in, and says for a moment what became of it. */
@@ -92,16 +99,17 @@ export function act(run: () => Promise<string>, undo?: () => Promise<string>) {
   );
 }
 
-export function useNotice() {
-  const notice = useSession((state) => state.notice);
+export function useNotices() {
+  const notices = useSession((state) => state.notices);
   useEffect(() => {
-    if (!notice) {
+    if (!notices.length) {
       return;
     }
-    const timer = setTimeout(() => useSession.setState({ notice: null }), notice.until - Date.now());
+    const next = Math.min(...notices.map(({ until }) => until));
+    const timer = setTimeout(() => useSession.setState({ notices: notices.filter(({ until }) => until > next) }), next - Date.now());
     return () => clearTimeout(timer);
-  }, [notice]);
-  return notice;
+  }, [notices]);
+  return notices;
 }
 
 export const closeSearch = () => useSession.setState(({ panel }) => ({ panel: panel === "Search" ? null : panel }));

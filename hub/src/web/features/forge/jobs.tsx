@@ -47,7 +47,7 @@ export const ran = ({ started, finished }: Job, now: number) => elapsed(started,
 
 /** That a failed job runs again, for its entry in a list and its panel. */
 export const again = (rerun: Job, now: number) =>
-  rerun.started === null ? "It is queued again." : `It runs again, for ${ran(rerun, now)} so far.`;
+  rerun.started === null ? "Another run of it is queued." : `Another run of it is under way, for ${ran(rerun, now)} so far.`;
 
 // The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
 function Ago({ at }: { at: number }) {
@@ -67,6 +67,7 @@ export function Jobs({
   project,
   memory,
   limit,
+  filling,
 }: {
   list: ReadonlyArray<Job>;
   /** Which list this is, because each keeps its own sort order. */
@@ -77,6 +78,8 @@ export function Jobs({
   empty?: ReactNode;
   /** Shows only the first ones, in the order picked for all of them. */
   limit?: number;
+  /** Whether older jobs are being read into the list. */
+  filling?: boolean;
 }) {
   const { setJobId, now, jobs, workload } = useHub();
   const sort = useSort(
@@ -92,6 +95,7 @@ export function Jobs({
     `jobs:${memory}`,
     (j) => j.id,
     memory === "recent" ? "sort" : "jobs",
+    filling,
   );
   if (!list.length) {
     return (
@@ -267,6 +271,7 @@ function Queue({
         memory={project ?? "queue"}
         list={list}
         project={project}
+        filling={deeper}
         empty={history.isPending || failed ? null : match ? (
           <p className="empty">{deeper ? "Looking through older jobs…" : `No job${section === "All" ? "" : ` under ${section}`} matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
         ) : undefined}
@@ -352,7 +357,7 @@ export function QueueDialog({
 
 const advice = new Map<Job["state"], string>([
   ["failed", "Fix it and send the new commit, or give it to an agent with Copy for agent. If it looks random, run this one again."],
-  ["timed-out", "Read where the output stops. If it only needs longer, raise the timeout of the job in the worker config."],
+  ["timed-out", "Read where the output stops. If it only needs longer, raise that limit."],
   ["lost", "Its worker went away while it ran. Check the machine, then run it again."],
 ]);
 
@@ -423,9 +428,11 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [reruns]);
   const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
-  const stuck = usual && `Runs that passed took about ${span(usual.median)}, so this one probably hung. Read where the output stops, then run it again.`;
-  const known = !!job && usualRun(job, jobs, 1) !== null;
-  const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.${known ? "" : " No recent run passed that shows how long it takes."}` : "";
+  const stuck = usual && "It probably hung. Read where the output stops, then run it again.";
+  const passes = job?.state === "timed-out" ? usualRun(job, jobs, 1) : null;
+  const limit =
+    job?.state === "timed-out" &&
+    ` ${passes ? `Runs that passed took about ${span(passes.median)}.` : "No recent run passed that shows how long it takes."}${job.worker ? ` The limit is in the worker config on ${job.worker}, usually ~/.config/argus/rig-worker.json.` : ""}`;
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
@@ -440,7 +447,7 @@ export function JobDialog({ id }: { id: string }) {
     !passed &&
     (pass
       ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
-      : (stuck ?? advice.get(job.state)?.concat(limit)));
+      : (stuck ?? advice.get(job.state)));
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
   const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
   useEffect(() => {
@@ -574,6 +581,7 @@ export function JobDialog({ id }: { id: string }) {
           <div>
             <p>
               {job.error ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
+              {limit}
               {culprit && " The first line that reads like an error:"}
             </p>
             {culprit && <Code>{culprit}</Code>}
