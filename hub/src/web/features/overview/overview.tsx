@@ -1,11 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { Anvil, Bars, Bot, Clock, Monitor, Network, Plus, Warning, type Icon } from "../../ui/icons";
 import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, reportState, rigStatus, total, usage, type Device } from "../../../domain/fleet";
+import { firstError } from "../../../domain/brief";
 import { hasFailed, takers, unsettled } from "../../../domain/work";
-import { paths, useHub, useDismissed, type Page } from "../../hub";
+import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
@@ -18,11 +20,22 @@ import { holdOf, named, reportStates, severities, syncStates, type Word } from "
 
 const preview = 12;
 
+/** The line of a failed job's output that says what went wrong. An ended job keeps its output, so it is read once. */
+function ErrorLine({ id }: { id: string }) {
+  const { data } = useQuery({
+    queryKey: ["forge", "error", id],
+    queryFn: async ({ signal }) => firstError((await requests.job(id, undefined, signal)).log) ?? "",
+    staleTime: Infinity,
+  });
+  return data && <span className="error-line">{data}</span>;
+}
+
 function Attention() {
-  const { devices, now, jobs, visit } = useHub();
+  const { devices, now, jobs, visit, open } = useHub();
   const issues = useIssues();
   const dismissed = useDismissed();
   const away = unsettled(jobs, [], now).filter((job) => dismissed.includes(job.id)).length;
+  const ignoring = devices.filter((m) => m.ignored.length);
   const [all, showAll] = useState(false);
   const firstHidden = useRef<HTMLButtonElement>(null);
   // A button for a single hidden row would take that row's place.
@@ -43,6 +56,11 @@ function Attention() {
               {away} dismissed
             </button>
           )}
+          {ignoring.length > 0 && (
+            <button type="button" onClick={() => open(ignoring.length > 1 ? "Telemetry" : ignoring[0])}>
+              {total(ignoring, (m) => new Set(m.ignored.map((offer) => offer.project)).size)} ignored
+            </button>
+          )}
         </small>
       </div>
       {!issues.length && (
@@ -51,7 +69,7 @@ function Attention() {
           Nothing needs you right now
         </p>
       )}
-      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, leaves, opens, go }, i) => (
+      {issues.slice(0, shown).map(({ key, severity, icon: Icon, machine, who, label, message, since, age, leaves, opens, failed, go }, i) => (
         <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" data-leaves={leaves} data-opens={opens} onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
@@ -62,9 +80,9 @@ function Attention() {
             {who}
           </strong>
           <span>
-            <b>{label}</b> {message}
+            <b>{label}</b> {message} {failed && opens && <ErrorLine id={opens} />}
           </span>
-          <small>{since !== undefined && ago(now, since)}</small>
+          <small>{since === undefined ? age : ago(now, since)}</small>
           <ChevronRight size={14} />
         </button>
       ))}

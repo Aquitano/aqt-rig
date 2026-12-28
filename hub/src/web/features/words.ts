@@ -40,12 +40,15 @@ export const blocks = {
 } satisfies Record<Block, string>;
 
 /** A queued job's wait in a few words, for a list. */
-export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word {
+export function waitWord(job: Job, workers: ReadonlyArray<Worker>): Word & { reason: string } {
   const offers = takers(job, workers);
   if (!offers.length) {
-    return word(job.pin ? `${job.pin} does not offer it` : "No machine offers it", "amber");
+    return { ...word("Cannot start", "amber"), reason: job.pin ? `${job.pin} does not offer it` : "No machine offers it" };
   }
-  return word(offers.length === 1 ? `Waits for ${offers[0].worker.machine.name}` : `First free of ${offers.length}`, "muted");
+  const [{ worker: { machine } }] = offers;
+  return offers.length === 1
+    ? { ...word(machine.name, "muted"), reason: `Waits for ${machine.name}` }
+    : { ...word(`First free of ${offers.length}`, "muted"), reason: "It goes to whichever is free first" };
 }
 
 /** A worker's state with the reason it is paused, such as "Paused · on battery". */

@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
-import { paths, useFilter, useHub, type Page } from "../hub";
+import { paths, useFilter, useForgotten, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
 import { reportStates, severities, type Word } from "./words";
@@ -25,7 +25,10 @@ const shows = ["all", "attention"] as const;
 export function useMachines(pool?: ReadonlyArray<Device>) {
   const hub = useHub();
   const devices = pool ?? hub.devices;
-  const [show, setShow] = useChoice("show", "machines:show", shows);
+  // Each view has its own, so the next one starts with every machine.
+  const [key] = useState(() => `machines:show:${location.hash.split("?", 1)[0]}`);
+  const [show, setShow] = useChoice("show", key, shows);
+  useForgotten(key, "all");
   const wanting = devices.filter(needy);
   const only = show === "attention";
   return {

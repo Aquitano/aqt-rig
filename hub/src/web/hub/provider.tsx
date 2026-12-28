@@ -178,6 +178,9 @@ function useHubValue(): Hub {
   );
 }
 
+/** The machine as it is once its pause is set or lifted, so that reserving it takes that back. */
+export const flipped = (machine: Device): Device => ({ ...machine, host: { ...machine.host, reserved: !machine.host.reserved } });
+
 /** A machine whose offers wait for an approval, without the projects the operator chose to ignore here. */
 function asking(device: Device, dismissed: ReadonlyArray<string>): Device {
   const isIgnored = ({ project }: { project: string }) => dismissed.includes(offerOf(device.name, project));

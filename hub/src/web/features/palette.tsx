@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Device } from "../../domain/fleet";
-import { act, mac, message, queryClient, requests, say, sectionOf, toggleSearch, useHub, useTheme, type Page } from "../hub";
-import { groupBy, hasFailed, heldUp, offersAgain } from "../../domain/work";
+import { act, dismiss, flipped, mac, message, offerOf, queryClient, requests, say, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page } from "../hub";
+import { groupBy, hasFailed, heldUp, offersAgain, pauseOf } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
+import { stateOf } from "./forge/jobs";
 import { useIssues } from "./issues";
 import { modelViews } from "./services/models";
 import { ago, standing } from "./shared";
@@ -42,7 +43,8 @@ function rank({ kind, label, note, words: more = "" }: Entry, words: ReadonlyArr
   }
   const [first = ""] = words;
   // A machine, project or view of that name comes before a problem of it.
-  return name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
+  // A session is named after its project, and there are many of them, so they come last.
+  return kind === "Session" ? 3 : name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
 }
 
 /** Cancels a job and says it twice: when it was asked to stop, and what became of it. */
@@ -103,9 +105,10 @@ function useEntries(): Array<Entry> {
   const [theme, setTheme] = useTheme();
   const views: Array<Page> = ["Overview", "Forge", "Telemetry", "Rig", "Disk", "Agents", ...modelViews(sources), "Machine access", "CLI", "Integrations", "Appearance"];
   const waiting = devices.flatMap((machine) =>
-    Array.from(groupBy(machine.host.awaiting ?? [], (offer) => offer.project), ([project, offers]) => ({
+    Array.from(groupBy([...(machine.host.awaiting ?? []), ...machine.ignored], (offer) => offer.project), ([project, offers]) => ({
       machine,
       project,
+      ignored: machine.ignored.some((offer) => offer.project === project),
       tasks: offers.map((offer) => offer.task).join(", "),
     })),
   );
@@ -115,6 +118,7 @@ function useEntries(): Array<Entry> {
   };
   const light = theme === "light";
   const issues = useIssues();
+  const dismissed = useDismissed();
   return [
     ...issues.map(({ key, icon: Icon, who, label, message: text, severity, go }) => ({
       key: `problem ${key}`,
@@ -139,6 +143,7 @@ function useEntries(): Array<Entry> {
         label: machine.name,
         kind: "Machine" as const,
         note: label,
+        words: `${machine.system} ${pauseOf(machine) ?? ""} ${machine.host.reserved ? "paused" : ""}`,
         tone,
         go: () => show(machine),
       };
@@ -175,7 +180,7 @@ function useEntries(): Array<Entry> {
       },
     })),
     // Opens the machine, where the operator sees what the project offers before approving it.
-    ...waiting.map(({ machine, project }) => ({
+    ...waiting.filter(({ ignored }) => !ignored).map(({ machine, project }) => ({
       key: `waiting ${project} ${machine.name}`,
       icon: <Anvil />,
       label: project,
@@ -190,8 +195,8 @@ function useEntries(): Array<Entry> {
       label: `${job.project} · ${job.task}`,
       kind: "Job" as const,
       words: hasFailed(job) ? "failed" : undefined,
-      note: [jobStates[job.state].label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
-      tone: jobStates[job.state].tone,
+      note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
+      tone: stateOf(job, jobs, dismissed).tone,
       go: () => {
         setMachineId(null);
         setJobId(job.id);
@@ -221,10 +226,30 @@ function useEntries(): Array<Entry> {
       go: () =>
         act(async () => {
           await requests.approve({ id: machine.name, project, approved: true });
+          dismiss(offerOf(machine.name, project), false);
           refresh();
           return `Approved ${project} on ${machine.name}`;
         }),
     })),
+    ...devices.flatMap((machine) =>
+      (machine.host.approved ?? []).map((project) => ({
+        key: `withdraw ${project} ${machine.name}`,
+        icon: <X size={16} />,
+        label: `Withdraw ${project} from ${machine.name}`,
+        kind: "Action" as const,
+        note: "It takes no more of its jobs",
+        confirm: `Withdraw ${project} from ${machine.name}?`,
+        warning: "Jobs that wait for this machine are cancelled.",
+        typed: true,
+        go: () =>
+          act(async () => {
+            await requests.approve({ id: machine.name, project, approved: false });
+            dismiss(offerOf(machine.name, project));
+            refresh();
+            return `${machine.name} takes no more jobs of ${project}`;
+          }),
+      })),
+    ),
     ...workload.recipes.map((recipe) => ({
       key: `send ${recipe.project} ${recipe.label} ${recipe.commit}`,
       icon: <Send />,
@@ -244,14 +269,14 @@ function useEntries(): Array<Entry> {
         kind: "Action" as const,
         note: held ? "" : pause ? "Paused by itself now. This holds it until you resume" : "Running jobs finish first",
         typed: true,
-        go: () => act(() => reserve(machine), () => reserve({ ...machine, host: { ...machine.host, reserved: !held } })),
+        go: () => act(() => reserve(machine), () => reserve(flipped(machine))),
       };
     }),
     ...jobs.flatMap((job) => {
       const name = `${job.project} · ${job.task}`;
       const common = {
         kind: "Action" as const,
-        note: [jobStates[job.state].label, job.worker, ago(now, job.created)].filter(Boolean).join(" · "),
+        note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created)].filter(Boolean).join(" · "),
         typed: true,
       };
       if (job.finished === null) {

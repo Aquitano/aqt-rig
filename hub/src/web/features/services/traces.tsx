@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
-import { useFilter, useHub } from "../../hub";
+import { useFilter, useForgotten, useHub } from "../../hub";
 import { CopyButton, Detail, Metric, Sheet } from "../../ui";
 import { isText, Records } from "../records";
 import { ago, Search } from "../shared";
@@ -20,6 +20,7 @@ export function Traces() {
     setTraceId,
   } = useHub();
   const [query, setQuery] = useFilter("find", "traces.search", "", isText);
+  useForgotten("traces.search");
   const data = traces?.data;
   if (!data) {
     return <Unavailable name="Turnstash" error={traces?.error} />;
@@ -39,7 +40,7 @@ export function Traces() {
           icon={Messages}
           label="Sessions"
           value={sessions.length}
-          sub={needle ? `Of the ${data.sessions.length} newest` : "The newest in Turnstash"}
+          sub={needle ? `Of the ${data.sessions.length} newest` : "The newest that Turnstash has"}
         />
         <Metric
           icon={Branch}
@@ -51,7 +52,7 @@ export function Traces() {
           icon={Monitor}
           label="Machines"
           value={new Set(sessions.flatMap((s) => s.machineIds)).size}
-          sub="Seen by Turnstash"
+          sub="These ran on"
         />
         <Metric
           icon={Clock}
@@ -111,7 +112,15 @@ export function Traces() {
           },
         ]}
       />
-      {!sessions.length && <p className="empty">No matching sessions.</p>}
+      {sessions.length ? (
+        <p className="more muted">
+          {needle ? `${sessions.length} of ${data.sessions.length} sessions` : `${data.sessions.length} sessions`}
+          {/* The hub asks Turnstash for the newest 50. */}
+          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}
+        </p>
+      ) : (
+        <p className="empty">No matching sessions.</p>
+      )}
       {selected && (
         <Sheet key={selected.id} shows={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
           <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">

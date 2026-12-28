@@ -18,8 +18,12 @@ export type Issue = {
   label: string;
   message: string;
   since?: number;
+  /** Stands for the age where nobody knows since when. */
+  age?: string;
   /** The machine or job it opens. */
   opens?: string;
+  /** Its output says what went wrong. */
+  failed?: boolean;
   /** It opens another view instead of a panel over this one. */
   leaves?: boolean;
   go: () => void;
@@ -59,7 +63,7 @@ export function useIssues(): Array<Issue> {
     return run ? again(run, now) : "";
   };
   const byMachine = Map.groupBy(findings, (f) => f.id);
-  return [
+  const issues: Array<Issue> = [
     ...Array.from(byMachine, ([id, [top, ...rest]]: [string, Array<MachineFinding>]) => {
       const machine = devices.find((m) => m.name === id);
       return {
@@ -70,27 +74,25 @@ export function useIssues(): Array<Issue> {
         opens: id,
         who: id,
         label: presentation(top).label,
-        message: [
-          cause(top),
-          rest.length && `Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.`,
-          // Rig does not say since when. Its report is the last time it was so.
-          top.source === "rig" && machine?.host.lastReport && `Reported ${ago(now, machine.host.lastReport.at)}.`,
-        ]
+        message: [cause(top), rest.length && `Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.`]
           .filter(Boolean)
           .join(" "),
         since: top.since,
+        // Rig does not say since when. Its report is the last time it was so.
+        age: machine?.host.lastReport ? `Seen ${ago(now, machine.host.lastReport.at)}` : undefined,
         go: () => machine && open(machine),
       };
     }),
     ...failures(jobs, dismissed, now).map(({ job, times }) => ({
       key: `failed ${job.project} ${job.task}`,
-      severity: "attention" as const,
+      severity: "failing" as const,
       icon: Anvil,
       who: `${job.project} · ${job.task}`,
       label: times > 1 ? `Failed ${times} times` : jobStates[job.state].label,
       message: [(job.error ?? `Exit code ${job.exitCode ?? "unknown"} on ${job.worker ?? "no machine"}`).replace(/\.?$/, "."), rerun(job)].join(" "),
       since: job.finished ?? undefined,
       opens: job.id,
+      failed: job.state === "failed",
       go: () => setJobId(job.id),
     })),
     ...devices.flatMap((machine) => {
@@ -105,6 +107,7 @@ export function useIssues(): Array<Issue> {
               opens: machine.name,
               who: machine.name,
               label: "Waits for approval",
+              age: `Seen ${ago(now, machine.host.seen)}`,
               message: `It offers jobs for ${projects.join(", ")}. Open it to approve them.`,
               go: () => open(machine),
             },
@@ -116,7 +119,6 @@ export function useIssues(): Array<Issue> {
         ? [
             {
               key: `memory ${machine.name}`,
-              severity: "attention" as const,
               machine,
               opens: machine.name,
               who: machine.name,
@@ -159,4 +161,5 @@ export function useIssues(): Array<Issue> {
         : [],
     ),
   ];
+  return issues.toSorted((a, b) => Number(b.severity === "failing") - Number(a.severity === "failing"));
 }

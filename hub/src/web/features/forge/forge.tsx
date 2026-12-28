@@ -61,7 +61,6 @@ export function Forge() {
   const section = sections.find((name) => name === listed);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
-  const latest = useMemo(() => jobs.slice(0, recent), [jobs]);
   const low = devices.filter((m) => m.slots && m.free < m.reserve);
   const takers = workers.filter(accepting).length;
   // The address names the project, so a link from another view and the Back button both land here.
@@ -128,7 +127,7 @@ export function Forge() {
             <Plus size={16} /> Send job
           </button>
           <small className="tw:text-(length:--fs-s) tw:text-muted">
-            {recipes.length} {recipes.length === 1 ? "job" : "jobs"} offered
+            {recipes.length} to choose from
           </small>
         </div>
       </div>
@@ -139,7 +138,7 @@ export function Forge() {
             View all jobs <ChevronRight size={15} />
           </button>
         </div>
-        <Jobs memory="recent" list={latest} />
+        <Jobs memory="recent" list={jobs} limit={recent} />
       </section>
       {!devices.length ? (
         <Onboarding />

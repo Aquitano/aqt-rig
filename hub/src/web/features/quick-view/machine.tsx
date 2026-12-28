@@ -21,8 +21,8 @@ import {
 import { machineBrief } from "../../../domain/brief";
 import { autoBadge } from "../../../domain/identity";
 import { groupBy, overdue } from "../../../domain/work";
-import { dismiss, message, offerOf, requests, say, useHub } from "../../hub";
-import { aliveSince, cause, memoryWarning, presentation, remedy, topMemory } from "../findings";
+import { act, dismiss, flipped, message, offerOf, requests, say, useHub } from "../../hub";
+import { aliveSince, cause, memoryWarning, presentation, remedy } from "../findings";
 import { ran } from "../forge/jobs";
 import { DiskUse } from "../machines/disk";
 import { ago, GuideLink, reportLine, standing } from "../shared";
@@ -52,7 +52,10 @@ import { BadgeChooser, Code, CopyButton, Detail, Fact, Glyph, Pill, Sheet, Twice
 function Findings({ m }: { m: Device }) {
   const { now } = useHub();
   const aliveAt = aliveSince(m.host);
-  const problems = m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding), message: cause(finding) }));
+  const problems = [
+    ...m.host.findings.map((finding) => ({ ...finding, ...remedy(finding, m), ...presentation(finding), message: cause(finding) })),
+    ...(m.memoryFull ? [{ guide: undefined, ...memoryWarning(m, now) }] : []),
+  ];
   return (
     <>
       {problems.map(({ icon: Icon, label, severity, since, message: text, code, guide, next, run }, i) => (
@@ -79,27 +82,6 @@ function Findings({ m }: { m: Device }) {
         <CopyButton shown className="action for-agent" shortcut="c" label="Copy for agent" text={machineBrief(m.name, m.system, problems)} />
       )}
     </>
-  );
-}
-
-function MemoryWarning({ m }: { m: Device }) {
-  const { now } = useHub();
-  const { icon: Icon, label, message, since } = memoryWarning(m, now);
-  const list = topMemory[m.os];
-  return (
-    <div className="callout amber">
-      <Icon size={18} />
-      <div>
-        <strong>{label}</strong>
-        {since !== undefined && <small>{ago(now, since)}</small>}
-        <p>{message}</p>
-        <p className="next">
-          <b>Next on {m.name}</b> {list ? "This lists what uses the most. Close what you do not need" : "Close what uses the most memory"}
-          {m.reserved ? "." : ", or pause new jobs until it recovers."}
-        </p>
-        {list && <Code>{list}</Code>}
-      </div>
-    </div>
   );
 }
 
@@ -187,7 +169,7 @@ function Forge({ m }: { m: Device }) {
   const { workload, reserve, now, jobs } = useHub();
   const reserving = useMutation({
     // P works from anywhere in the panel, also where this section is out of sight.
-    mutationFn: async () => say(await reserve(m)),
+    mutationFn: async () => say(await reserve(m), false, () => act(() => reserve(flipped(m)))),
   });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const past = jobs.filter((job) => job.worker === m.name && job.finished !== null);
@@ -303,7 +285,7 @@ function Awaiting({ host }: { host: Host }) {
             // The button goes, so the focus moves to the title of the panel, as when it opens.
             event.currentTarget.closest("dialog")?.querySelector("h2")?.focus({ preventScroll: true });
             dismiss(offerOf(host.id, project));
-            say(`Ignored. ${project} stays listed under Forge here`);
+            say(`Ignored ${project} on ${host.id}`, false, () => dismiss(offerOf(host.id, project), false));
           }}
         >
           Ignore
@@ -565,7 +547,6 @@ export function MachineDialog({ id }: { id: string }) {
       )}
       <Findings m={m} />
       <Awaiting host={m.host} />
-      {m.memoryFull && <MemoryWarning m={m} />}
       {m.host.info && (
         <>
           <Vitals m={m} />

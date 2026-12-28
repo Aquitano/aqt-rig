@@ -87,7 +87,8 @@
 .jobs td:last-child { color: var(--muted) }
 .jobs td .dot { margin-right: 3px; vertical-align: 1px }
 .detail .icon-btn { display: inline-grid; vertical-align: middle; width: 28px; height: 28px; margin-left: 2px }
-.forge-map { margin-bottom: 30px }
+/* Both maps take the same room, so the switch between them stays under the mouse. */
+.forge-map { margin-bottom: 30px; min-height: 640px }
 .forge-map > .section-title small { color: var(--muted) }
 
 @media (max-width: 1240px) {

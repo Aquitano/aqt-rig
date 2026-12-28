@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useHub, useFilter } from "../../hub";
+import { useHub, useFilter, useForgotten } from "../../hub";
 import { Stack } from "../../ui/icons";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
@@ -18,6 +18,7 @@ export function Router() {
     sources: { router, traffic },
   } = useHub();
   const [query, setQuery] = useFilter("find", "router.models", "", isText);
+  useForgotten("router.models");
   const catalog = router?.data;
   if (!catalog && !traffic) {
     return (

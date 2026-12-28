@@ -5,7 +5,7 @@ import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
 import { dismissedSince, hasFailed, heldUp, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
-import { dismiss, message, requests, say, setPreference, useDismissed, useFilter, useHub } from "../../hub";
+import { dismiss, message, requests, say, useDismissed, useFilter, useForgotten, useHub } from "../../hub";
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { isText, useSort } from "../records";
 import { ago, Search } from "../shared";
@@ -63,6 +63,7 @@ export function Jobs({
   empty = none,
   project,
   memory,
+  limit,
 }: {
   list: ReadonlyArray<Job>;
   /** Which list this is, because each keeps its own sort order. */
@@ -71,6 +72,8 @@ export function Jobs({
   project?: string;
   footer?: ReactNode;
   empty?: ReactNode;
+  /** Shows only the first ones, in the order picked for all of them. */
+  limit?: number;
 }) {
   const { setJobId, now, jobs, workload } = useHub();
   const sort = useSort(
@@ -110,7 +113,7 @@ export function Jobs({
             </tr>
           </thead>
           <tbody ref={sort.body}>
-            {sort.rows.map((j) => (
+            {sort.rows.slice(0, limit).map((j) => (
               <tr key={j.id} data-opens={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
                   <button type="button">
@@ -145,24 +148,30 @@ export function Jobs({
 }
 
 /** A job's state, and for a failure whether it still matters. */
-function State({ job }: { job: Job }) {
-  const { jobs } = useHub();
-  const dismissed = useDismissed();
+export function stateOf(job: Job, jobs: ReadonlyArray<Job>, dismissed: ReadonlyArray<string>) {
   const { label, tone } = jobStates[job.state];
   const settled =
     hasFailed(job) &&
     (passedSince(job, jobs) ? "passed since" : (dismissed.includes(job.id) || dismissedSince(job, jobs, dismissed)) && "dismissed");
+  return settled ? { label: `${label} · ${settled}`, tone: "muted" } : { label, tone };
+}
+
+function State({ job }: { job: Job }) {
+  const { label, tone } = stateOf(job, useHub().jobs, useDismissed());
   return (
-    <td className={settled ? "muted" : tone}>
+    <td className={tone}>
       <i className="dot" /> {label}
-      {settled && ` · ${settled}`}
     </td>
   );
 }
 
 function Waiting({ job, workers }: { job: Job; workers: ReadonlyArray<Worker> }) {
-  const { label, tone } = waitWord(job, workers);
-  return <span className={tone}>{label}</span>;
+  const { label, tone, reason } = waitWord(job, workers);
+  return (
+    <span className={tone} title={reason}>
+      {label}
+    </span>
+  );
 }
 
 function merged(pages: ReadonlyArray<JobPage>) {
@@ -182,7 +191,7 @@ function Queue({
   const remembered = `queue:${project ?? ""}:match`;
   const [match, setMatch] = useFilter("match", remembered, "", isText);
   // The filter ends with its list. The next one can come from a figure such as "1 failed" and must show it.
-  useEffect(() => () => setPreference(remembered, ""), [remembered]);
+  useForgotten(remembered);
   const { jobs, real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -214,6 +223,14 @@ function Queue({
   }, [moved, client]);
 
   const failed = history.isError && !history.isFetching;
+  // A filter that finds nothing among the jobs loaded goes on to older ones, up to a few hundred.
+  const { hasNextPage, isFetching, fetchNextPage } = history;
+  const deeper = !!match && !list.length && hasNextPage && loaded.length < 300 && !failed;
+  useEffect(() => {
+    if (deeper && !isFetching) {
+      void fetchNextPage();
+    }
+  }, [deeper, isFetching, fetchNextPage]);
   return (
     <div aria-busy={history.isPending}>
       {failed && (
@@ -233,15 +250,19 @@ function Queue({
         memory={project ?? "queue"}
         list={list}
         project={project}
-        empty={history.isPending || failed ? null : match ? <p className="empty">No job matches “{match}”.</p> : undefined}
+        empty={history.isPending || failed ? null : match ? (
+          <p className="empty">{deeper ? "Looking through older jobs…" : `No job matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
+        ) : undefined}
         footer={
           history.isPending ? (
             <p className="more tw:text-muted" role="status">
               Loading the job history…
             </p>
           ) : (
-            history.hasNextPage &&
-            !failed && (
+            !failed &&
+            (!history.hasNextPage ? (
+              list.length > 0 && <p className="more muted">{match ? `${list.length} of ${loaded.length} jobs` : `That is all, ${loaded.length} ${loaded.length === 1 ? "job" : "jobs"}`}</p>
+            ) : (
               <button
                 type="button"
                 className="more blue tw:w-full"
@@ -250,7 +271,7 @@ function Queue({
               >
                 {history.isFetchingNextPage ? "Loading more jobs…" : `Show more jobs · filter and order cover the ${loaded.length} loaded`}
               </button>
-            )
+            ))
           )
         }
       />
@@ -349,16 +370,25 @@ export function JobDialog({ id }: { id: string }) {
 
   const state = job?.state;
   const shown = useRef(state);
+  const ended = useRef(-Infinity);
   useEffect(() => {
     const previous = shown.current;
     shown.current = state;
     if (previous && state && previous !== state) {
+      ended.current = performance.now();
       refresh();
     }
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
   const rerun = failed ? rerunOf(job, jobs) : undefined;
   const passed = failed ? passedSince(job, jobs) : undefined;
+  // Run again also comes back in the place of Open the new run, once that one ended.
+  const reruns = !!rerun;
+  useEffect(() => {
+    if (reruns) {
+      return () => void (ended.current = performance.now());
+    }
+  }, [reruns]);
   const next = job && !rerun && !passed && advice.get(job.state);
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
@@ -423,7 +453,8 @@ export function JobDialog({ id }: { id: string }) {
               Open the new run
             </button>
           ) : (
-            <RunAgain job={job} />
+            // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
+            <RunAgain job={job} meant={() => performance.now() - ended.current > 1500} />
           )}
         </>
       }
@@ -501,7 +532,7 @@ export function JobDialog({ id }: { id: string }) {
                 className="action tw:ml-auto"
                 shortcut="c"
                 label="Copy for agent"
-                text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system })}
+                text={brief(job, { state: jobStates[job.state].label, system: devices.find((m) => m.name === job.worker)?.system, passed: !!passed })}
               />
             )}
             <CopyButton text={job.log} label="Copy log" />
@@ -655,7 +686,7 @@ function JobFacts({ job }: { job: Job }) {
 }
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
-function RunAgain({ job }: { job: Job }) {
+function RunAgain({ job, meant }: { job: Job; meant: () => boolean }) {
   const { devices, submit } = useHub();
   const sending = useMutation({
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
@@ -687,7 +718,7 @@ function RunAgain({ job }: { job: Job }) {
         className="action primary"
         data-key="r"
         disabled={reason !== null || sending.isPending}
-        onClick={() => sending.mutate()}
+        onClick={() => meant() && sending.mutate()}
       >
         Run again
       </button>

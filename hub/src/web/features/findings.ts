@@ -1,5 +1,5 @@
 import type { Finding, Host, HubCode } from "../../contract";
-import { capacity, fullSince, percent, type Device } from "../../domain/fleet";
+import { absent, capacity, fullSince, percent, type Device } from "../../domain/fleet";
 import { Bot, Branch, Database, Monitor, Pulse, Wrench, type Icon } from "../ui/icons";
 
 const hub = {
@@ -58,15 +58,16 @@ export function aliveSince({ lastReport, seen }: Host) {
 }
 
 /** What to do about a finding. A code nobody wrote a remedy for keeps the command the hub sent. */
-export function remedy(finding: Finding, { free, reserve, sync, os, host }: Device): Remedy | null {
+export function remedy(finding: Finding, machine: Device): Remedy | null {
+  const { free, reserve, sync, os, host } = machine;
   const { code, check, message } = finding;
   if (code === "sync-stopped" && sync === "conflict") {
     return conflict;
   }
   if (isOldRig(finding)) {
     return {
-      next: "Upgrade Rig the way you installed it. The timer keeps the path of the old one, so switch it off before and on after.",
-      run: "aqt-rig timer off\n# upgrade aqt-rig here\naqt-rig --version\naqt-rig timer on",
+      next: "This upgrades a Rig that mise installed. The timer keeps the path of the old one, so it goes off before and on after. If you installed Rig another way, replace the second line with that.",
+      run: "aqt-rig timer off\nmise use -g --pin github:Aquitano/aqt-rig@0.6.0\naqt-rig --version\naqt-rig timer on",
     };
   }
   if (code === "offline") {
@@ -80,10 +81,11 @@ export function remedy(finding: Finding, { free, reserve, sync, os, host }: Devi
   }
   if (code === "disk-below-reserve") {
     const amount = capacity(Math.max(0.1, reserve - free));
-    return { next: host.reserved ? `Free up ${amount}. You paused it too, so resume it after that.` : `Free up ${amount} and it takes jobs again by itself.` };
+    const then = host.reserved ? "You paused it too, so resume it after that." : "It takes jobs again by itself then.";
+    return { next: `Free up ${amount}. ${then} This lists the largest folders.`, run: largest(machine) };
   }
   if (code === "disk-nearly-full") {
-    return { next: "Free up space before jobs or updates fail." };
+    return { next: "Free up space before jobs or updates fail. This lists the largest folders.", run: largest(machine) };
   }
   const known = remedies.get(code);
   if (known || !check) {
@@ -98,21 +100,31 @@ export function remedy(finding: Finding, { free, reserve, sync, os, host }: Devi
   return { next, run: check };
 }
 
+// What lists the programs that use the most memory, and the largest folders.
+const topMemory = {
+  linux: "ps aux --sort=-%mem | head",
+  mac: "ps aux -m | head",
+  windows: "Get-Process | Sort-Object WS -Descending | Select-Object -First 10",
+  unknown: undefined,
+};
+const largest = ({ os, volume }: Device) =>
+  os === "windows"
+    ? "Get-ChildItem $HOME -Directory | Select-Object Name, @{ n = 'GB'; e = { [math]::Round((Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction Ignore | Measure-Object Length -Sum).Sum / 1GB, 1) } } | Sort-Object GB -Descending"
+    : `du -xh -d 1 ${volume === absent ? "~" : `'${volume}'`} 2>/dev/null | sort -hr | head`;
+
 /** The warning the page raises itself from the memory readings, for a machine whose memoryFull is set. */
-export function memoryWarning({ host, ram, memory }: Device, now: number) {
+export function memoryWarning({ host, ram, memory, os, reserved }: Device, now: number) {
   const since = fullSince(host, now);
+  const run = topMemory[os];
   return {
+    code: "memory-nearly-full",
+    severity: "attention" as const,
     label: "Memory nearly full",
     icon: Pulse,
     message: `${percent(ram)} of ${capacity(memory)} in use${since === null ? " for the last hour" : ""}.`,
     since: since ?? undefined,
+    age: "Over 1h",
+    next: `${run ? "This lists what uses the most. Close what you do not need" : "Close what uses the most memory"}${reserved ? "." : ", or pause new jobs until it recovers."}`,
+    run,
   };
 }
-
-/** What lists the programs that use the most memory. */
-export const topMemory = {
-  linux: "ps aux --sort=-%mem | head",
-  mac: "ps aux -m | head",
-  windows: "Get-Process | Sort-Object WS -Descending | Select-Object -First 10",
-  unknown: null,
-};

@@ -9,7 +9,7 @@ const wrong = /(^|\s)(FAIL(ED|URE)?\b|ERROR\b|FATAL\b|not ok\b|[✖✗×]\s|(fat
 export const firstError = (log: string) => log.split("\n").find((line) => wrong.test(line))?.trim();
 
 /** A failed job as text for a coding agent: what ran where, how it ended, and the end of its output. */
-export function brief(job: JobDetail, { state, system }: { state: string; system?: string }) {
+export function brief(job: JobDetail, { state, system, passed }: { state: string; system?: string; passed?: boolean }) {
   const lines = job.log.trimEnd().split("\n");
   const shown = lines.slice(-most);
   // The output can hold a fence of its own, and only a longer one keeps it whole.
@@ -26,6 +26,7 @@ export function brief(job: JobDetail, { state, system }: { state: string; system
   ].flatMap(([name, value]) => (value ? [`- ${name}: ${value}`] : []));
   return [
     `The job "${job.task}" of ${job.project} did not succeed. Find the cause and fix it.`,
+    ...(passed ? ["The same commit passed in a later run, so the cause may be random, such as a race or the machine."] : []),
     "",
     ...facts,
     "",

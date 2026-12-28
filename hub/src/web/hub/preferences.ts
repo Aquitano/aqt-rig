@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
 type Area = "sessionStorage" | "localStorage";
 type Accepts<T> = (value: unknown) => value is T;
@@ -103,6 +103,9 @@ export function getPreference<T>(key: string, initial: T) {
 
 /** Sets a usePreference value from outside a view, such as a redirect that opens the view on one of its tabs. */
 export const setPreference = (key: string, value: unknown) => store("sessionStorage", key, value);
+
+/** Drops a choice once its view is gone. The next view, or the next visit, starts with everything and shows it. */
+export const useForgotten = (key: string, initial: unknown = "") => useEffect(() => () => setPreference(key, initial), [key, initial]);
 
 const isList = (value: unknown): value is ReadonlyArray<string> =>
   Array.isArray(value) && value.every((item) => typeof item === "string");

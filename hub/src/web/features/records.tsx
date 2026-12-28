@@ -70,7 +70,14 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
       pressed.current = false;
       leave();
     };
+    // In a panel Escape closes the panel.
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !node.closest("dialog")) {
+        node.querySelector<HTMLElement>(":focus")?.blur();
+      }
+    };
     table.current = node;
+    node.addEventListener("keydown", key);
     node.addEventListener("focusin", enter);
     node.addEventListener("focusout", leave);
     window.addEventListener("pointerdown", down, true);
@@ -78,6 +85,7 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
     window.addEventListener("pointercancel", up, true);
     return () => {
       table.current = null;
+      node.removeEventListener("keydown", key);
       node.removeEventListener("focusin", enter);
       node.removeEventListener("focusout", leave);
       window.removeEventListener("pointerdown", down, true);
@@ -143,7 +151,9 @@ export function useSort<T>(
     return at < 0 ? Infinity : at;
   };
   const steady = held && sort ? now.map((row, i) => ({ row, at: place(row, i) })).toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ row }) => row) : now;
-  return { rows: steady, body, head, sorted, select };
+  /** Says that the rows are not in the order the head names, because one of them is selected. */
+  const waits = steady.some((row, i) => row !== now[i]) && "Order held while a row is selected. Esc sorts again.";
+  return { rows: steady, body, head, sorted, select, waits };
 }
 
 function classOf<T>({ className, numeric }: Column<T>, row: T) {
@@ -183,6 +193,7 @@ export function Records<T>({
       <div className="table-tools">
         {tools}
         {sort.select}
+        {sort.waits && <small>{sort.waits}</small>}
       </div>
       <table className={steady ? "records steady" : "records"}>
         <thead>

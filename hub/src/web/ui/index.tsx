@@ -127,8 +127,13 @@ export function Dialog({
     (top.querySelector<HTMLElement>("[data-autofocus]") ?? top.querySelector("h2"))?.focus();
     return () => {
       dialog.close();
-      const active = document.activeElement;
-      if (active && active !== document.body && !dialog.contains(active)) {
+      const active = document.querySelector<HTMLElement>(":focus");
+      if (active && !dialog.contains(active)) {
+        // Chrome gives a field its focus back but not what is typed, until it gets the focus anew.
+        if (active.matches("input")) {
+          active.blur();
+          active.focus({ preventScroll: true });
+        }
         return;
       }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
@@ -159,6 +164,8 @@ export function Dialog({
       }}
     >
       {children}
+      {/* Marks the entry it shows in the list behind it, also when J and K go on. */}
+      {shows && <style>{`[data-opens="${CSS.escape(shows)}"] { background: var(--current); box-shadow: inset 3px 0 0 var(--blue) }`}</style>}
     </dialog>
   );
 }
