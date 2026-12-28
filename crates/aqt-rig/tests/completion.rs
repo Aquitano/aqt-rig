@@ -26,6 +26,7 @@ fn powershell_completes_commands_after_flags_every_command_takes() {
     assert_eq!(completed("aqt-rig --repo C:/config sync --dry"), "--dry-run");
     assert_eq!(completed("aqt-rig --repo 'C:/my config' module a"), "add");
     assert_eq!(completed("aqt-rig --json --home=C:/home module a"), "add");
+    assert_eq!(completed("aqt-rig --json=false module a"), "add");
 }
 
 #[cfg(unix)]
@@ -54,7 +55,7 @@ fn bash_completes_commands_flags_and_words() {
     assert_eq!(completed(&["aqt-rig", "self-upgrade", "--dry"]), "--dry-run");
     assert_eq!(completed(&["aqt-rig", "timer", "of"]), "off");
     assert_eq!(completed(&["aqt-rig", "new", "--skill", ""]), "local global none");
-    assert_eq!(completed(&["aqt-rig", "init", "--report-token-file", "Cargo.to"]), "Cargo.toml");
+    assert_eq!(completed(&["aqt-rig", "init", "--report-token-file", "Cargo.to"]), "", "bash does");
     assert_eq!(completed(&["aqt-rig", "sync", "--sch"]), "", "a hidden flag");
     assert_eq!(completed(&["aqt-rig", "ho"]), "", "a hidden command");
 }
