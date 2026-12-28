@@ -34,16 +34,16 @@
 .forge-ribbons { position: relative; min-width: 0; pointer-events: none }
 .forge-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
 .forge-link { transition: opacity .16s ease }
-.forge-link[data-state=dim] { opacity: .3 }
-.forge-link.available { opacity: .3 }
+.forge-link[data-state=dim] { opacity: .14 }
+.forge-link.available { opacity: .24 }
 .forge-link.available[data-state=lit] { opacity: .8 }
-.forge-link.available[data-state=dim] { opacity: .12 }
+.forge-link.available[data-state=dim] { opacity: .07 }
 .forge-particles { position: absolute; inset: 0; contain: layout style }
 .forge-particle {
   position: absolute; top: -2.5px; left: -2.5px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--text); opacity: .92; transition: opacity .16s ease;
 }
-.forge-particle[data-state=dim] { opacity: .3 }
+.forge-particle[data-state=dim] { opacity: .12 }
 /* The project colours are pastels made for the dark theme. On the light one they are darkened; machine colours are not. */
 .light .forge-threads stop:first-child { stop-color: color-mix(in oklab, currentColor 74%, #000) }
 .light .forge-project > .dot { background: color-mix(in oklab, currentColor 74%, #000) }

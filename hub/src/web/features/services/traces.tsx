@@ -3,14 +3,13 @@ import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
 import { useFilter, useForgotten, useHub } from "../../hub";
 import { CopyButton, Detail, Metric, Sheet } from "../../ui";
-import { isText, Records } from "../records";
+import { isText, narrowHidden, Records } from "../records";
 import { ago, Search } from "../shared";
 import { stamp } from "../time";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
 
-const narrowHidden = "tw:max-[760px]:hidden";
 
 export function Traces() {
   const {
@@ -77,7 +76,7 @@ export function Traces() {
             by: (s) => s.projectKey,
             cell: (s) => (
               <>
-                <button type="button" aria-haspopup="dialog">
+                <button type="button" aria-haspopup="dialog" title={s.projectKey ?? undefined}>
                   {s.projectKey || s.id.slice(0, 10)}
                 </button>
                 <small>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</small>

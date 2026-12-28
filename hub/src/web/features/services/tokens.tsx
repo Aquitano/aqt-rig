@@ -6,7 +6,7 @@ import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Bars, Coin, Down } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
-import { Records, type Column } from "../records";
+import { narrowHidden, Records, type Column } from "../records";
 import { ago, turnstashId, useChoice } from "../shared";
 import { day } from "../time";
 import { usd } from "./format";
@@ -79,12 +79,12 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", by: (m) => m.modelId, cell: (m) => <b>{m.modelId}</b> },
-  { label: "Proxy", by: (m) => m.route, cell: (m) => (m.route === "cliproxy" ? "CLIProxyAPI" : (m.route ?? absent)) },
+  { label: "Proxy", className: narrowHidden, by: (m) => m.route, cell: (m) => (m.route === "cliproxy" ? "CLIProxyAPI" : (m.route ?? absent)) },
   { label: "Requests", numeric: true, by: (m) => m.requests, cell: (m) => number(m.requests) },
   { label: "Input", numeric: true, by: (m) => m.inputTokens, cell: (m) => number(m.inputTokens) },
   { label: "Output", numeric: true, by: (m) => m.outputTokens, cell: (m) => number(m.outputTokens) },
-  { label: "Cache read", numeric: true, by: (m) => m.cacheReadTokens, cell: (m) => number(m.cacheReadTokens) },
-  { label: "Cache write", numeric: true, by: (m) => m.cacheWriteTokens, cell: (m) => number(m.cacheWriteTokens) },
+  { label: "Cache read", numeric: true, className: narrowHidden, by: (m) => m.cacheReadTokens, cell: (m) => number(m.cacheReadTokens) },
+  { label: "Cache write", numeric: true, className: narrowHidden, by: (m) => m.cacheWriteTokens, cell: (m) => number(m.cacheWriteTokens) },
   { label: "At API prices", numeric: true, className: "aside", by: (m) => m.costUsd, cell: (m) => usd(m.costUsd) },
 ];
 
@@ -126,7 +126,7 @@ export function Tokens() {
   const ranked = byModel.toSorted((a, b) => b.costUsd - a.costUsd);
   return (
     <>
-      <div className="metrics compact">
+      <div className="metrics compact costs">
         <Metric
           icon={Down}
           label="Tokens · 24h"

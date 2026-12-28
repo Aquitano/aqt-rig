@@ -5,6 +5,9 @@ import { useFilter } from "../hub";
 /** What a row sorts by. A row without the value has null and comes last either way. */
 type Key = number | string | null;
 
+/** For a column a phone leaves out, because the panel or a wider screen has it. */
+export const narrowHidden = "tw:max-[760px]:hidden";
+
 export type Column<T> = {
   label: string;
   cell: (row: T) => ReactNode;

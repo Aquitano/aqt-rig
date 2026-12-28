@@ -82,20 +82,18 @@ dialog .traffic .cursor b { font-size: var(--fs-s) }
   .machines thead button { visibility: hidden }
   .machines tbody { border-top: 1px solid var(--line) }
   .machines .row {
-    display: grid; grid-template-columns: 1fr 1fr .9fr minmax(76px, 1fr); gap: 12px 5px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(82px, 1fr); gap: 11px 14px;
     padding-block: 14px; border-bottom: 1px solid var(--line);
   }
-  .machines [data-mode="Resources"] .row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px }
-  .machines [data-mode="Resources"] .reading:is(:nth-child(-n + 5)) { grid-column: span 2; padding-right: 0 }
+  /* One line of four readings under each name. The peaks are in the panel, and Rig has a view of its own. */
+  .machines .row .reading { grid-row: 2; padding: 0; font-size: 13px; text-align: left }
+  .machines :is(.gauge small, .gauge-bar b) { display: none }
+  .machines .gauge { gap: 5px }
   .machines td { border: 0; padding: 0; font-size: 12px; min-width: 0 }
   .machines .numeric { letter-spacing: -.02em }
-  .machines td:first-child { grid-column: span 2 }
-  .machines td:first-child:nth-last-child(6) { grid-column: span 3 }
-  .machines td:last-child { grid-area: 1 / 4 }
-  .machines td:nth-child(6):not(:last-child) { grid-area: 1 / 3 }
-  .machines :not([data-mode="Resources"]) > tbody .reading { grid-row: 2 }
+  .machines td:first-child { grid-column: 1 / -1 }
+  .machines td:not(:first-child, .reading) { display: none }
   .machines td[data-label]::before { content: attr(data-label) / ""; display: block; font: 12px/1.5 Plex, sans-serif; letter-spacing: 0; color: var(--muted) }
-  .machines td:nth-child(2) { text-align: left }
 }
 .field .badge { width: 52px; height: 37px }
 .field .badge svg:last-child { width: 22px }
@@ -125,6 +123,12 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .disk progress { grid-column: span 2; height: 4px }
 .section-title + .disk { margin-top: 8px }
 .metrics.compact .readout b { font-size: 26px; white-space: normal }
+/* On a phone the money comes first, and the requests are with each model below. */
+@media (max-width: 760px) {
+  .metrics.costs > :nth-child(1) { order: 1 }
+  .metrics.costs > :nth-child(2), .metrics.costs + .explain { display: none }
+  .metrics.costs > :nth-child(4) { order: 2; grid-column: 1 / -1 }
+}
 @media (min-width: 761px) { .metrics.compact .readout b { font-size: clamp(19px, 1.8vw, 26px) } }
 .last-hour .key, .heat-index, .heat > span:last-child { font: var(--fs-s) Plex, sans-serif }
 .last-hour .key { margin-top: 14px; color: var(--muted) }
