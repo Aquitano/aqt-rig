@@ -67,6 +67,14 @@ export const jobQuery = record({
   section: Schema.Literals(jobSections).pipe(Schema.withDecodingDefault(Effect.succeed("All" as const))),
   project: Schema.optional(name),
   cursor: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,16}-\d{1,16}$/))),
+  limit: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^\d{1,3}$/)).pipe(
+      Schema.decodeTo(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
+        SchemaTransformation.numberFromString,
+      ),
+    ),
+  ),
 });
 export type JobQuery = typeof jobQuery.Type;
 
