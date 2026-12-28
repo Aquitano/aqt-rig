@@ -280,11 +280,14 @@ impl Decided {
         let Place { home, repo, .. } = request.place;
         let chosen = choice.as_ref().ok().and_then(Option::as_ref);
         let plan = chosen.and_then(|choice| config.plan(&choice.profile, request.os).ok());
-        let links = state.replaced_links(&repo.path).into_iter();
-        let replaced = links.map(|link| {
+        let links = state.replaced_links(&repo.path);
+        let scope = if links.is_empty() { None } else { scope(config, &repo.path).ok() };
+        let shares = plan.zip(scope);
+        let replaced = links.into_iter().map(|link| {
             let is_file = matches!(link.how, Replaced::Same | Replaced::Newer);
-            let is_shared =
-                plan.as_ref().is_some_and(|plan| link.is_shared(plan, home, &repo.path));
+            let is_shared = shares
+                .as_ref()
+                .is_some_and(|(plan, scope)| link.is_shared(plan, scope, home, &repo.path));
             (links::clean(&link.record.path), !(is_file && is_shared))
         });
         let replaced = replaced.collect();

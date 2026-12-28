@@ -10,7 +10,7 @@ use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked
 use rig_native::links::{self, Action, Found, Input, LinkError, Want, display};
 use rig_native::records::{LinkRecord, StateError, StateFolder};
 use rig_state::{Replaced, State, update};
-use rig_sync::{QUIET, RepoPath};
+use rig_sync::{QUIET, RepoPath, Scope};
 use rig_tools::Place;
 
 /// What became of a link that something real took the place of.
@@ -58,6 +58,8 @@ pub struct TakeBack<'a> {
     pub place: &'a Place,
     /// What the profile of this machine declares.
     pub plan: &'a Plan,
+    /// What sync may commit.
+    pub scope: &'a Scope,
     /// Whether a file of the repo has a change that is not committed. Taking the app's file would lose it.
     pub is_draft: &'a dyn Fn(&RepoPath) -> bool,
     pub now: SystemTime,
@@ -84,7 +86,7 @@ impl TakeBack<'_> {
         let mut done = Vec::new();
         for replaced in state.replaced_links(&repo.path) {
             let path = &replaced.record.path;
-            if !replaced.is_shared(self.plan, home, &repo.path) {
+            if !replaced.is_shared(self.plan, self.scope, home, &repo.path) {
                 continue;
             }
             let loses_draft = replaced.how == Replaced::Newer && (self.is_draft)(&replaced.source);

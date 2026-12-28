@@ -797,6 +797,29 @@ fn Test_s99_replaced_link_that_is_no_longer_declared_stays() {
     assert_eq!((a.live("rc"), b.read("config")), ("mine".into(), "initial".into()));
 }
 
+#[test]
+fn Test_s102_replaced_link_goes_by_what_sync_would_commit() {
+    let m = Machine::single(&MARK.replace("\"config\"", "\"./config\""));
+    m.apply();
+    let rc = m.home.join("rc");
+    app_replaces(&rc, "app");
+    age(&rc);
+    m.sync();
+    assert!(is_link(&rc));
+    assert!(m.git(&["log", "-p"]).contains("+app"));
+
+    // Two marks that overlap count as none.
+    m.put("sub/config", "initial");
+    m.declare(r#"m.link("~/rc","sub/config",{sync:true});"#);
+    m.commit();
+    m.apply();
+    app_replaces(&rc, "later");
+    age(&rc);
+    m.declare(r#"m.link("~/rc","sub/config",{sync:true});m.link("~/sub","sub",{sync:true});"#);
+    m.run(&["sync"]);
+    assert_eq!((m.live("rc"), m.read("sub/config")), ("later".into(), "initial".into()));
+}
+
 /// Git runs the monitor when it looks for changes, which here undoes what sync took a moment ago.
 #[cfg(unix)]
 #[test]

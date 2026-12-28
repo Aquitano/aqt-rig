@@ -259,7 +259,7 @@ impl Host for Syncing<'_, '_> {
         Scope::read(self.repo(), shared.skill_folders, shared.marks).map_err(|error| failed(&error))
     }
 
-    fn take_back(&mut self) -> Result<(), Stopped> {
+    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
         let folder = self.session.state();
         if !self.dry_run {
             update(&folder, Kept::note_linked).map_err(|error| failed(&error))?;
@@ -285,6 +285,7 @@ impl Host for Syncing<'_, '_> {
         let take = TakeBack {
             place: &self.place,
             plan: &plan,
+            scope,
             is_draft: &|path| changes.iter().any(|change| change.path == *path),
             now: self.session.now().time(),
             is_preview: self.dry_run,

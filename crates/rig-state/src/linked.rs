@@ -9,7 +9,7 @@ use rig_config::{CallKind, Plan, expand_home};
 use rig_native::hex;
 use rig_native::links::{canonical, clean, is_link, reach, same_place, still_made};
 use rig_native::records::LinkRecord;
-use rig_sync::RepoPath;
+use rig_sync::{RepoPath, Scope};
 use sha2::{Digest, Sha256};
 
 use crate::state::State;
@@ -36,18 +36,19 @@ pub struct ReplacedLink<'a> {
 
 impl ReplacedLink<'_> {
     /// Whether sync may take the file here into the repo: the profile declares this very link with
-    /// `sync: true`, and aqt-rig may put a link there.
-    pub fn is_shared(&self, plan: &Plan, home: &Path, repo: &Path) -> bool {
+    /// `sync: true`, aqt-rig may put a link there, and sync would commit the file.
+    pub fn is_shared(&self, plan: &Plan, scope: &Scope, home: &Path, repo: &Path) -> bool {
         let path = clean(&self.record.path);
+        let source = clean(&self.source.local(repo));
         let is_declared = plan.calls.iter().any(|call| match &call.kind {
             CallKind::Link(link) => {
                 link.sync
-                    && RepoPath::from(link.source.as_str()) == self.source
+                    && clean(&repo.join(&link.source)) == source
                     && clean(&expand_home(Path::new(&link.target), home)) == path
             }
             CallKind::File(_) | CallKind::Step(_) | CallKind::Clean(_) => false,
         });
-        is_declared && reach(&path, home, home, repo).is_ok()
+        is_declared && scope.owns(&self.source) && reach(&path, home, home, repo).is_ok()
     }
 }
 
