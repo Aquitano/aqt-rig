@@ -2,11 +2,11 @@
 //! had written through the link, and makes the link again.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rig_config::Plan;
-use rig_native::atomic::{ChangeError, replace_checked};
+use rig_native::atomic::{ChangeError, keep_copy, remove_checked, replace_checked};
 use rig_native::links::{self, Action, Found, Input, LinkError, Want, display};
 use rig_native::records::{LinkRecord, StateError, StateFolder};
 use rig_state::{Replaced, State, update};
@@ -26,6 +26,8 @@ pub enum TakenBack {
     Diverged,
     /// One of the two is a folder, which nothing here merges.
     NoFile,
+    /// The repo's file changed at the same moment, so the app's version is in this copy.
+    Copied(PathBuf),
     Failed(String),
 }
 
@@ -132,19 +134,22 @@ impl TakeBack<'_> {
                 TakenBack::Taken
             }
         };
-        // The file here goes only while the repo holds the same.
-        if fs::read(&record.source)? != live {
-            return Ok(TakenBack::Waits);
-        }
+        // Another program may write the repo's file at any moment, so the app's has a copy until the
+        // repo is known to hold it with the link in place.
+        let copy = keep_copy(&record.path, &live)?;
+        let mut linked = took;
         for outcome in plan.execute(false) {
             if let Some(error) = outcome.error() {
-                return Ok(TakenBack::Failed(error.to_string()));
-            }
-            // The app saved once more, and the next sync takes that.
-            if matches!(outcome.entry.action, Action::InTheWay(_)) {
-                return Ok(TakenBack::Waits);
+                linked = TakenBack::Failed(error.to_string());
+            } else if matches!(outcome.entry.action, Action::InTheWay(_)) {
+                // The app saved once more, and the next sync takes that.
+                linked = TakenBack::Waits;
             }
         }
-        Ok(took)
+        if fs::read(&record.source).is_ok_and(|now| now == live) {
+            remove_checked(&copy, &live)?;
+            return Ok(linked);
+        }
+        Ok(TakenBack::Copied(copy))
     }
 }

@@ -377,6 +377,10 @@ fn tell_taken(
         }
         TakenBack::Diverged => screen.warn("link", format!("{was}, and {source} may have changed since; both are kept. To keep the app's, copy it over {source}, and the next sync links it again")),
         TakenBack::NoFile => screen.warn("link", format!("{target}: something that is no single file replaced the link, and both are kept; merge it into {source}, move it away, and run aqt-rig apply")),
+        TakenBack::Copied(copy) => {
+            let copy = copy.display();
+            screen.warn("link", format!("{was}, and {source} changed at the same moment; the app's version is in {copy}"));
+        }
         TakenBack::Failed(why) => screen.warn("link", format!("{was}, which stays: {why}")),
     }
 }
