@@ -63,7 +63,7 @@ export function overtakenBy(job: Job, jobs: ReadonlyArray<Job>) {
 
 /** Whether a job ran clearly longer than its passes do, so a longer limit would not have helped. */
 export function hung(job: Job, jobs: ReadonlyArray<Job>) {
-  const usual = usualRun(job, jobs);
+  const usual = usualRun(job, jobs, 1);
   return job.started !== null && job.finished !== null && usual && job.finished - job.started > 1.5 * usual.longest ? usual : null;
 }
 
@@ -261,8 +261,8 @@ export function isHeld(project: string, { workers, recipes }: { workers: Readonl
 
 const median = (sorted: ReadonlyArray<number>) => sorted[Math.floor(sorted.length / 2)];
 
-/** How long the last ten successful runs of a job took in milliseconds, with the newest job first in `jobs`, or null with fewer than three to go by. */
-export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>) {
+/** How long the last ten successful runs of a job took in milliseconds, with the newest job first in `jobs`, or null with fewer than `least` to go by. */
+export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray<Job>, least = 3) {
   const runs = jobs
     .flatMap((j) =>
       j.state === "succeeded" && j.project === job.project && j.task === job.task && j.started !== null && j.finished !== null
@@ -271,7 +271,7 @@ export function usualRun(job: Pick<Job, "project" | "task">, jobs: ReadonlyArray
     )
     .slice(0, 10)
     .toSorted((a, b) => a - b);
-  return runs.length < 3 ? null : { median: median(runs), longest: runs.at(-1)! };
+  return runs.length < least ? null : { median: median(runs), longest: runs.at(-1)! };
 }
 
 /** Whether a job runs clearly longer than any of its recent successful runs did. */

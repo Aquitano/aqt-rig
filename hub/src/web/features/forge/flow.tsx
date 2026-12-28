@@ -101,12 +101,12 @@ function shape(link: Link, projects: number, workers: number, width: number, hei
   const y = (value: number) => Math.round((value * height * 10) / frame) / 10;
   const curve = (n: number, lead = 151, trail = 329) =>
     `M0 ${y(from)}C${x(lead + n * 6)} ${y(from + n * 8.5)} ${x(trail + n * 6)} ${y(to - n * 8.5)} ${x(frame)} ${y(to)}`;
-  const spread = Math.min(8, 4 + link.count);
+  const spread = Math.min(6, 2 + link.count);
   const flowing = link.kind === "running" || link.kind === "publishing";
   return {
     ...link,
     strands: flowing
-      ? Array.from({ length: spread + 1 }, (_, n) => curve(n - spread / 2))
+      ? Array.from({ length: spread + 1 }, (_, n) => curve((n - spread / 2) * 1.6))
       : [link.kind === "available" ? curve(0, 175, 305) : curve(0)],
     route: flowing
       ? Array.from({ length: steps + 1 }, (_, n) => {

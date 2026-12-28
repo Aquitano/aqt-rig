@@ -419,8 +419,9 @@ export function JobDialog({ id }: { id: string }) {
     }
   }, [reruns]);
   const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
-  const stuck = usual && `It usually takes ${span(usual.median)}, so it probably hung. Read where the output stops, then run it again.`;
-  const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.` : "";
+  const stuck = usual && `Runs that passed took about ${span(usual.median)}, so this one probably hung. Read where the output stops, then run it again.`;
+  const known = !!job && usualRun(job, jobs, 1) !== null;
+  const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.${known ? "" : " No recent run passed that shows how long it takes."}` : "";
   const next = job && !rerun && !passed && (stuck ?? advice.get(job.state)?.concat(limit));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
@@ -589,7 +590,7 @@ export function JobDialog({ id }: { id: string }) {
                   notes: [
                     before ? `The same commit passed before on ${before.worker}, so the cause may be random, such as a race, or the machine.` : "",
                     pass ? `A newer commit of the same job, ${pass.commit}, passed, so check first whether the cause is already fixed there.` : "",
-                    usual ? `It usually takes ${span(usual.median)}, so it probably hung.` : "",
+                    usual ? `Runs that passed took about ${span(usual.median)}, so this one probably hung.` : "",
                   ].filter(Boolean),
                 })}
               />

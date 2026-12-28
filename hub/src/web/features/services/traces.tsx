@@ -11,9 +11,9 @@ import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
 
 
-/** Marks a cell whose text is cut, so that it shows the whole of it while the mouse or the focus is on it. */
-const markCut = ({ currentTarget }: { currentTarget: HTMLElement }) =>
-  currentTarget.toggleAttribute("data-cut", [...currentTarget.querySelectorAll("button, small span")].some((part) => part.scrollWidth > part.clientWidth));
+/** Marks a cell whose text is cut, so that it shows the whole of it while the mouse or the focus is on its row. */
+const markCut = (cell: HTMLElement | null) =>
+  void cell?.toggleAttribute("data-cut", [...cell.querySelectorAll("button, small span")].some((part) => part.scrollWidth > part.clientWidth));
 
 export function Traces() {
   const {
@@ -81,7 +81,7 @@ export function Traces() {
             label: "Project",
             by: (s) => s.projectKey,
             cell: (s) => (
-              <div data-whole={[s.projectKey, s.gitBranch].filter(Boolean).join(" · ")} onPointerEnter={markCut} onFocus={markCut}>
+              <div data-whole={[s.projectKey, s.gitBranch].filter(Boolean).join(" · ")} ref={(cell) => markCut(cell)}>
                 <button type="button" aria-haspopup="dialog">
                   {s.projectKey || "No project"}
                 </button>
