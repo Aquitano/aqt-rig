@@ -55,9 +55,14 @@ function useHeld<T>(idsOf: (rows: ReadonlyArray<T>) => ReadonlyArray<string | nu
     if (!node) {
       return;
     }
-    // From one row to the next is a leave and an enter in one go, which keeps the order.
     const enter = () => hold(order.current);
-    const leave = () => hold(null);
+    // Between two rows the focus is nowhere for a moment. An order let go then would move a row away from under a click.
+    const leave = () =>
+      setTimeout(() => {
+        if (!node.contains(document.activeElement)) {
+          hold(null);
+        }
+      });
     table.current = node;
     node.addEventListener("focusin", enter);
     node.addEventListener("focusout", leave);

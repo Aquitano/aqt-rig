@@ -6,6 +6,7 @@ import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
 import { cause, memoryWarning, presentation } from "./findings";
+import { ago } from "./shared";
 import { jobStates } from "./words";
 
 export type Issue = {
@@ -69,8 +70,15 @@ export function useIssues(): Array<Issue> {
         opens: id,
         who: id,
         label: presentation(top).label,
-        message: rest.length ? `${cause(top)} Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.` : cause(top),
-        since: top.since ?? (top.source === "rig" ? ((top.code.startsWith("sync") ? machine?.syncAt : null) ?? machine?.host.lastReport?.at) : undefined),
+        message: [
+          cause(top),
+          rest.length && `Also: ${rest.map((f) => presentation(f).label.toLowerCase()).join(", ")}.`,
+          // Rig does not say since when. Its report is the last time it was so.
+          top.source === "rig" && machine?.host.lastReport && `Reported ${ago(now, machine.host.lastReport.at)}.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        since: top.since,
         go: () => machine && open(machine),
       };
     }),

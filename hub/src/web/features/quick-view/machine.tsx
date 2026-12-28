@@ -246,7 +246,7 @@ function useApproval(id: string) {
     mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id, ...input }),
     onSuccess: (_, { project, approved }) => {
       refresh();
-      say(approved ? `${id} takes jobs of ${project} now` : `${id} takes no more jobs of ${project}`);
+      say(approved ? `Approved ${project} on ${id}` : `${id} takes no more jobs of ${project}`);
     },
   });
 }

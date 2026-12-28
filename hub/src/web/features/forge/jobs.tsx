@@ -4,10 +4,10 @@ import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
-import { brief } from "../../../domain/brief";
+import { brief, firstError } from "../../../domain/brief";
 import { hasFailed, offersAgain, overdue, passedSince, rerunOf, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
 import { dismiss, message, requests, say, setPreference, useDismissed, useFilter, useHub } from "../../hub";
-import { Badge, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
+import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { isText, useSort } from "../records";
 import { Search } from "../shared";
 import { blocks, jobStates, waitWord } from "../words";
@@ -293,6 +293,7 @@ export function QueueDialog({
 }
 
 const advice = new Map<Job["state"], string>([
+  ["failed", "Fix it and send the new commit, or give it to an agent with Copy for agent. If it looks random, run this one again."],
   ["timed-out", "Read where the output stops. If it only needs longer, raise the timeout of the job in the worker config."],
   ["lost", "Its worker went away while it ran. Check the machine, then run it again."],
 ]);
@@ -345,7 +346,8 @@ export function JobDialog({ id }: { id: string }) {
   }, [state, refresh]);
   const failed = !!job && hasFailed(job);
   const rerun = failed ? (rerunOf(job, jobs) ?? passedSince(job, jobs)) : undefined;
-  const next = job && advice.get(job.state);
+  const next = job && !rerun && advice.get(job.state);
+  const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
   // Whether it is under Needs attention, or would be had nobody dismissed it.
@@ -424,17 +426,21 @@ export function JobDialog({ id }: { id: string }) {
       )}
       {rerun && (
         <p className="asks">
-          {rerun.finished === null ? again(rerun, now) : "This commit passed later, so nothing is left to do."}{" "}
+          {rerun.finished === null ? again(rerun, now) : "This commit passed later."}{" "}
           <button type="button" className="blue" onClick={() => setJobId(rerun.id)}>
             Open that run
           </button>
         </p>
       )}
-      {job.error && (
+      {failed && (
         <div className="callout red">
           <Warning size={18} />
           <div>
-            <p>{job.error}</p>
+            <p>
+              {job.error ?? `It ended with exit code ${job.exitCode ?? "unknown"}.`}
+              {culprit && " The first line that reads like an error:"}
+            </p>
+            {culprit && <Code>{culprit}</Code>}
             {next && (
               <p className="next">
                 <b>Next</b> {next}

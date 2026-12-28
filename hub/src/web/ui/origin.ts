@@ -13,6 +13,12 @@ export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElem
 
 const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
 
+/** The entries under a dialog that open one thing, in the panel or the view it lies over. */
+function alike(dialog: Element, id: string) {
+  const under = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
+  return entriesIn(under ?? document.getElementById("content") ?? document.body).filter((entry) => opens(entry) === id);
+}
+
 // What was pressed last, until the dialog it opens takes it.
 let pressed: Origin | null = null;
 const origins = new WeakMap<Element, Origin>();
@@ -33,7 +39,9 @@ export function takeOrigin(dialog: Element) {
     origins.set(dialog, pressed);
     // One thing can be listed twice. A reload then finds the entry it was opened from by its place among them.
     const own = opens(entries[at]);
-    setPreference("opened", entries.slice(0, at).filter((entry) => opens(entry) === own).length);
+    if (own) {
+      setPreference(`opened:${own}`, alike(dialog, own).indexOf(entries[at]));
+    }
     entries[at].focus({ preventScroll: true });
     pressed = null;
   }
@@ -45,15 +53,17 @@ function originOf(dialog: HTMLElement): Origin | undefined {
   if (known) {
     return known.entries.some((entry) => entry.isConnected) ? known : undefined;
   }
-  const under = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
-  const entries = entriesIn(under ?? document.getElementById("content") ?? document.body);
-  const same = entries.filter((one) => dialog.dataset.shows && opens(one) === dialog.dataset.shows);
-  const entry = same[getPreference("opened", 0)] ?? same[0];
+  const { shows } = dialog.dataset;
+  if (!shows) {
+    return;
+  }
+  const same = alike(dialog, shows);
+  const entry = same[getPreference(`opened:${shows}`, 0)] ?? same[0];
   const list = entry?.closest("tbody, section, dialog");
   if (!entry || !list) {
     return;
   }
-  const listed = entries.filter((one) => list.contains(one) && !one.dataset.leaves);
+  const listed = entriesIn(list).filter((one) => !one.dataset.leaves);
   const origin = { entries: listed, at: listed.indexOf(entry) };
   origins.set(dialog, origin);
   return origin;

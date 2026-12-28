@@ -382,7 +382,7 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .log pre { flex: 0 1 auto; min-height: 120px; margin: 0; padding: 14px 16px; border: 0; border-radius: 0; overflow-y: auto; background: var(--bg) }
 .log pre:focus-visible { outline-offset: -2px }
 .job-id { display: flex; align-items: center; gap: 3px; margin-right: auto; color: var(--muted) }
-.modal-body { padding: 20px 24px 24px }
+.modal-body { --pad: 24px; padding: 20px var(--pad) var(--pad) }
 .modal-body > .section-title:first-child { margin-bottom: 16px }
 .modal-body h3 { margin: 21px 0 10px }
 .modal-body p { font-size: var(--fs); line-height: 1.6; margin-bottom: 15px; color: var(--muted) }
@@ -404,7 +404,7 @@ input[type=radio]:not(.tw\:sr-only) { appearance: none; flex: none; width: 16px;
 input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
 @media (pointer: coarse) { .action kbd { display: none } }
 /* A long form keeps its buttons in reach. */
-.modal-body form > .actions { position: sticky; bottom: 0; margin: 8px -24px -24px; padding: 12px 24px; background: var(--surface); border-top: 1px solid var(--line) }
+.modal-body form > .actions { position: sticky; bottom: 0; margin: 8px calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 12px var(--pad); background: var(--surface); border-top: 1px solid var(--line) }
 /* The confirmation of a button that asks. The mouse still lies on it, so it must read well there. */
 .action.action[data-asked]:not(:disabled) { filter: none; background: color-mix(in srgb, var(--amber) 22%, var(--surface)); border-color: var(--amber); color: var(--text) }
 .action.action[data-asked]:not(:disabled):hover { background: color-mix(in srgb, var(--amber) 30%, var(--surface)); color: var(--text) }
@@ -626,7 +626,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .readings { row-gap: 7px }
   .usage { height: 22px }
   .card-foot { display: none }
-  .modal-body { padding: 16px }
+  .modal-body { --pad: 16px; padding: 16px }
 }
 @media (max-width: 470px) {
   .metrics { gap: 18px 22px }

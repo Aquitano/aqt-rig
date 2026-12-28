@@ -2,6 +2,12 @@ import type { JobDetail } from "../contract/index.ts";
 
 const most = 200;
 
+// How test runners, compilers and shells begin the line that says what went wrong.
+const wrong = /(^|\s)(FAIL(ED|URE)?\b|ERROR\b|FATAL\b|not ok\b|[✖✗×]\s|(fatal|panic|error(\[\w+\]| \w+)?|\w*(Error|Exception)):)/;
+
+/** The first line of a job's output that reads like an error. */
+export const firstError = (log: string) => log.split("\n").find((line) => wrong.test(line))?.trim();
+
 /** A failed job as text for a coding agent: what ran where, how it ended, and the end of its output. */
 export function brief(job: JobDetail, { state, system }: { state: string; system?: string }) {
   const lines = job.log.trimEnd().split("\n");

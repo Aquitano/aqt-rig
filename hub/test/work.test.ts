@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
 import { agentLabels, device, diskUsed, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
-import { brief } from "../src/domain/brief.ts";
+import { brief, firstError } from "../src/domain/brief.ts";
 import { isIn, overdue, takers, failures, work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
@@ -386,6 +386,12 @@ await test("a failed job asks for attention until somebody dismisses it, and aga
   assert.deepEqual(failures([failed(now - 1), other], [`job-${now - 1}`], later), [{ job: other, times: 1 }]);
   const slow = { ...failed(now - 9), finished: now };
   assert.equal(failures([failed(now - 2), slow], [`job-${now - 2}`], later)[0]?.job.id, slow.id);
+});
+
+await test("the first error of an output is found among lines that only mention errors", () => {
+  assert.equal(firstError("ok   sync\n  0 errors, errors.go ok\nFAIL conflict: want 0\nFAIL build"), "FAIL conflict: want 0");
+  assert.equal(firstError("src/a.ts(3,1): error TS2304: no name\n"), "src/a.ts(3,1): error TS2304: no name");
+  assert.equal(firstError("building\nall checks passed"), undefined);
 });
 
 await test("a failed job copied for an agent keeps the end of a long output whole, even with a fence in it", () => {

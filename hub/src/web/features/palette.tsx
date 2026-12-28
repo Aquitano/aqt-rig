@@ -177,7 +177,7 @@ function useEntries(): Array<Entry> {
         act(async () => {
           await requests.approve({ id: machine.name, project, approved: true });
           refresh();
-          return `${machine.name} takes jobs of ${project} now`;
+          return `Approved ${project} on ${machine.name}`;
         }),
     })),
     ...workload.recipes.map((recipe) => ({
