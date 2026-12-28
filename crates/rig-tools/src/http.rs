@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -10,8 +10,10 @@ use sha2::{Digest, Sha256};
 use ureq::config::Config;
 use ureq::http::{StatusCode, Uri};
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
-use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+};
 use ureq::{Agent, Body, Proxy, ProxyProtocol};
 
 use crate::place::{Environment, Interrupt};
@@ -90,10 +92,7 @@ impl Http {
     /// Sends test downloads to a disposable server instead of resolving their host.
     pub fn answered_by(server: SocketAddr, root: &[u8]) -> Self {
         let agent = Self::with_roots(&[root], &Environment::default()).0;
-        Self(agent.map(|agent| {
-            let connector = DefaultConnector::new();
-            Agent::with_parts(agent.config().clone(), connector, Everywhere(server))
-        }))
+        Self(agent.map(|agent| looking_up(agent.config().clone(), Everywhere(server))))
     }
 
     fn trusting(roots: RootCerts, environment: &Environment) -> Self {
@@ -111,7 +110,7 @@ impl Http {
                 .http_status_as_error(false)
                 .user_agent("aqt-rig")
                 .build();
-            config.into()
+            looking_up(config, DefaultResolver::default())
         }))
     }
 
@@ -209,6 +208,46 @@ impl Http {
                 }
             }
         }
+    }
+}
+
+/// ureq looks a host up before it looks for an open connection to it. Here `names` is asked only for a
+/// new connection, so a worker that has one to its Hub does not need the name server.
+fn looking_up(config: Config, names: impl Resolver) -> Agent {
+    let connector = Opening { names, connector: DefaultConnector::new() };
+    Agent::with_parts(config, connector, Everywhere(UNRESOLVED))
+}
+
+const UNRESOLVED: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+
+#[derive(Debug)]
+struct Opening<R> {
+    names: R,
+    connector: DefaultConnector,
+}
+
+impl<R: Resolver> Connector for Opening<R> {
+    type Out = Box<dyn Transport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails<'_>,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        let addrs = if details.addrs.first() == Some(&UNRESOLVED) {
+            self.names.resolve(details.uri, details.config, details.timeout)?
+        } else {
+            details.addrs.clone()
+        };
+        let details = ConnectionDetails {
+            addrs,
+            resolver: &self.names,
+            current_time: Arc::clone(&details.current_time),
+            run_connector: Arc::clone(&details.run_connector),
+            register_shutdown: Arc::clone(&details.register_shutdown),
+            ..*details
+        };
+        self.connector.connect(&details, chained)
     }
 }
 
@@ -319,7 +358,61 @@ fn in_range(name: &str) -> Option<Vec<String>> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::in_range;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread;
+    use std::time::Duration;
+
+    use ureq::Agent;
+    use ureq::config::Config;
+    use ureq::http::Uri;
+    use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+    use ureq::unversioned::transport::NextTimeout;
+
+    use super::{Http, in_range, looking_up};
+
+    /// Answers a lookup with the next address, and fails without one.
+    #[derive(Debug)]
+    struct Names(Mutex<Receiver<SocketAddr>>);
+
+    impl Resolver for Names {
+        fn resolve(
+            &self,
+            _: &Uri,
+            _: &Config,
+            _: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut addresses = self.empty();
+            let next = self.0.lock().unwrap().try_recv();
+            addresses.push(next.map_err(|_| ureq::Error::HostNotFound)?);
+            Ok(addresses)
+        }
+    }
+
+    #[test]
+    fn a_host_is_looked_up_only_for_a_new_connection() {
+        let (names, asked) = channel();
+        let config = Agent::config_builder().proxy(None).build();
+        let http = Http(Ok(looking_up(config, Names(Mutex::new(asked)))));
+        // The second server is where the host moved to.
+        for _ in 0..2 {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            names.send(listener.local_addr().unwrap()).unwrap();
+            let server = thread::spawn(move || {
+                let mut stream = BufReader::new(listener.accept().unwrap().0);
+                for _ in 0..3 {
+                    while stream.read_line(&mut String::new()).unwrap() > "\r\n".len() {}
+                    stream.get_mut().write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                }
+            });
+            for _ in 0..3 {
+                http.head("http://localhost/", Duration::from_secs(10)).unwrap();
+            }
+            server.join().unwrap();
+        }
+    }
 
     #[test]
     fn a_range_becomes_the_beginnings_of_its_addresses() {
