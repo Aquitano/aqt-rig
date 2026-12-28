@@ -222,6 +222,7 @@ fn forward(queue: Receiver<Measurement>, state: Arc<State>, url: &str, auth: Hea
         .max_redirects_will_error(false)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(4)))
+        .max_idle_age(Duration::from_secs(60))
         .build()
         .into();
     let mut heartbeat = Instant::now() + Duration::from_secs(1);
@@ -267,9 +268,27 @@ fn forward(queue: Receiver<Measurement>, state: Arc<State>, url: &str, auth: Hea
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::thread;
+
+    // Takes 21 seconds: ureq drops a connection after 15 idle ones by default, and heartbeats are 20 apart.
+    #[test]
+    fn heartbeats_share_a_connection() {
+        let hub = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", hub.local_addr().unwrap());
+        let (_inbox, queue) = mpsc::sync_channel(1);
+        let auth = HeaderValue::from_static("Bearer test");
+        thread::spawn(move || forward(queue, Arc::default(), &url, auth));
+        let mut connection = BufReader::new(hub.accept().unwrap().0);
+        connection.get_ref().set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+        for _ in 0..2 {
+            let mut request = Vec::new();
+            connection.read_until(b'}', &mut request).unwrap();
+            assert!(request.ends_with(br#"{"records":[],"dropped":0}"#), "connection closed");
+            connection.get_mut().write_all(b"HTTP/1.1 204 No Content\r\n\r\n").unwrap();
+        }
+    }
 
     #[test]
     fn only_redacted_metrics_reach_the_hub() {
