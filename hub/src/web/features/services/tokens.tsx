@@ -141,15 +141,15 @@ export function Tokens() {
         />
         <Metric
           icon={Coin}
-          label="Value at API prices"
+          label="At API prices · 24h"
           value={usd(overall.costUsd)}
-          sub="The same 24 hours without plans"
+          sub="What it would cost without plans"
         />
         <Metric
           icon={Coin}
-          label="You pay for plans a day"
+          label="Your plans · 24h"
           value={plans || absent}
-          sub={plans ? `About ${monthly} a month` : "Add your plans in Turnstash"}
+          sub={plans ? `Estimated month: ${monthly}` : "Add your plans in Turnstash"}
         />
       </div>
       <p className="explain">

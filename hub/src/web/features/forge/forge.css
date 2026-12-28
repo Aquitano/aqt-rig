@@ -37,6 +37,8 @@
 .forge-link[data-state=dim] { opacity: .14 }
 .forge-link[data-state=lit] path { stroke-width: 1.5; opacity: 1 }
 .forge-link.available { opacity: .18 }
+/* What could run stands back while something does run or wait. Pointing at a machine or project shows it. */
+.forge-threads:has(.running, .publishing, .waiting) .forge-link.available:not([data-state]) { opacity: .06 }
 .forge-link.available[data-state=lit] { opacity: .9 }
 .forge-link.available[data-state=dim] { opacity: .07 }
 .forge-particles { position: absolute; inset: 0; contain: layout style }
