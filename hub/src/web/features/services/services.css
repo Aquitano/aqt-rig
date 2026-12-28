@@ -18,7 +18,7 @@
   .steady td:first-child button { display: block }
   .steady td:first-child :is(button, small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .steady [data-cut] { position: relative }
-  .steady .row:is(:hover, :focus-within) [data-cut]::after {
+  .steady tbody:not(:has(.row:hover)) .row:focus-within [data-cut]::after, .steady .row:hover [data-cut]::after {
     content: attr(data-whole) / ""; position: absolute; pointer-events: none; left: -10px; bottom: calc(100% + 4px); z-index: 2; padding: 4px 10px;
     border: 1px solid var(--track); border-radius: 6px; background: var(--surface); font-size: var(--fs-s); white-space: nowrap;
   }

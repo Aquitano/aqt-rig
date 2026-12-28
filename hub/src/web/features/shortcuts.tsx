@@ -3,7 +3,7 @@ import type { Sources } from "../../contract";
 import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
 import { act, dismiss, flipped, mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
-import { entriesIn, follow, isListed, notePress, noteRow } from "../ui/origin";
+import { entriesIn, follow, isListed, forgetRow, notePress, noteRow } from "../ui/origin";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -54,10 +54,16 @@ export function useShortcuts() {
     }
     const job = jobs.find((job) => job.id === id);
     if (!job) {
+      if ((key === "r" || key === "e") && row.closest(".jobs")) {
+        say("It is an older job. Open it with Enter first");
+      }
       return;
     }
+    if (key === "p") {
+      say("P pauses machines, not jobs");
+    }
     if (key === "r" && (job.finished === null || job.bytes || !offersAgain(job, devices))) {
-      say(job.finished === null ? "It has not ended yet" : job.bytes ? "It included local changes. Run it again from your checkout" : "No machine offers this job now");
+      say(job.finished === null ? "It has not ended yet" : job.bytes ? "It included local changes. Run it again from your checkout" : `${job.pin ?? "No machine"} ${job.pin ? "does not offer" : "offers"} this job now`);
     } else if (key === "r") {
       const rerun = rerunOf(job, jobs);
       if (rerun) {
@@ -68,14 +74,23 @@ export function useShortcuts() {
       } else if (!sending.has(job.id)) {
         sending.add(job.id);
         noteRow(row);
+        say(`Sending ${job.project} · ${job.task}…`);
         act(() =>
           submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)
-            .then(() => `Sent ${job.project} · ${job.task} again`)
+            .then(
+              () => `Sent ${job.project} · ${job.task} again`,
+              (error: unknown) => {
+                forgetRow();
+                throw error;
+              },
+            )
             .finally(() => sending.delete(job.id)),
         );
       }
     }
-    if (key === "e" && unsettled(jobs, dismissed, now).includes(job)) {
+    if (key === "e" && !unsettled(jobs, dismissed, now).includes(job)) {
+      say("It is not under Needs attention");
+    } else if (key === "e") {
       // The row can go, so the focus moves on before.
       step(scope, 1);
       if (row.contains(document.activeElement)) {

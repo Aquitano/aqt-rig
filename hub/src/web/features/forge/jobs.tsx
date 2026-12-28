@@ -426,17 +426,21 @@ export function JobDialog({ id }: { id: string }) {
   const stuck = usual && `Runs that passed took about ${span(usual.median)}, so this one probably hung. Read where the output stops, then run it again.`;
   const known = !!job && usualRun(job, jobs, 1) !== null;
   const limit = job?.state === "timed-out" && job.worker ? ` It is on ${job.worker}, usually ~/.config/argus/rig-worker.json.${known ? "" : " No recent run passed that shows how long it takes."}` : "";
-  const next =
-    job &&
-    !rerun &&
-    !passed &&
-    (pass ? "A newer commit passed, so this is probably fixed. If it is, dismiss it. If that was another branch, fix this one too." : (stuck ?? advice.get(job.state)?.concat(limit)));
   const culprit = job?.state === "failed" ? firstError(job.log) : undefined;
   const dismissed = useDismissed();
   const off = dismissed.includes(id);
   // Whether it is under Needs attention, or would be had nobody dismissed it.
   const asking = unsettled(jobs, dismissed.filter((other) => other !== id), now);
   const asks = asking.some((other) => other.id === id);
+  // A newer commit passed, and the failure is still listed.
+  const outdated = !!pass && asks && !off;
+  const next =
+    job &&
+    !rerun &&
+    !passed &&
+    (pass
+      ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
+      : (stuck ?? advice.get(job.state)?.concat(limit)));
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
   const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
   useEffect(() => {
@@ -492,7 +496,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {!rerun && (
             // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
-            <RunAgain job={job} quiet={!!newest || !!pass} meant={() => performance.now() - ended.current > 1500} />
+            <RunAgain job={job} quiet={!!newest || outdated} meant={() => performance.now() - ended.current > 1500} />
           )}
           {/* It keeps its place and its meaning when that run ends. */}
           {newest && (
@@ -537,7 +541,7 @@ export function JobDialog({ id }: { id: string }) {
           {asks && (
             <li>
               {off ? "Dismissed on this device." : `Under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
-              <button type="button" className={pass && !off && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
+              <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
                 {off ? "Undo" : "Dismiss"}
               </button>
             </li>

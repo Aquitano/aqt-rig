@@ -408,7 +408,11 @@ export function Twice({ ask, act, busy, className, children, label }: {
         <button
           type="button"
           className="quiet"
-          onClick={() => {
+          onClick={(event) => {
+            // The second half of a double click on the button it replaced.
+            if (event.detail > 1) {
+              return;
+            }
             setAsked(false);
             button.current?.focus();
           }}

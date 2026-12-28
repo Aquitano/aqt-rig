@@ -28,6 +28,9 @@ export function notePress(event: MouseEvent) {
   note((row) => path.includes(row));
 }
 
+/** Forgets it when nothing opened after all. */
+export const forgetRow = () => void (pressed = null);
+
 /** Notes a row whose key opens something, as a press on it would. */
 export const noteRow = (row: Element) => note((other) => other === row);
 
