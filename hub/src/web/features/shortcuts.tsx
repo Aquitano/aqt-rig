@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import type { Job, Sources } from "../../contract";
 import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
-import { act, askToClose, dismiss, flipped, mac, paths, say, sectionOf, setPanel, topDialog, useDismissed, useHub, type Page } from "../hub";
+import { act, askToClose, dismiss, flipped, mac, paths, say, sectionOf, setPanel, toggleSidebar, topDialog, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, forgetRow, notePress, noteRow } from "../ui/origin";
 import { sent } from "./forge/jobs";
@@ -113,6 +113,13 @@ export function useShortcuts() {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const over = topDialog();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        if (!event.repeat) {
+          toggleSidebar();
+        }
+        return;
+      }
       // Chrome closes every dialog that opened without a press since the last one, such as after a reload. Escape means one.
       if (event.key === "Escape" && over && !event.defaultPrevented && !event.isComposing) {
         event.preventDefault();
@@ -207,6 +214,7 @@ export function Shortcuts({ close }: { close: () => void }) {
         ? [[`Go to ${page === "Machine access" ? "Settings" : page}`, "G", key.toUpperCase()]]
         : [],
     ),
+    ["Collapse or expand the sidebar", mac ? "⌘ B" : "Ctrl B"],
     ["Show this help", "?"],
   ];
   return (

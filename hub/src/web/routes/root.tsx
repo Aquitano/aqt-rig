@@ -1,7 +1,7 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { CircleQuestionMark, LucideProvider, X } from "lucide-react";
+import { CircleQuestionMark, LucideProvider, PanelLeft, X } from "lucide-react";
 import { Refresh, Search as Glass } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { SendTask } from "../features/forge/send";
@@ -15,14 +15,17 @@ import {
   arrived,
   closeSearch,
   hideNotice,
+  mac,
   message,
   pageAt,
   paths,
   sectionOf,
   setPanel,
+  toggleSidebar,
   topDialog,
   trial,
   useBackCloses,
+  useCollapsed,
   useConnection,
   useHub,
   useNotices,
@@ -204,6 +207,8 @@ function Frame() {
   const { connection, stale, error, sourcesError } = useConnection();
   const [theme] = useTheme();
   const light = theme === "light";
+  const collapsed = useCollapsed();
+  const sidebarLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const dirty = useDrafts((state) => unsaved(state.drafts));
   const [trialNote, setTrialNote] = usePreference("trial-note", true);
   const state = states[connection];
@@ -223,7 +228,7 @@ function Frame() {
   }, [dirty]);
   const hasFeeds = !!(sources.router || sources.turnstash || sources.traces);
   return (
-    <div className={light ? "app light" : "app"}>
+    <div className={`app${light ? " light" : ""}${collapsed ? " collapsed" : ""}`}>
       <a
         href="#content"
         className="tw:sr-only tw:focus-visible:not-sr-only tw:focus-visible:fixed tw:focus-visible:top-2 tw:focus-visible:left-2 tw:focus-visible:z-10 tw:focus-visible:rounded-[5px] tw:focus-visible:bg-surface tw:focus-visible:px-3 tw:focus-visible:py-2"
@@ -234,7 +239,7 @@ function Frame() {
       >
         Skip to the view
       </a>
-      <Sidebar issues={issues} />
+      <Sidebar issues={issues} collapsed={collapsed} />
       <header className="tw:border-b tw:border-line tw:xl:hidden">
         <div
           className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
@@ -252,6 +257,16 @@ function Frame() {
       </header>
       <main id="content" tabIndex={-1} className="tw:min-w-0 tw:pb-14 tw:outline-none">
         <div className="bar">
+          <button
+            type="button"
+            className="icon-btn sidebar-toggle"
+            aria-label={sidebarLabel}
+            aria-expanded={!collapsed}
+            title={`${sidebarLabel} (${mac ? "⌘ B" : "Ctrl B"})`}
+            onClick={toggleSidebar}
+          >
+            <PanelLeft />
+          </button>
           <h1>{page === "Overview" ? "Fleet overview" : section === "Settings" ? section : page}</h1>
           <span role="status" className={state.tone}>
             <i className="dot" />

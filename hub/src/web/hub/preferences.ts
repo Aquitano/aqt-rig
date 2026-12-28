@@ -122,6 +122,13 @@ export function dismiss(id: string, off = true) {
   store("localStorage", dismissed, off ? [id, ...others].slice(0, 1000) : others);
 }
 
+const isCollapsed = "sidebar-collapsed";
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+/** Whether the sidebar shows only its icons. This browser remembers it. */
+export const useCollapsed = () => useStored("localStorage", isCollapsed, false, isBoolean)[0];
+export const toggleSidebar = () => store("localStorage", isCollapsed, !read("localStorage", isCollapsed, false, isBoolean));
+
 export type Theme = "dark" | "light";
 const isPicked = (value: unknown): value is Theme | null => value === "dark" || value === "light" || value === null;
 

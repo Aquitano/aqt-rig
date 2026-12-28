@@ -693,10 +693,15 @@ function Wait({ job }: { job: Job }) {
         });
         return `It waits for ${job.pin} again`;
       };
-      await cancel(job.id).then(
-        () => say(`Sent to any machine. The job for ${job.pin} is cancelled`, false, offersAgain(job, devices) ? () => act(undo) : undefined, sentTo),
-        (error: unknown) => say(`Sent to any machine, but the job for ${job.pin} is still queued. ${message(error)}`, true),
-      );
+      try {
+        await cancel(job.id);
+        // It can have started while the new one was sent.
+        const { state } = await requests.job(job.id);
+        const became = state === "cancelled" ? "is cancelled" : `had already started and ${state === "cancelling" ? "is being cancelled" : "ended"}`;
+        say(`Sent to any machine. The job for ${job.pin} ${became}`, false, state === "cancelled" && offersAgain(job, devices) ? () => act(undo) : undefined, sentTo);
+      } catch (error) {
+        say(`Sent to any machine, but the job for ${job.pin} may still run. ${message(error)}`, true);
+      }
     },
   });
   const offers = takers(job, workload.workers);

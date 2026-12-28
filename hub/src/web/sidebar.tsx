@@ -22,8 +22,8 @@ export const about: Partial<Record<Page, string>> = {
   Traces: "Past sessions of your coding agents",
 };
 
-/** Every view of the dashboard, one click away. A narrow screen shows Navigation and the views under the title instead. */
-export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
+/** Every view of the dashboard, one click away. Collapsed it shows only icons, each with its name under the mouse. A narrow screen shows Navigation and the views under the title instead. */
+export function Sidebar({ issues, collapsed }: { issues: ReadonlyArray<Issue>; collapsed: boolean }) {
   const { open, sources, workload } = useHub();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const models = listedViews(sources, page);
@@ -31,9 +31,9 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
   const item = (name: Page, note?: ReactNode) => {
     const Icon = pageIcons[name];
     return (
-      <Link key={name} to={paths[name]} title={about[name]} activeOptions={{ exact: true, includeSearch: false }} aria-current={page === name ? "page" : undefined}>
+      <Link key={name} to={paths[name]} title={collapsed ? undefined : about[name]} data-name={name} activeOptions={{ exact: true, includeSearch: false }} aria-current={page === name ? "page" : undefined}>
         <Icon />
-        {name}
+        <span>{name}</span>
         {note}
       </Link>
     );
@@ -42,11 +42,11 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
     <aside className="sidebar">
       <Link to={paths.Overview} aria-label="Argus home" className="wordmark">
         <Mark />
-        Argus
+        <span>Argus</span>
       </Link>
-      <button type="button" className="find" aria-haspopup="dialog" onClick={() => open("Search")}>
+      <button type="button" className="find" data-name="Search" aria-haspopup="dialog" onClick={() => open("Search")}>
         <Search size={15} />
-        Search
+        <span>Search</span>
         <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
       <nav aria-label="Views">
@@ -69,13 +69,13 @@ export function Sidebar({ issues }: { issues: ReadonlyArray<Issue> }) {
           </>
         )}
         <hr />
-        <Link to={paths["Machine access"]} activeOptions={{ includeSearch: false }} aria-current={sectionOf[page] === "Settings" ? "page" : undefined}>
+        <Link to={paths["Machine access"]} data-name="Settings" activeOptions={{ includeSearch: false }} aria-current={sectionOf[page] === "Settings" ? "page" : undefined}>
           <Wrench />
-          Settings
+          <span>Settings</span>
         </Link>
-        <button type="button" aria-haspopup="dialog" onClick={() => open("Shortcuts")}>
+        <button type="button" data-name="Help" aria-haspopup="dialog" onClick={() => open("Shortcuts")}>
           <CircleQuestionMark size={16} />
-          Help
+          <span>Help</span>
           <kbd>?</kbd>
         </button>
       </nav>

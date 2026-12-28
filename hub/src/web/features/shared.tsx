@@ -205,6 +205,10 @@ export function Search({
         }}
         onKeyDown={(event) => {
           const field = event.currentTarget;
+          // These keys then belong to the input method.
+          if (event.nativeEvent.isComposing) {
+            return;
+          }
           if (event.key === "Enter" || event.key === "ArrowDown") {
             event.preventDefault();
             entriesIn(field.closest("dialog, main") ?? document.body)
