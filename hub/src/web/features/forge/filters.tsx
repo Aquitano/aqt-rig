@@ -3,7 +3,7 @@ import { isIn, type Worker } from "../../../domain/work";
 import { workerStates } from "../words";
 
 export const filters = ["All", "Busy", "Ready", "Paused", "Reserved", "Offline"] as const;
-export const orders = ["Fleet", "Name", "Busy first"] as const;
+export const orders = ["Default", "Name", "Busy first"] as const;
 export type Filter = (typeof filters)[number];
 export type Order = (typeof orders)[number];
 

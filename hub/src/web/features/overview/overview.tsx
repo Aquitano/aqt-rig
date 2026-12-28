@@ -224,7 +224,7 @@ function Fleet() {
 export function useFailures() {
   const { workload, jobs, now } = useHub();
   const asking = unsettled(jobs, useDismissed(), now).length;
-  // The hub sends only its newest finished jobs, and an older failure among them could still ask.
+  // Only the newest finished jobs are known, and an older failure could still ask.
   const known = jobs.filter((job) => hasFailed(job) && job.finished !== null && now - job.finished < 3_600_000).length;
   const { failed } = workload;
   const settled = known >= failed && !asking;

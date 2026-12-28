@@ -6,7 +6,8 @@
 .jobs th:nth-child(4) { width: 19% }
 .jobs th:nth-child(5) { width: 11% }
 .jobs td:nth-child(-n + 3) { white-space: normal; overflow-wrap: anywhere }
-.forge-queue .search { display: block; width: min(320px, 100%); margin: 0 0 14px }
+.forge-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; font-size: var(--fs-s); color: var(--muted) }
+.forge-queue .search { display: block; width: min(320px, 100%); margin: 0 }
 .forge-queue .search input { width: 100% }
 @media (min-width: 761px) { .jobs { table-layout: fixed } }
 .forge-states { scrollbar-width: none }
@@ -16,6 +17,7 @@
 .forge-states button[aria-pressed=true] { background: var(--current); color: var(--text) }
 .forge-states small { font-size: var(--fs-s); color: inherit; margin-left: 3px }
 .forge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px }
+.forge-toolbar + .heat-index, .forge-toolbar + :not(.forge-flow) { margin-top: 14px }
 .forge-toolbar > div:last-child { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto }
 @media (max-width: 760px) { .forge-toolbar > div:last-child { margin-left: 0 } }
 .forge-legend > span { display: flex; align-items: center; gap: 5px }

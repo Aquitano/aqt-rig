@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { ChevronRight, CircleDashed } from "lucide-react";
 import { Anvil, Clock, Plus, Pulse, Warning } from "../../ui/icons";
 import { setPreference, useHub } from "../../hub";
@@ -59,6 +60,7 @@ export function Forge() {
   const [filter, setFilter] = useChoice("workers", "forge.filter", filters);
   const [order, setOrder] = useChoice("order", "forge.order", orders);
   const [map, setMap] = useChoice("map", mapKey, maps);
+  const arrangedBy = useRouterState({ select: ({ location }) => !!location.search.sort });
   const section = sections.find((name) => name === listed);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
@@ -128,13 +130,15 @@ export function Forge() {
             <Plus size={16} /> Send job
           </button>
           <small className="tw:text-(length:--fs-s) tw:text-muted">
-            {recipes.length} to choose from
+            {recipes.length} {recipes.length === 1 ? "job" : "jobs"} to choose from
           </small>
         </div>
       </div>
       <section className="tw:my-[26px]">
         <div className="section-title">
-          <h2>Recent jobs</h2>
+          <h2>
+            Recent jobs {arrangedBy && <small>sorted among the newest {jobs.length}</small>}
+          </h2>
           <button type="button" className="tw:text-blue tw:text-(length:--fs) tw:hover:underline" onClick={() => setQueue("All")}>
             View all jobs <ChevronRight size={15} />
           </button>

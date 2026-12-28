@@ -1,7 +1,7 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { BadgeChoice } from "../../contract";
+import type { BadgeChoice, Job } from "../../contract";
 import { device } from "../../domain/fleet";
 import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
@@ -32,16 +32,19 @@ export const useSession = create<Session>(() => ({
 // What was asked for while the browser goes back. That takes it a moment, and the step would take a window or an
 // address from in between back too.
 let waiting: Array<() => void> | null = null;
+let limit: ReturnType<typeof setTimeout>;
 
 /** Goes back in the history, and lets what is asked for meanwhile wait until the page shows the result. */
 export function goBack(history: { go: (steps: number) => void }, steps = 1) {
   waiting ??= [];
   history.go(-steps);
-  setTimeout(arrived, 500);
+  clearTimeout(limit);
+  limit = setTimeout(arrived, 500);
 }
 
 /** The page shows where the browser went. */
 export function arrived() {
+  clearTimeout(limit);
   const asked = waiting;
   waiting = null;
   asked?.forEach((run) => run());
@@ -136,6 +139,34 @@ export const fleetQuery = queryOptions({
     return { real, devices: real.hosts.map((host) => device(host, real.at)) };
   },
   refetchInterval: poll,
+});
+
+const most = 300;
+
+/**
+ * The newest finished jobs, further back than the fleet's few. What became of a failure stays known however many jobs
+ * follow it. Nothing is read again until another job ended.
+ */
+export const pastQuery = queryOptions({
+  queryKey: ["past"],
+  queryFn: async ({ signal, client }): Promise<{ jobs: ReadonlyArray<Job>; ended?: number }> => {
+    const ended = client
+      .getQueryData(fleetQuery.queryKey)
+      ?.real.jobStats?.finishedByProject.reduce((sum, { count }) => sum + count, 0);
+    const known = client.getQueryData<{ jobs: ReadonlyArray<Job>; ended?: number }>(["past"]);
+    if (known && ended !== undefined && known.ended === ended) {
+      return known;
+    }
+    const jobs: Array<Job> = [];
+    let cursor: string | undefined;
+    do {
+      const page = await requests.jobs({ section: "Finished", cursor }, signal);
+      jobs.push(...page.jobs);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && jobs.length < most);
+    return { jobs, ended };
+  },
+  refetchInterval: 60_000,
 });
 
 export const sourcesQuery = queryOptions({

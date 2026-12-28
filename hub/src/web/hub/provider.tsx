@@ -9,7 +9,7 @@ import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
 import { offerOf, useDismissed } from "./preferences";
-import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, setPanel, useSession, type Panel } from "./state";
+import { fleetQuery, inTurn, isBehind, queryClient, sourcesQuery, isPanel, pastQuery, setPanel, useSession, type Panel } from "./state";
 
 type Section = JobQuery["section"];
 export type Open = (view: Page | Panel | Device) => void;
@@ -28,6 +28,7 @@ export type Hub = {
   /** Every machine's findings, the failing ones first. */
   findings: ReadonlyArray<MachineFinding>;
   sources: Sources;
+  /** Every open job the hub sent, and the newest finished ones. */
   jobs: Array<Job>;
   workload: ReturnType<typeof work>;
   real: HubData | null;
@@ -61,6 +62,7 @@ function useHubValue(): Hub {
   const dismissed = useDismissed();
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
+  const past = useQuery({ ...pastQuery, enabled: !!fleet.data }).data?.jobs;
 
   const real = fleet.data?.real ?? null;
   const devices = useMemo(
@@ -80,7 +82,12 @@ function useHubValue(): Hub {
   const behind = !!real && isBehind(fleet);
   const wall = useNow(behind);
   const now = real ? real.at + (behind ? Math.max(0, wall - fleet.dataUpdatedAt) : 0) : started;
-  const jobs = real?.jobs ?? noJobs;
+  const jobs = useMemo(() => {
+    const newest = real?.jobs ?? noJobs;
+    const known = new Set(newest.map(({ id }) => id));
+    const older = past?.filter(({ id }) => !known.has(id)) ?? noJobs;
+    return older.length ? [...newest, ...older].sort((a, b) => b.created - a.created) : newest;
+  }, [real?.jobs, past]);
   const findings = useMemo(() => {
     const all = devices.flatMap((machine) => machine.host.findings.map((f) => ({ ...f, id: machine.name })));
     return [...all.filter((f) => f.severity === "failing"), ...all.filter((f) => f.severity !== "failing")];

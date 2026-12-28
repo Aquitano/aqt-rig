@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
@@ -199,7 +200,7 @@ function Queue({
   // The filter ends with its list. The next one can come from a figure such as "1 failed" and must show it.
   useForgotten(remembered);
   useForgotten(`jobs:${project ?? "queue"}:sort`);
-  const { jobs, real } = useHub();
+  const { real } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
     queryKey: jobKeys.queue(section, project),
@@ -217,8 +218,8 @@ function Queue({
   // The poll holds only the newest queued jobs, so a change to an older one shows only in the queue counts.
   const queues = real?.jobStats?.queuedByProject;
   const moved = useMemo(
-    () => [...jobs.map((j) => `${j.id}:${j.state}`), ...(queues ?? []).map((q) => `${q.project}=${q.count}`)].join(),
-    [jobs, queues],
+    () => [...(real?.jobs ?? []).map((j) => `${j.id}:${j.state}`), ...(queues ?? []).map((q) => `${q.project}=${q.count}`)].join(),
+    [real?.jobs, queues],
   );
   const settled = useRef(moved);
   useEffect(() => {
@@ -230,9 +231,10 @@ function Queue({
   }, [moved, client]);
 
   const failed = history.isError && !history.isFetching;
-  // A filter that finds nothing among the jobs loaded goes on to older ones, up to a few hundred.
+  // An order, and a filter that finds nothing, go on to older jobs than the ones loaded, up to a few hundred.
   const { hasNextPage, isFetching, fetchNextPage } = history;
-  const deeper = !!match && !list.length && hasNextPage && loaded.length < 300 && !failed;
+  const sorted = useRouterState({ select: ({ location }) => !!location.search.jobs });
+  const deeper = (sorted || (!!match && !list.length)) && hasNextPage && loaded.length < 300 && !failed;
   useEffect(() => {
     if (deeper && !isFetching) {
       void fetchNextPage();
@@ -252,7 +254,10 @@ function Queue({
           </button>
         </p>
       )}
-      <Search label="Filter jobs" placeholder="Filter by job, commit, machine or state" value={match} onChange={setMatch} />
+      <div className="forge-find">
+        <Search label="Filter jobs" placeholder="Filter by job, commit, machine or state" value={match} onChange={setMatch} />
+        {(sorted || match) && hasNextPage && <small role="status">{deeper ? "Reading older jobs…" : `Covers the newest ${loaded.length} jobs`}</small>}
+      </div>
       <Jobs
         memory={project ?? "queue"}
         list={list}
