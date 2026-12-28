@@ -50,7 +50,7 @@ impl Command for Add {
         let tools = Tools::new(&place);
         let (has_varlock, is_ignored) = std::thread::scope(|threads| {
             let has_varlock = threads.spawn(|| tools.has_varlock());
-            let is_ignored = declared.is_new && is_local_ignored(&place).unwrap_or_default();
+            let is_ignored = declared.is_new.then(|| is_local_ignored(&place));
             (joined(has_varlock), is_ignored)
         });
         session.go_on()?;
@@ -58,12 +58,13 @@ impl Command for Add {
             let retry = "run aqt-rig tools to download it";
             session.install_tools(&tools, Policy::Auto, &[Tool::Varlock], retry)?;
         }
-        let place = if is_ignored {
-            "which git ignores".into()
-        } else {
-            format!("which git does not ignore here yet; add {LOCAL} to .gitignore first")
-        };
-        Ok(Box::new(Hint(declared.is_new.then(|| format!("{keeps}, {place}")))))
+        Ok(Box::new(Hint(is_ignored.map(|is_ignored| match is_ignored {
+            Ok(true) => format!("{keeps}, which git ignores"),
+            Ok(false) => format!(
+                "{keeps}, which git does not ignore here yet; add {LOCAL} to .gitignore first"
+            ),
+            Err(error) => format!("{keeps} once git ignores that file; could not {error}"),
+        }))))
     }
 }
 

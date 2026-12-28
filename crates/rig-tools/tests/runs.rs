@@ -282,6 +282,25 @@ fn a_step_gets_no_secret() {
     );
 }
 
+/// A folder outside a checkout has nothing to ignore. When git fails in one, nobody knows.
+#[test]
+fn a_git_that_fails_does_not_say_that_the_values_file_is_ignored() {
+    let scratch = Scratch::new();
+    let path = std::env::var("PATH").unwrap();
+    let broken = scratch.write("broken", "[broken").display().to_string();
+    let place = scratch.place(&[("PATH", &path), ("GIT_CONFIG_GLOBAL", &broken)]);
+    assert!(rig_tools::is_local_ignored(&place).unwrap());
+    let git = std::process::Command::new("git").args(["init", "-q"]).arg(scratch.repo()).status();
+    assert!(git.unwrap().success());
+    assert!(rig_tools::is_local_ignored(&place).is_err());
+    assert!(rig_tools::find_unguarded(&place).unwrap().is_empty());
+    scratch.write("repo/.env.local", "A=1\n");
+    assert!(rig_tools::find_unguarded(&place).is_err());
+    let place = scratch.with_path();
+    assert!(!rig_tools::is_local_ignored(&place).unwrap());
+    assert_eq!(rig_tools::find_unguarded(&place).unwrap().len(), 1);
+}
+
 #[test]
 fn a_value_made_of_a_broken_one_is_told_apart() {
     let scratch = Scratch::new();

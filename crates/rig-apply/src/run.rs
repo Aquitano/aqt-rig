@@ -620,16 +620,19 @@ impl Run<'_> {
         if self.is_preview || !is_at_terminal {
             return false;
         }
-        let ignored = is_local_ignored(self.place).unwrap_or(false);
-        if !ignored {
-            let local = rig_tools::LOCAL;
-            let text = format!(
-                "this machine needs {}, but git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again",
-                list(missing)
-            );
-            self.out.say(Level::Warn, "values", text);
-        }
-        ignored
+        let local = rig_tools::LOCAL;
+        let why = match is_local_ignored(self.place) {
+            Ok(true) => return true,
+            Ok(false) => format!(
+                "git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again"
+            ),
+            Err(error) => {
+                format!("apply keeps them only in a file that git ignores, and could not {error}")
+            }
+        };
+        let text = format!("this machine needs {}, but {why}", list(missing));
+        self.out.say(Level::Warn, "values", text);
+        false
     }
 
     fn warn_of_unguarded_values(&mut self, found: Option<Result<Vec<Unguarded>, GuardError>>) {
