@@ -6,16 +6,16 @@ import { message, paths, useHub } from "../../hub";
 import { Detail, Modal } from "../../ui";
 import { Refresh } from "../../ui/icons";
 import { useAgentHosts, useCatalog } from "./catalog";
-import { Editor, type DraftProps } from "./editor";
+import { useDrafts } from "./drafts";
+import { Editor } from "./editor";
 import { Inventory } from "./inventory";
 import { Onboarding } from "../overview/overview";
 import { Rollout } from "./rollout";
 
-export type { Drafts } from "./editor";
-
 const categories: Array<Category> = ["Instructions", "Configs", "Skills"];
 
-export function Agents(props: DraftProps) {
+export function Agents() {
+  const { drafts } = useDrafts();
   const { devices } = useHub();
   const { catalog, error, connected, refreshing, refresh } = useCatalog();
   const [editing, edit] = useState<Category | null>(null);
@@ -53,7 +53,7 @@ export function Agents(props: DraftProps) {
               if (!catalog.files.some((f) => group(f.path) === category)) {
                 return null;
               }
-              const dirty = Object.entries(props.drafts).some(
+              const dirty = Object.entries(drafts).some(
                 ([p, draft]) => group(p) === category && draft.text !== draft.original,
               );
               return (
@@ -78,7 +78,7 @@ export function Agents(props: DraftProps) {
           )}
           <Rollout changes={catalog.changes} />
           {editing && (
-            <Editor {...props} catalog={catalog} category={editing} close={() => edit(null)} refresh={refresh} />
+            <Editor catalog={catalog} category={editing} close={() => edit(null)} refresh={refresh} />
           )}
           {inventory && (
             <Modal title="Managed files" close={() => showInventory(false)} wide>

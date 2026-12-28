@@ -12,8 +12,6 @@ import { Jobs, QueueDialog, sections } from "./jobs";
 import { workerStates } from "../words";
 import { Onboarding, useFailures } from "../overview/overview";
 
-export { JobDialog } from "./jobs";
-
 const recent = 8;
 const maps = ["Now", "Last hour"] as const;
 const mapKey = "forge.map";

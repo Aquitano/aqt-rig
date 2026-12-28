@@ -3,10 +3,6 @@
 @media (min-width: 1001px) {
   .settings { grid-template-columns: 176px minmax(0, 720px) minmax(0, 1fr); padding-top: 18px }
   .settings > nav { position: sticky; top: 90px; align-self: start; display: flex; flex-direction: column; gap: 1px; margin-left: -8px }
-  .settings > nav a { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-weight: 500 }
-  .settings > nav a svg { width: 15px; height: 15px; opacity: .8 }
-  .settings > nav a:hover { background: var(--hover); color: var(--text) }
-  .settings > nav a[aria-current=page] { background: var(--current); color: var(--text) }
 }
 @media (max-width: 1000px) {
   .settings { grid-template-columns: minmax(0, 720px); justify-content: center; padding-top: 0 }
@@ -27,7 +23,6 @@
 .setting { padding: 13px 16px; position: relative }
 .setting + .setting::before { content: ""; position: absolute; inset: 0 16px auto; border-top: 1px solid var(--line) }
 .setting-row { display: flex; align-items: center; gap: 14px; min-height: 34px }
-.setting-row > :is(svg, .badge):first-child { flex: none }
 .setting-row > svg:first-child { width: 18px; height: 18px; margin-inline: 1px; color: var(--muted) }
 .setting .badge { width: 42px; height: 30px }
 .setting .badge svg:last-child { width: 20px }

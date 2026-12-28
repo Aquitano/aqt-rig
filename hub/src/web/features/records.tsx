@@ -238,8 +238,8 @@ export function Records<T>({
           </tr>
         </thead>
         <tbody ref={sort.body}>
-          {sort.rows.map((row, index) => (
-            <tr key={id?.(row) ?? index} data-opens={id?.(row)} className={open && "row"} onClick={open && (() => open(row))}>
+          {sort.rows.map((row) => (
+            <tr key={id(row)} data-opens={id(row)} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (
                 <td key={column.label} data-label={first ? column.label : undefined} className={classOf(column, row)}>
                   {column.cell(row)}

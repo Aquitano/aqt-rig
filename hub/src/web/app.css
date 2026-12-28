@@ -5,23 +5,13 @@
 
 @theme inline {
   --color-*: initial;
-  --color-bg: var(--bg);
   --color-surface: var(--surface);
-  --color-hover: var(--hover);
-  --color-current: var(--current);
   --color-line: var(--line);
-  --color-track: var(--track);
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-blue: var(--blue);
-  --color-bar-blue: var(--bar-blue);
-  --color-green: var(--green);
-  --color-bar-green: var(--bar-green);
   --color-amber: var(--amber);
   --color-red: var(--red);
-  --color-badge-ink: var(--badge-ink);
-  --font-sans: Plex, sans-serif;
-  --font-mono: var(--mono);
   /* One step above each max-width the app layer uses, so tw:max-md: means "760px and narrower". */
   --breakpoint-*: initial;
   --breakpoint-2xs: 366px;
@@ -106,10 +96,8 @@ button, a { cursor: pointer; touch-action: manipulation; text-decoration: none; 
 button { text-align: left }
 button:is(:disabled, [aria-disabled=true]) { opacity: .46; cursor: default }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
-button:focus:not(:focus-visible) { outline: 0 }
 h1, h2, h3, p { margin: 0 }
-h1 { font-size: 15px; line-height: 1.3; letter-spacing: -.012em; font-weight: 600 }
-h2 { font-size: 15px; letter-spacing: -.012em; font-weight: 600; line-height: 1.3 }
+h1, h2 { font-size: 15px; line-height: 1.3; letter-spacing: -.012em; font-weight: 600 }
 h3 { font-weight: 550; font-size: 14px; letter-spacing: -.008em }
 strong, b { font-weight: 550 }
 small { font-size: var(--fs-s); color: var(--muted) }
@@ -123,17 +111,18 @@ code, pre { font: var(--fs-s)/1.55 var(--mono); overflow-wrap: anywhere; white-s
 .amber { color: var(--amber) }
 .muted { color: var(--muted) }
 .dot { height: 7px; width: 7px; flex: none; display: inline-block; border-radius: 50%; background: currentColor }
+:is(.cursor, .pill, .bar > span) .dot { width: 6px; height: 6px }
 .inline, .section-title, .tabs, .legend, .legend > span { display: flex; align-items: center }
 .inline { gap: 7px }
 .section-title { justify-content: space-between; gap: 16px }
 .icon-btn { display: grid; place-items: center; color: var(--muted); width: 28px; height: 28px; border-radius: 6px }
 .icon-btn:hover { background: var(--current); color: var(--text) }
 /* A press answers at once and releases quickly. Colours ease so a hover does not flash. */
-.action, .icon-btn, .pressable, .tabs button {
+.action, .icon-btn, .tabs button {
   transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease, filter 140ms ease;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.action, .icon-btn, .pressable, .tabs button):not(:disabled):active { transform: scale(.97) }
+  :is(.action, .icon-btn, .tabs button):not(:disabled):active { transform: scale(.97) }
 }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .mark { flex-shrink: 0; color: var(--blue) }
@@ -160,12 +149,11 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .tabs { padding: 2px; border: 1px solid var(--line); gap: 1px; border-radius: 8px; width: max-content; max-width: 100%; overflow-x: auto; scrollbar-width: none }
 .tabs button { border-radius: 6px; color: var(--muted); font-size: var(--fs-s); line-height: 1.3; font-weight: 500; padding: 4px 10px; white-space: nowrap }
 .tabs button[aria-pressed=true] { color: var(--text); background: var(--current) }
-.tabs button:focus-visible { outline-offset: -2px }
+:is(.tabs button, .views a, .log pre, .bar .icon-btn, .sidebar nav *):focus-visible { outline-offset: -2px }
 .views { display: flex; gap: 26px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
 .views a { padding: 4px 0 11px; color: var(--muted); font-size: var(--fs); white-space: nowrap; transition: color .15s }
 .views a:not([aria-current=page]):hover { color: var(--blue) }
 .views a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
-.views a:focus-visible { outline-offset: -2px }
 .legend { gap: 24px; color: var(--muted); margin: 17px 0 20px }
 .legend > span { gap: 7px; white-space: nowrap }
 .legend b { font-size: 16px; color: var(--text) }
@@ -188,7 +176,6 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-s); padding-top: 9px; gap: 6px }
 .cursor { font-size: var(--fs-s); gap: 16px; margin: 14px 0 0 }
 .cursor b { font-size: var(--fs-s) }
-.cursor .dot { width: 6px; height: 6px }
 .chart-caption { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line) }
 .metrics + .attention { margin-top: 26px }
 .attention .section-title { margin-bottom: 8px }
@@ -239,15 +226,13 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .queues h3 { display: flex; align-items: center; min-height: 42px; font: var(--fs-s)/1.35 Plex, sans-serif; color: var(--muted) }
 .queues a { display: grid; grid-template-columns: minmax(0, 1fr) auto 72px 14px; align-items: center; gap: 14px; min-height: 38px; font-size: var(--fs) }
 .queues a.more { grid-template-columns: minmax(0, 1fr) 14px; color: var(--muted) }
-.queues a:hover { background: var(--hover) }
 .queues strong { font-size: var(--fs); overflow-wrap: anywhere }
 .queues span { text-align: right; font-size: var(--fs-s) }
-.queues svg { color: var(--muted) }
+:is(.queues a, .services button, .run) > svg:last-child { color: var(--muted) }
 .all-clear { display: flex; align-items: center; gap: 9px; margin: 0; padding: 6px 0; font-size: var(--fs) }
 .link-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding-block: 8px; font-size: var(--fs) }
-.link-row > svg:first-child { color: var(--amber) }
 .link-row > svg:last-child { color: var(--muted); margin-left: auto }
-.link-row:hover, .services button:hover, .issue:hover, .fleet-cards button:hover, .row:hover { background: var(--hover) }
+.link-row:hover, .services button:hover, .issue:hover, .fleet-cards button:hover, .row:hover, .queues a:hover, .run:hover { background: var(--hover) }
 progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--meter); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: none }
 progress::-webkit-progress-value { background: var(--fill, var(--bar-blue)); border-radius: inherit }
@@ -259,7 +244,6 @@ progress::-moz-progress-bar { background: var(--fill, var(--bar-blue)); border-r
 .services strong { width: 110px }
 .services .dot { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px }
 .services span:last-of-type { margin-left: auto; color: var(--muted) }
-.services svg:last-child { color: var(--muted) }
 dialog { background: var(--surface); color: var(--text); width: min(520px, 94vw); max-width: none; border: 1px solid var(--track); border-radius: 12px; padding: 0; max-height: 89dvh; box-shadow: 0 24px 96px #0005 }
 dialog.wide { width: min(880px, 94vw) }
 dialog::backdrop { background: rgb(0 0 0 / 52%) }
@@ -287,7 +271,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .sheet-title h2 { font-size: 20px; overflow-wrap: anywhere }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 26px 32px; display: flex; flex-direction: column; gap: 30px }
 .sheet-body > * { flex: none }
-.sheet-body h3 { margin: 0 }
 .sheet-body p { margin: 0; font-size: var(--fs); line-height: 1.6; color: var(--muted) }
 .sheet-body section > .section-title { flex-wrap: wrap; justify-content: start; gap: 12px; min-height: 34px; margin-bottom: 10px }
 .sheet-body section > .section-title small { white-space: nowrap }
@@ -300,7 +283,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 8px; border-radius: 99px; font-size: var(--fs-s); font-weight: 550; white-space: nowrap; background: color-mix(in srgb, currentColor 12%, transparent) }
 .light .pill { background: color-mix(in srgb, currentColor 8%, transparent) }
-.pill .dot { width: 6px; height: 6px }
 .callout { display: flex; gap: 12px; padding: 14px 16px; border-radius: 8px; background: color-mix(in srgb, currentColor 9%, transparent); border: 1px solid color-mix(in srgb, currentColor 24%, transparent) }
 .callout + .callout { margin-top: -18px }
 .callout > svg { margin-top: 1px }
@@ -328,8 +310,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .facts > div { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; background: var(--surface); font-size: var(--fs-s); color: var(--muted) }
 .facts strong { display: flex; align-items: center; min-height: 26px; font-size: 16px; overflow-wrap: anywhere }
 .facts strong:is([class=""], [class=muted]) { color: var(--text) }
-.facts small { font-size: var(--fs-s) }
-.facts small code { font-size: inherit }
 .facts + .detail { border-top: 0; margin-top: 6px }
 .facts .icon-btn { width: 26px; height: 26px; margin-left: 2px }
 .vitals { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -351,14 +331,11 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .sensors dd { margin: 0 }
 
 .sheet-body h4 { margin: 14px 0 7px; font-size: var(--fs-s); font-weight: 400; color: var(--muted) }
-.offer { width: 100% }
 .run, .offer { align-items: center; gap: 14px; min-height: 44px; border-top: 1px solid var(--line); font-size: var(--fs) }
 .run { display: flex; border-top: 0; min-height: 38px }
 .run > :first-child { flex: 1; min-width: 0 }
-.run:hover { background: var(--hover) }
 .run > span:not(:first-child) { text-align: right }
 .run > span:nth-of-type(2):not([class]) { color: var(--muted) }
-.run > svg { flex: none; color: var(--muted) }
 .offer { display: grid; grid-template-columns: 116px minmax(0, 1fr) auto auto; padding-block: 8px }
 .offer > strong { overflow-wrap: anywhere }
 .offer > span:nth-child(2) { display: flex; flex-wrap: wrap; gap: 6px }
@@ -370,7 +347,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .choices:has([data-asked]) > .action { display: none }
 .callout .twice { flex-direction: row }
 .callout .twice .quiet { margin-top: 10px; color: var(--text) }
-.offer .action { padding: 5px 11px; font-size: var(--fs-s) }
 .offer code { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; font: var(--fs-s)/1.4 Plex, sans-serif }
 .quiet[data-asked] { color: var(--red); font-weight: 550 }
 .quiet { color: var(--muted); font-size: var(--fs-s); padding: 5px 0 }
@@ -390,7 +366,6 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .log pre { flex: 0 1 auto; min-height: 120px; margin: 0; padding: 14px 16px; border: 0; border-radius: 0; overflow-y: auto; background: var(--bg) }
 /* The output scrolls to its end, so its first line in view fades instead of being cut. */
 .log pre:not(:focus-visible) { mask-image: linear-gradient(transparent, #000 16px) }
-.log pre:focus-visible { outline-offset: -2px }
 .job-id { display: flex; align-items: center; gap: 3px; margin-right: auto; color: var(--muted) }
 .modal-body { --pad: 24px; padding: 20px var(--pad) var(--pad) }
 .modal-body > .section-title:first-child { margin-bottom: 16px }
@@ -477,9 +452,7 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
   .sidebar-toggle { display: grid; position: absolute; left: 4px }
 }
 .bar > span { display: flex; align-items: center; gap: 7px; font-size: var(--fs-s); transition: color .3s }
-.bar > span .dot { width: 6px; height: 6px }
 .bar > p { margin: 0 0 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); color: var(--muted) }
-.bar .icon-btn:focus-visible { outline-offset: -2px }
 .bar > div { display: flex; gap: 2px; margin: 0 -6px 0 auto }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
 .wordmark .mark { width: 22px; height: 22px }
@@ -502,8 +475,6 @@ body:has(dialog.sheet[open]) .toast { bottom: 84px }
    of a collapsed one it stands on the lower edge of the page. */
 @media (min-width: 1001px) {
   .toast, body:has(dialog.sheet[open]) .toast { inset: auto auto 24px 72px; transform: none }
-}
-@media (min-width: 1001px) {
   .app:not(.collapsed) .toast, body:has(dialog.sheet[open]) .app:not(.collapsed) .toast { inset: auto auto 84px 10px; width: calc(var(--side) - 20px); max-height: max(84px, 100dvh - 530px); padding: 9px 11px }
   .app:not(.collapsed) .toast div { flex-wrap: wrap }
   .app:not(.collapsed) .toast div + div { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line) }
@@ -541,15 +512,14 @@ th:not([aria-sort]) .sort svg { opacity: .6; transition: opacity .12s ease }
 .primary kbd { margin-left: 4px; color: inherit; border-color: color-mix(in srgb, currentColor 40%, transparent) }
 kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; font: 11px/1.45 Plex, sans-serif; color: var(--muted); white-space: nowrap }
 .sidebar nav { display: flex; flex: 1; flex-direction: column; gap: 1px }
-.sidebar nav :is(a, button) { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: var(--fs); font-weight: 500 }
-.sidebar nav :is(a, button) svg { width: 15px; height: 15px; opacity: .8 }
-.sidebar nav :is(a, button):hover { background: var(--hover); color: var(--text) }
-.sidebar nav a[aria-current=page] { background: var(--current); color: var(--text) }
 .sidebar nav a[aria-current=page] svg { opacity: 1 }
-.sidebar nav :focus-visible { outline-offset: -2px }
 .sidebar nav h2 { margin: 18px 0 5px; padding: 0 8px; font-size: var(--fs-s); font-weight: 500; letter-spacing: 0; color: var(--muted) }
 .sidebar nav hr { flex: 1; min-height: 14px; margin: 0; border: 0 }
 @media (min-width: 1001px) {
+  :is(.sidebar nav, .settings > nav) :is(a, button) { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: var(--fs); font-weight: 500 }
+  :is(.sidebar nav, .settings > nav) :is(a, button) svg { width: 15px; height: 15px; opacity: .8 }
+  :is(.sidebar nav, .settings > nav) :is(a, button):hover { background: var(--hover); color: var(--text) }
+  :is(.sidebar nav, .settings > nav) a[aria-current=page] { background: var(--current); color: var(--text) }
   .app.collapsed { --side: 52px }
   .collapsed .sidebar { padding-inline: 8px }
   .collapsed .sidebar :is(span, h2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
@@ -567,9 +537,6 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
   }
 }
 .count { margin-left: auto; padding: 0 2px; font-size: 12px; font-weight: 550 }
-.count.red { color: var(--red) }
-.count.amber { color: var(--amber) }
-.count.blue { color: var(--blue) }
 
 dialog.palette { width: min(600px, 94vw); margin-top: 12vh; overflow: hidden }
 dialog.palette[open] { display: flex; flex-direction: column; max-height: min(520px, 76dvh) }
@@ -590,7 +557,6 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li:is([data-asked], [data-long]) { flex-wrap: wrap; row-gap: 2px; padding-block: 7px }
 .palette li:is([data-asked], [data-long]) > span:not(.sigil) { flex: 1; max-width: none }
 .palette li:is([data-asked], [data-long]) > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
-.palette .search button:not(:focus-visible) { outline: 0 }
 .palette .search .icon-btn { display: none }
 @media (pointer: coarse) {
   .palette .search kbd { display: none }
@@ -631,6 +597,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .bar { flex-wrap: wrap; row-gap: 0; min-height: 52px; height: auto; padding-inline: 18px 8px }
   .bar > p { order: 1; flex: 0 0 100%; margin: -2px 0 10px; white-space: normal }
   .bar > div { margin-right: 0 }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   h1 { font-size: 20px; letter-spacing: -.02em }
   h2 { font-size: 17px }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 21px 30px }

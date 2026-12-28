@@ -27,29 +27,22 @@ export function Filters({
   filter: Filter;
   setFilter: (filter: Filter) => void;
 }) {
-  const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Paused: 0, Reserved: 0, Offline: 0 };
-  for (const w of workers) {
-    for (const f of filters) {
-      if (f !== "All" && isIn(w, f)) {
-        counts[f]++;
-      }
-    }
-  }
   return (
       <div
         role="group"
         aria-label="Machine state"
         className="forge-states tw:flex tw:items-center tw:gap-1 tw:overflow-x-auto tw:whitespace-nowrap tw:max-[760px]:flex-wrap"
       >
-        {filters.flatMap((f) =>
-          f === "All" || f === filter || counts[f] > 0
-            ? [
-                <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                  {f === "All" ? f : workerStates[f].label} <small>{counts[f]}</small>
-                </button>,
-              ]
-            : [],
-        )}
+        {filters.map((f) => {
+          const count = arrange(workers, f, "Default").length;
+          return (
+            (f === "All" || f === filter || count > 0) && (
+              <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                {f === "All" ? f : workerStates[f].label} <small>{count}</small>
+              </button>
+            )
+          );
+        })}
       </div>
   );
 }

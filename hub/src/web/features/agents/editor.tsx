@@ -1,19 +1,14 @@
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowUpRight, Check, GitPullRequest, PenLine } from "lucide-react";
 import { createTwoFilesPatch } from "diff";
-import type { Catalog, Change } from "../../../contract";
+import { maxText, type Catalog, type Change } from "../../../contract";
 import { group, type Category } from "../../../domain/inventory";
 import { message, requests } from "../../hub";
 import { download, Modal } from "../../ui";
 import { Download } from "../../ui/icons";
 import { useFile } from "./catalog";
-
-type Draft = { base: string; original: string; text: string };
-export type Drafts = Record<string, Draft>;
-export type DraftProps = { drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> };
-
-const largest = 262_144;
+import { useDrafts, type Draft } from "./drafts";
 
 function Diff({ patch }: { patch: string }) {
   return (
@@ -36,16 +31,15 @@ function Diff({ patch }: { patch: string }) {
 export function Editor({
   catalog,
   category,
-  drafts,
-  setDrafts,
   close,
   refresh,
-}: DraftProps & {
+}: {
   catalog: Catalog;
   category: Category;
   close: () => void;
   refresh: () => void;
 }) {
+  const { drafts, setDrafts } = useDrafts();
   const paths = catalog.files.filter((f) => group(f.path) === category).map((f) => f.path);
   const [path, pick] = useState(paths[0]);
   const [review, setReview] = useState(false);
@@ -75,9 +69,8 @@ export function Editor({
   const saving = propose.isPending;
   const error = propose.error ?? (stored ? null : file.error);
   const patch = useMemo(
-    () =>
-      review && changed ? createTwoFilesPatch("a/" + path, "b/" + path, original, text, "", "", { context: 3 }) : "",
-    [review, changed, path, original, text],
+    () => (review ? createTwoFilesPatch("a/" + path, "b/" + path, original, text, "", "", { context: 3 }) : ""),
+    [review, path, original, text],
   );
   function reload() {
     refresh();
@@ -91,7 +84,6 @@ export function Editor({
       reload();
     }
     drop(path);
-    setReview(false);
   }
   return (
     <Modal
@@ -184,7 +176,6 @@ export function Editor({
                 <button
                   type="button"
                   className="action"
-                  disabled={!patch}
                   onClick={() => download(path.replaceAll("/", "-") + ".patch", patch)}
                 >
                   <Download size={15} />
@@ -193,12 +184,8 @@ export function Editor({
                 <button
                   type="button"
                   className="action primary"
-                  disabled={!patch || saving || outdated}
-                  onClick={() => {
-                    if (draft && changed && !outdated && !saving) {
-                      propose.mutate({ base: draft.base, path, text });
-                    }
-                  }}
+                  disabled={saving || outdated}
+                  onClick={() => draft && propose.mutate({ base: draft.base, path, text })}
                 >
                   <GitPullRequest size={16} />
                   {saving ? "Creating…" : "Approve and open PR"}
@@ -214,7 +201,7 @@ export function Editor({
                 <button
                   type="button"
                   className="action primary"
-                  disabled={!changed || !text.trim() || text.length > largest}
+                  disabled={!changed || !text.trim() || text.length > maxText}
                   onClick={() => {
                     propose.reset();
                     setReview(true);

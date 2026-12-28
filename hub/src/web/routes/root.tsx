@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { CircleQuestionMark, LucideProvider, PanelLeft, X } from "lucide-react";
 import { Refresh, Search as Glass } from "../ui/icons";
-import { JobDialog } from "../features/forge/forge";
+import { JobDialog } from "../features/forge/jobs";
 import { SendTask } from "../features/forge/send";
 import { useIssues } from "../features/issues";
 import { Palette, useSearchKey } from "../features/palette";
@@ -39,7 +39,7 @@ import { Navigation } from "../navigation";
 import { about, Sidebar } from "../sidebar";
 import { clock } from "../features/time";
 import { Mark, Layers } from "../ui/brand";
-import { unsaved, useDrafts } from "./drafts";
+import { unsaved, useDrafts } from "../features/agents/drafts";
 
 const shell =
   "tw:mx-auto tw:w-[min(100%-72px,1380px)] tw:max-xl:w-[calc(100%-48px)] tw:max-lg:w-[calc(100%-40px)] " +

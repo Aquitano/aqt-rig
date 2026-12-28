@@ -9,9 +9,6 @@ import { ago, MachineName, turnstashId, useChoice, useMachines, Views } from "..
 import { named, syncStates } from "../words";
 import { diskLow } from "./disk";
 
-export { Disk } from "./disk";
-export { Rig } from "./rig";
-
 const sets = ["Telemetry", "Rig", "Disk", "Agents"] as const satisfies ReadonlyArray<Page>;
 
 /** One row per machine, with the columns of the view the address names. */

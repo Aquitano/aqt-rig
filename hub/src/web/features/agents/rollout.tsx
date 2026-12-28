@@ -46,11 +46,9 @@ export function Rollout({ changes }: { changes: Catalog["changes"] }) {
                 </Detail>
               );
             })}
-          {change.url && (
-            <a className="blue more inline" href={change.url} target="_blank" rel="noreferrer">
-              View pull request <ArrowUpRight size={16} />
-            </a>
-          )}
+          <a className="blue more inline" href={change.url} target="_blank" rel="noreferrer">
+            View pull request <ArrowUpRight size={16} />
+          </a>
         </details>
       ))}
     </section>
