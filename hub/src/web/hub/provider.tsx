@@ -45,7 +45,8 @@ export type Hub = {
   setTraceId: (id: string | null) => void;
   setProject: (name: string | null) => void;
   setQueue: (section: Section | null) => void;
-  submit: (recipe: Recipe, pin?: string) => Promise<void>;
+  /** Opens the new job and gives its ID. */
+  submit: (recipe: Recipe, pin?: string) => Promise<string>;
   cancel: (id: string) => Promise<void>;
   /** Pauses a machine or lifts the pause, and tells what holds from then on. */
   reserve: (machine: Device) => Promise<string>;
@@ -131,6 +132,7 @@ function useHubValue(): Hub {
         const result = await requests.submit(input);
         setJobId(result.id);
         refresh();
+        return result.id;
       },
       async cancel(id: string) {
         await requests.cancel(id);

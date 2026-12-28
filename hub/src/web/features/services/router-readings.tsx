@@ -29,6 +29,7 @@ export function RouterReadings() {
   const controls = t ? <Tabs label="Router chart" choices={charts} value={show} onChange={choose} /> : null;
   const models = catalog?.models.length;
   const owners = new Set(catalog?.models.map((m) => m.owned_by).filter(Boolean)).size;
+  const from = `${owners} ${owners === 1 ? "company" : "companies"}${catalog?.models.some((m) => !m.owned_by) ? " and one not named" : ""}`;
   const since = router ? ago(now, router.at) : "";
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   const access = (
@@ -57,7 +58,7 @@ export function RouterReadings() {
       </p>
       <Detail name="Model list">
         {catalog
-          ? `${models} models from ${owners} ${owners === 1 ? "company" : "companies"}`
+          ? `${models} models from ${from}`
           : (router?.error ?? "Not linked")}
       </Detail>
       {t ? (
@@ -94,7 +95,7 @@ export function RouterReadings() {
           <Metric
             label="Models"
             value={models ?? absent}
-            sub={catalog ? `From ${owners} ${owners === 1 ? "company" : "companies"}` : "The list did not load"}
+            sub={catalog ? `From ${from}` : "The list did not load"}
           />
           <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
           <Metric label="Success" value={<span className={successTone(t)}>{success(t)}</span>} sub={`${t.failed} failed`} />

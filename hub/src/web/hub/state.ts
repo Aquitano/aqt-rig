@@ -79,15 +79,17 @@ export function toggleSearch() {
 /** Says for a moment what became of an action whose result may be out of sight. */
 export const say = (text: string, bad = false, undo?: () => void, about = text) =>
   useSession.setState({
-    notices: [...undoable().filter((notice) => notice.about !== about).slice(-2), { text, bad, undo, about, until: Date.now() + (bad || undo ? 9000 : 4000) }],
+    notices: [...undoable().filter((notice) => notice.about !== about).slice(-2), { text, bad, undo, about, until: Date.now() + (undo ? 30_000 : bad ? 9000 : 4000) }],
   });
 
-/** Shows the messages again once a panel opened or closed, because their buttons must lie in the topmost one. */
-export const carryNotice = () => useSession.setState(({ notices }) => (notices.some(({ undo }) => undo) ? { notices: [...notices] } : {}));
+/** Shows the messages again once a panel opened or closed, because they must lie in the topmost one to be seen and pressed. */
+export const carryNotice = () => useSession.setState(({ notices }) => (notices.length ? { notices: [...notices] } : {}));
+
+export const hideNotice = (notice: Notice) => useSession.setState(({ notices }) => ({ notices: notices.filter((other) => other !== notice) }));
 
 /** Takes back what a message tells of, and the message with it. */
 export function undoNotice(notice: Notice) {
-  useSession.setState(({ notices }) => ({ notices: notices.filter((other) => other !== notice) }));
+  hideNotice(notice);
   notice.undo?.();
 }
 

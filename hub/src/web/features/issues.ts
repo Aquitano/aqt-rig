@@ -1,7 +1,7 @@
 import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
 import { routerHealth } from "../../domain/traffic";
-import { failures, overtakenBy, rerunOf, takers } from "../../domain/work";
+import { failures, overtakenBy, passedBefore, rerunOf, takers } from "../../domain/work";
 import { useHub, useDismissed, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
 import { again } from "./forge/jobs";
@@ -65,7 +65,8 @@ export function useIssues(): Array<Issue> {
   const since = (job: Job) => {
     const run = rerunOf(job, jobs);
     const pass = overtakenBy(job, jobs);
-    return run ? again(run, now) : pass ? `Commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.finished)}.` : "";
+    const before = passedBefore(job, jobs);
+    return run ? again(run, now) : pass ? `Commit ${pass.commit.slice(0, 8)} passed ${ago(now, pass.finished)}.` : before ? `The same commit passed before on ${before.worker}.` : "";
   };
   const byMachine = Map.groupBy(findings, (f) => f.id);
   const issues: Array<Issue> = [

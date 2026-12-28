@@ -1,5 +1,5 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { CircleQuestionMark, LucideProvider, X } from "lucide-react";
 import { Refresh, Search as Glass } from "../ui/icons";
@@ -18,6 +18,7 @@ import {
   arrived,
   trial,
   message,
+  hideNotice,
   undoNotice,
   closeSearch,
   useBackCloses,
@@ -87,42 +88,56 @@ function Dialogs() {
 /** What the last actions did. A popover, so it also shows over an open panel. */
 function Notices() {
   const notices = useNotices();
-  const newest = notices.at(-1);
-  if (!newest) {
+  const box = useRef<HTMLDivElement>(null);
+  // Only a popover that opens lies over the panels opened before it, so it opens again with each change. A window that
+  // closes as another opens takes the messages out of the page for a moment, until carryNotice moves them.
+  useLayoutEffect(() => {
+    if (box.current?.isConnected) {
+      box.current.hidePopover();
+      box.current.showPopover();
+    }
+  }, [notices]);
+  if (!notices.length) {
     return null;
   }
   const texts = (
-    // Drawn anew for each message, because only a popover that opens lies over the panels opened before it. A window that
-    // closes as another opens takes the messages with it for a moment, until carryNotice moves them.
-    <div key={`${newest.about} ${newest.until}`} ref={(element) => void (element?.isConnected && element.showPopover())} popover="manual" role="status" className="toast">
+    <div ref={box} popover="manual" role="status" className="toast">
       {notices.map((notice) => (
-        <p key={notice.about} className={notice.bad ? "red" : undefined}>
+        <div key={notice.about} className={notice.bad ? "red" : undefined}>
           {notice.text}
           {notice.undo && (
-            <button type="button" onClick={() => undoNotice(notice)}>
-              Undo
-            </button>
+            <>
+              <button type="button" onClick={() => undoNotice(notice)}>
+                Undo
+              </button>
+              <button type="button" aria-label="Hide this message" onClick={() => hideNotice(notice)}>
+                <X size={14} />
+              </button>
+            </>
           )}
-        </p>
+        </div>
       ))}
     </div>
   );
   // The browser lets nobody press what lies outside an open panel, so there the buttons go into it.
-  const over = notices.some(({ undo }) => undo) && [...document.querySelectorAll("dialog[open]")].at(-1);
+  const over = [...document.querySelectorAll("dialog[open]")].at(-1);
   return over ? createPortal(texts, over) : texts;
 }
 
 /** In place of the page after an error in the dashboard itself, which would otherwise leave it blank. */
 export function Broken({ error }: { error: unknown }) {
+  const [theme] = useTheme();
   return (
-    <section className="unavailable" role="alert">
-      <Layers />
-      <h2>The dashboard stopped working</h2>
-      <p>Your machines and jobs go on without it. Reload the page to continue. The error was: {message(error)}</p>
-      <button type="button" className="action" onClick={() => location.reload()}>
-        <Refresh /> Reload
-      </button>
-    </section>
+    <div className={`app ${theme}`}>
+      <section className="unavailable" role="alert">
+        <Layers />
+        <h2>The dashboard stopped working</h2>
+        <p>Your machines and jobs go on without it. Reload the page to continue. The error was: {message(error)}</p>
+        <button type="button" className="action" onClick={() => location.reload()}>
+          <Refresh /> Reload
+        </button>
+      </section>
+    </div>
   );
 }
 

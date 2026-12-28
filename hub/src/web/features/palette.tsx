@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { Check, Keyboard, Pause, Play, X } from "lucide-react";
 import type { Finding } from "../../contract";
 import type { Device } from "../../domain/fleet";
-import { act, dismiss, flipped, mac, message, offerOf, queryClient, requests, say, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page } from "../hub";
+import { act, dismiss, flipped, mac, message, offerOf, queryClient, requests, say, sectionOf, toggleSearch, useDismissed, useHub, useTheme, type Page, type Search as Address } from "../hub";
 import { groupBy, hasFailed, heldUp, offersAgain, pauseOf } from "../../domain/work";
 import { Badge, Dialog } from "../ui";
 import { Anvil, Clock, Messages, pageIcons, Moon, Plus, Refresh, Search, Send, Sun } from "../ui/icons";
@@ -15,7 +16,7 @@ import { ago, standing } from "./shared";
 import { jobStates, severities } from "./words";
 import { about } from "../sidebar";
 
-type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; go: () => void };
+type Entry = { key: string; kind: "Problem" | "Machine" | "Action" | "View" | "Project" | "Job" | "Session"; icon: ReactNode; label: string; note: string; /** More words that find it. */ words?: string; tone?: string; /** Listed only for words that name it, because there is one for each machine or job. */ typed?: boolean; /** What a second Enter does, for an action that cannot be taken back. */ confirm?: string; warning?: string; /** The machine or job it acts on. */ on?: string; go: () => void };
 
 const most = 12;
 const again = window.matchMedia("(pointer: coarse)").matches ? "Tap\u00a0again\u00a0to\u00a0confirm" : "Enter\u00a0again\u00a0to\u00a0confirm";
@@ -38,13 +39,17 @@ export function useSearchKey() {
 }
 
 /** How well an entry answers the words typed: 0 is best, null is not at all. */
-function rank({ kind, label, note, words: more = "" }: Entry, words: ReadonlyArray<string>) {
+function rank({ kind, label, note, words: more = "", on }: Entry, words: ReadonlyArray<string>, open: ReadonlyArray<string | undefined>) {
   const name = label.toLowerCase();
   const all = `${name} ${kind} ${note} ${more}`.toLowerCase();
   if (!words.every((word) => all.includes(word))) {
     return null;
   }
   const [first = ""] = words;
+  // What can be done with the open machine or job comes first.
+  if (on && open.includes(on) && name.includes(first)) {
+    return -1;
+  }
   // A machine, project or view of that name comes before a problem of it.
   // A session is named after its project, and there are many of them, so they come last.
   return kind === "Session" ? 3 : name.startsWith(first) ? (kind === "Problem" ? 0.5 : 0) : name.includes(first) ? 1 : 2;
@@ -75,6 +80,13 @@ async function stop(id: string, name: string, cancel: (id: string) => Promise<vo
   }
   say(`${name} was asked to stop and has not answered yet`, true);
 }
+
+/** Says that a job was sent, or why not. Its Undo cancels it. */
+export const sent = (name: string, submitted: Promise<string>, cancel: (id: string) => Promise<void>) =>
+  submitted.then(
+    (id) => say(`Sent ${name}`, false, () => void stop(id, name, cancel), id),
+    (error: unknown) => say(message(error), true),
+  );
 
 /** Words people look for that a view does not name itself. */
 const alsoCalled: Partial<Record<Page, string>> = {
@@ -246,6 +258,7 @@ function useEntries(): Array<Entry> {
       icon: <Check size={16} />,
       label: `Approve ${project} on ${machine.name}`,
       kind: "Action" as const,
+      on: machine.name,
       note: `Lets it run ${tasks}`,
       confirm: `Let ${project} run on ${machine.name}?`,
       warning: "Argus does not know the commands.",
@@ -275,7 +288,7 @@ function useEntries(): Array<Entry> {
       note: `Commit ${recipe.commit.slice(0, 8)}, ${heldUp({ ...recipe, task: recipe.label, pin: null }, workload.workers) ? "but no machine that offers it takes jobs now" : "on any free machine"}`,
       ...warnOf({ ...recipe, task: recipe.label, pin: null }, workload.workers),
       typed: true,
-      go: () => act(() => submit(recipe).then(() => `Sent ${recipe.project} · ${recipe.label}`)),
+      go: () => void sent(`${recipe.project} · ${recipe.label}`, submit(recipe), cancel),
     })),
     ...workload.workers.map(({ machine, pause }) => {
       const held = machine.host.reserved;
@@ -284,7 +297,8 @@ function useEntries(): Array<Entry> {
         icon: held ? <Play size={16} /> : <Pause size={16} />,
         label: `${held ? "Resume" : "Pause"} ${machine.name}`,
         kind: "Action" as const,
-        note: held ? "" : pause ? "Already paused by itself. This keeps it so" : "Running jobs finish first",
+        on: machine.name,
+        note: held ? "" : pause ? "Already paused by itself. This keeps it paused" : "Running jobs finish first",
         typed: true,
         go: () => act(() => reserve(machine), () => reserve(flipped(machine)), machine.name),
       };
@@ -293,7 +307,8 @@ function useEntries(): Array<Entry> {
       const name = `${job.project} · ${job.task}`;
       const common = {
         kind: "Action" as const,
-        note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created)].filter(Boolean).join(" · "),
+        on: job.id,
+        note: [stateOf(job, jobs, dismissed).label, job.worker, ago(now, job.created), job.commit.slice(0, 8)].filter(Boolean).join(" · "),
         typed: true,
       };
       if (job.finished === null) {
@@ -311,7 +326,7 @@ function useEntries(): Array<Entry> {
               icon: <Refresh />,
               label: `Run ${name} again`,
               ...warnOf(job, workload.workers),
-              go: () => act(() => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined).then(() => `Sent ${name} again`)),
+              go: () => void sent(name, submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined), cancel),
             },
           ];
     }),
@@ -321,6 +336,7 @@ function useEntries(): Array<Entry> {
         icon: <X size={16} />,
         label: `Withdraw ${project} from ${machine.name}`,
         kind: "Action" as const,
+        on: machine.name,
         note: "It takes no more of its jobs",
         confirm: `Withdraw ${project} from ${machine.name}?`,
         warning: `Its jobs that wait for ${machine.name} alone are cancelled.`,
@@ -348,11 +364,11 @@ function useEntries(): Array<Entry> {
 
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
-function matching(entries: ReadonlyArray<Entry>, query: string) {
+function matching(entries: ReadonlyArray<Entry>, query: string, open: ReadonlyArray<string | undefined>) {
   const words = wordsOf(query);
   const all = entries
     .flatMap((entry) => {
-      const score = entry.typed && !words.length ? null : rank(entry, words);
+      const score = entry.typed && !words.length ? null : rank(entry, words, open);
       return score === null ? [] : [{ entry, score }];
     })
     .toSorted((a, b) => a.score - b.score)
@@ -369,6 +385,7 @@ function matching(entries: ReadonlyArray<Entry>, query: string) {
 /** Finds a view, machine, project, job or action by typing, and opens it with the keyboard alone. */
 export function Palette({ close }: { close: () => void }) {
   const entries = useEntries();
+  const { job, machine } = useRouterState({ select: ({ location }): Address => location.search });
   const id = useId();
   const list = useRef<HTMLUListElement>(null);
   const [query, setQuery] = useState("");
@@ -376,7 +393,7 @@ export function Palette({ close }: { close: () => void }) {
   // The entry that waits for its second Enter.
   const [asked, ask] = useState<string>();
   const words = wordsOf(query);
-  const { found, more } = matching(entries, query);
+  const { found, more } = matching(entries, query, [job, machine]);
   // The fleet answers every few seconds and can move, add or drop entries. The cursor stays with the entry it was on, and
   // when that is gone nothing is chosen, so Enter never runs an action nobody read.
   const current = found.findIndex((entry) => entry.key === at);
@@ -430,7 +447,7 @@ export function Palette({ close }: { close: () => void }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setAt(matching(entries, event.target.value).found[0]?.key);
+            setAt(matching(entries, event.target.value, [job, machine]).found[0]?.key);
             ask(undefined);
           }}
           onKeyDown={press}

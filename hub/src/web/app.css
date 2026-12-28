@@ -482,8 +482,10 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .find { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
 .find:hover { background: var(--current) }
 .toast button { margin-left: 12px; color: var(--blue); font-weight: 550 }
-.toast p { display: flex; justify-content: space-between }
-.toast p + p { margin-top: 6px }
+.toast div { display: flex; align-items: center }
+.toast div + div { margin-top: 6px }
+.toast button:nth-last-child(2) { margin-left: auto; padding-left: 12px }
+.toast button:last-child { color: var(--muted) }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); width: max-content; max-width: 90vw; border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
 /* A message on a wide screen takes the place of the line about the view. */
 @media (min-width: 1001px) { body:has(.toast) .bar > p { visibility: hidden } }

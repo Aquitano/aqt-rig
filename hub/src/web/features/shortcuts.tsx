@@ -4,6 +4,7 @@ import { heldUp, offersAgain, rerunOf, unsettled } from "../../domain/work";
 import { act, dismiss, flipped, mac, paths, say, sectionOf, setPanel, useDismissed, useHub, type Page } from "../hub";
 import { Modal } from "../ui";
 import { entriesIn, follow, isListed, forgetRow, notePress, noteRow } from "../ui/origin";
+import { sent } from "./palette";
 import { modelViews } from "./services/models";
 
 /** The key that follows G to go to a view. */
@@ -36,7 +37,7 @@ const sending = new Set<string>();
 
 /** G and a letter goes to a view, J and K walk through a list, and ? shows this list. None of them works while typing. */
 export function useShortcuts() {
-  const { visit, sources, devices, jobs, workload, now, reserve, submit, setJobId } = useHub();
+  const { visit, sources, devices, jobs, workload, now, reserve, submit, cancel, setJobId } = useHub();
   const dismissed = useDismissed();
   // What P, R and E do in the panel of a row, from the row itself.
   const onRow = useEffectEvent((key: string, row: HTMLElement, scope: Element) => {
@@ -75,17 +76,13 @@ export function useShortcuts() {
         sending.add(job.id);
         noteRow(row);
         say(`Sending ${job.project} · ${job.task}…`);
-        act(() =>
-          submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)
-            .then(
-              () => `Sent ${job.project} · ${job.task} again`,
-              (error: unknown) => {
-                forgetRow();
-                throw error;
-              },
-            )
-            .finally(() => sending.delete(job.id)),
-        );
+        const submitted = submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined)
+          .catch((error: unknown) => {
+            forgetRow();
+            throw error;
+          })
+          .finally(() => sending.delete(job.id));
+        void sent(`${job.project} · ${job.task}`, submitted, cancel);
       }
     }
     if (key === "e" && !unsettled(jobs, dismissed, now).includes(job)) {

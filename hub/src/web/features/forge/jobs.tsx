@@ -97,6 +97,9 @@ export function Jobs({
     memory === "recent" ? "sort" : "jobs",
     filling,
   );
+  // Older jobs that were just read come late too. They are not new.
+  const newest = Math.max(...list.flatMap((j) => (sort.late.some(({ row }) => row === j) ? [] : [j.created])));
+  const fresh = sort.late.filter(({ row, at }) => row.created > newest && at < (limit ?? Infinity)).length;
   if (!list.length) {
     return (
       <>
@@ -154,9 +157,9 @@ export function Jobs({
           <Held panel={!limit} />
         </p>
       )}
-      {sort.fresh > 0 && (
+      {fresh > 0 && (
         <p className="held more muted">
-          {sort.fresh} new {sort.fresh === 1 ? "job" : "jobs"}, listed once the mouse leaves
+          {fresh} new {fresh === 1 ? "job" : "jobs"}, {limit ? "listed once the mouse leaves" : "at the end until the mouse leaves"}
         </p>
       )}
       {footer}
@@ -276,7 +279,7 @@ function Queue({
         memory={project ?? "queue"}
         list={list}
         project={project}
-        filling={deeper}
+        filling={deeper || history.isFetchingNextPage}
         empty={history.isPending || failed ? null : match ? (
           <p className="empty">{deeper ? "Looking through older jobs…" : `No job${section === "All" ? "" : ` under ${section}`} matches “${match}”${hasNextPage ? ` among the newest ${loaded.length}` : ""}.`}</p>
         ) : undefined}
@@ -452,7 +455,9 @@ export function JobDialog({ id }: { id: string }) {
     !passed &&
     (pass
       ? `A newer commit passed, so this is probably fixed.${outdated ? " If it is, dismiss it." : ""} If that was another branch, fix this one too.`
-      : (stuck ?? advice.get(job.state)));
+      : before && job.state === "failed"
+        ? "Run it again first, because this commit passed before. If it fails again, give it to an agent with Copy for agent."
+        : (stuck ?? advice.get(job.state)));
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
   const others = asks ? asking.filter((other) => other.id !== id && other.project === job?.project && other.task === job.task) : [];
   useEffect(() => {
@@ -552,7 +557,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {asks && (
             <li>
-              {off ? "Dismissed on this device." : `Under Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
+              {off ? "Dismissed on this device." : `${outdated ? "Still under" : "Under"} Needs attention for a day, or until this commit passes${before ? " again" : ""}.`}
               <button type="button" className={outdated && !newest ? "action primary" : "action"} data-key="e" onClick={() => dismiss(id, !off)}>
                 {off ? "Undo" : "Dismiss"}
               </button>
@@ -781,7 +786,7 @@ function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** A
     mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
   });
   if (job.finished === null) {
-    return null;
+    return <button type="button" hidden data-key="r" onClick={() => say("It has not ended yet")} />;
   }
   const offered = offersAgain(job, devices);
   if (job.bytes) {

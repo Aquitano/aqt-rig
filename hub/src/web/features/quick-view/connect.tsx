@@ -184,7 +184,7 @@ function Issued({
           }}
         >
           <Download size={15} />
-          {kind}.token
+          Download {kind}.token
         </button>
         {navigator.clipboard && (
           <button
@@ -213,7 +213,7 @@ function Issued({
               onClick={() => download(`${kind}.json`, config + "\n")}
             >
               <Download size={15} />
-              {kind}.json
+              Download {kind}.json
             </button>
             {!worker && (
               <a className="action tw:p-[7px] tw:text-(length:--fs-s)" href="/rig-hub.cjs" download>

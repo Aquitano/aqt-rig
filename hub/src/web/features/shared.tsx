@@ -4,11 +4,11 @@ import { X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Finding, HostDetail } from "../../contract";
-import type { Worker } from "../../domain/work";
+import { pauseOf, type Worker } from "../../domain/work";
 import { paths, requests, useFilter, useForgotten, useHub, type Page } from "../hub";
 import { Badge } from "../ui";
 import { Search as Glass } from "../ui/icons";
-import { reportStates, severities, type Word } from "./words";
+import { holdOf, reportStates, severities, type Word } from "./words";
 import { entriesIn } from "../ui/origin";
 
 /** One of a few tabs. The first is the one a new browser tab starts with, and the address names any other. */
@@ -136,6 +136,7 @@ export function MachineName({ machine }: { machine: Device }) {
   const { now } = useHub();
   const { label, tone } = standing(machine);
   const quiet = reportsOnly(machine.host);
+  const hold = machine.slots && !offline(machine) ? holdOf({ machine, pause: pauseOf(machine) }) : null;
   return (
     <button type="button" className="inline">
       <Badge machine={machine} />
@@ -149,7 +150,7 @@ export function MachineName({ machine }: { machine: Device }) {
           {!quiet && (
             <span className={label === "Online" || label === "Offline" ? "" : "since"}>
               {label !== "Online" && " · "}
-              {ago(now, machine.host.seen)}
+              {hold ? <span className={hold.tone}>{hold.label}</span> : ago(now, machine.host.seen)}
             </span>
           )}
         </small>

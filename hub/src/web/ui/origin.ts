@@ -13,11 +13,14 @@ export const entriesIn = (scope: Element) => [...scope.querySelectorAll<HTMLElem
 
 const opens = (entry: HTMLElement) => entry.dataset.opens ?? entry.closest("tr")?.dataset.opens;
 
-/** The entries under a dialog that open one thing, in the panel or the view it lies over. */
-function alike(dialog: Element, id: string) {
-  const under = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
-  return entriesIn(under ?? document.getElementById("content") ?? document.body).filter((entry) => opens(entry) === id);
+/** The entries of the panel or the view a dialog lies over. */
+function under(dialog: Element) {
+  const panel = [...document.querySelectorAll("dialog[open]")].filter((other) => other !== dialog).at(-1);
+  return entriesIn(panel ?? document.getElementById("content") ?? document.body);
 }
+
+/** Those of them that open one thing. */
+const alike = (dialog: Element, id: string) => under(dialog).filter((entry) => opens(entry) === id);
 
 // What was pressed last, until the dialog it opens takes it.
 let pressed: Origin | null = null;
@@ -82,7 +85,7 @@ function originOf(dialog: HTMLElement): Origin | undefined {
 /** The nearest entry still listed on one side of a dialog's own. */
 function near(dialog: HTMLElement, { entries, at }: Origin, by: 1 | -1) {
   // A machine can be listed twice, and a new run has a row of its own. Neither may open what is open already.
-  const open = [opens(entries[at]), dialog.dataset.shows];
+  const open = [entries[at] && opens(entries[at]), dialog.dataset.shows];
   const next = (entry: HTMLElement) => entry.isConnected && !open.includes(opens(entry) ?? "");
   return by > 0 ? entries.findIndex((entry, i) => i > at && next(entry)) : entries.findLastIndex((entry, i) => i < at && next(entry));
 }
@@ -108,12 +111,19 @@ export function heir(dialog: HTMLElement) {
   return own?.isConnected ? own : origin && (origin.entries[near(dialog, origin, 1)] ?? origin.entries[near(dialog, origin, -1)]);
 }
 
-/** Whether the dialog shows an entry of a list that is there. */
-export const isListed = (dialog: HTMLElement) => !!originOf(dialog);
+/** The place before the first list under a dialog that no entry there opens, such as a job sent from the search. */
+function before(dialog: HTMLElement): Origin | undefined {
+  const [first] = under(dialog);
+  const list = first?.closest("tbody, section, dialog");
+  return list ? { entries: entriesIn(list).filter((one) => !one.dataset.leaves), at: -1 } : undefined;
+}
+
+/** Whether J and K go on from a dialog, because an entry of a list opens it or it has no entries of its own. */
+export const isListed = (dialog: HTMLElement) => !!originOf(dialog) || !entriesIn(dialog).length;
 
 /** Opens the entry before or after a dialog's own in its place. */
 export function follow(dialog: HTMLElement, by: 1 | -1) {
-  const origin = originOf(dialog);
+  const origin = originOf(dialog) ?? before(dialog);
   const at = origin ? near(dialog, origin, by) : -1;
   if (origin && at >= 0) {
     // What Escape does. A panel under this one stays.
