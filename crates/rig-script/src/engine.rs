@@ -39,7 +39,6 @@ macro_rules! compiled {
 
 const HELPER_CODE: Compiled = compiled!("helper.bin");
 const OWN_PRELUDE: Compiled = compiled!("quickjs.bin");
-const PRELUDE: Compiled = compiled!("prelude.bin");
 const DESCRIBE: Compiled = compiled!("describe.bin");
 
 impl Compiled {
@@ -286,13 +285,10 @@ impl<'js> Run<'js> {
 
     fn plan(&self, print: impl Fn(String) + 'static) -> Step<'js, String> {
         let host = self.caught(self.host())?;
-        let own: Object = self.caught(self.script(&OWN_PRELUDE)?.call((host,)))?;
-        let stack_of: Function = self.caught(own.get("stackOf"))?;
-        self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
-        let sites: Function = self.caught(own.get("sites"))?;
         let print = self
             .caught(Function::new(self.ctx.clone(), move |line: Coerced<String>| print(line.0)))?;
-        self.caught(self.script(&PRELUDE)?.call::<_, ()>((print, sites)))?;
+        let stack_of: Function = self.caught(self.script(&OWN_PRELUDE)?.call((host, print)))?;
+        self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
 
         let entry =
             self.caught(self.shared.clone().resolve(&self.ctx, "", &format!("./{ENTRY}"), None))?;

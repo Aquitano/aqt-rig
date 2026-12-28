@@ -11,10 +11,9 @@ use rquickjs::{CatchResultExt, Context, Module, Runtime, WriteOptions};
 const SCRIPT: &str = "export default ";
 
 /// The name that a stack shows, the source and what goes before it, and the file of the bytecode.
-const MODULES: [(&str, &str, &str, &str); 4] = [
+const MODULES: [(&str, &str, &str, &str); 3] = [
     (".rig/aqt-rig.ts", "src/helper.js", "", "helper.bin"),
     ("/aqt-rig/quickjs.js", "src/prelude.js", SCRIPT, "quickjs.bin"),
-    ("/aqt-rig/prelude.js", "../../internal/rigts/prelude.js", SCRIPT, "prelude.bin"),
     ("/aqt-rig/describe.js", "../../internal/rigts/describe.js", SCRIPT, "describe.bin"),
 ];
 
