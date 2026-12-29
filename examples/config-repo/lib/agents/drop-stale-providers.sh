@@ -56,7 +56,9 @@ def publish(path, text):
 try:
     raw = path.read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
-    data = json.loads(raw[3:] if bom else raw)
+    # json.loads on bytes accepts UTF-16. Apply keeps a file that is not UTF-8, so this step must too.
+    text = (raw[3:] if bom else raw).decode("utf-8")
+    data = json.loads(text)
 except (OSError, UnicodeDecodeError, json.JSONDecodeError):
     sys.exit(1)
 if mode == "check":
@@ -80,6 +82,8 @@ const fs = require("fs");
 const path = require("path");
 const [mode, file] = process.argv.slice(2);
 const names = ["anthropic", "openai"];
+const RAW = Symbol("raw-number");
+const rawNumber = (value) => value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, RAW);
 const oldGateway = (entry) => {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   if (Object.keys(entry).length !== 1 || !Object.prototype.hasOwnProperty.call(entry, "settings")) return false;
@@ -92,22 +96,45 @@ const stale = (data) =>
   data && typeof data === "object" && data.providers && typeof data.providers === "object" &&
   names.some((name) => oldGateway(data.providers[name]));
 
+const write = (value, depth) => {
+  if (rawNumber(value)) return value[RAW];
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  const pad = "  ".repeat(depth);
+  const inner = "  ".repeat(depth + 1);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    return `[\n${value.map((item) => inner + write(item, depth + 1)).join(",\n")}\n${pad}]`;
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) return "{}";
+  return `{\n${keys.map((key) => `${inner}${JSON.stringify(key)}: ${write(value[key], depth + 1)}`).join(",\n")}\n${pad}}`;
+};
+
 let data;
 let bom = false;
+let lostNumbers = false;
 try {
   const raw = fs.readFileSync(file);
   bom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
-  data = JSON.parse((bom ? raw.subarray(3) : raw).toString("utf8"));
+  // toString("utf8") replaces a bad byte with U+FFFD. Apply keeps that file, so this step must too.
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bom ? raw.subarray(3) : raw);
+  data = JSON.parse(text, (key, value, context) => {
+    if (typeof value !== "number") return value;
+    if (context && typeof context.source === "string") return { [RAW]: context.source };
+    lostNumbers = true;
+    return value;
+  });
 } catch {
   process.exit(1);
 }
 if (mode === "check") process.exit(stale(data) ? 1 : 0);
 if (!stale(data)) process.exit(0);
+if (lostNumbers) process.exit(1);
 for (const name of names) {
   if (oldGateway(data.providers[name])) delete data.providers[name];
 }
 if (Object.keys(data.providers).length === 0) delete data.providers;
-const text = (bom ? "\ufeff" : "") + JSON.stringify(data, null, 2) + "\n";
+const text = (bom ? "\ufeff" : "") + write(data, 0) + "\n";
 const modeBits = fs.statSync(file).mode;
 const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}`);
 try {
