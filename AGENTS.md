@@ -21,7 +21,7 @@ mise run release-rust-policy   # verify the six native runner and target pairs
 AQT_RIG_VERSION=0.12.0 ARGUS_ASSETS=/path/to/workers mise run release-rust   # build with release pins
 ```
 
-A change is ready when `mise run check` passes. CI runs all workspace tests on Linux, macOS and Windows. It also checks the upgrade from the two Go releases on disposable homes, tests the Hub and builds the release archives on native runners. Local `mise run test` uses `scripts/test-rust.ts` to select tests. An unknown file triggers all tests. Tests run in cargo-nextest, each in a process of its own, and doctests in `cargo test --doc`. Pull requests start from the dependencies that the last run on main built, and main builds everything from scratch.
+A change is ready when `mise run check` passes. CI runs all workspace tests on Linux, macOS and Windows. It also checks the upgrade from the two Go releases on disposable homes and tests the Hub. After a merge, main builds the release archives on native runners. When several merges wait, one build covers them. A pull request that changes how a release is built gets that build too. Local `mise run test` uses `scripts/test-rust.ts` to select tests. An unknown file triggers all tests. Tests run in cargo-nextest, each in a process of its own, and doctests in `cargo test --doc`. A test that mostly waits belongs in the filter of `.config/nextest.toml`, so it does not hold a core. The compile-fail tests and doctests run on Linux only. Pull requests start from the dependencies that the last run on main built, and main builds everything from scratch.
 
 ## Layout
 

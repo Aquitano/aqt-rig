@@ -1,0 +1,17 @@
+# scripts/test-rust.ts runs this profile with four threads for each core. A test takes a whole core,
+# except for those that mostly wait: four of them share one, and they start first.
+[[profile.suite.overrides]]
+filter = '''
+binary_id(rig-native::process) | binary_id(argus-worker::worker)
+| test(=a_hub_that_does_not_answer_holds_a_run_for_ten_seconds)
+| test(=a_command_that_succeeded_is_installed_though_its_pipe_stays_open)
+| test(=a_step_stopped_at_its_limit_takes_its_children_with_it)
+| test(=process::tests::a_program_ends_when_a_thread_for_it_cannot_start)
+| test(=Test_s92_record_note_survives_a_slow_orphaned_commit)
+'''
+threads-required = 1
+priority = 50
+
+[[profile.suite.overrides]]
+filter = 'all()'
+threads-required = 4

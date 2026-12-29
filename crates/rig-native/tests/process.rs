@@ -135,6 +135,16 @@ fn limits(deadline: Option<u64>, terminal: Terminal) -> Limits {
 const MAY_OUTLIVE: Terminal = Terminal::OwnGroup(Containment::MayOutlive);
 const ENDS: Terminal = Terminal::OwnGroup(Containment::EndsWithProgram);
 
+/// Looks at each case in a thread of its own, since most of them only wait.
+fn side_by_side<T: Send>(cases: impl IntoIterator<Item = T>, look: impl Fn(T) + Sync) {
+    std::thread::scope(|scope| {
+        let look = &look;
+        for case in cases {
+            scope.spawn(move || look(case));
+        }
+    });
+}
+
 /// Whether the child's child lived on after its program ended.
 fn wrote_late(folder: &Path) -> bool {
     sleep(LATE + Duration::from_secs(1));
@@ -143,11 +153,12 @@ fn wrote_late(folder: &Path) -> bool {
 
 #[test]
 fn a_deadline_ends_what_the_program_started() {
-    for (terminal, late) in [
+    let cases = [
         (MAY_OUTLIVE, false),
         (Terminal::Detached(Containment::MayOutlive), false),
         (Terminal::Shared, true),
-    ] {
+    ];
+    side_by_side(cases, |(terminal, late)| {
         let folder = tempfile::tempdir().unwrap();
         let error =
             run(role("waits for its child", folder.path()), limits(Some(2), terminal)).unwrap_err();
@@ -155,7 +166,7 @@ fn a_deadline_ends_what_the_program_started() {
         assert_eq!(error.code(), None);
         assert!(folder.path().join("started").exists(), "the child was never started");
         assert_eq!(wrote_late(folder.path()), late, "{terminal:?}");
-    }
+    });
 }
 
 #[test]
@@ -220,13 +231,12 @@ fn a_program_stands_to_the_terminal_as_asked() {
 
 #[test]
 fn a_contained_program_takes_its_children_with_it_and_another_leaves_them() {
-    for (terminal, deadline, late) in
-        [(ENDS, Some(60), false), (ENDS, None, false), (MAY_OUTLIVE, Some(60), true)]
-    {
+    let cases = [(ENDS, Some(60), false), (ENDS, None, false), (MAY_OUTLIVE, Some(60), true)];
+    side_by_side(cases, |(terminal, deadline, late)| {
         let folder = tempfile::tempdir().unwrap();
         run(role("leaves its child", folder.path()), limits(deadline, terminal)).unwrap();
         assert_eq!(wrote_late(folder.path()), late, "{terminal:?} {deadline:?}");
-    }
+    });
 }
 
 #[test]
@@ -254,13 +264,16 @@ fn output_a_child_holds_is_waited_for_only_so_long() {
     assert!(String::from_utf8_lossy(&error.output.stdout.kept).contains("done\n"));
     assert!(began.elapsed() < OUTPUT_WAIT, "ending the child did not let go of the output");
 
-    let error = run(leaves(), limits(Some(2), MAY_OUTLIVE)).unwrap_err();
-    assert!(matches!(error.failure, Failure::Deadline(_)), "{error}");
-
-    let error = run(leaves(), limits(Some(60), MAY_OUTLIVE)).unwrap_err();
-    assert!(matches!(error.failure, Failure::OutputHeld), "{error}");
-
-    run(leaves(), limits(None, Terminal::Shared)).unwrap();
+    let cases = [(Some(2), MAY_OUTLIVE), (Some(60), MAY_OUTLIVE), (None, Terminal::Shared)];
+    side_by_side(cases, |(deadline, terminal)| {
+        let failure = run(leaves(), limits(deadline, terminal)).map_err(|error| error.failure);
+        let as_expected = match deadline {
+            Some(2) => matches!(failure, Err(Failure::Deadline(_))),
+            Some(_) => matches!(failure, Err(Failure::OutputHeld)),
+            None => failure.is_ok(),
+        };
+        assert!(as_expected, "{deadline:?}: {failure:?}");
+    });
 }
 
 #[test]
@@ -317,20 +330,20 @@ fn the_pipes_close_when_the_wait_for_output_ends() {
 #[test]
 fn output_behind_a_slow_watch_is_kept_and_held_by_nobody() {
     let folder = tempfile::tempdir().unwrap();
-    for terminal in [ENDS, MAY_OUTLIVE] {
+    side_by_side([ENDS, MAY_OUTLIVE], |terminal| {
         let slow = |_: Stream, _: &[u8]| sleep(Duration::from_millis(2500));
         let streams = Streams { watch: Some(Arc::new(slow)), ..Streams::default() };
         let command = role("writes more than a piece", folder.path());
         let output = start(command, limits(Some(60), terminal), streams).unwrap().wait().unwrap();
         let kept = output.stdout.kept.iter().filter(|byte| **byte == b'x').count();
         assert!(kept >= PIECES, "{terminal:?} kept {kept}");
-    }
+    });
 }
 
 #[test]
 fn a_watch_that_blocks_holds_neither_a_wait_nor_a_drop() {
     let folder = tempfile::tempdir().unwrap();
-    for drops in [false, true] {
+    side_by_side([false, true], |drops| {
         let (release, blocked) = mpsc::channel::<()>();
         let (blocked, calls) = (std::sync::Mutex::new(blocked), Arc::new(AtomicUsize::new(0)));
         let count = Arc::clone(&calls);
@@ -359,7 +372,7 @@ fn a_watch_that_blocks_holds_neither_a_wait_nor_a_drop() {
             sleep(Duration::from_millis(10));
         }
         assert_eq!(calls.load(Ordering::SeqCst), before, "the watch was called again");
-    }
+    });
 }
 
 #[cfg(unix)]

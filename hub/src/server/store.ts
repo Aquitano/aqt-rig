@@ -3,6 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 import { Option, Schema } from "effect";
 import {
   badge as badgeChoice,
+  held as heldBack,
   inventory,
   minute,
   report as reportBody,
@@ -252,7 +253,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     sql("DELETE FROM minute_readings WHERE minute<?").run(now - 61 * minute);
     sql("DELETE FROM minute_usage WHERE minute<?").run(now - 61 * minute);
     return {
-      reserved: !!old?.reserved,
+      reserved: !!(old?.reserved || heldBack(info)),
       cancel,
       queued: queue.waiting(id, info.offers),
       ...(inventoryDigest !== undefined && held !== null && { inventoryDigest: String(held) }),

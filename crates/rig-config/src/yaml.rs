@@ -477,12 +477,12 @@ fn entry_events(entry: Entry, out: &mut Vec<Event>) {
         Entry::Text(text) => match String::from_utf8(text) {
             Ok(text) => {
                 let blank = text.chars().all(char::is_whitespace);
-                let style = if text.contains('\n') && !blank {
+                // These are line breaks too where they are not escaped, so a literal would indent
+                // what follows them.
+                let breaks = text.contains(['\u{2028}', '\u{2029}']);
+                let style = if text.contains('\n') && !blank && !breaks {
                     WrittenStyle::Literal
-                // Go reads U+2028 and U+2029 as line breaks where they are not escaped.
-                } else if text.contains(['\n', '\u{2028}', '\u{2029}'])
-                    || reads_as_more_than_text(&text)
-                {
+                } else if breaks || text.contains('\n') || reads_as_more_than_text(&text) {
                     WrittenStyle::DoubleQuoted
                 } else {
                     WrittenStyle::Plain
