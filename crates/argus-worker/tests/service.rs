@@ -131,6 +131,10 @@ fn install_places_the_worker_and_restarts_only_for_a_new_definition() {
         assert_eq!(read(&service.installed()), "second");
         assert!(!restarted(), "{:?}", scheduler.calls);
         fs::write(&path, "an older definition").unwrap();
+        scheduler.is_down.set(true);
+        manage(&second, Registration::Install).unwrap_err();
+        scheduler.is_down.set(false);
+        manage(&second, Registration::Status).unwrap_err();
         manage(&second, Registration::Install).unwrap();
         assert!(read(&path) == definition && restarted(), "{:?}", scheduler.calls);
 

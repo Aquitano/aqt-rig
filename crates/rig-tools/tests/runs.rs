@@ -282,6 +282,54 @@ fn a_step_gets_no_secret() {
     );
 }
 
+/// Varlock calls a value sensitive as long as one it is built from has none, whatever the schema says.
+#[test]
+fn a_value_built_from_an_unset_public_one_waits_for_it() {
+    let step = rig_config::Step {
+        name: "x".into(),
+        env: [(
+            "U".into(),
+            rig_config::Data::Reference(rig_config::Reference::Env {
+                name: "URL".into(),
+                or: None,
+            })
+            .into(),
+        )]
+        .into(),
+        check: bash("true"),
+        run: bash("true"),
+        undo: None,
+    };
+    for (is_sensitive, waits) in [("false", true), ("true", false)] {
+        let printed = format!(
+            r#"{{"config":{{"BAD":{{"isSensitive":{is_sensitive}}},"HOST":{{"isSensitive":true}},"URL":{{"isSensitive":true}}}},
+              "errors":{{"configItems":{{"BAD":"Value is required but is currently empty","HOST":"Dependency BAD is invalid","URL":"Dependency HOST is invalid"}}}}}}"#
+        );
+        let withheld =
+            Step::fill(&step, &values(&Scratch::new(), &printed).known, None).unwrap_err();
+        assert_eq!(matches!(&withheld, rig_config::Withheld::Waits(_)), waits, "{withheld:?}");
+    }
+}
+
+/// A folder outside a checkout has nothing to ignore. When git fails in one, nobody knows.
+#[test]
+fn a_git_that_fails_does_not_say_that_the_values_file_is_ignored() {
+    let scratch = Scratch::new();
+    let path = std::env::var("PATH").unwrap();
+    let broken = scratch.write("broken", "[broken").display().to_string();
+    let place = scratch.place(&[("PATH", &path), ("GIT_CONFIG_GLOBAL", &broken)]);
+    assert!(rig_tools::is_local_ignored(&place).unwrap());
+    let git = std::process::Command::new("git").args(["init", "-q"]).arg(scratch.repo()).status();
+    assert!(git.unwrap().success());
+    assert!(rig_tools::is_local_ignored(&place).is_err());
+    assert!(rig_tools::find_unguarded(&place).unwrap().is_empty());
+    scratch.write("repo/.env.local", "A=1\n");
+    assert!(rig_tools::find_unguarded(&place).is_err());
+    let place = scratch.with_path();
+    assert!(!rig_tools::is_local_ignored(&place).unwrap());
+    assert_eq!(rig_tools::find_unguarded(&place).unwrap().len(), 1);
+}
+
 #[test]
 fn a_value_made_of_a_broken_one_is_told_apart() {
     let scratch = Scratch::new();

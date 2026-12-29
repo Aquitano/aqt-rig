@@ -24,7 +24,7 @@ pub(crate) use paths::folder_id;
 use paths::{Identity, identity, inside, linkable, look_at, parent, remove_link};
 pub use paths::{
     canonical, clean, display, in_home, in_repo, is_link, link_on_the_way, located, make,
-    on_the_way, reach, resolve, same_path, same_place, target, within,
+    on_the_way, reach, resolve, same_entry, same_path, same_place, target, within,
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -3,7 +3,7 @@ pub mod leftovers;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use rig_apply::{Action, Item, Kind};
+use rig_apply::{Action, Gap, Item, Kind};
 use rig_config::Rig;
 use rig_native::lock::Lock;
 use rig_state::{Event, Hold, HoldError};
@@ -73,9 +73,10 @@ impl Command for Resume {
             applied.report.items.iter().filter(is_failed_step).map(|item| &item.target).collect();
         // Waiting values, links in the way and undo-waiting steps are ordinary apply outcomes. The
         // branch is live again once no phase stopped and no file or link failed. A held-back run is
-        // represented by `Gap::HeldBack` in `incomplete` and therefore keeps the hold.
+        // represented by `Gap::HeldBack` in `incomplete` and therefore keeps the hold. Values that
+        // Varlock did not give wait too, and `aqt-rig tools`, which downloads it, refuses during a hold.
         let clear = applied.report.stopped.is_none()
-            && applied.report.incomplete.is_empty()
+            && applied.report.incomplete.iter().all(|gap| *gap == Gap::ValuesUnread)
             && applied.report.result.failed.iter().all(|name| steps.contains(name))
             && applied.report.result.error.is_none();
         if clear {

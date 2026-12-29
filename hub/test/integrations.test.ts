@@ -87,6 +87,8 @@ await test("a hub without the proxy secret refuses an operator request that a pr
   assert.equal((await request("/api/submit/offers", { authorization: submitter, Via: "1.1 proxy" })).status, 200);
 });
 
+const skill = (name: string) => `common/agents/skills/${name}/SKILL.md`;
+
 await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
@@ -99,6 +101,7 @@ await test("config edits reject stale diffs and create a review branch without u
   const base = "a".repeat(40);
   const tree = "b".repeat(40);
   const blob = "c".repeat(40);
+  const [toFolder, toFile, toNothing] = ["1", "2", "3"].map((digit) => digit.repeat(40));
   const path = "common/agents/AGENTS.md";
   const revision = "d".repeat(40);
   const writes: Array<string> = [];
@@ -120,8 +123,28 @@ await test("config edits reject stale diffs and create a review branch without u
       case `/git/trees/${tree}`:
         return Response.json({
           truncated: false,
-          tree: [path, ".env"].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+          tree: [
+            ...[path, ".env", skill("one"), skill("one/example"), skill("group/two"), skill("group/two/example")].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+            // A folder of that name makes no skill of the group.
+            { path: skill("group"), type: "tree", mode: "040000", sha: blob },
+            // Neither does a link to a folder, but one to a file does.
+            { path: skill("linked"), type: "blob", mode: "120000", sha: toFolder },
+            { path: "common/agents/skills/linked/two", type: "tree", mode: "040000", sha: blob },
+            { path: skill("linked/two"), type: "blob", mode: "100644", sha: blob },
+            { path: skill("shared"), type: "blob", mode: "120000", sha: toFile },
+            { path: skill("shared/two"), type: "blob", mode: "100644", sha: blob },
+            // A slash after a file leads nowhere.
+            { path: skill("broken"), type: "blob", mode: "120000", sha: toNothing },
+            { path: skill("broken/two"), type: "blob", mode: "100644", sha: blob },
+            ...["common", "common/agents", "common/agents/skills", "common/agents/skills/one", "common/agents/skills/linked", "common/agents/skills/shared", "common/agents/skills/broken"].map((p) => ({ path: p, type: "tree", mode: "040000", sha: blob })),
+          ],
         });
+      case `/git/blobs/${toFolder}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("two").toString("base64") });
+      case `/git/blobs/${toFile}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("../one/SKILL.md").toString("base64") });
+      case `/git/blobs/${toNothing}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("../one/SKILL.md/").toString("base64") });
       case `/git/blobs/${blob}`:
         return Response.json({ encoding: "base64", content: Buffer.from("before").toString("base64") });
       case "/git/trees":
@@ -149,7 +172,10 @@ await test("config edits reject stale diffs and create a review branch without u
   });
   const repo = Effect.runSync(github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost"));
   const propose = (input: Parameters<typeof repo.propose>[0]) => Effect.runPromise(repo.propose(input));
-  assert.deepEqual((await Effect.runPromise(repo.catalog())).files, [{ path, sha: blob }]);
+  assert.deepEqual(
+    (await Effect.runPromise(repo.catalog())).files.map((file) => file.path),
+    [path, skill("one"), skill("group/two"), skill("linked/two"), skill("broken/two")],
+  );
   await assert.rejects(propose({ base: tree, path, text: "after" }), /config changed/);
   await assert.rejects(propose({ base, path: ".env", text: "after" }), /Unknown config/);
   assert.equal(writes.length, 0);

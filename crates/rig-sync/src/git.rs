@@ -147,12 +147,14 @@ const OPERATIONS: [(&str, &str); 5] = [
 ];
 
 /// Whether git could find a repository from `folder` up, which costs no start of git. A worktree has a
-/// file `.git`, and a folder with a `HEAD` of its own may be a bare repository.
+/// file `.git`, and a bare repository has a `HEAD` beside its `objects`.
 pub fn may_have_history(folder: &Path) -> bool {
     std::fs::canonicalize(folder).map_or(true, |folder| {
         folder.ancestors().any(|above| {
-            [".git/HEAD", "HEAD"].iter().any(|head| above.join(head).symlink_metadata().is_ok())
+            let has_head = |folder: &Path| folder.join("HEAD").symlink_metadata().is_ok();
+            has_head(&above.join(".git"))
                 || above.join(".git").is_file()
+                || has_head(above) && above.join("objects").exists()
         })
     })
 }

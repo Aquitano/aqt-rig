@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path/posix";
 import { Cache, Duration, Effect, Exit, Schema } from "effect";
 import {
   change,
@@ -76,7 +77,7 @@ function allowed(path: string) {
       "common/agents/claude/settings.json.template",
     ].includes(path) ||
     /^common\/agents\/agent\/[\w-][\w.-]*\.md$/.test(path) ||
-    /^common\/agents\/skills\/[\w-][\w.-]*\/SKILL\.md$/.test(path)
+    /^common\/agents\/skills\/(?:[\w-][\w.-]*\/){1,2}SKILL\.md$/.test(path)
   );
 }
 
@@ -106,8 +107,55 @@ export const github = Effect.fnUntraced(function* (
       if (entries.truncated) {
         return yield* new Upstream({ message: "GitHub returned an incomplete config tree" });
       }
+      const listed = new Map(entries.tree.map((f) => [f.path, f]));
+      // Follows links one name at a time, as Rig does. A link that leaves the repo leads nowhere.
+      const leadsToFile = Effect.fnUntraced(function* (path: string) {
+        let at: Array<string> = [];
+        let links = 0;
+        for (const rest = path.split("/"); rest.length > 0; ) {
+          const name = rest.shift();
+          // Nothing follows a file, not even the empty name after a slash at the end.
+          if (listed.get(at.join("/"))?.type === "blob") {
+            return false;
+          }
+          if (!name || name === ".") {
+            continue;
+          }
+          if (name === "..") {
+            if (at.pop() === undefined) {
+              return false;
+            }
+            continue;
+          }
+          const next = [...at, name];
+          const entry = listed.get(next.join("/"));
+          if (!entry) {
+            return false;
+          }
+          if (entry.mode !== "120000") {
+            at = next;
+            continue;
+          }
+          const { content } = yield* api.get(`/git/blobs/${entry.sha}`, blob);
+          const target = Buffer.from(content, "base64").toString("utf8");
+          links += 1;
+          if (links > 40 || target.startsWith("/")) {
+            return false;
+          }
+          rest.unshift(...target.split("/"));
+        }
+        return listed.get(at.join("/"))?.type === "blob";
+      });
+      // Rig looks for skills in a group folder, but not inside a skill.
+      const markers = entries.tree.filter((f) => /^common\/agents\/skills\/[^/]+\/SKILL\.md$/.test(f.path));
+      const skills = new Set<string>();
+      for (const { path } of markers) {
+        if (yield* leadsToFile(path)) {
+          skills.add(dirname(path));
+        }
+      }
       return entries.tree
-        .filter((f) => f.type === "blob" && f.mode === "100644" && allowed(f.path))
+        .filter((f) => f.type === "blob" && f.mode === "100644" && allowed(f.path) && !skills.has(dirname(dirname(f.path))))
         .map(({ path, sha }): RepoFile => ({ path, sha }));
     }),
     { capacity: 4, timeToLive: immutable },

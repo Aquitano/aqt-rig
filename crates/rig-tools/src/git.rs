@@ -65,8 +65,13 @@ pub fn find_unguarded(place: &Place) -> Result<Vec<Unguarded>, GuardError> {
     let listed = listed.into_iter().chain([pattern.as_str()]).collect::<Vec<_>>();
     let output = match git(place, &listed) {
         Ok(output) => output,
-        Err(_) if !in_work_tree(place) => return Ok(Vec::new()),
-        Err(error) => return Err(GuardError::Unguarded(error)),
+        Err(_) if !may_have_local(&place.repo.path) => return Ok(Vec::new()),
+        Err(error) => {
+            return match in_work_tree(place) {
+                Ok(false) => Ok(Vec::new()),
+                Ok(true) | Err(_) => Err(GuardError::Unguarded(error)),
+            };
+        }
     };
     let mut found: Vec<Unguarded> = Vec::new();
     for entry in String::from_utf8_lossy(&output.stdout.kept).split('\0') {
@@ -82,7 +87,7 @@ pub fn find_unguarded(place: &Place) -> Result<Vec<Unguarded>, GuardError> {
 
 /// Whether git ignores `.env.local`, which need not exist. Outside a checkout nothing commits it.
 pub fn is_local_ignored(place: &Place) -> Result<bool, GuardError> {
-    if !in_work_tree(place) {
+    if !in_work_tree(place).map_err(GuardError::Ignored)? {
         return Ok(true);
     }
     match git(place, &["check-ignore", "-q", "--", LOCAL]) {
@@ -92,10 +97,15 @@ pub fn is_local_ignored(place: &Place) -> Result<bool, GuardError> {
     }
 }
 
-/// Whether the repo is in a checkout of git, which need not be its own.
-pub fn in_work_tree(place: &Place) -> bool {
-    git(place, &["rev-parse", "--is-inside-work-tree"])
-        .is_ok_and(|output| output.stdout.kept.trim_ascii() == b"true")
+/// Whether the repo is in a checkout of git, which need not be its own. Git fails outside a checkout, and
+/// also in one when its config is broken or someone else owns the folder. That is an error here, since
+/// the folder may be in a checkout then.
+pub fn in_work_tree(place: &Place) -> Result<bool, RunError> {
+    match git(place, &["rev-parse", "--is-inside-work-tree"]) {
+        Ok(output) => Ok(output.stdout.kept.trim_ascii() == b"true"),
+        Err(_) if !may_have_history(&place.repo.path) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn git(place: &Place, args: &[&str]) -> Result<Output, RunError> {

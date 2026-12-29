@@ -446,6 +446,34 @@ fn rollback_runs_no_install_step_and_resume_does() {
     assert!(tool.exists());
 }
 
+/// Such as a password manager that is locked. `aqt-rig tools` refuses during a hold, so keeping the hold
+/// would leave no way to a Varlock that works.
+#[cfg(unix)]
+#[test]
+fn resume_ends_the_hold_when_varlock_gives_no_values() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (machine, id) = two_runs();
+    fs::write(machine.repo().join(".env.schema"), "NAME=\n").unwrap();
+    machine.commit(r#"m.text("~/.greeting", "third\n"); m.text("~/.name", env.NAME);"#);
+    assert!(machine.rig(&["rollback", &id]).status.success());
+
+    let varlock = machine.home().join("programs/varlock");
+    fs::create_dir_all(varlock.parent().unwrap()).unwrap();
+    fs::write(&varlock, "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.25.0 && exit\nexit 1\n")
+        .unwrap();
+    fs::set_permissions(&varlock, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = [varlock.parent().unwrap().into()].into_iter().chain(std::env::split_paths(&path));
+    let mut resume = machine.start(&["resume", "--json"]);
+    let output = resume.env("PATH", std::env::join_paths(path).unwrap()).output().unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["result"]["hold_cleared"], true, "{answer:#}");
+    assert!(answer.to_string().contains("values-unread"), "{answer:#}");
+    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "third\n");
+    assert!(!machine.home().join(".name").exists());
+}
+
 #[test]
 fn a_current_config_that_does_not_build_is_no_obstacle_to_going_back() {
     let machine = Machine::new();
