@@ -230,9 +230,21 @@ fn encoded(held: &Held) -> Result<Box<RawValue>, serde_json::Error> {
 /// Whether two targets are one file under two spellings. A link is not the file it leads to: each has
 /// its own content from before, so each needs its own records.
 fn is_same_file(a: &Path, b: &Path) -> bool {
-    match (a.is_symlink(), b.is_symlink()) {
+    let is_one = match (a.is_symlink(), b.is_symlink()) {
         (false, false) => same_place(a, b),
         (true, true) => matches!((located(a), located(b)), (Ok(a), Ok(b)) if same_path(&a, &b)),
         (true, false) | (false, true) => false,
-    }
+    };
+    is_one && !are_listed_apart(a, b)
+}
+
+/// Whether the folder lists both names. macOS and Windows have volumes that tell case apart, and only
+/// the listing says so.
+fn are_listed_apart(a: &Path, b: &Path) -> bool {
+    let (Some(folder), Some(a), Some(b)) = (a.parent(), a.file_name(), b.file_name()) else {
+        return false;
+    };
+    let listed = || std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let has = |name| listed().any(|entry| entry.file_name() == name);
+    a != b && has(a) && has(b)
 }
