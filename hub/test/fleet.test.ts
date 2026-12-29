@@ -164,6 +164,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     store.submit({ ...input(), pin: i % 2 ? "build" : undefined });
   }
   const backlog = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  assert.equal(backlog.jobStats?.queued.at(-1), 41);
   assert.equal(backlog.jobs.filter((job) => job.state === "queued").length, 30);
   assert.equal(backlog.jobs.filter((job) => job.state === "queued" && job.pin).length, 15);
   assert.ok(backlog.jobs.some((job) => job.id === running.id));
@@ -171,6 +172,20 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     { project: "demo", count: 40, pinned: 20, pins: ["build"] },
     { project: "site", count: 1, pinned: 0, pins: [] },
   ]);
+});
+
+await test("the fleet still reports the live queue when the clock steps back between submission and claim", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2 }));
+  const jobs = [store.submit(input()), store.submit(input()), store.submit(input())];
+  time.now -= minute;
+  for (const job of jobs.slice(0, 2)) {
+    assert.equal(store.claim("build", crypto.randomUUID())?.id, job.id);
+  }
+  const fleet = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  assert.deepEqual(fleet.jobStats?.queued.slice(-2), [0, 1]);
+  assert.deepEqual(fleet.jobStats?.running.slice(-2), [0, 2]);
 });
 
 await test("a reader of the job history chooses how many jobs one reply carries, up to 300", async (t) => {
