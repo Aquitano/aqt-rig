@@ -515,7 +515,9 @@ impl Supervisor {
                 Ok(Event::Closed) => self.open -= 1,
                 Ok(Event::Exited) => {
                     exited = true;
-                    if contained {
+                    // A child starting during cancellation or timeout can miss the first
+                    // signal to the group. Its leader still holds the group number here.
+                    if contained || forced.is_some() {
                         self.cancel.end();
                         deadline = None;
                     }
