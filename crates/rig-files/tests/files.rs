@@ -121,12 +121,19 @@ fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
         format: "text".into(),
         doc: json!(text),
     };
-    let (file, link) = (declare("~/.bashrc", "ours\n"), declare("~/.bash_profile", "login\n"));
-    for (name, first) in
-        [("both", vec![file.clone(), link.clone()]), ("the file alone", vec![file.clone()])]
-    {
+    let file = declare("~/.bashrc", "ours\n");
+    let mut cases =
+        vec![("both", ".bash_profile", true), ("the file alone", ".bash_profile", false)];
+    // Where names tell case apart, these two are as different as any others.
+    if cfg!(target_os = "linux") {
+        cases.push(("another case", ".Bashrc", false));
+    }
+    for (name, link_name, is_declared) in cases {
+        let link = declare(&format!("~/{link_name}"), "login\n");
+        let mut first = vec![file.clone()];
+        first.extend(is_declared.then(|| link.clone()));
         let run = Run { agree: true, ..Run::at(&folder.path().join(name)) };
-        let (bashrc, profile) = (run.home.join(".bashrc"), run.home.join(".bash_profile"));
+        let (bashrc, profile) = (run.home.join(".bashrc"), run.home.join(link_name));
         put(&bashrc, "owner\n");
         std::os::unix::fs::symlink(".bashrc", &profile).unwrap();
         let first = Run { calls: first, ..run.clone() };
@@ -134,7 +141,7 @@ fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
         first.apply();
         assert_eq!(read(&bashrc), "ours\n", "{name}");
 
-        let last = Run { calls: vec![link.clone()], ..run };
+        let last = Run { calls: vec![link], ..run };
         last.apply();
         // The first run changed what the link leads to, so the yes no longer covers it.
         last.apply();
