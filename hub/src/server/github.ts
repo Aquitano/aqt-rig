@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path/posix";
 import { Cache, Duration, Effect, Exit, Schema } from "effect";
 import {
   change,
@@ -106,15 +107,51 @@ export const github = Effect.fnUntraced(function* (
       if (entries.truncated) {
         return yield* new Upstream({ message: "GitHub returned an incomplete config tree" });
       }
-      const blobs = entries.tree.filter((f) => f.type === "blob");
-      const paths = new Set(blobs.map((f) => f.path));
+      const listed = new Map(entries.tree.map((f) => [f.path, f]));
+      // Follows links one name at a time, as Rig does. A link that leaves the repo leads nowhere.
+      const leadsToFile = Effect.fnUntraced(function* (path: string) {
+        let at: Array<string> = [];
+        let links = 0;
+        for (const rest = path.split("/"); rest.length > 0; ) {
+          const name = rest.shift();
+          if (!name || name === ".") {
+            continue;
+          }
+          if (name === "..") {
+            if (at.pop() === undefined) {
+              return false;
+            }
+            continue;
+          }
+          const next = [...at, name];
+          const entry = listed.get(next.join("/"));
+          if (!entry) {
+            return false;
+          }
+          if (entry.mode !== "120000") {
+            at = next;
+            continue;
+          }
+          const { content } = yield* api.get(`/git/blobs/${entry.sha}`, blob);
+          const target = Buffer.from(content, "base64").toString("utf8");
+          links += 1;
+          if (links > 40 || target.startsWith("/")) {
+            return false;
+          }
+          rest.unshift(...target.split("/"));
+        }
+        return listed.get(at.join("/"))?.type === "blob";
+      });
       // Rig looks for skills in a group folder, but not inside a skill.
-      const inSkill = (path: string) => {
-        const group = /^(common\/agents\/skills\/[^/]+)\/[^/]+\/SKILL\.md$/.exec(path)?.[1];
-        return !!group && paths.has(`${group}/SKILL.md`);
-      };
-      return blobs
-        .filter((f) => f.mode === "100644" && allowed(f.path) && !inSkill(f.path))
+      const markers = entries.tree.filter((f) => /^common\/agents\/skills\/[^/]+\/SKILL\.md$/.test(f.path));
+      const skills = new Set<string>();
+      for (const { path } of markers) {
+        if (yield* leadsToFile(path)) {
+          skills.add(dirname(path));
+        }
+      }
+      return entries.tree
+        .filter((f) => f.type === "blob" && f.mode === "100644" && allowed(f.path) && !skills.has(dirname(dirname(f.path))))
         .map(({ path, sha }): RepoFile => ({ path, sha }));
     }),
     { capacity: 4, timeToLive: immutable },
