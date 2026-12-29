@@ -271,7 +271,9 @@ export function createApp({
       }),
     );
   }
-  app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
+  app.get("/api/fleet", (c) =>
+    c.json({ ...store.snapshot(), config: !!config, turnstash: !!turnstashUrl, reportSchema } satisfies HubData),
+  );
   app.get("/api/hosts/:id", (c) => c.json(store.host(c.req.param("id")) satisfies HostDetail));
   // The dashboard sends the tags it holds itself, since every reply carries Cache-Control: no-store.
   app.use("/api/agents", etag());

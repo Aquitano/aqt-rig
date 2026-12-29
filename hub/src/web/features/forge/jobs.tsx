@@ -413,11 +413,11 @@ function append(shown: Output | undefined, next: JobDetail): Output {
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh, devices, jobs, now, sources } = useHub();
+  const { setJobId, cancel, refresh, devices, jobs, now, real } = useHub();
   const { data: trace } = useQuery({
     queryKey: ["jobTrace", id],
     queryFn: ({ signal }) => requests.jobTrace(id, signal),
-    enabled: !!sources.traces,
+    enabled: !!real?.turnstash,
     gcTime: 0,
   });
   const client = useQueryClient();

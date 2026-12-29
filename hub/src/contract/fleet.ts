@@ -182,6 +182,7 @@ export const hubData = record({
   hosts: list(host),
   jobs: list(job),
   config: Schema.Boolean,
+  turnstash: Schema.optional(Schema.Boolean),
   reportSchema: Schema.optional(schemaVersion),
   submitters: list(Schema.String),
   jobStats: Schema.optional(
