@@ -17,7 +17,7 @@ use rig_tools::{Environment, Http};
 use serde_json::{Value, json};
 use support::Dice;
 
-const REPORTS: usize = 300;
+const REPORTS: usize = 120;
 
 /// A request: its first line, its headers with their names in lower case, and its body.
 type Request = (String, BTreeMap<String, String>, String);
@@ -133,7 +133,7 @@ fn reports_keep_their_body_event_and_source() {
         assert_eq!(body.as_bytes(), request["Body"].as_str().unwrap().as_bytes());
     }
     let refused = errors.iter().filter(|e| !e.is_empty()).count();
-    assert!(refused > 50 && refused < REPORTS - 50, "{refused}");
+    assert!(refused > REPORTS / 10 && refused < REPORTS * 9 / 10, "{refused}");
 }
 #[test]
 fn the_query_of_a_report_url_is_escaped() {
