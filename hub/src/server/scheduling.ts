@@ -183,14 +183,22 @@ export function jobQueue(sql: Statements, clock: Clock) {
     if (!row) {
       throw new NotFound({ message: "Unknown job" });
     }
-    const parts = sql("SELECT start, stop, text FROM job_log WHERE job=? AND stop>? ORDER BY seq").all(id, after);
+    // A watcher is usually at the end. Seek backwards to the last complete part it has seen,
+    // then join the rest in sequence order. A full read skips the backwards search.
+    const parts = sql(
+      `SELECT min(start) AS start, max(stop) AS stop, group_concat(text, '') AS log FROM (
+        SELECT start, stop, text FROM job_log WHERE job=?1 AND stop>?2 AND seq > coalesce((
+          SELECT seq FROM job_log WHERE job=?1 AND ?2>0 AND stop<=?2 ORDER BY seq DESC LIMIT 1
+        ), 0) ORDER BY seq
+      )`,
+    ).get(id, after);
     const logEnd = Number(
-      parts.at(-1)?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
+      parts?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
     );
     return detail({
       ...row,
-      log: parts.map((part) => String(part.text)).join(""),
-      logStart: Number(parts[0]?.start ?? logEnd),
+      log: parts?.log ?? "",
+      logStart: Number(parts?.start ?? logEnd),
       logEnd,
     });
   }

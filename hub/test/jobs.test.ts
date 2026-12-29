@@ -178,6 +178,23 @@ await test("the hub stores each output part once and drops whole parts from the 
   assert.equal(store.getJob(id).log, kept);
 });
 
+await test("a log cursor inside a part returns that whole part, even with gaps and multibyte output", (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const { id } = runningJob(store);
+  const first = "a\0b\n";
+  const second = "🔧 café\n";
+  store.output("build", id, first, false, 1);
+  store.output("build", id, "", false, 2);
+  store.output("build", id, second, false, 4);
+  store.output("build", id, "late", false, 3);
+  store.output("build", id, "done", true, 5);
+  assert.equal(store.getJob(id).log, first + second + "done");
+  const { log, logStart, logEnd } = store.getJob(id, first.length + 1);
+  assert.deepEqual([log, logStart, logEnd], [second + "done", first.length, first.length + second.length + 4]);
+  assert.equal(store.getJob(id, first.length + second.length).log, "done");
+});
+
 await test("a reader asks for the output after the last logEnd it got and learns what the trim took", async (t) => {
   const store = openStore(":memory:");
   t.after(() => store.db.close());
