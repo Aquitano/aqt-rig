@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useHub, useFilter, useForgotten } from "../../hub";
+import { CopyButton } from "../../ui";
 import { Stack } from "../../ui/icons";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
@@ -20,7 +21,7 @@ export function Router() {
   const [query, setQuery] = useFilter("find", "router.models", "", isText);
   useForgotten("router.models");
   const catalog = router?.data;
-  if (!catalog && !traffic) {
+  if (!catalog && !traffic && !router?.clientUrl) {
     return (
       <>
         <Pilot />
@@ -57,9 +58,10 @@ export function Router() {
             <h2>Models</h2>
             <Search label="Filter models" value={query} onChange={setQuery} />
           </div>
-          {truncated && (
+          {traffic && (
             <p className="explain">
-              The hub reports calls for the {reportedModels} busiest models only, so the totals leave out the rest.
+              Calls count under the model ID in the response, which can differ from the alias you request.
+              {truncated && ` Only the ${reportedModels} busiest models have counts.`}
             </p>
           )}
           {owners.map(({ name, list, shown, calls: used }, i) =>
@@ -83,7 +85,10 @@ export function Router() {
                 <div className="model-list">
                   {shown.map((m) => (
                     <span key={m.id}>
-                      <code>{m.id}</code>
+                      <span className="inline">
+                        <code>{m.id}</code>
+                        {listed.has(m.id) && <CopyButton text={m.id} label={`Copy model ID ${m.id}`} />}
+                      </span>
                       {traffic && (
                         <small className={m.calls ? successTone(m.calls) : "muted"}>
                           {m.calls

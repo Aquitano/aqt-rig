@@ -125,12 +125,15 @@ const routerCatalog = record({
 });
 export type RouterCatalog = typeof routerCatalog.Type;
 
-const feed = <S extends Schema.Constraint>(data: S) =>
-  Schema.NullOr(record({ at: Schema.Finite, data: Schema.optional(data), error: Schema.optional(Schema.String) }));
+const feedFields = <S extends Schema.Constraint>(data: S) => ({
+  at: Schema.Finite,
+  data: Schema.optional(data),
+  error: Schema.optional(Schema.String),
+});
 export const sources = record({
-  router: feed(routerCatalog),
+  router: Schema.NullOr(record({ ...feedFields(routerCatalog), clientUrl: Schema.optional(Schema.String) })),
   traffic: Schema.optional(traffic),
-  turnstash: feed(turnstash),
-  traces: feed(sessionList),
+  turnstash: Schema.NullOr(record(feedFields(turnstash))),
+  traces: Schema.NullOr(record(feedFields(sessionList))),
 });
 export type Sources = typeof sources.Type;

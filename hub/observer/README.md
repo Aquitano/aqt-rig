@@ -34,7 +34,7 @@ The hub and gateway share a network namespace. The host publishes the hub on `12
 
 ## Use an existing Linux proxy
 
-Point the hub's `router.url` at the proxy origin or its `/v1` URL. Use HTTPS between machines. A model API key in `keyFile` lets the hub list models. With no `observerTokenFile`, Router shows **Catalog only**. Never give the hub a gateway management key.
+Point the hub's `router.url` at the proxy origin or its `/v1` URL. Use HTTPS between machines. A model API key in `keyFile` lets the hub list models. With no `observerTokenFile`, Router shows **Calls not measured**. Never give the hub a gateway management key.
 
 To enable call measurements, compile the plugin on a compatible Linux system with Rust and a C linker. Run this from `hub`.
 
@@ -57,9 +57,31 @@ plugins:
 
 Set `RIG_HUB_URL` to the hub origin and `RIG_HUB_OBSERVER_TOKEN_FILE` to a private file on the proxy containing the same value as the hub's `router.observerTokenFile`. Forward `POST /api/router/observe` through the access proxy with its bearer header intact. Restart both services after changing the observer token.
 
+## Connect a client
+
+Open **Models › Router** and expand a company to copy a model ID. To show a copyable **Base URL** beside the catalog, add `clientUrl` to the existing `router` section and restart the hub.
+
+```json
+{
+  "router": {
+    "url": "http://127.0.0.1:8317",
+    "clientUrl": "https://router.example.org/v1",
+    "keyFile": "/run/hub/router.token"
+  }
+}
+```
+
+Use an HTTPS address ending in `/v1`, such as `https://router.example.org/gateway/v1`. For tools on the gateway host, `http://127.0.0.1:8317/v1` or `http://localhost:8317/v1` also works. A loopback URL points to the machine running the client.
+
+The base URL stays visible even when the catalog check fails. Leave out `clientUrl` to show no address. The hub uses `url` for its own catalog checks and never copies it into the dashboard.
+
+Give your tool the base URL, a listed model ID and its own client key. It calls CLIProxyAPI directly. For Codex, see [Try one Codex session](../rig/README.md#try-one-codex-session).
+
 ## Read the measurements
 
 - Router groups executions by receipt minute for the last hour. It summarizes up to the latest 20,000 calls and shows up to 30 recent calls and 30 failures. Retries with distinct execution IDs count separately. Redelivering the same event leaves the totals unchanged.
 - The median and P95 measure successful requests. Only successful streams that report a first-token time contribute to that median. The catalog timer measures the separate request for the model list. Provider quotas and reset windows are unavailable from these feeds.
-- The observer sends a heartbeat about every 20 seconds. At 65 seconds the hub flags it as stale. Delivery runs off the request path with a 512-event queue and one retry for transport or server errors. Overflow and failed deliveries count as drops for this plugin run. A restart can lose queued events.
+- Call counts use the model ID in the response when available. If you request an alias, look for it in **Model calls**.
+- The observer sends a heartbeat about every 20 seconds. At 65 seconds the hub flags it as stale. Delivery runs off the request path with a 512-event queue and one retry for transport or server errors. A restart can lose queued events.
+- **Overview** and **Router** show how many events the observer has dropped since it started. Overflow and failed deliveries can cause drops even when calls succeed. Only recorded calls contribute to the success rate. The drop counter resets when the observer restarts and can cover more than the hour shown.
 - The plugin forwards model and provider labels, an optional alias, outcome, HTTP failure status when available, timings, token counts and hashed IDs for deduplication and exact session matching. It excludes prompts, replies, upstream error text, keys and account details. The hub prunes records older than an hour on refresh and startup. Turnstash remains the source for usage history.

@@ -8,9 +8,9 @@ import { Effect, Schema } from "effect";
 import { minute, sources as sourcesReply } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
-import { sources } from "../src/server/sources.ts";
+import { settings, sources } from "../src/server/sources.ts";
 import { observer, sessionKey } from "../src/server/observer.ts";
-import { routerHealth } from "../src/domain/traffic.ts";
+import { observerWarning, routerHealth } from "../src/domain/traffic.ts";
 import { openStore } from "../src/server/store.ts";
 
 await test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
@@ -162,6 +162,50 @@ await test("config edits reject stale diffs and create a review branch without u
   assert.deepEqual(writes, ["/git/trees", "/git/commits", "/git/refs", "/pulls"]);
   merged = true;
   assert.equal((await Effect.runPromise(repo.catalog())).changes[0].merge, revision);
+});
+
+await test("Router publishes only the client address the operator chose, never the hub's catalog address", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const url = "http://host.docker.internal:8317";
+  const configure = (clientUrl?: string) => Schema.decodeUnknownSync(settings)({ router: { url, clientUrl } });
+  t.mock.method(globalThis, "fetch", async (request: string) => {
+    assert.equal(String(request), `${url}/v1/models`);
+    return Response.json({ data: [{ id: "local" }] });
+  });
+  for (const clientUrl of [
+    undefined,
+    "http://127.0.0.1:8317/v1",
+    "http://localhost:80/v1",
+    "https://models.example.org/v1",
+    "https://MODELS.example.org:443/gateway/v1",
+  ]) {
+    const integration = sources(store, configure(clientUrl));
+    await Effect.runPromise(integration.refresh);
+    const app = createApp({ store, html: "", ...integration, proxySecret: "proxy" });
+    const headers = { "X-Rig-Hub-Proxy": "proxy", "X-Rig-Hub": "operator" };
+    const body = await (await app.request("/api/sources", { headers })).text();
+    assert.doesNotMatch(body, /host\.docker\.internal/);
+    const router = Schema.decodeUnknownSync(sourcesReply)(JSON.parse(body)).router;
+    assert.ok(router?.data);
+    assert.equal(router.clientUrl, clientUrl);
+  }
+  for (const invalid of [
+    `${url}/v1`,
+    "https://host.docker.internal/v1",
+    "http://models.example.org/v1",
+    "https://user:secret@models.example.org/v1",
+    "https://@models.example.org/v1",
+    "https://models.example.org/v2",
+    "https://models.example.org/gate way/v1",
+    String.raw`https://models.example.org/gateway\v1`,
+    "https://models.example.org/v1?key=secret",
+    "https://models.example.org/v1#secret",
+    "https://models.example.org/v1?",
+    "https://models.example.org/v1#",
+  ]) {
+    assert.throws(() => configure(invalid), /clientUrl/);
+  }
 });
 
 await test("the dashboard reads catalog latency and Turnstash totals without forwarding conversations or keys", async (t) => {
@@ -399,12 +443,20 @@ await test("the observer accepts only its own metrics, deduplicates delivery and
   assert.equal(routerHealth(feeds, now).state, "Calls not measured");
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Some failed");
   assert.equal(routerHealth({ ...feeds, traffic: { ...traffic, count: 100 } }, now).state, "Serving");
+  assert.equal(observerWarning(traffic), "3 events dropped since the observer started");
   now += 70_000;
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Observer stale");
   now += 3_600_000;
   measurements.expire();
   assert.equal(measurements.snapshot().count, 0);
   assert.equal(store.db.prepare("SELECT count(*) n FROM observations").get()?.n, 0);
+  await send("observe", { records: [record], dropped: 1 });
+  const serving = measurements.snapshot();
+  assert.equal(routerHealth({ ...feeds, traffic: serving }, now).state, "Serving");
+  assert.equal(serving.failed, 0);
+  assert.equal(observerWarning(serving), "1 event dropped since the observer started");
+  await send("observe", { records: [], dropped: 0 });
+  assert.equal(observerWarning(measurements.snapshot()), null);
 });
 
 const readSources = async (reply: Response) =>
@@ -424,7 +476,8 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   });
   const observerTokenFile = join(tmp, "observer");
   await writeFile(observerTokenFile, "observe");
-  const integration = sources(store, { router: { url: "http://localhost", observerTokenFile } });
+  const clientUrl = "https://models.example.org/gateway/v1";
+  const integration = sources(store, { router: { url: "http://localhost", observerTokenFile, clientUrl } });
   await Effect.runPromise(integration.refresh);
   const app = createApp({ store, html: "", ...integration, proxySecret: "proxy" });
   const beat = () =>
@@ -464,5 +517,8 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   await Effect.runPromise(integration.refresh);
   const refreshed = await get({ "If-None-Match": failed });
   assert.equal(refreshed.status, 200);
-  assert.equal((await readSources(refreshed)).router?.at, Date.now());
+  const { router } = await readSources(refreshed);
+  assert.equal(router?.at, Date.now());
+  assert.match(router?.error ?? "", /503/);
+  assert.equal(router?.clientUrl, clientUrl);
 });

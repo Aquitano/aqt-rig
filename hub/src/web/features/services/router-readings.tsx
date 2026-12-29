@@ -1,8 +1,8 @@
 import { ArrowUpRight } from "lucide-react";
 import { absent, count, lastHour, total } from "../../../domain/fleet";
-import { routerHealth } from "../../../domain/traffic";
+import { observerWarning, routerHealth } from "../../../domain/traffic";
 import { useHub } from "../../hub";
-import { Detail, Metric, Pill, Tabs } from "../../ui";
+import { CopyButton, Detail, Metric, Pill, Tabs } from "../../ui";
 import { Network } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
@@ -17,6 +17,7 @@ export function RouterReadings() {
   const { router, traffic: t } = sources;
   const [mode, choose] = useChoice("columns", "router.chart", modes);
   const { state, tone } = routerHealth(sources, now);
+  const warning = observerWarning(t);
   const show = mode || (t?.count ? "Speed" : "Model list");
   const catalog = router?.data;
   const timings = catalog?.timings ?? [];
@@ -33,42 +34,36 @@ export function RouterReadings() {
   const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   const access = (
     <section>
-      <div className="provider-title section-title">
+      <div className="provider-title section-title tw:flex-wrap">
         <h2 className="inline">
           <Network size={20} className="blue" /> CLIProxyAPI
         </h2>
         <small className="tw:mr-auto">{since}</small>
         <Pill tone={tone}>{state}</Pill>
       </div>
-      <p className="explain">
-        It sends calls from your tools to the AI companies, so every tool can use one address.
-        {!t && (
-          <>
-            {" "}
-            Argus reads only its list of models so far. To see calls, failures and speed, add the Argus plugin.{" "}
-            <a className="blue tw:whitespace-nowrap" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
-              How to add it
-            </a>
-          </>
-        )}
-      </p>
-      <Detail name="Model list">
-        {catalog
-          ? `${models} models from ${from}`
-          : (router?.error ?? "Not linked")}
-      </Detail>
+      {warning && <p className="notice">{warning}. The success rate covers only recorded calls.</p>}
+      {!t && (
+        <p className="explain">
+          <a className="blue" href="https://github.com/Aquitano/aqt-rig/blob/main/hub/observer/README.md" target="_blank" rel="noreferrer">
+            Add the observer
+          </a>{" "}
+          to see calls, failures and speed.
+        </p>
+      )}
+      {router?.clientUrl && (
+        <Detail name="Base URL">
+          <span className="inline">
+            <code>{router.clientUrl}</code>
+            <CopyButton text={router.clientUrl} label="Copy base URL" />
+          </span>
+        </Detail>
+      )}
+      <Detail name="Models">{catalog ? `${models} from ${from}` : (router?.error ?? "Not linked")}</Detail>
       {t ? (
         <>
-          <Detail name="Last heard from the plugin">{observed}</Detail>
+          <Detail name="Last observer report">{observed}</Detail>
           <Detail name="Last call">
             {t.recent[0] ? ago(now, t.recent[0].at) : "No calls this hour"}
-          </Detail>
-          <Detail name="Calls it lost">
-            {t.seen === null ? (
-              absent
-            ) : (
-              <span className={t.dropped ? "amber" : ""}>{t.dropped} since start</span>
-            )}
           </Detail>
         </>
       ) : (
@@ -107,7 +102,7 @@ export function RouterReadings() {
             summary={[mean, peak]}
             peak={`Peak · ${ms(peak)}`}
             format={ms}
-            caption="Argus checks the list about once a minute"
+            caption="Argus checks the list every 30 seconds"
             detail={`${checks} successful checks`}
           />
         ) : show === "Calls" ? (

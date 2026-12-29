@@ -30,6 +30,21 @@ const endpoint = Schema.String.check(
     return (plain && safe) || "Use HTTPS outside localhost";
   }),
 );
+// Only this address is for clients. The hub's own catalog URL can be private to Docker.
+const clientUrl = Schema.String.check(
+  Schema.makeFilter((value) => {
+    const url = URL.parse(value);
+    // URL drops empty user info, queries and fragments. The dashboard copies the original string.
+    if (!url || !url.pathname.endsWith("/v1") || !/^https?:\/\/[^/@]+\//i.test(value) || /[\s\\?#]/.test(value)) {
+      return "Use a base URL ending in /v1 without credentials, a query or a fragment";
+    }
+    return (
+      (url.protocol === "https:" && !/\.docker\.internal\.?$/.test(url.hostname)) ||
+      /^http:\/\/(?:localhost|127\.0\.0\.1):\d+\/v1$/i.test(value) ||
+      "Use HTTPS or a local client address like http://127.0.0.1:8317/v1"
+    );
+  }),
+);
 const file = Schema.String.check(Schema.isMinLength(1));
 const timeZone = Schema.String.check(
   Schema.isPattern(/^[A-Za-z][A-Za-z0-9_+/-]*$/),
@@ -54,6 +69,7 @@ export const settings = strict(
     router: Schema.optional(
       Schema.Struct({
         url: endpoint,
+        clientUrl: Schema.optional(clientUrl),
         keyFile: Schema.optional(Schema.String),
         panel: Schema.optional(endpoint),
         observerTokenFile: Schema.optional(file),
@@ -204,7 +220,7 @@ export function sources(store: Store, { router, turnstash }: Settings) {
   const refreshCatalog =
     gateway && router
       ? feed(catalog(gateway, router), (outcome) => {
-          feeds.router = outcome;
+          feeds.router = { ...outcome, clientUrl: router.clientUrl };
         })
       : Effect.void;
   // Runs with or without a reader, because the latency history and the hour limit on stored calls need it.
