@@ -6,6 +6,7 @@
   },
   "router": {
     "url": "https://router.example.org",
+    "clientUrl": "https://router.example.org/v1",
     "keyFile": "/run/hub/router.token",
     "panel": "https://router.example.org/management.html"
   },

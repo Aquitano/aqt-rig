@@ -323,8 +323,8 @@ export function Integrations() {
     {
       name: "CLIProxyAPI",
       icon: Network,
-      example: { router: { url: "https://proxy.example", keyFile: "/run/hub/router.token" } },
-      reads: "A proxy that sends your tools’ AI calls to the AI companies. Argus lists its models. With the Argus plugin it shows the calls too.",
+      example: { router: { url: "https://proxy.example", clientUrl: "https://proxy.example/v1", keyFile: "/run/hub/router.token" } },
+      reads: "Argus lists models and, with the observer, calls. Set clientUrl to show the base URL your tools can use.",
       shows: ["Router"],
       state: sources.router ? feed(sources.router) : sources.traffic ? { linked: true } : { linked: false },
     },

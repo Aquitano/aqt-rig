@@ -30,6 +30,20 @@ const endpoint = Schema.String.check(
     return (plain && safe) || "Use HTTPS outside localhost";
   }),
 );
+// Only this address is for clients. The hub's own catalog URL can be private to Docker.
+const clientUrl = Schema.String.check(
+  Schema.makeFilter((value) => {
+    const url = URL.parse(value);
+    if (!url || value !== `${url.origin}/v1`) {
+      return "Use an origin followed by /v1";
+    }
+    return (
+      (url.protocol === "https:" && !/\.docker\.internal\.?$/.test(url.hostname)) ||
+      (url.protocol === "http:" && !!url.port && (url.hostname === "localhost" || url.hostname === "127.0.0.1")) ||
+      "Use HTTPS or a local client address like http://127.0.0.1:8317/v1"
+    );
+  }),
+);
 const file = Schema.String.check(Schema.isMinLength(1));
 const timeZone = Schema.String.check(
   Schema.isPattern(/^[A-Za-z][A-Za-z0-9_+/-]*$/),
@@ -54,6 +68,7 @@ export const settings = strict(
     router: Schema.optional(
       Schema.Struct({
         url: endpoint,
+        clientUrl: Schema.optional(clientUrl),
         keyFile: Schema.optional(Schema.String),
         panel: Schema.optional(endpoint),
         observerTokenFile: Schema.optional(file),
@@ -158,12 +173,12 @@ export function sources(store: Store, { router, turnstash }: Settings) {
 
   const catalog = Effect.fn("Sources.catalog")(function* (
     gateway: Provider,
-    { keyFile, panel }: NonNullable<Settings["router"]>,
+    { keyFile, clientUrl, panel }: NonNullable<Settings["router"]>,
   ) {
     const [elapsed, result] = yield* Effect.timed(gateway.get("/v1/models", modelList));
     const now = yield* Clock.currentTimeMillis;
     const timings = yield* time(Math.floor(now / minute) * minute, Math.round(Duration.toMillis(elapsed)));
-    return { models: result.data, auth: !!keyFile, panel, timings } satisfies RouterCatalog;
+    return { models: result.data, auth: !!keyFile, clientUrl, panel, timings } satisfies RouterCatalog;
   });
 
   const usage = Effect.fn("Sources.usage")(function* (

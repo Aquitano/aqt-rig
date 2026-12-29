@@ -63,7 +63,7 @@ On the server, supply a separate Turnstash API token with **read** scope in `tur
 
 ### Try one Codex session
 
-Use the [optional gateway](../observer/README.md) on the same host, or set a trusted HTTPS Responses URL ending in `/v1` and choose a model listed in **Models › Router**. The [Codex profile](https://developers.openai.com/codex/config-advanced/) uses a separate file for Codex CLI 0.134.0 and later. Supply `RIG_HUB_ROUTER_KEY` through your local secret manager for this session. Use the gateway's client key. The upstream provider key stays in the gateway.
+Use the [optional gateway](../observer/README.md) on the same host, or set a trusted HTTPS Responses URL ending in `/v1`. In **Models › Router**, copy a model ID and the **Base URL** if the operator [set one](../observer/README.md#connect-a-client). The [Codex profile](https://developers.openai.com/codex/config-advanced/) uses a separate file for Codex CLI 0.134.0 and later. Supply `RIG_HUB_ROUTER_KEY` through your local secret manager for this session. Use the gateway's client key. The upstream provider key stays in the gateway.
 
 ```sh
 codex --profile rig-hub

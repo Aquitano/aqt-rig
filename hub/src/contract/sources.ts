@@ -120,6 +120,7 @@ export type SessionList = typeof sessionList.Type;
 const routerCatalog = record({
   models: list(model),
   auth: Schema.Boolean,
+  clientUrl: Schema.optional(Schema.String),
   panel: Schema.optional(Schema.String),
   timings: list(record({ at: Schema.Finite, mean: Schema.Finite, peak: Schema.Finite, checks: Schema.Finite })),
 });
