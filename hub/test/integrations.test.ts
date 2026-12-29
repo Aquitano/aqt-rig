@@ -89,6 +89,39 @@ await test("a hub without the proxy secret refuses an operator request that a pr
 
 const skill = (name: string) => `common/agents/skills/${name}/SKILL.md`;
 
+await test("a directory named SKILL.md does not hide the skills in a group folder", async (t) => {
+  const store = openStore(":memory:");
+  const tmp = await mkdtemp(join(tmpdir(), "rig-skill-dir-"));
+  const tokenFile = join(tmp, "token");
+  await writeFile(tokenFile, "fixture");
+  t.after(async () => {
+    store.db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const blob = "c".repeat(40);
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const route = new URL(input).pathname.slice("/repos/test/rig".length);
+    if (route === "/commits/main") {
+      return Response.json({ sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } });
+    }
+    if (route === `/git/trees/${"b".repeat(40)}`) {
+      return Response.json({
+        truncated: false,
+        tree: [
+          { path: "common/agents/skills/group/SKILL.md", type: "tree", mode: "040000", sha: blob },
+          { path: skill("group/two"), type: "blob", mode: "100644", sha: blob },
+        ],
+      });
+    }
+    assert.fail(route);
+  });
+  const repo = Effect.runSync(github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost"));
+  assert.deepEqual(
+    (await Effect.runPromise(repo.catalog())).files.map((file) => file.path),
+    [skill("group/two")],
+  );
+});
+
 await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));

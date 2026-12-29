@@ -106,7 +106,7 @@ export const github = Effect.fnUntraced(function* (
       if (entries.truncated) {
         return yield* new Upstream({ message: "GitHub returned an incomplete config tree" });
       }
-      const paths = new Set(entries.tree.map((f) => f.path));
+      const paths = new Set(entries.tree.filter((f) => f.type === "blob").map((f) => f.path));
       // Rig looks for skills in a group folder, but not inside a skill.
       const inSkill = (path: string) => {
         const group = /^(common\/agents\/skills\/[^/]+)\/[^/]+\/SKILL\.md$/.exec(path)?.[1];

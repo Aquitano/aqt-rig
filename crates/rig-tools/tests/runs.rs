@@ -330,6 +330,15 @@ fn a_git_that_fails_does_not_say_that_the_values_file_is_ignored() {
     assert_eq!(rig_tools::find_unguarded(&place).unwrap().len(), 1);
 }
 
+/// An unpacked config folder can hold a file named HEAD without being a git repository.
+#[test]
+fn an_unrelated_head_file_does_not_make_the_values_file_look_unguarded() {
+    let scratch = Scratch::new();
+    scratch.write("repo/HEAD", "not a git repository\n");
+    let place = scratch.with_path();
+    assert!(rig_tools::is_local_ignored(&place).unwrap());
+}
+
 #[test]
 fn a_value_made_of_a_broken_one_is_told_apart() {
     let scratch = Scratch::new();

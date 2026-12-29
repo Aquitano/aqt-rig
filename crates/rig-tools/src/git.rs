@@ -103,9 +103,14 @@ pub fn is_local_ignored(place: &Place) -> Result<bool, GuardError> {
 pub fn in_work_tree(place: &Place) -> Result<bool, RunError> {
     match git(place, &["rev-parse", "--is-inside-work-tree"]) {
         Ok(output) => Ok(output.stdout.kept.trim_ascii() == b"true"),
-        Err(_) if !may_have_history(&place.repo.path) => Ok(false),
+        // A file named HEAD can sit in an unpacked folder that is no repository.
+        Err(error) if !may_have_history(&place.repo.path) || not_a_repository(&error) => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+fn not_a_repository(error: &RunError) -> bool {
+    String::from_utf8_lossy(&error.output.stderr.kept).contains("not a git repository")
 }
 
 fn git(place: &Place, args: &[&str]) -> Result<Output, RunError> {
