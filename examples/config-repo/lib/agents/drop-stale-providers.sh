@@ -5,8 +5,9 @@ set -eu
 mode=${1:-drop}
 file="${HOME}/.config/opencode/opencode.json"
 
-# A fresh machine has no file yet, so the check needs no interpreter.
-if [ ! -f "$file" ]; then
+# A fresh machine has no file yet, so the check needs no interpreter. An owner-created
+# link stays until apply replaces it; this step does not take that decision.
+if [ -L "$file" ] || [ ! -f "$file" ]; then
   exit 0
 fi
 
@@ -53,8 +54,10 @@ def publish(path, text):
         raise
 
 try:
-    data = json.loads(path.read_text())
-except (OSError, json.JSONDecodeError):
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    data = json.loads(raw[3:] if bom else raw)
+except (OSError, UnicodeDecodeError, json.JSONDecodeError):
     sys.exit(1)
 if mode == "check":
     sys.exit(1 if stale(data) else 0)
@@ -66,7 +69,8 @@ for name in names:
         del providers[name]
 if not providers:
     del data["providers"]
-publish(path, json.dumps(data, indent=2) + "\n")
+text = json.dumps(data, indent=2) + "\n"
+publish(path, ("\ufeff" + text) if bom else text)
 PY
 }
 
@@ -74,7 +78,7 @@ run_node() {
   node - "$mode" "$file" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [mode, file] = process.argv.slice(1);
+const [mode, file] = process.argv.slice(2);
 const names = ["anthropic", "openai"];
 const oldGateway = (entry) => {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
@@ -89,8 +93,11 @@ const stale = (data) =>
   names.some((name) => oldGateway(data.providers[name]));
 
 let data;
+let bom = false;
 try {
-  data = JSON.parse(fs.readFileSync(file, "utf8"));
+  const raw = fs.readFileSync(file);
+  bom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+  data = JSON.parse((bom ? raw.subarray(3) : raw).toString("utf8"));
 } catch {
   process.exit(1);
 }
@@ -100,12 +107,18 @@ for (const name of names) {
   if (oldGateway(data.providers[name])) delete data.providers[name];
 }
 if (Object.keys(data.providers).length === 0) delete data.providers;
-const text = JSON.stringify(data, null, 2) + "\n";
+const text = (bom ? "\ufeff" : "") + JSON.stringify(data, null, 2) + "\n";
 const modeBits = fs.statSync(file).mode;
 const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}`);
 try {
   const fd = fs.openSync(tmp, "w", modeBits);
-  fs.writeSync(fd, text);
+  const bytes = Buffer.from(text);
+  let written = 0;
+  while (written < bytes.length) {
+    const n = fs.writeSync(fd, bytes, written, bytes.length - written);
+    if (n <= 0) throw new Error("short write");
+    written += n;
+  }
   fs.fsyncSync(fd);
   fs.closeSync(fd);
   fs.chmodSync(tmp, modeBits);
