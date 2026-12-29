@@ -437,6 +437,8 @@ export function openStore(file: string, clock: Clock = Date.now) {
     submit: (input: Submission) => transaction(() => queue.submit(input)),
     runners: queue.runners,
     claim: queue.claim,
+    claimBatch: queue.claimBatch,
+    hasClaim: queue.hasClaim,
     getJob: queue.getJob,
     cancel: queue.cancel,
     output,

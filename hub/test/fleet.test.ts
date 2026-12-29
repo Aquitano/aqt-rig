@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
 import {
@@ -277,6 +278,55 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   assert.equal(store.claim("behind", crypto.randomUUID())?.id, unknown);
 });
 
+await test("pins and exact revisions split a mixed queue without reordering either worker's jobs", (t) => {
+  const { store, enroll, time } = hub(t);
+  const projects = ["demo", "site"];
+  enroll("fetch", projects);
+  enroll("local", projects);
+  const offers = beat(commit, projects).offers.map((offer) => ({ ...offer, fetch: true }));
+  store.heartbeat("fetch", beat(commit, projects, { offers }));
+  store.heartbeat("local", beat(other, projects));
+  const expected: Record<"fetch" | "local", Array<string>> = { fetch: [], local: [] };
+  let seed = 42;
+  const pick = <T>(values: ReadonlyArray<T>) => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return values[(seed >>> 8) % values.length];
+  };
+  for (let i = 0; i < 300; i++) {
+    time.now += pick([0, 0, 1]);
+    const pin = pick(["fetch", "local", undefined, undefined] as const);
+    const revision = pick([commit, other, "c".repeat(40)]);
+    const job = store.submit({ ...input(pick(projects)), commit: revision, pin });
+    expected[pin ?? (revision === other ? "local" : "fetch")].push(job.id);
+  }
+  for (const [worker, ids] of Object.entries(expected)) {
+    for (const id of ids) {
+      const request = crypto.randomUUID();
+      assert.equal(store.claim(worker, request)?.id, id);
+      assert.equal(store.claim(worker, request)?.id, id);
+      store.finish(worker, id, succeeded);
+    }
+    assert.equal(store.claim(worker, crypto.randomUUID()), null);
+  }
+});
+
+await test("a claim that fills a worker's last slot lets waiting workers take the next jobs", async (t) => {
+  const { store, post, enroll } = hub(t);
+  const worker = (id: string) => {
+    const authorization = `Bearer ${enroll(id)}`;
+    store.heartbeat(id, beat(commit));
+    return async () => (await post("/api/worker/claim", { requestId: crypto.randomUUID(), wait: 1 }, { authorization })).json();
+  };
+  const a = worker("a");
+  const b = worker("b");
+  const c = worker("c");
+  const jobs = [store.submit(input()), store.submit(input()), store.submit(input())];
+  const third = c();
+  const second = b();
+  await setImmediate();
+  assert.deepEqual(await Promise.all([a(), second, third]), jobs.map(({ id }) => ({ ...input(), id })));
+});
+
 await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
   const { time, store, post, enroll } = hub(t);
   const worker = { authorization: `Bearer ${enroll("build")}` };
@@ -294,7 +344,7 @@ await test("a repeated claim receives the same job until the worker acknowledges
   assert.equal(store.getJob(second.id).state, "queued");
 
   assert.deepEqual(store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active: [first.id] })).cancel, []);
-  assert.equal(await claim({ requestId }), null);
+  assert.equal(await Promise.race([claim({ requestId, wait: 1 }), setImmediate("still waiting")]), null);
   assert.equal(store.getJob(second.id).state, "queued");
   assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(first.id)?.patch, null);
 
@@ -323,7 +373,7 @@ await test("a request whose body arrives after its token was revoked is refused,
       body: body.readable,
       ...halfDuplex,
     });
-    await new Promise(setImmediate);
+    await setImmediate();
     return async () => {
       const writer = body.writable.getWriter();
       void writer.write(text);
