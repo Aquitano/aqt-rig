@@ -72,19 +72,21 @@ impl Files<'_> {
             };
             let file = TargetFile { target: records.target, format, parts: Vec::new() };
             let only_marked = records.records.is_empty() && records.moved_to.is_empty();
-            let of_its_format = || files.iter().filter(|declared| declared.format == format);
             // Most have the same name, and the disk is slow to ask about every pair.
-            let mut declared = of_its_format().any(|declared| declared.target == file.target);
+            let mut declared = files.iter().any(|d| d.format == format && d.target == file.target);
             if !declared {
                 let path = file.path(self.home);
-                let same =
-                    of_its_format().map(|declared| is_same(&declared.path(self.home), &path));
-                match any(same) {
-                    Ok(found) => declared = found,
-                    Err(error) => {
-                        released.unread.push(error);
-                        continue;
+                let mut unsure = None;
+                for other in files {
+                    match is_same(&other.path(self.home), &path) {
+                        Ok(same) => declared |= same && other.format == format,
+                        // Also in another format, since that one is not written then.
+                        Err(error) => unsure = Some(error),
                     }
+                }
+                if let (false, Some(error)) = (declared, unsure) {
+                    released.unread.push(error);
+                    continue;
                 }
             }
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
@@ -162,19 +164,6 @@ fn is_same(a: &Path, b: &Path) -> Result<bool, StateError> {
         path: b.into(),
         source,
     })
-}
-
-/// Whether one is true. A failure counts only when none is.
-fn any(answers: impl Iterator<Item = Result<bool, StateError>>) -> Result<bool, StateError> {
-    let mut failed = None;
-    for answer in answers {
-        match answer {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
-            Err(error) => failed = Some(error),
-        }
-    }
-    failed.map_or(Ok(false), Err)
 }
 
 fn whole(value: doc::Value) -> Option<Held> {

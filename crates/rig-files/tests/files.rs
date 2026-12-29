@@ -150,6 +150,33 @@ fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
     }
 }
 
+/// Two hard links can have names that differ only in case, and only their folder tells.
+#[cfg(unix)]
+#[test]
+fn a_file_stays_when_nothing_can_tell_whether_it_is_declared_under_another_spelling() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let machine = Machine::new();
+    let folder = machine.run.home.join(".app");
+    machine.run.declaring("text", "~/.app/Settings", json!("ours\n")).apply();
+    if !folder.join("settings").exists() {
+        return;
+    }
+    fs::hard_link(folder.join("Settings"), folder.join("other")).unwrap();
+    for (format, doc) in [("text", json!("new\n")), ("json", json!({"model": "opus"}))] {
+        let run = machine.run.declaring(format, "~/.app/settings", doc);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        allow(0o300).unwrap();
+        let released = run.on_files(|files, declared| files.released(declared).unwrap());
+        run.apply();
+        allow(0o700).unwrap();
+        let targets: Vec<_> = released.files.iter().map(|file| &file.target).collect();
+        assert_eq!((targets.len(), released.unread.len()), (0, 1), "{format}: {targets:?}");
+        assert_eq!(read(&folder.join("Settings")), "ours\n", "{format}");
+        assert_eq!(machine.records().len(), 1, "{format}");
+    }
+}
+
 #[test]
 fn a_key_kept_for_another_format_is_not_held() {
     let machine = Machine::new();
