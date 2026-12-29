@@ -334,3 +334,52 @@ export default rig({
     let _ = machine.rig(&["apply"]);
     assert_eq!(fs::read(&file).unwrap(), invalid);
 }
+
+/// Apply keeps a config whose second BOM makes JSON invalid, so Node cleanup must leave those bytes.
+#[cfg(unix)]
+#[test]
+fn opencode_v1_node_cleanup_leaves_a_config_with_two_boms() {
+    use std::os::unix::fs::symlink;
+
+    let machine = Machine::new();
+    let repo = machine.repo();
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config-repo/lib/agents"),
+        &repo.join("lib/agents"),
+    );
+    fs::create_dir_all(repo.join("common/agents")).unwrap();
+    fs::write(repo.join("common/agents/AGENTS.md"), "hello\n").unwrap();
+    fs::write(
+        repo.join("rig.ts"),
+        r#"import { profile, rig } from "aqt-rig";
+import { agents } from "./lib/agents/index.ts";
+const main = (os) => profile(os, (m) => agents(m, { for: { opencode: { format: "v1" } }, gateway: { url: "http://127.0.0.1:1" }, instructions: "common/agents/AGENTS.md", skills: false }));
+export default rig({
+  profiles: { linux: main("linux"), mac: main("mac"), windows: main("windows") },
+  default: { linux: "linux", mac: "mac", windows: "windows" },
+});
+"#,
+    )
+    .unwrap();
+
+    let before = b"\xef\xbb\xbf\xef\xbb\xbf{\"theme\":\"dark\",\"providers\":{\"openai\":{\"settings\":{\"baseURL\":\"http://127.0.0.1:1/v1\"}}}}\n";
+    let file = machine.home().join(".config/opencode/opencode.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, before).unwrap();
+
+    let tools = tempfile::tempdir().unwrap();
+    let path_now = std::env::var_os("PATH").unwrap();
+    for name in ["node", "git", "sh", "bash"] {
+        let found = std::env::split_paths(&path_now)
+            .map(|folder| folder.join(name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("{name}"));
+        symlink(found, tools.path().join(name)).unwrap();
+    }
+    let applied = machine.start(&["apply"]).env("PATH", tools.path()).output().unwrap();
+    let output = [&applied.stdout[..], &applied.stderr[..]].concat();
+    let said = String::from_utf8_lossy(&output);
+    assert!(said.contains("opencode-v1-providers"), "{said}");
+    assert!(!said.contains("bash is required"), "{said}");
+    assert_eq!(fs::read(&file).unwrap(), before, "{said}");
+}

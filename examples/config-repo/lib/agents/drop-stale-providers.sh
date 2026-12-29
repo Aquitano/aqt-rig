@@ -110,26 +110,124 @@ const write = (value, depth) => {
   return `{\n${keys.map((key) => `${inner}${JSON.stringify(key)}: ${write(value[key], depth + 1)}`).join(",\n")}\n${pad}}`;
 };
 
+// JSON.parse turns every number into a JavaScript Number. Keep the source text so a later Node
+// without JSON.parse source access still writes 9007199254740993 as it stood.
+const parse = (text) => {
+  let i = 0;
+  const fail = () => {
+    throw new Error("json");
+  };
+  const skip = () => {
+    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+  };
+  const parseString = () => {
+    if (text[i] !== '"') fail();
+    const start = i++;
+    while (i < text.length) {
+      const c = text[i++];
+      if (c === '"') return JSON.parse(text.slice(start, i));
+      if (c === "\\") i++;
+    }
+    fail();
+  };
+  const parseNumber = () => {
+    const start = i;
+    if (text[i] === "-") i++;
+    if (text[i] === "0") i++;
+    else if (text[i] >= "1" && text[i] <= "9") while (text[i] >= "0" && text[i] <= "9") i++;
+    else fail();
+    if (text[i] === ".") {
+      i++;
+      if (!(text[i] >= "0" && text[i] <= "9")) fail();
+      while (text[i] >= "0" && text[i] <= "9") i++;
+    }
+    if (text[i] === "e" || text[i] === "E") {
+      i++;
+      if (text[i] === "+" || text[i] === "-") i++;
+      if (!(text[i] >= "0" && text[i] <= "9")) fail();
+      while (text[i] >= "0" && text[i] <= "9") i++;
+    }
+    return { [RAW]: text.slice(start, i) };
+  };
+  const parseValue = () => {
+    skip();
+    const c = text[i];
+    if (c === '"') return parseString();
+    if (c === "{") {
+      i++;
+      const obj = {};
+      skip();
+      if (text[i] === "}") {
+        i++;
+        return obj;
+      }
+      while (true) {
+        skip();
+        const key = parseString();
+        skip();
+        if (text[i++] !== ":") fail();
+        obj[key] = parseValue();
+        skip();
+        if (text[i] === "}") {
+          i++;
+          return obj;
+        }
+        if (text[i++] !== ",") fail();
+      }
+    }
+    if (c === "[") {
+      i++;
+      const items = [];
+      skip();
+      if (text[i] === "]") {
+        i++;
+        return items;
+      }
+      while (true) {
+        items.push(parseValue());
+        skip();
+        if (text[i] === "]") {
+          i++;
+          return items;
+        }
+        if (text[i++] !== ",") fail();
+      }
+    }
+    if (text.startsWith("true", i)) {
+      i += 4;
+      return true;
+    }
+    if (text.startsWith("false", i)) {
+      i += 5;
+      return false;
+    }
+    if (text.startsWith("null", i)) {
+      i += 4;
+      return null;
+    }
+    if (c === "-" || (c >= "0" && c <= "9")) return parseNumber();
+    fail();
+  };
+  const value = parseValue();
+  skip();
+  if (i !== text.length) fail();
+  return value;
+};
+
 let data;
 let bom = false;
-let lostNumbers = false;
 try {
   const raw = fs.readFileSync(file);
   bom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
   // toString("utf8") replaces a bad byte with U+FFFD. Apply keeps that file, so this step must too.
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(bom ? raw.subarray(3) : raw);
-  data = JSON.parse(text, (key, value, context) => {
-    if (typeof value !== "number") return value;
-    if (context && typeof context.source === "string") return { [RAW]: context.source };
-    lostNumbers = true;
-    return value;
-  });
+  // The default decoder also drops a BOM, which would hide a second one that apply rejects.
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bom ? raw.subarray(3) : raw);
+  data = parse(text);
 } catch {
   process.exit(1);
 }
 if (mode === "check") process.exit(stale(data) ? 1 : 0);
 if (!stale(data)) process.exit(0);
-if (lostNumbers) process.exit(1);
 for (const name of names) {
   if (oldGateway(data.providers[name])) delete data.providers[name];
 }
