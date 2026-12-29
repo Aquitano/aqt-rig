@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
@@ -429,6 +429,8 @@ function SessionEditor({
   const [value, setValue] = useState(current ?? "");
   const next = value.trim();
   const save = useMutation({
+    // Reopening this job can start a second edit before the first reply arrives.
+    scope: { id: `jobTrace:${id}` },
     mutationFn: (conversationId: string | null) => requests.linkJob(id, { conversationId }),
     onSuccess: (_, conversationId) => saved(conversationId),
   });
@@ -491,7 +493,7 @@ function SessionEditor({
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh, devices, jobs, now, real } = useHub();
+  const { setJobId, cancel, submit, refresh, devices, jobs, now, real } = useHub();
   const moved = useRef(-Infinity);
   const [editing, setEditing] = useState(false);
   const edit = useRef<HTMLButtonElement>(null);
@@ -520,6 +522,11 @@ export function JobDialog({ id }: { id: string }) {
       state.data ? (state.data.finished === null ? 1000 : false) : state.status === "error" ? false : 1000,
   });
   const stopping = useMutation({ mutationFn: () => cancel(id) });
+  // The link editor takes the button's place while a submission can still be in flight.
+  const sending = useMutation({
+    mutationFn: (job: Job) => submit(job, job.pin),
+    onSuccess: (id, job) => saySent(jobName(job), id, cancel),
+  });
   const log = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const job = detail.data;
@@ -719,7 +726,7 @@ export function JobDialog({ id }: { id: string }) {
           )}
           {!rerun && (
             // A second press on Cancel job or Save link must not send the job again.
-            <RunAgain job={job} quiet={!failed || !!newest || outdated} meant={() => performance.now() - moved.current > 1500} />
+            <RunAgain job={job} sending={sending} quiet={!failed || !!newest || outdated} meant={() => performance.now() - moved.current > 1500} />
           )}
           {/* It keeps its place and its meaning when that run ends. */}
           {newest && (
@@ -943,12 +950,14 @@ export const sent = (name: string, submitted: Promise<string>, cancel: Hub["canc
   );
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
-function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
-  const { devices, submit, cancel } = useHub();
-  const sending = useMutation({
-    mutationFn: () => submit(job, job.pin),
-    onSuccess: (id) => saySent(jobName(job), id, cancel),
-  });
+function RunAgain({ job, sending, meant, quiet }: {
+  job: Job;
+  sending: UseMutationResult<string, Error, Job>;
+  meant: () => boolean;
+  /** Another button is the main one. */
+  quiet: boolean;
+}) {
+  const { devices } = useHub();
   if (job.finished === null) {
     return <button type="button" hidden data-key="r" onClick={() => say("It has not ended yet")} />;
   }
@@ -979,7 +988,7 @@ function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** A
         onClick={(event) => {
           if (meant()) {
             keepPlace(event.currentTarget);
-            sending.mutate();
+            sending.mutate(job);
           }
         }}
       >
