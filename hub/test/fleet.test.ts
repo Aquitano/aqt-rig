@@ -953,7 +953,8 @@ await test("only the operator can link one run of a commit to a Turnstash conver
   const fleet = await configured.request("/api/fleet", { headers: operator });
   assert.equal(Schema.decodeUnknownSync(hubData)(await fleet.json()).turnstash, true);
   assert.deepEqual(await (await configured.request(path, { headers: operator })).json(), { ...link, url });
-  assert.deepEqual(await (await get(`/api/jobs/${other.id}/trace`)).json(), { conversationId: null });
+  const separate = await configured.request(`/api/jobs/${other.id}/trace`, { headers: operator });
+  assert.deepEqual(await separate.json(), { conversationId: null, url });
   for (const endpoint of ["/api/fleet", "/api/jobs", `/api/jobs/${id}`, "/api/submit/jobs", `/api/submit/jobs/${id}`]) {
     const reply = await get(endpoint, endpoint.startsWith("/api/submit/") ? submitter : operator);
     assert.equal(reply.status, 200);

@@ -375,7 +375,7 @@ export function createApp({
   // Only operators can see a link. The routes below also serve submitters.
   app.get("/api/jobs/:job/trace", (c) => {
     const conversationId = store.getJobTrace(c.req.param("job"));
-    return c.json({ conversationId, url: conversationId ? turnstashUrl : undefined } satisfies typeof jobTrace.Type);
+    return c.json({ conversationId, url: turnstashUrl } satisfies typeof jobTrace.Type);
   });
   app.put("/api/jobs/:job/trace", async (c) => {
     const { conversationId } = await body(c, linkJob);

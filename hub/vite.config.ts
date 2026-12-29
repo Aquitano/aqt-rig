@@ -6,5 +6,6 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 export default defineConfig({
   plugins: [tailwindcss(), react(), viteSingleFile()],
   // dist also holds the Node bundles and files built elsewhere, so Vite only replaces index.html.
-  build: { emptyOutDir: false },
+  // The dashboard is one file, with no modules to preload.
+  build: { emptyOutDir: false, modulePreload: false },
 });

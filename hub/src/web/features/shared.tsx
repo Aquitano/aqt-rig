@@ -141,7 +141,7 @@ export const accepting = (w: Worker) =>
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
-export function turnstashLink(url: string | undefined, id: string | null | undefined) {
+export function turnstashLink(url: string | undefined, id: string | null) {
   if (!url || !id) {
     return null;
   }

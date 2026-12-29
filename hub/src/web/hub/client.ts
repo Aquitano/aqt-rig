@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Data, Effect, Schema } from "effect";
 import {
   agentHosts,
   type approval,
@@ -17,6 +17,7 @@ import {
   type ClientRef,
   type Edit,
   type jobQuery,
+  type linkJob,
   type Registration,
   type reservation,
   type Sources,
@@ -24,11 +25,11 @@ import {
   type timelineQuery,
 } from "../../contract";
 
-export class HubError extends Schema.TaggedError<HubError>()("HubClient.HubError", {
-  operation: Schema.String,
-  message: Schema.String,
-  status: Schema.optionalKey(Schema.Number),
-}) {}
+export class HubError extends Data.TaggedError("HubClient.HubError")<{
+  readonly operation: string;
+  readonly message: string;
+  readonly status?: number;
+}> {}
 
 const fileText = Schema.Struct({ text: Schema.String });
 const issued = Schema.Struct({ id: Schema.String, token: Schema.String });
@@ -50,13 +51,14 @@ const send = Effect.fnUntraced(function* (
   path: string,
   body?: unknown,
   headers: Record<string, string> = {},
+  method: "POST" | "PUT" = "POST",
 ) {
   const response = yield* Effect.tryPromise({
     try: (signal) =>
       fetch(`/api/${path}`, {
         signal,
         headers: { "X-Rig-Hub": "operator", "Content-Type": "application/json", ...headers },
-        ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+        ...(body !== undefined && { method, body: JSON.stringify(body) }),
       }),
     catch: () => new HubError({ operation, message: "The hub cannot be reached" }),
   });
@@ -110,6 +112,7 @@ function post(operation: string, path: string, body: unknown, schema?: Codec) {
 }
 
 const id = encodeURIComponent;
+const tracePath = (job: string) => `jobs/${id(job)}/trace`;
 
 // The hub answers 304 without a body when the tag still matches, so the reply held before stays.
 const tagged = <S extends Codec>(
@@ -139,7 +142,9 @@ export const requests = {
   agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => tagged("agents", "agents", agentHosts, previous, signal),
   job: (job: string, after?: number, signal?: AbortSignal) =>
     get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),
-  jobTrace: (job: string, signal?: AbortSignal) => get("jobTrace", `jobs/${id(job)}/trace`, jobTrace, signal),
+  jobTrace: (job: string, signal?: AbortSignal) => get("jobTrace", tracePath(job), jobTrace, signal),
+  linkJob: (job: string, body: typeof linkJob.Type) =>
+    run("linkJob", Effect.asVoid(send("linkJob", tracePath(job), body, {}, "PUT"))),
   jobs: (input: typeof jobQuery.Encoded = {}, signal?: AbortSignal) =>
     get("jobs", `jobs${query(input)}`, jobPage, signal),
   config: (signal?: AbortSignal) => get("config", "config", catalog, signal),

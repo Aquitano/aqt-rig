@@ -200,21 +200,13 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 
 ### Link a job to a Turnstash conversation
 
-Copy the job ID from Forge. In **Models › Traces**, open the session and copy its **Session ID**. For an older conversation, use the UUID after `/conversations/` in its Turnstash address.
+With [Turnstash configured](#connect-the-data-sources), open a session in **Models › Traces** and copy its **Session ID**. For an older conversation, copy the UUID after `/conversations/` in its Turnstash address.
 
-As the operator, open the dashboard, replace both IDs below and run this in the browser console. Your normal access proxy handles sign-in.
+In **Forge**, open the job, choose **Link Turnstash session**, paste the UUID and choose **Save link**. **Open in Turnstash** takes you to the conversation. To correct the link, choose **Edit link** and save a different UUID. **Remove link** leaves the conversation in Turnstash.
 
-```js
-(await fetch("/api/jobs/<job-id>/trace", {
-  method: "PUT",
-  headers: { "X-Rig-Hub": "operator", "Content-Type": "application/json" },
-  body: JSON.stringify({ conversationId: "<conversation-id>" }),
-})).status
-```
+Only operators can see or change the link. The Hub checks the UUID format without asking Turnstash whether the conversation exists. Turnstash controls who can read it. Each run has its own link, which the Hub drops with the job 14 days after it finishes.
 
-Expect `204`. With [Turnstash configured](#connect-the-data-sources), reopen the job and choose **Open in Turnstash**. The hub checks the UUID format without asking Turnstash whether the conversation exists. Turnstash controls who can read it.
-
-Repeat with a different UUID to correct the link or with `conversationId: null` to remove it. Only operators can read the link. A `GET` on the same path returns `conversationId` or `null`, plus the configured Turnstash base URL for a linked job. Each run has its own link. The hub removes it with the job 14 days after it finishes.
+The operator API accepts `PUT /api/jobs/:id/trace` with `{"conversationId":"<uuid>"}` or `{"conversationId":null}` and returns `204`. A `GET` on the same path returns `conversationId` and the Turnstash base `url` when configured. Both require the usual `X-Rig-Hub: operator` header.
 
 ## Connect the data sources
 

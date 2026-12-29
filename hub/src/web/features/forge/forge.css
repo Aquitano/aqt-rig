@@ -100,6 +100,7 @@
   .forge-flow { grid-template-columns: minmax(0, 27fr) minmax(0, 27fr) minmax(0, 46fr) }
 }
 @media (max-width: 1000px) {
+  dialog.sheet[open]:has(footer .job-session) .toast { bottom: min(225px, 50dvh) }
   .forge-flow { grid-template-columns: minmax(0, 28fr) minmax(0, 30fr) minmax(0, 42fr) }
   .forge-worker .badge { width: 50px; height: 35px }
   .forge-worker, .forge-project { gap: 10px }
