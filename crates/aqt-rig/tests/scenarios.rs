@@ -844,7 +844,7 @@ fn Test_s101_what_an_app_saved_outlives_a_write_just_before_the_commit() {
 }
 
 #[test]
-fn Test_s103_what_an_app_saved_outlives_an_update_when_a_filter_hides_it_from_git() {
+fn Test_s103_what_a_filter_hides_from_git_stays_in_place_of_the_link() {
     let (a, b) = Machine::pair(MARK);
     a.apply();
     b.apply();
@@ -854,10 +854,15 @@ fn Test_s103_what_an_app_saved_outlives_an_update_when_a_filter_hides_it_from_gi
     // As long as what it replaces, since git takes another size for a change without the filter.
     app_replaces(&rc, "changed");
     age(&rc);
+    assert!(a.expect(&["sync"], 0).contains("both are kept"));
+    // The owner copies it over, as sync says for a file that diverged.
+    fs::copy(&rc, a.repo.join("config")).unwrap();
+    age(&a.repo.join("config"));
+    a.sync();
     b.edit("config", "there");
     b.sync();
-    assert!(a.expect(&["sync"], 0).contains("rc.pre-aqt-rig"));
-    assert_eq!((a.read("config"), a.live("rc.pre-aqt-rig")), ("there".into(), "changed".into()));
+    a.sync();
+    assert_eq!((a.read("config"), a.live("rc")), ("there".into(), "changed".into()));
 }
 
 #[test]

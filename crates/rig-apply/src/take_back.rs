@@ -24,6 +24,8 @@ pub enum TakenBack {
     Waits,
     /// Nothing changed, since the repo's file may have a change that this one lacks.
     Diverged,
+    /// Nothing changed, since a filter of git hides how this differs from the last commit.
+    Hidden,
     /// One of the two is a folder, which nothing here merges.
     NoFile,
     /// The repo's file changed before a commit had the app's version, which is in this copy.
@@ -42,8 +44,8 @@ pub struct SafeCopy {
 }
 
 impl SafeCopy {
-    pub fn holds(&self, content: &[u8]) -> bool {
-        self.content == content
+    pub fn content(&self) -> &[u8] {
+        &self.content
     }
 
     pub fn remove(self) -> Result<(), ChangeError> {
@@ -52,12 +54,14 @@ impl SafeCopy {
 
     /// Removes the copy when the repo's file has its content, and otherwise returns where it is.
     pub fn settle(self) -> Result<Option<PathBuf>, ChangeError> {
-        if fs::read(&self.kept).is_ok_and(|now| self.holds(&now)) {
+        if fs::read(&self.kept).is_ok_and(|now| now == self.content) {
             return self.remove().map(|()| None);
         }
         Ok(Some(self.path))
     }
 }
+
+type IsHidden<'a> = dyn Fn(&RepoPath, &[u8]) -> Result<bool, String> + 'a;
 
 pub struct TakeBack<'a> {
     pub place: &'a Place,
@@ -67,6 +71,8 @@ pub struct TakeBack<'a> {
     pub scope: &'a Scope,
     /// Whether a file of the repo has a change that is not committed. Taking the app's file would lose it.
     pub is_draft: &'a dyn Fn(&RepoPath) -> bool,
+    /// Whether no commit could hold this content for a file of the repo.
+    pub is_hidden: &'a IsHidden<'a>,
     pub now: SystemTime,
     pub is_preview: bool,
 }
@@ -79,6 +85,8 @@ enum Failure {
     Change(#[from] ChangeError),
     #[error(transparent)]
     State(#[from] StateError),
+    #[error("{0}")]
+    Git(String),
     #[error("read it: {0}")]
     Read(#[from] std::io::Error),
 }
@@ -100,8 +108,6 @@ impl TakeBack<'_> {
                 Replaced::NoFile => TakenBack::NoFile,
                 Replaced::Diverged => TakenBack::Diverged,
                 Replaced::Same | Replaced::Newer if waits => TakenBack::Waits,
-                Replaced::Same if self.is_preview => TakenBack::LinkedAgain(None),
-                Replaced::Newer if self.is_preview => TakenBack::Taken(None),
                 Replaced::Same | Replaced::Newer => {
                     let took = self.take(state, replaced.record, &replaced.source);
                     took.unwrap_or_else(|failure| TakenBack::Failed(failure.to_string()))
@@ -152,19 +158,26 @@ impl TakeBack<'_> {
         }
         let changed_at = fs::metadata(&record.path)?.modified()?;
         let (live, kept) = (fs::read(&record.path)?, fs::read(&record.source)?);
-        let took: fn(Option<SafeCopy>) -> TakenBack =
-            match state.compare_content(record, &live, &kept) {
-                Replaced::Diverged | Replaced::NoFile => return Ok(TakenBack::Diverged),
-                Replaced::Same => TakenBack::LinkedAgain,
-                Replaced::Newer => {
-                    replace_checked(&record.source, Some(&kept), &live)?;
-                    update(&StateFolder::of(home), |state| state.note_content(record, &live))?;
-                    // The quiet period counts from the app's save. Without this it only starts over.
-                    let written = fs::File::options().write(true).open(&record.source);
-                    let _ = written.and_then(|file| file.set_modified(changed_at));
-                    TakenBack::Taken
-                }
-            };
+        let how = state.compare_content(record, &live, &kept);
+        if matches!(how, Replaced::Same | Replaced::Newer)
+            && (self.is_hidden)(source, &live).map_err(Failure::Git)?
+        {
+            return Ok(TakenBack::Hidden);
+        }
+        let took: fn(Option<SafeCopy>) -> TakenBack = match how {
+            Replaced::Diverged | Replaced::NoFile => return Ok(TakenBack::Diverged),
+            Replaced::Same if self.is_preview => return Ok(TakenBack::LinkedAgain(None)),
+            Replaced::Newer if self.is_preview => return Ok(TakenBack::Taken(None)),
+            Replaced::Same => TakenBack::LinkedAgain,
+            Replaced::Newer => {
+                replace_checked(&record.source, Some(&kept), &live)?;
+                update(&StateFolder::of(home), |state| state.note_content(record, &live))?;
+                // The quiet period counts from the app's save. Without this it only starts over.
+                let written = fs::File::options().write(true).open(&record.source);
+                let _ = written.and_then(|file| file.set_modified(changed_at));
+                TakenBack::Taken
+            }
+        };
         let copy = keep_copy(&record.path, &live)?;
         let copy = SafeCopy { path: copy, kept: record.source.clone(), content: live };
         let mut stays = None;
