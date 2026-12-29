@@ -114,6 +114,10 @@ export const github = Effect.fnUntraced(function* (
         let links = 0;
         for (const rest = path.split("/"); rest.length > 0; ) {
           const name = rest.shift();
+          // Nothing follows a file, not even the empty name after a slash at the end.
+          if (listed.get(at.join("/"))?.type === "blob") {
+            return false;
+          }
           if (!name || name === ".") {
             continue;
           }
