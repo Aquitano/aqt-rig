@@ -74,10 +74,19 @@ impl Files<'_> {
             let only_marked = records.records.is_empty() && records.moved_to.is_empty();
             let of_its_format = || files.iter().filter(|declared| declared.format == format);
             // Most have the same name, and the disk is slow to ask about every pair.
-            let declared = of_its_format().any(|declared| declared.target == file.target) || {
+            let mut declared = of_its_format().any(|declared| declared.target == file.target);
+            if !declared {
                 let path = file.path(self.home);
-                of_its_format().any(|declared| same_entry(&declared.path(self.home), &path))
-            };
+                let same =
+                    of_its_format().map(|declared| is_same(&declared.path(self.home), &path));
+                match any(same) {
+                    Ok(found) => declared = found,
+                    Err(error) => {
+                        released.unread.push(error);
+                        continue;
+                    }
+                }
+            }
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
             }
@@ -106,11 +115,13 @@ impl Files<'_> {
         if !is_taken(&path) {
             return Ok(None);
         }
-        let listing = self.state.all_records()?;
-        Ok(listing.read.into_iter().find(|records| {
-            records.target != file.target
-                && same_entry(&expand_home(Path::new(&records.target), self.home), &path)
-        }))
+        for records in self.state.all_records()?.read {
+            let other = expand_home(Path::new(&records.target), self.home);
+            if records.target != file.target && is_same(&other, &path)? {
+                return Ok(Some(records));
+            }
+        }
+        Ok(None)
     }
 
     /// The error of a record whose value cannot be read. It quotes nothing, since a record can hold
@@ -142,6 +153,28 @@ impl Files<'_> {
             enforced: record.enforced,
         })
     }
+}
+
+/// Whether two targets are one file. When nothing can tell, neither may take the other's records.
+fn is_same(a: &Path, b: &Path) -> Result<bool, StateError> {
+    same_entry(a, b).map_err(|source| StateError::Io {
+        doing: "list the folder of",
+        path: b.into(),
+        source,
+    })
+}
+
+/// Whether one is true. A failure counts only when none is.
+fn any(answers: impl Iterator<Item = Result<bool, StateError>>) -> Result<bool, StateError> {
+    let mut failed = None;
+    for answer in answers {
+        match answer {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => failed = Some(error),
+        }
+    }
+    failed.map_or(Ok(false), Err)
 }
 
 fn whole(value: doc::Value) -> Option<Held> {

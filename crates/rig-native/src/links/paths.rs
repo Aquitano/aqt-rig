@@ -88,24 +88,33 @@ pub fn same_place(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether both paths are one entry of a folder, maybe under two spellings. A link is not what it leads
-/// to, and names that differ only in case are two entries where the volume tells them apart.
-pub fn same_entry(a: &Path, b: &Path) -> bool {
+/// to, and names that differ only in case are two entries where the volume tells them apart. It fails
+/// when only the folder could tell and cannot be listed.
+pub fn same_entry(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(same_place(a, b) && is_one_entry(a, b)?)
+}
+
+fn is_one_entry(a: &Path, b: &Path) -> io::Result<bool> {
     let is_one = |a: &Path, b: &Path, follow| matches!((identity(a, follow), identity(b, follow)), (Ok(Some(a)), Ok(Some(b))) if a == b);
     let (folder, other) = (parent(a), parent(b));
-    same_place(a, b)
-        && is_one(a, b, false)
-        && is_one(&folder, &other, true)
-        && !lists_both(&folder, a.file_name(), b.file_name())
+    if !(is_one(a, b, false) && is_one(&folder, &other, true)) {
+        return Ok(false);
+    }
+    // A file with one hard link has one name, so the folder needs no look.
+    let (a_name, b_name) = (a.file_name(), b.file_name());
+    Ok(a_name == b_name || system::hard_links(a)? == 1 || !lists_both(&folder, a_name, b_name)?)
 }
 
 /// Whether a folder lists two names, as it does for two hard links to one file. It lists another
 /// spelling of a name only once.
-fn lists_both(folder: &Path, a: Option<&OsStr>, b: Option<&OsStr>) -> bool {
-    let lists = |name: Option<&OsStr>| {
-        let mut entries = fs::read_dir(folder).into_iter().flatten().flatten();
-        entries.any(|entry| Some(entry.file_name().as_os_str()) == name)
-    };
-    a != b && lists(a) && lists(b)
+fn lists_both(folder: &Path, a: Option<&OsStr>, b: Option<&OsStr>) -> io::Result<bool> {
+    let (mut has_a, mut has_b) = (false, false);
+    for entry in fs::read_dir(folder)? {
+        let name = entry?.file_name();
+        has_a |= Some(name.as_os_str()) == a;
+        has_b |= Some(name.as_os_str()) == b;
+    }
+    Ok(has_a && has_b)
 }
 
 /// The first part of `path`, a slash path in `root`, that is there and neither a folder nor a file of
@@ -456,6 +465,10 @@ mod system {
         let info = if follow { fs::metadata(path) } else { fs::symlink_metadata(path) }?;
         Ok(Identity(info.dev(), info.ino()))
     }
+
+    pub fn hard_links(path: &Path) -> io::Result<u64> {
+        Ok(fs::symlink_metadata(path)?.nlink())
+    }
 }
 
 #[cfg(windows)]
@@ -615,12 +628,21 @@ mod system {
     }
 
     pub fn identity(path: &Path, follow: bool) -> io::Result<Identity> {
+        let info = information(path, follow)?;
+        let index = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+        Ok(Identity(info.dwVolumeSerialNumber.into(), index))
+    }
+
+    pub fn hard_links(path: &Path) -> io::Result<u64> {
+        Ok(information(path, false)?.nNumberOfLinks.into())
+    }
+
+    fn information(path: &Path, follow: bool) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
         let file = open(path, follow)?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: the handle is open, and info is a struct of this function to fill.
         check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) })?;
-        let index = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
-        Ok(Identity(info.dwVolumeSerialNumber.into(), index))
+        Ok(info)
     }
 
     fn open(path: &Path, follow: bool) -> io::Result<File> {
@@ -642,5 +664,38 @@ mod tests {
         system::link_file(&link, Path::new("link")).unwrap();
         assert_eq!(reached(&link).unwrap(), None);
         assert!(identity(&link, false).unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_one_file_are_not_taken_for_one_when_their_folder_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (folder.path().join("one"), folder.path().join("two"));
+        fs::write(&a, "").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        assert!(!is_one_entry(&a, &b).unwrap());
+
+        let allow = |mode| fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode));
+        allow(0o300).unwrap();
+        // Root lists it all the same.
+        let is_hidden = fs::read_dir(folder.path()).is_err();
+        let answers = (is_one_entry(&a, &b), is_one_entry(&a, &a));
+        allow(0o700).unwrap();
+        assert_eq!(answers.0.is_err(), is_hidden);
+        assert!(answers.1.unwrap());
+    }
+
+    #[test]
+    fn another_spelling_of_a_file_is_the_same_entry_where_names_ignore_case() {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (folder.path().join("Settings"), folder.path().join("settings"));
+        fs::write(&a, "").unwrap();
+        if b.exists() {
+            assert!(same_entry(&a, &b).unwrap());
+            fs::hard_link(&a, folder.path().join("other")).unwrap();
+            assert!(same_entry(&a, &b).unwrap());
+        }
     }
 }
