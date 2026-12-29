@@ -87,6 +87,14 @@ pub fn same_place(a: &Path, b: &Path) -> bool {
     matches!((resolve(a), resolve(b)), (Ok(a), Ok(b)) if same_path(&a, &b))
 }
 
+/// Whether both paths are one entry of a folder, maybe under two spellings. A link is not what it leads
+/// to, and names that differ only in case are two entries where the volume tells them apart.
+pub fn same_entry(a: &Path, b: &Path) -> bool {
+    let is_one =
+        matches!((identity(a, false), identity(b, false)), (Ok(Some(a)), Ok(Some(b))) if a == b);
+    is_one && same_place(a, b)
+}
+
 /// The first part of `path`, a slash path in `root`, that is there and neither a folder nor a file of
 /// its own, such as a link that could lead out of `root`.
 pub fn link_on_the_way(root: &Path, path: &str) -> Option<String> {

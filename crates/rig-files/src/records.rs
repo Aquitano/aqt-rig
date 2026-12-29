@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
 use rig_native::doc::{self, from_typed, to_typed};
-use rig_native::links::{located, same_path, same_place};
+use rig_native::links::{located, same_entry};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
 
@@ -76,7 +76,7 @@ impl Files<'_> {
             // Most have the same name, and the disk is slow to ask about every pair.
             let declared = of_its_format().any(|declared| declared.target == file.target) || {
                 let path = file.path(self.home);
-                of_its_format().any(|declared| is_same_file(&declared.path(self.home), &path))
+                of_its_format().any(|declared| same_entry(&declared.path(self.home), &path))
             };
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
@@ -109,7 +109,7 @@ impl Files<'_> {
         let listing = self.state.all_records()?;
         Ok(listing.read.into_iter().find(|records| {
             records.target != file.target
-                && is_same_file(&expand_home(Path::new(&records.target), self.home), &path)
+                && same_entry(&expand_home(Path::new(&records.target), self.home), &path)
         }))
     }
 
@@ -224,34 +224,5 @@ fn encoded(held: &Held) -> Result<Box<RawValue>, serde_json::Error> {
     RawValue::from_string(match held {
         Held::Key(value) => to_typed(value),
         Held::Whole(text) => to_typed(&doc::Value::text(text.clone())),
-    })
-}
-
-/// Whether two targets are one file under two spellings. A link is not the file it leads to: each has
-/// its own content from before, so each needs its own records.
-fn is_same_file(a: &Path, b: &Path) -> bool {
-    let is_one = match (a.is_symlink(), b.is_symlink()) {
-        (false, false) => same_place(a, b),
-        (true, true) => matches!((located(a), located(b)), (Ok(a), Ok(b)) if same_path(&a, &b)),
-        (true, false) | (false, true) => false,
-    };
-    is_one && !are_listed_apart(a, b)
-}
-
-/// Whether a folder on the way lists both spellings. macOS and Windows have volumes that tell case
-/// apart, and only the listing says so. Without one the two count as apart, so neither takes the
-/// records of the other.
-fn are_listed_apart(a: &Path, b: &Path) -> bool {
-    let (Ok(a), Ok(b)) = (located(a), located(b)) else { return false };
-    a.ancestors().zip(b.ancestors()).any(|(a, b)| {
-        let (Some(folder), Some(a), Some(b)) = (a.parent(), a.file_name(), b.file_name()) else {
-            return false;
-        };
-        let has = |name| {
-            std::fs::read_dir(folder).map_or(true, |mut listed| {
-                listed.any(|entry| entry.map_or(true, |entry| entry.file_name() == name))
-            })
-        };
-        a != b && has(a) && has(b)
     })
 }
