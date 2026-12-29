@@ -107,9 +107,9 @@ impl Machine {
         let path = file.to_string_lossy();
         let mut reader = Reader::new(&path, &mut found);
         if fs::metadata(&file).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            // A link stays when the drive or folder that holds the settings is gone.
-            if file.is_symlink() {
-                reader.add(0, "is a link to a file that is not there, so the settings of this machine, signers included, cannot be read; bring that file back, or remove the link and run aqt-rig init");
+            // A link stays when the drive or folder that holds the settings is gone, also one of a folder above.
+            if file.ancestors().any(|at| at.is_symlink() && !at.exists()) {
+                reader.add(0, "is behind a link that leads nowhere, so the settings of this machine, signers included, cannot be read; bring back what it led to, or remove the link and run aqt-rig init");
             }
             return Ok(found.or(Self::default())?);
         }

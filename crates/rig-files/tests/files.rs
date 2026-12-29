@@ -125,7 +125,8 @@ fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
     let mut cases =
         vec![("both", ".bash_profile", true), ("the file alone", ".bash_profile", false)];
     // Where names tell case apart, these two are as different as any others.
-    if cfg!(target_os = "linux") {
+    put(&folder.path().join("case"), "");
+    if !folder.path().join("CASE").exists() {
         cases.push(("another case", ".Bashrc", false));
     }
     for (name, link_name, is_declared) in cases {

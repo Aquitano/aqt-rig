@@ -230,9 +230,9 @@ fn encoded(held: &Held) -> Result<Box<RawValue>, serde_json::Error> {
 /// Whether two targets are one file under two spellings. A link is not the file it leads to: each has
 /// its own content from before, so each needs its own records.
 fn is_same_file(a: &Path, b: &Path) -> bool {
-    if a.is_symlink() || b.is_symlink() {
-        matches!((located(a), located(b)), (Ok(a), Ok(b)) if same_path(&a, &b))
-    } else {
-        same_place(a, b)
+    match (a.is_symlink(), b.is_symlink()) {
+        (false, false) => same_place(a, b),
+        (true, true) => matches!((located(a), located(b)), (Ok(a), Ok(b)) if same_path(&a, &b)),
+        (true, false) | (false, true) => false,
     }
 }
