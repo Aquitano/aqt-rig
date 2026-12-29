@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
 use rig_native::doc::{self, from_typed, to_typed};
-use rig_native::links::{located, same_place};
+use rig_native::links::{located, same_path};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
 
@@ -227,12 +227,9 @@ fn encoded(held: &Held) -> Result<Box<RawValue>, serde_json::Error> {
     })
 }
 
-/// Whether two targets are one file under two spellings. A link is not the file it leads to: each has
-/// its own content from before, so each needs its own records.
+/// Whether two targets are one directory entry under two spellings. A link is not the file it leads
+/// to: each has its own content from before, so each needs its own records. The last name is compared
+/// as the folder holds it, so `~/.Bashrc` and `~/.bashrc` stay apart where names tell case apart.
 fn is_same_file(a: &Path, b: &Path) -> bool {
-    let is_one_name = || {
-        let folders = a.parent().zip(b.parent()).is_some_and(|(a, b)| same_place(a, b));
-        folders && a.file_name().zip(b.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-    };
-    same_place(a, b) && (!(a.is_symlink() || b.is_symlink()) || is_one_name())
+    matches!((located(a), located(b)), (Ok(a), Ok(b)) if same_path(&a, &b))
 }

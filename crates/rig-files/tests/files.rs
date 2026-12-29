@@ -142,6 +142,34 @@ fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
     }
 }
 
+/// On a case-sensitive volume, `~/.Bashrc` can be a link to the separate file `~/.bashrc`.
+#[cfg(unix)]
+#[test]
+fn a_case_distinct_link_does_not_keep_the_file_it_leads_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let declare = |target: &str, text: &str| Declared {
+        target: target.into(),
+        format: "text".into(),
+        doc: json!(text),
+    };
+    let run = Run { agree: true, ..Run::at(folder.path()) };
+    let (bashrc, upper) = (run.home.join(".bashrc"), run.home.join(".Bashrc"));
+    put(&bashrc, "owner\n");
+    // A case-insensitive volume cannot hold both names, so there is nothing to tell apart.
+    if std::os::unix::fs::symlink(".bashrc", &upper).is_err() {
+        return;
+    }
+    let first = Run { calls: vec![declare("~/.bashrc", "ours\n")], ..run.clone() };
+    first.apply();
+    first.apply();
+    assert_eq!(read(&bashrc), "ours\n");
+
+    let last = Run { calls: vec![declare("~/.Bashrc", "login\n")], ..run };
+    last.apply();
+    last.apply();
+    assert_eq!((&*read(&bashrc), &*read(&upper)), ("owner\n", "login\n"));
+}
+
 #[test]
 fn a_key_kept_for_another_format_is_not_held() {
     let machine = Machine::new();
