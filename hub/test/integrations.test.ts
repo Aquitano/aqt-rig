@@ -4,11 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { minute, sources as sourcesReply } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
-import { sources } from "../src/server/sources.ts";
+import { settings, sources } from "../src/server/sources.ts";
 import { observer, sessionKey } from "../src/server/observer.ts";
 import { routerHealth } from "../src/domain/traffic.ts";
 import { openStore } from "../src/server/store.ts";
@@ -465,4 +465,58 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   const refreshed = await get({ "If-None-Match": failed });
   assert.equal(refreshed.status, 200);
   assert.equal((await readSources(refreshed)).router?.at, Date.now());
+});
+
+await test("a Cloudflare Access service token goes to the router and Turnstash, and only where it is set", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const tmp = await mkdtemp(join(tmpdir(), "rig-access-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const write = async (name: string, value: string) => {
+    const path = join(tmp, name);
+    await writeFile(path, value + "\n");
+    return path;
+  };
+  const access = {
+    clientIdFile: await write("id", "fixture.access"),
+    clientSecretFile: await write("secret", "fixture-secret"),
+  };
+  const keyFile = await write("key", "router-key");
+  const tokenFile = await write("token", "turnstash-key");
+  const seen = new Map<string, Headers>();
+  t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const { hostname, pathname } = new URL(input);
+    seen.set(hostname + pathname, new Headers(options.headers));
+    return pathname === "/v1/models" ? Response.json({ data: [] }) : new Response(null, { status: 503 });
+  });
+
+  const guarded = sources(store, {
+    router: { url: "https://router.example/v1", keyFile, access },
+    turnstash: { url: "https://turnstash.example", tokenFile, access },
+  });
+  await Effect.runPromise(guarded.refresh);
+  for (const [path, token] of [
+    ["router.example/v1/models", "router-key"],
+    ["turnstash.example/api/conversations", "turnstash-key"],
+  ] as const) {
+    const headers = seen.get(path);
+    assert.equal(headers?.get("CF-Access-Client-Id"), "fixture.access");
+    assert.equal(headers?.get("CF-Access-Client-Secret"), "fixture-secret");
+    assert.equal(headers?.get("Authorization"), `Bearer ${token}`);
+  }
+
+  seen.clear();
+  const open = sources(store, { router: { url: "https://router.example", keyFile } });
+  await Effect.runPromise(open.refresh);
+  assert.equal(seen.get("router.example/v1/models")?.has("CF-Access-Client-Id"), false);
+});
+
+await test("the settings take a Cloudflare Access service token only as a pair of files", () => {
+  const decode = Schema.decodeUnknownOption(settings);
+  const url = "https://router.example";
+  const pair = { clientIdFile: "/a", clientSecretFile: "/b" };
+  assert.equal(Option.isSome(decode({ router: { url, access: pair } })), true);
+  assert.equal(Option.isNone(decode({ router: { url, access: { clientIdFile: "/a" } } })), true);
+  assert.equal(Option.isNone(decode({ turnstash: { url, tokenFile: "/t", access: { clientSecretFile: "/b" } } })), true);
+  assert.equal(Option.isNone(decode({ router: { url, access: { ...pair, extra: 1 } } })), true);
 });

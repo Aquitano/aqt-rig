@@ -31,6 +31,7 @@ export type ProviderError = CredentialUnavailable | ProviderUnreachable | Provid
 interface Target {
   readonly base: string;
   readonly tokenFile?: string | undefined;
+  readonly access?: { readonly clientIdFile: string; readonly clientSecretFile: string } | undefined;
   readonly timeout: Duration.Input;
   readonly accept?: string;
   // One more attempt for a read that fails in transit or with 408, 429 or 5xx. A write is never repeated.
@@ -94,7 +95,15 @@ export function provider(target: Target) {
         retry ? HttpClient.retryTransient(http, { times: 1, schedule: Schedule.spaced("250 millis") }) : http
       ).pipe(HttpClient.filterStatusOk);
       const accepting = HttpClientRequest.accept(request, target.accept ?? "application/json");
-      const response = yield* client.execute(token ? HttpClientRequest.bearerToken(accepting, token) : accepting);
+      const authorized = token ? HttpClientRequest.bearerToken(accepting, token) : accepting;
+      const response = yield* client.execute(
+        target.access === undefined
+          ? authorized
+          : HttpClientRequest.setHeaders(authorized, {
+              "CF-Access-Client-Id": Redacted.value(yield* credential(target.access.clientIdFile)),
+              "CF-Access-Client-Secret": Redacted.value(yield* credential(target.access.clientSecretFile)),
+            }),
+      );
       return yield* HttpClientResponse.schemaBodyJson(schema)(response);
     }).pipe(
       Effect.catchTags({
