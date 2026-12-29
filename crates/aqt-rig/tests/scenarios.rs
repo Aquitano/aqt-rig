@@ -110,7 +110,7 @@ impl Machine {
         fs::remove_file(bare.join("index")).unwrap();
         let config = fs::read_to_string(own.join("config")).unwrap();
         fs::write(bare.join("config"), config.replace("bare = false", "bare = true")).unwrap();
-        let url = bare.to_str().unwrap().replace('\\', "\\\\");
+        let url = bare.to_str().unwrap().replace('\\', "\\\\").replace('"', "\\\"");
         let origin = format!(
             "[remote \"origin\"]\nurl = \"{url}\"\nfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\nremote = origin\nmerge = refs/heads/main\n"
         );

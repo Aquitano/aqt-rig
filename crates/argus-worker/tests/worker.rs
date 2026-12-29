@@ -473,9 +473,9 @@ fn a_replaced_worker_finishes_its_job_claims_nothing_and_ends() {
 #[cfg(unix)]
 #[test]
 fn a_draining_worker_does_not_overwrite_an_active_job_with_a_refusal() {
-    let machine = Arc::new(Machine::new());
+    let machine = Machine::new();
     let job = machine.job(1, "sleeps");
-    let (mut claims, seen_by_hub) = (0, Arc::clone(&machine));
+    let (mut claims, log) = (0, Arc::clone(&machine.log));
     let hub = Hub::start(move |request| {
         if request.is("heartbeat") {
             return Answer::Json(json!({ "cancel": [], "queued": true }));
@@ -483,7 +483,7 @@ fn a_draining_worker_does_not_overwrite_an_active_job_with_a_refusal() {
         if request.is("claim") {
             claims += 1;
             // The second claim stays open until the worker drains, and then gets the job that runs.
-            let is_draining = seen_by_hub.logged().contains("was replaced");
+            let is_draining = log.lock().unwrap().iter().any(|line| line.contains("was replaced"));
             return match claims {
                 1 => Answer::Json(job.clone()),
                 _ if is_draining => Answer::Json(job.clone()),
