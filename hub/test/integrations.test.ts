@@ -122,7 +122,11 @@ await test("config edits reject stale diffs and create a review branch without u
       case `/git/trees/${tree}`:
         return Response.json({
           truncated: false,
-          tree: [path, ".env", skill("one"), skill("one/example"), skill("group/two"), skill("group/two/example")].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+          tree: [
+            ...[path, ".env", skill("one"), skill("one/example"), skill("group/two"), skill("group/two/example")].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+            // A folder of that name makes no skill of the group.
+            { path: skill("group"), type: "tree", mode: "040000", sha: blob },
+          ],
         });
       case `/git/blobs/${blob}`:
         return Response.json({ encoding: "base64", content: Buffer.from("before").toString("base64") });
