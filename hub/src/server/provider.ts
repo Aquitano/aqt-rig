@@ -31,7 +31,7 @@ export type ProviderError = CredentialUnavailable | ProviderUnreachable | Provid
 interface Target {
   readonly base: string;
   readonly tokenFile?: string | undefined;
-  readonly access?: { readonly clientIdFile: string; readonly clientSecretFile: string } | undefined;
+  readonly headerFiles?: Readonly<Record<string, string>> | undefined;
   readonly timeout: Duration.Input;
   readonly accept?: string;
   // One more attempt for a read that fails in transit or with 408, 429 or 5xx. A write is never repeated.
@@ -42,10 +42,10 @@ interface Target {
 const credential = Effect.fnUntraced(function* (file: string) {
   const token = yield* Effect.try({
     try: () => readFileSync(file, "utf8").trim(),
-    catch: () => new CredentialUnavailable({ message: "Could not read the integration token file" }),
+    catch: () => new CredentialUnavailable({ message: "Could not read an integration credential file" }),
   });
   if (!token) {
-    return yield* new CredentialUnavailable({ message: "Empty integration token file" });
+    return yield* new CredentialUnavailable({ message: "Empty integration credential file" });
   }
   return Redacted.make(token);
 });
@@ -94,16 +94,11 @@ export function provider(target: Target) {
       const client = (
         retry ? HttpClient.retryTransient(http, { times: 1, schedule: Schedule.spaced("250 millis") }) : http
       ).pipe(HttpClient.filterStatusOk);
-      const accepting = HttpClientRequest.accept(request, target.accept ?? "application/json");
-      const authorized = token ? HttpClientRequest.bearerToken(accepting, token) : accepting;
-      const response = yield* client.execute(
-        target.access === undefined
-          ? authorized
-          : HttpClientRequest.setHeaders(authorized, {
-              "CF-Access-Client-Id": Redacted.value(yield* credential(target.access.clientIdFile)),
-              "CF-Access-Client-Secret": Redacted.value(yield* credential(target.access.clientSecretFile)),
-            }),
-      );
+      let outgoing = HttpClientRequest.accept(request, target.accept ?? "application/json");
+      for (const [name, file] of Object.entries(target.headerFiles ?? {})) {
+        outgoing = HttpClientRequest.setHeader(outgoing, name, Redacted.value(yield* credential(file)));
+      }
+      const response = yield* client.execute(token ? HttpClientRequest.bearerToken(outgoing, token) : outgoing);
       return yield* HttpClientResponse.schemaBodyJson(schema)(response);
     }).pipe(
       Effect.catchTags({

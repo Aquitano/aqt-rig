@@ -211,20 +211,12 @@ Each section in [settings.example.json](settings.example.json) is optional. **Se
 
 An observed call links to a recent Turnstash session only when the agent family and session UUID match. A match can appear on the next refresh after Turnstash syncs. Some clients omit this ID. Unmatched calls stay visible in Router. Router counts individual model executions, including retries. Tokens and Traces always use Turnstash for usage and costs, so the hub never adds those counts together.
 
-### Behind Cloudflare Access
-
-When CLIProxyAPI or Turnstash sits behind a Cloudflare Access application, add `access` to its section with the two halves of a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/), each in a file of its own. The Access application needs a policy with the action **Service Auth** that includes this token. The hub reads both files on every request and sends them along with the section's own token.
+If a proxy in front of CLIProxyAPI or Turnstash needs its own headers, add `headerFiles` to that section, with a file for each value. For a Cloudflare Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/):
 
 ```json
-{
-  "router": {
-    "url": "https://router.example.org",
-    "keyFile": "/run/hub/router.token",
-    "access": {
-      "clientIdFile": "/run/hub/access.id",
-      "clientSecretFile": "/run/hub/access.secret"
-    }
-  }
+"headerFiles": {
+  "CF-Access-Client-Id": "/run/hub/access.id",
+  "CF-Access-Client-Secret": "/run/hub/access.secret"
 }
 ```
 
