@@ -90,9 +90,22 @@ pub fn same_place(a: &Path, b: &Path) -> bool {
 /// Whether both paths are one entry of a folder, maybe under two spellings. A link is not what it leads
 /// to, and names that differ only in case are two entries where the volume tells them apart.
 pub fn same_entry(a: &Path, b: &Path) -> bool {
-    let is_one =
-        matches!((identity(a, false), identity(b, false)), (Ok(Some(a)), Ok(Some(b))) if a == b);
-    is_one && same_place(a, b)
+    let is_one = |a: &Path, b: &Path, follow| matches!((identity(a, follow), identity(b, follow)), (Ok(Some(a)), Ok(Some(b))) if a == b);
+    let (folder, other) = (parent(a), parent(b));
+    same_place(a, b)
+        && is_one(a, b, false)
+        && is_one(&folder, &other, true)
+        && !lists_both(&folder, a.file_name(), b.file_name())
+}
+
+/// Whether a folder lists two names, as it does for two hard links to one file. It lists another
+/// spelling of a name only once.
+fn lists_both(folder: &Path, a: Option<&OsStr>, b: Option<&OsStr>) -> bool {
+    let lists = |name: Option<&OsStr>| {
+        let mut entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.any(|entry| Some(entry.file_name().as_os_str()) == name)
+    };
+    a != b && lists(a) && lists(b)
 }
 
 /// The first part of `path`, a slash path in `root`, that is there and neither a folder nor a file of
