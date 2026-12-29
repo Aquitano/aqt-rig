@@ -155,7 +155,8 @@ const parse = (text) => {
     if (c === '"') return parseString();
     if (c === "{") {
       i++;
-      const obj = {};
+      // A plain object treats a key named __proto__ as a prototype write, and the writer would drop it.
+      const obj = Object.create(null);
       skip();
       if (text[i] === "}") {
         i++;

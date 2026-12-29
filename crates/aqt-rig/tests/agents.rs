@@ -383,3 +383,71 @@ export default rig({
     assert!(!said.contains("bash is required"), "{said}");
     assert_eq!(fs::read(&file).unwrap(), before, "{said}");
 }
+
+/// Node cleanup must keep an unrelated `__proto__` member that a plain object would drop.
+#[cfg(unix)]
+#[test]
+fn opencode_v1_node_cleanup_keeps_a_literal_proto_member() {
+    use std::os::unix::fs::symlink;
+
+    let machine = Machine::new();
+    let repo = machine.repo();
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config-repo/lib/agents"),
+        &repo.join("lib/agents"),
+    );
+    fs::create_dir_all(repo.join("common/agents")).unwrap();
+    fs::write(repo.join("common/agents/AGENTS.md"), "hello\n").unwrap();
+    fs::write(
+        repo.join("rig.ts"),
+        r#"import { profile, rig } from "aqt-rig";
+import { agents } from "./lib/agents/index.ts";
+const main = (os) => profile(os, (m) => agents(m, { for: { opencode: { format: "v1" } }, gateway: { url: "http://127.0.0.1:1" }, instructions: "common/agents/AGENTS.md", skills: false }));
+export default rig({
+  profiles: { linux: main("linux"), mac: main("mac"), windows: main("windows") },
+  default: { linux: "linux", mac: "mac", windows: "windows" },
+});
+"#,
+    )
+    .unwrap();
+
+    let file = machine.home().join(".config/opencode/opencode.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        r#"{
+  "provider": {
+    "custom": {
+      "options": {
+        "__proto__": { "keep": true },
+        "timeout": 30
+      }
+    }
+  },
+  "providers": {
+    "openai": { "settings": { "baseURL": "http://127.0.0.1:1/v1" } }
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    let tools = tempfile::tempdir().unwrap();
+    let path_now = std::env::var_os("PATH").unwrap();
+    for name in ["node", "git", "sh", "bash"] {
+        let found = std::env::split_paths(&path_now)
+            .map(|folder| folder.join(name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("{name}"));
+        symlink(found, tools.path().join(name)).unwrap();
+    }
+    let applied = machine.start(&["apply"]).env("PATH", tools.path()).output().unwrap();
+    let output = [&applied.stdout[..], &applied.stderr[..]].concat();
+    let said = String::from_utf8_lossy(&output);
+    assert!(applied.status.success(), "{said}");
+    let after = fs::read_to_string(&file).unwrap();
+    assert!(after.contains("\"__proto__\""), "{after}");
+    assert!(after.contains("\"keep\""), "{after}");
+    assert!(after.contains("\"timeout\""), "{after}");
+    assert!(!after.contains("\"providers\""), "{after}");
+}
