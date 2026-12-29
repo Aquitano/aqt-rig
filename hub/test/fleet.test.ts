@@ -265,6 +265,10 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   store.heartbeat("behind", beat(other));
   const submit = (revision: string, pin?: string) => store.submit({ ...input(), commit: revision, pin }).id;
   const theirs = submit(commit);
+  // A worker's first eligible job can be hundreds of rows into the queue.
+  for (let i = 1; i < 300; i++) {
+    submit(commit);
+  }
   const pinned = submit(commit, "behind");
   const mine = submit(other);
   const unknown = submit("c".repeat(40));
