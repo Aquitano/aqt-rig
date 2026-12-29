@@ -124,7 +124,7 @@ export function Traces() {
         <p className="more muted">
           {needle ? `${sessions.length} of ${data.sessions.length} sessions` : `${data.sessions.length} sessions`}
           {/* The hub asks Turnstash for the newest 50. */}
-          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}. Argus reads no titles or messages, so open one in Turnstash for its text.
+          {data.sessions.length >= 50 && ". Older ones are in Turnstash"}. Argus discards titles and never requests messages. Open a session in Turnstash for its text.
         </p>
       ) : (
         <p className="empty">No matching sessions.</p>
