@@ -238,13 +238,16 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     is_one && !are_listed_apart(a, b)
 }
 
-/// Whether the folder lists both names. macOS and Windows have volumes that tell case apart, and only
-/// the listing says so.
+/// Whether a folder on the way lists both spellings. macOS and Windows have volumes that tell case
+/// apart, and only the listing says so.
 fn are_listed_apart(a: &Path, b: &Path) -> bool {
-    let (Some(folder), Some(a), Some(b)) = (a.parent(), a.file_name(), b.file_name()) else {
-        return false;
-    };
-    let listed = || std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let has = |name| listed().any(|entry| entry.file_name() == name);
-    a != b && has(a) && has(b)
+    let (Ok(a), Ok(b)) = (located(a), located(b)) else { return false };
+    a.ancestors().zip(b.ancestors()).any(|(a, b)| {
+        let (Some(folder), Some(a), Some(b)) = (a.parent(), a.file_name(), b.file_name()) else {
+            return false;
+        };
+        let listed = || std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let has = |name| listed().any(|entry| entry.file_name() == name);
+        a != b && has(a) && has(b)
+    })
 }
