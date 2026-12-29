@@ -71,7 +71,9 @@ Open **Models › Router** and expand a company to copy a model ID. To show a co
 }
 ```
 
-Use the HTTPS origin your tools can reach followed by `/v1`. For tools on the gateway host, `http://127.0.0.1:8317/v1` or `http://localhost:8317/v1` also works. A loopback URL points to the machine running the client. Leave out `clientUrl` to show no address. The hub uses `url` for its own catalog checks and never copies it into the dashboard.
+Use an HTTPS address ending in `/v1`, such as `https://router.example.org/gateway/v1`. For tools on the gateway host, `http://127.0.0.1:8317/v1` or `http://localhost:8317/v1` also works. A loopback URL points to the machine running the client.
+
+The base URL stays visible even when the catalog check fails. Leave out `clientUrl` to show no address. The hub uses `url` for its own catalog checks and never copies it into the dashboard.
 
 Give your tool the base URL, a listed model ID and its own client key. It calls CLIProxyAPI directly. For Codex, see [Try one Codex session](../rig/README.md#try-one-codex-session).
 

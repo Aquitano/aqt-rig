@@ -21,7 +21,7 @@ export function Router() {
   const [query, setQuery] = useFilter("find", "router.models", "", isText);
   useForgotten("router.models");
   const catalog = router?.data;
-  if (!catalog && !traffic) {
+  if (!catalog && !traffic && !router?.clientUrl) {
     return (
       <>
         <Pilot />

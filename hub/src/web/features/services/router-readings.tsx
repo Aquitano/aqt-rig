@@ -50,11 +50,11 @@ export function RouterReadings() {
           to see calls, failures and speed.
         </p>
       )}
-      {catalog?.clientUrl && (
+      {router?.clientUrl && (
         <Detail name="Base URL">
           <span className="inline">
-            <code>{catalog.clientUrl}</code>
-            <CopyButton text={catalog.clientUrl} label="Copy base URL" />
+            <code>{router.clientUrl}</code>
+            <CopyButton text={router.clientUrl} label="Copy base URL" />
           </span>
         </Detail>
       )}

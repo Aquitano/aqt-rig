@@ -120,18 +120,20 @@ export type SessionList = typeof sessionList.Type;
 const routerCatalog = record({
   models: list(model),
   auth: Schema.Boolean,
-  clientUrl: Schema.optional(Schema.String),
   panel: Schema.optional(Schema.String),
   timings: list(record({ at: Schema.Finite, mean: Schema.Finite, peak: Schema.Finite, checks: Schema.Finite })),
 });
 export type RouterCatalog = typeof routerCatalog.Type;
 
-const feed = <S extends Schema.Constraint>(data: S) =>
-  Schema.NullOr(record({ at: Schema.Finite, data: Schema.optional(data), error: Schema.optional(Schema.String) }));
+const feedFields = <S extends Schema.Constraint>(data: S) => ({
+  at: Schema.Finite,
+  data: Schema.optional(data),
+  error: Schema.optional(Schema.String),
+});
 export const sources = record({
-  router: feed(routerCatalog),
+  router: Schema.NullOr(record({ ...feedFields(routerCatalog), clientUrl: Schema.optional(Schema.String) })),
   traffic: Schema.optional(traffic),
-  turnstash: feed(turnstash),
-  traces: feed(sessionList),
+  turnstash: Schema.NullOr(record(feedFields(turnstash))),
+  traces: Schema.NullOr(record(feedFields(sessionList))),
 });
 export type Sources = typeof sources.Type;

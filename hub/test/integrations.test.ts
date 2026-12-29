@@ -173,25 +173,36 @@ await test("Router publishes only the client address the operator chose, never t
     assert.equal(String(request), `${url}/v1/models`);
     return Response.json({ data: [{ id: "local" }] });
   });
-  for (const clientUrl of [undefined, "http://127.0.0.1:8317/v1", "https://models.example.org/v1"]) {
+  for (const clientUrl of [
+    undefined,
+    "http://127.0.0.1:8317/v1",
+    "http://localhost:80/v1",
+    "https://models.example.org/v1",
+    "https://MODELS.example.org:443/gateway/v1",
+  ]) {
     const integration = sources(store, configure(clientUrl));
     await Effect.runPromise(integration.refresh);
     const app = createApp({ store, html: "", ...integration, proxySecret: "proxy" });
     const headers = { "X-Rig-Hub-Proxy": "proxy", "X-Rig-Hub": "operator" };
     const body = await (await app.request("/api/sources", { headers })).text();
     assert.doesNotMatch(body, /host\.docker\.internal/);
-    const catalog = Schema.decodeUnknownSync(sourcesReply)(JSON.parse(body)).router?.data;
-    assert.ok(catalog);
-    assert.equal(catalog.clientUrl, clientUrl);
+    const router = Schema.decodeUnknownSync(sourcesReply)(JSON.parse(body)).router;
+    assert.ok(router?.data);
+    assert.equal(router.clientUrl, clientUrl);
   }
   for (const invalid of [
     `${url}/v1`,
     "https://host.docker.internal/v1",
     "http://models.example.org/v1",
     "https://user:secret@models.example.org/v1",
-    "https://models.example.org/private/v1",
+    "https://@models.example.org/v1",
+    "https://models.example.org/v2",
+    "https://models.example.org/gate way/v1",
+    String.raw`https://models.example.org/gateway\v1`,
     "https://models.example.org/v1?key=secret",
     "https://models.example.org/v1#secret",
+    "https://models.example.org/v1?",
+    "https://models.example.org/v1#",
   ]) {
     assert.throws(() => configure(invalid), /clientUrl/);
   }
@@ -465,7 +476,8 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   });
   const observerTokenFile = join(tmp, "observer");
   await writeFile(observerTokenFile, "observe");
-  const integration = sources(store, { router: { url: "http://localhost", observerTokenFile } });
+  const clientUrl = "https://models.example.org/gateway/v1";
+  const integration = sources(store, { router: { url: "http://localhost", observerTokenFile, clientUrl } });
   await Effect.runPromise(integration.refresh);
   const app = createApp({ store, html: "", ...integration, proxySecret: "proxy" });
   const beat = () =>
@@ -505,5 +517,8 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   await Effect.runPromise(integration.refresh);
   const refreshed = await get({ "If-None-Match": failed });
   assert.equal(refreshed.status, 200);
-  assert.equal((await readSources(refreshed)).router?.at, Date.now());
+  const { router } = await readSources(refreshed);
+  assert.equal(router?.at, Date.now());
+  assert.match(router?.error ?? "", /503/);
+  assert.equal(router?.clientUrl, clientUrl);
 });
