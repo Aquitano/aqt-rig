@@ -73,7 +73,10 @@ impl Files<'_> {
             let file = TargetFile { target: records.target, format, parts: Vec::new() };
             let only_marked = records.records.is_empty() && records.moved_to.is_empty();
             // Most have the same name, and the disk is slow to ask about every pair.
-            let mut declared = files.iter().any(|d| d.format == format && d.target == file.target);
+            let mut named = files.iter().filter(|other| other.target == file.target).peekable();
+            // One of its own name in another format takes its place, so it goes back first for sure.
+            let is_named = named.peek().is_some();
+            let mut declared = named.any(|other| other.format == format);
             if !declared {
                 let path = file.path(self.home);
                 let mut unsure = None;
@@ -84,7 +87,7 @@ impl Files<'_> {
                         Err(error) => unsure = Some(error),
                     }
                 }
-                if let (false, Some(error)) = (declared, unsure) {
+                if let (false, false, Some(error)) = (declared, is_named, unsure) {
                     released.unread.push(error);
                     continue;
                 }

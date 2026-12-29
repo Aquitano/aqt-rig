@@ -175,6 +175,19 @@ fn a_file_stays_when_nothing_can_tell_whether_it_is_declared_under_another_spell
         assert_eq!(read(&folder.join("Settings")), "ours\n", "{format}");
         assert_eq!(machine.records().len(), 1, "{format}");
     }
+
+    // Under its own name there is no doubt, whatever else is declared.
+    std::os::unix::fs::symlink(".app", machine.run.home.join(".alias")).unwrap();
+    for (format, doc) in [("text", json!("new\n")), ("json", json!({"model": "opus"}))] {
+        let mut run = machine.run.declaring("json", "~/.app/Settings", json!({"model": "opus"}));
+        run.calls.extend(machine.run.declaring(format, "~/.alias/settings", doc).calls);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        allow(0o300).unwrap();
+        let released = run.on_files(|files, declared| files.released(declared).unwrap());
+        allow(0o700).unwrap();
+        let targets: Vec<_> = released.files.iter().map(|file| file.target.as_str()).collect();
+        assert_eq!((targets, released.unread.len()), (vec!["~/.app/Settings"], 0), "{format}");
+    }
 }
 
 #[test]
