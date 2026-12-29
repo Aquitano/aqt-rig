@@ -239,15 +239,19 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether a folder on the way lists both spellings. macOS and Windows have volumes that tell case
-/// apart, and only the listing says so.
+/// apart, and only the listing says so. Without one the two count as apart, so neither takes the
+/// records of the other.
 fn are_listed_apart(a: &Path, b: &Path) -> bool {
     let (Ok(a), Ok(b)) = (located(a), located(b)) else { return false };
     a.ancestors().zip(b.ancestors()).any(|(a, b)| {
         let (Some(folder), Some(a), Some(b)) = (a.parent(), a.file_name(), b.file_name()) else {
             return false;
         };
-        let listed = || std::fs::read_dir(folder).into_iter().flatten().flatten();
-        let has = |name| listed().any(|entry| entry.file_name() == name);
+        let has = |name| {
+            std::fs::read_dir(folder).map_or(true, |mut listed| {
+                listed.any(|entry| entry.map_or(true, |entry| entry.file_name() == name))
+            })
+        };
         a != b && has(a) && has(b)
     })
 }
