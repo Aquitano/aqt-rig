@@ -18,8 +18,8 @@ ARGUS_WORKER=<path> node dist/trial.mjs
 
 If the bundles already exist, only the last command is needed. The trial binds a random loopback port and prints its URL. It uses a temporary repository, an in-memory database and one real local worker. Keep the terminal open.
 
-1. Open the printed Forge URL. Once Forge shows **1 job offered**, choose **Send job** and **Queue job**. The clean commit prints `From the commit`.
-2. Run the exact CLI command printed by the trial in a second terminal. The test should print `From the uncommitted patch`. Open the new job in Forge to compare the revision, patch size, log and exit code.
+1. Open the printed Forge URL. When Forge shows **1 job to choose from**, click **Send job**. In the dialog, click **Send job** again to test the clean commit. Look for `From the commit` in **Output**.
+2. Run the CLI command printed by the trial in a second terminal. Look for `From the uncommitted patch` in the JSON `log` field. Open the new job in Forge. Both jobs use the same commit, but only the second shows a patch size.
 3. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
 
 In this folder, `bun run lint` runs Oxlint with the `@nkzw/oxlint-config` preset. `bun run check` runs the type check, lint, build, size report and tests.
