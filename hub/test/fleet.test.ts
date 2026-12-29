@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, type TestContext } from "node:test";
+import { suite, test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
@@ -15,6 +15,7 @@ import {
   minute,
   type Heartbeat,
   type Job,
+  type Submission,
 } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
@@ -278,35 +279,107 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   assert.equal(store.claim("behind", crypto.randomUUID())?.id, unknown);
 });
 
-await test("pins and exact revisions split a mixed queue without reordering either worker's jobs", (t) => {
+function checkQueue(t: TestContext, seed: number) {
   const { store, enroll, time } = hub(t);
-  const projects = ["demo", "site"];
-  enroll("fetch", projects);
-  enroll("local", projects);
-  const offers = beat(commit, projects).offers.map((offer) => ({ ...offer, fetch: true }));
-  store.heartbeat("fetch", beat(commit, projects, { offers }));
-  store.heartbeat("local", beat(other, projects));
-  const expected: Record<"fetch" | "local", Array<string>> = { fetch: [], local: [] };
-  let seed = 42;
   const pick = <T>(values: ReadonlyArray<T>) => {
     seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
     return values[(seed >>> 8) % values.length];
   };
-  for (let i = 0; i < 300; i++) {
+  const workers = ["c", "b", "a"].map((id) => {
+    enroll(id, ["demo", "site"]);
+    // Always offer one job in common. A repeated offer can disagree with the first.
+    const recipes = [["demo", "check"], ["demo", "ship"], ["site", "check"], ["demo", "check"]];
+    const offers = recipes.flatMap(([project, task], i) => {
+      if (i > 0 && pick([true, false, false])) {
+        return [];
+      }
+      return [{ project, task, head: pick([commit, other]), fetch: pick([true, false]), timeout: 10 }];
+    });
+    const slots = pick([1, 2, 3, 4]);
+    const cpu = pick([10, 10, 80, null]);
+    const info = beat(commit, [], { offers, slots, sample: { ...sample, cpu } });
+    store.heartbeat(id, info);
+    const running: Array<string> = [];
+    return { id, info, slots, cpu: cpu ?? 100, running };
+  });
+  const jobs = Array.from({ length: 16 }, (_, index) => {
     time.now += pick([0, 0, 1]);
-    const pin = pick(["fetch", "local", undefined, undefined] as const);
-    const revision = pick([commit, other, "c".repeat(40)]);
-    const job = store.submit({ ...input(pick(projects)), commit: revision, pin });
-    expected[pin ?? (revision === other ? "local" : "fetch")].push(job.id);
+    const worker = pick(workers);
+    const { project, task } = pick(worker.info.offers);
+    const pin = pick([worker.id, undefined, undefined]);
+    const job = { project, task, pin, commit: pick([commit, other, "c".repeat(40)]), patch: "" };
+    return { ...job, index, id: store.submit(job).id };
+  });
+  const queue = [...jobs];
+  let reserved: string | undefined = pick(workers).id;
+  store.reserve(reserved, true);
+
+  const match = (worker: (typeof workers)[number], job: Submission) =>
+    (!job.pin || job.pin === worker.id) &&
+    worker.info.offers.find((o) => o.project === job.project && o.task === job.task);
+
+  // A full worker can make a job wait for its revision. A reserved worker cannot.
+  function winner(job: Submission) {
+    const offers = workers.flatMap((worker) => {
+      const offer = match(worker, job);
+      return offer && worker.id !== reserved ? [{ ...worker, ...offer }] : [];
+    });
+    const free = offers
+      .filter((o) => o.running.length < o.slots)
+      .sort(
+        (a, b) =>
+          a.running.length * b.slots - b.running.length * a.slots ||
+          a.cpu - b.cpu ||
+          b.slots - a.slots ||
+          a.id.localeCompare(b.id, "en"),
+      );
+    return (
+      free.find((o) => o.head === job.commit)?.id ??
+      free.find((o) => o.fetch)?.id ??
+      (offers.some((o) => o.head === job.commit || o.fetch) ? undefined : free[0]?.id)
+    );
   }
-  for (const [worker, ids] of Object.entries(expected)) {
-    for (const id of ids) {
-      const request = crypto.randomUUID();
-      assert.equal(store.claim(worker, request)?.id, id);
-      assert.equal(store.claim(worker, request)?.id, id);
-      store.finish(worker, id, succeeded);
+
+  while (queue.length) {
+    const before = queue.length;
+    const claim = store.claimBatch();
+    let remaining;
+    do {
+      remaining = queue.length;
+      for (const { id, running } of workers) {
+        const context = `job index for worker ${id} with ${queue.length} jobs left`;
+        const expected = queue.find((job) => winner(job) === id);
+        const request = crypto.randomUUID();
+        const actual = claim(id, request);
+        assert.equal(actual && jobs.findIndex((job) => job.id === actual.id), expected?.index ?? null, context);
+        if (!expected) {
+          continue;
+        }
+        assert.deepEqual(store.claim(id, request), actual, context);
+        running.push(expected.id);
+        queue.splice(queue.indexOf(expected), 1);
+      }
+    } while (queue.length < remaining);
+    for (const worker of workers) {
+      for (const id of worker.running) {
+        store.finish(worker.id, id, succeeded);
+      }
+      worker.running.length = 0;
+      const { queued } = store.heartbeat(worker.id, worker.info);
+      assert.equal(queued, queue.some((job) => match(worker, job)), `queue hint for ${worker.id}`);
     }
-    assert.equal(store.claim(worker, crypto.randomUUID()), null);
+    if (reserved) {
+      store.reserve(reserved, false);
+      reserved = undefined;
+    } else {
+      assert.ok(queue.length < before, "all workers were free but no job started");
+    }
+  }
+}
+
+await suite("each worker takes its earliest eligible job as slots and reservations change", () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    void test(`queue seed ${seed}`, (t) => checkQueue(t, seed));
   }
 });
 
