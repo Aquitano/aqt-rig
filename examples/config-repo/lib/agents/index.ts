@@ -1,4 +1,4 @@
-import type { HomePath, Machine, RepoPath, Setting, SkillSource, SkillsOptions } from "aqt-rig";
+import { shell, type HomePath, type Machine, type RepoPath, type Setting, type SkillSource, type SkillsOptions } from "aqt-rig";
 import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer, type Url } from "./adapter.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
@@ -105,6 +105,14 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });
     const gateway = options.gateway && a.gateway && a.gateway(gatewayOfAll);
     if (gateway) write(m, gateway);
+    // OpenCode 1 rejects a leftover providers key. Format v1 writes provider instead, and a JSON
+    // key stays when Rig stops managing it, so this step takes the old gateway entries with it.
+    if (name === "opencode" && (a as Partial<OpencodeAdapter>).format === "v1") {
+      m.step("opencode-v1-providers", {
+        check: shell`sh lib/agents/drop-stale-providers.sh check`,
+        run: shell`sh lib/agents/drop-stale-providers.sh`,
+      });
+    }
     if (a.mcp) mcpWriters.push(a.mcp.bind(a));
   }
 

@@ -4,7 +4,8 @@ import { tokenFile, type Adapter } from "../adapter.ts";
 export interface OpencodeAdapter extends Adapter {
   /**
    * The keys opencode.json has: v1 keeps MCP servers under mcp.<name> and a gateway under provider.<name>.options,
-   * v2 under mcp.servers.<name> and providers.<name>.settings. Set v1 for OpenCode 1, which ignores a v2 gateway.
+   * v2 under mcp.servers.<name> and providers.<name>.settings. Set v1 for OpenCode 1. Apply then drops the
+   * providers.<name>.settings entries an earlier run wrote, which OpenCode 1 rejects, and keeps other keys.
    */
   readonly format: "v1" | "v2";
 }
