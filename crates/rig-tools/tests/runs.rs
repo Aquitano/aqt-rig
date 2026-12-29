@@ -335,7 +335,12 @@ fn a_git_that_fails_does_not_say_that_the_values_file_is_ignored() {
 fn an_unrelated_head_file_does_not_make_the_values_file_look_unguarded() {
     let scratch = Scratch::new();
     scratch.write("repo/HEAD", "not a git repository\n");
-    let place = scratch.with_path();
+    let place = scratch.place(&[
+        ("PATH", &std::env::var("PATH").unwrap()),
+        ("LANG", "de_DE.UTF-8"),
+        ("LC_ALL", "de_DE.UTF-8"),
+        ("LANGUAGE", "de"),
+    ]);
     assert!(rig_tools::is_local_ignored(&place).unwrap());
 }
 

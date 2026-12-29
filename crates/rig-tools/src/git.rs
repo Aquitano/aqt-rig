@@ -117,8 +117,11 @@ fn git(place: &Place, args: &[&str]) -> Result<Output, RunError> {
     let path = place.environment.get("PATH").unwrap_or_default();
     let program = place.find("git", &path).unwrap_or_else(|| PathBuf::from("git"));
     let environment = place.environment.without(points_elsewhere);
-    let set: [(&str, &OsStr); 6] = [
+    let set: [(&str, &OsStr); 8] = [
         ("GIT_TERMINAL_PROMPT", "0".as_ref()),
+        // The work-tree probe reads Git's English "not a git repository".
+        ("LC_ALL", "C".as_ref()),
+        ("LANGUAGE", "C".as_ref()),
         // Git reads an empty value as unset, so the pathspec keeps its meaning.
         ("GIT_LITERAL_PATHSPECS", "".as_ref()),
         ("GIT_GLOB_PATHSPECS", "".as_ref()),

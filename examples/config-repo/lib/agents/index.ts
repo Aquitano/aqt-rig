@@ -107,7 +107,7 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     if (gateway) write(m, gateway);
     // OpenCode 1 rejects a leftover providers key. Format v1 writes provider instead, and a JSON
     // key stays when Rig stops managing it, so this step takes the old gateway entries with it.
-    if (name === "opencode" && (a as Partial<OpencodeAdapter>).format === "v1") {
+    if (gateway && name === "opencode" && (a as Partial<OpencodeAdapter>).format === "v1") {
       m.step("opencode-v1-providers", {
         check: shell`sh lib/agents/drop-stale-providers.sh check`,
         run: shell`sh lib/agents/drop-stale-providers.sh`,
