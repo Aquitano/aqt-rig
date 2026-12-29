@@ -72,7 +72,7 @@ function hub(t: TestContext, start = 100 * minute + 30_000) {
     }
     return token;
   };
-  return { time, store, app, get, post, enroll };
+  return { time, store, app, operator, get, post, enroll };
 }
 
 await test("the fleet averages CPU and memory per minute and leaves a gap where neither was read", async (t) => {
@@ -921,6 +921,56 @@ await test("revoking a worker or withdrawing its project cancels the queued jobs
   store.heartbeat("atlas", beat(commit, ["demo", "site"]));
   assert.equal(store.claim("atlas", crypto.randomUUID())?.id, anywhere, "the enrolled worker gets only the unpinned job");
   assert.equal(store.claim("atlas", crypto.randomUUID()), null);
+});
+
+await test("only the operator can link one run of a commit to a Turnstash conversation", async (t) => {
+  const { time, store, app, operator, get, post, enroll } = hub(t);
+  const worker = { authorization: `Bearer ${enroll("build")}` };
+  const submitter = { authorization: `Bearer ${store.issue("submitter", "tester")}` };
+  store.heartbeat("build", beat(commit));
+  const { id } = store.submit(input());
+  const other = store.submit(input());
+  const path = `/api/jobs/${id}/trace`;
+  const put = async (data: unknown, headers: Record<string, string> = operator) =>
+    (await app.request(path, { method: "PUT", headers, body: JSON.stringify(data) })).status;
+  const link = { conversationId: crypto.randomUUID() };
+  for (const headers of [submitter, worker]) {
+    assert.equal((await get(path, headers)).status, 403);
+    assert.equal(await put(link, headers), 403);
+  }
+  assert.equal((await get(`/api/submit/jobs/${id}/trace`, submitter)).status, 404);
+  assert.equal((await post("/api/submit/jobs", { ...input(), ...link }, submitter)).status, 400);
+  assert.equal(await put(link), 204);
+  const writes = () => store.db.prepare("SELECT total_changes() AS n").get()?.n;
+  const before = writes();
+  assert.equal(await put(link), 204);
+  assert.equal(writes(), before);
+  assert.equal(await put({ conversationId: "https://example.org" }), 400);
+  assert.equal(await put({ ...link, title: "private" }), 400);
+  assert.deepEqual(await (await get(path)).json(), link);
+  const url = "https://turnstash.example.org";
+  const configured = createApp({ store, html: "", proxySecret: "example", turnstashUrl: url });
+  assert.deepEqual(await (await configured.request(path, { headers: operator })).json(), { ...link, url });
+  assert.deepEqual(await (await get(`/api/jobs/${other.id}/trace`)).json(), { conversationId: null });
+  for (const endpoint of ["/api/fleet", "/api/jobs", `/api/jobs/${id}`, "/api/submit/jobs", `/api/submit/jobs/${id}`]) {
+    const reply = await get(endpoint, endpoint.startsWith("/api/submit/") ? submitter : operator);
+    assert.equal(reply.status, 200);
+    assert.ok(!(await reply.text()).includes(link.conversationId));
+  }
+  const claim = await post("/api/worker/claim", { requestId: crypto.randomUUID() }, worker);
+  assert.deepEqual(await claim.json(), { ...input(), id });
+  store.finish("build", id, succeeded);
+  const corrected = { conversationId: crypto.randomUUID() };
+  assert.equal(await put(corrected), 204);
+  assert.deepEqual(await (await get(path)).json(), corrected);
+  assert.equal(await put({ conversationId: null }), 204);
+  assert.deepEqual(await (await get(path)).json(), { conversationId: null });
+  assert.equal(await put(link), 204);
+  time.now += 14 * 24 * 60 * minute + 1;
+  store.sweep();
+  assert.equal((await get(path)).status, 404);
+  assert.equal(await put(link), 404);
+  assert.equal(store.db.prepare("SELECT 1 FROM job_traces").get(), undefined);
 });
 
 await test("a queued job ends after a day without a worker, and the sweep removes jobs finished 14 days ago", (t) => {

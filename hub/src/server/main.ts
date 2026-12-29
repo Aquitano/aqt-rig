@@ -39,6 +39,7 @@ const hub = Effect.gen(function* () {
     cli,
     proxySecret: Option.getOrUndefined(Option.map(proxySecret, Redacted.value)),
     config,
+    turnstashUrl: options.turnstash?.url,
     shutdown: shutdown.signal,
     feeds,
     read,

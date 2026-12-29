@@ -8,6 +8,7 @@ import {
   hubData,
   jobDetail,
   jobPage,
+  jobTrace,
   sources,
   timeline,
   type AgentHosts,
@@ -138,6 +139,7 @@ export const requests = {
   agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => tagged("agents", "agents", agentHosts, previous, signal),
   job: (job: string, after?: number, signal?: AbortSignal) =>
     get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),
+  jobTrace: (job: string, signal?: AbortSignal) => get("jobTrace", `jobs/${id(job)}/trace`, jobTrace, signal),
   jobs: (input: typeof jobQuery.Encoded = {}, signal?: AbortSignal) =>
     get("jobs", `jobs${query(input)}`, jobPage, signal),
   config: (signal?: AbortSignal) => get("config", "config", catalog, signal),

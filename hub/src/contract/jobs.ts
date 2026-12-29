@@ -15,6 +15,10 @@ export const assignment = record({ ...request, id: uuid });
 export type Submission = typeof submission.Type;
 export type Assignment = typeof assignment.Type;
 
+const link = { conversationId: Schema.NullOr(uuid) };
+export const linkJob = strict(record(link));
+export const jobTrace = record({ ...link, url: Schema.optional(Schema.String) });
+
 export const completion = record({
   state: Schema.Literals(["succeeded", "failed", "cancelled", "timed-out"]),
   exitCode: Schema.Int.check(Schema.isBetween({ minimum: -2_147_483_648, maximum: 4_294_967_295 })),

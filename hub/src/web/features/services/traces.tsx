@@ -1,10 +1,10 @@
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { absent, count, total } from "../../../domain/fleet";
 import { useFilter, useForgotten, useHub } from "../../hub";
 import { CopyButton, Detail, Metric, Sheet } from "../../ui";
 import { isText, narrowHidden, Records } from "../records";
-import { ago, Search } from "../shared";
+import { ago, Search, turnstashLink } from "../shared";
 import { momentOf, stamp } from "../time";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
@@ -147,18 +147,7 @@ export function Traces() {
                 <code className="tw:[overflow-wrap:anywhere]">{selected.id}</code> <CopyButton text={selected.id} label="Copy session ID" />
               </Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
-              {data.url && (
-                <div className="actions">
-                  <a
-                    href={data.url.replace(/\/$/, "") + "/conversations/" + encodeURIComponent(selected.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="action"
-                  >
-                    Open in Turnstash <ArrowUpRight size={15} />
-                  </a>
-                </div>
-              )}
+              {data.url && <div className="actions">{turnstashLink(data.url, selected.id)}</div>}
             </section>
             <section>
               <Timeline key={selected.id} session={selected} />

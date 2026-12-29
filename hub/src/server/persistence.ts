@@ -51,6 +51,9 @@ export function openDatabase(file: string) {
       logSeq INTEGER NOT NULL DEFAULT 0, claimKey TEXT
     );
     CREATE INDEX IF NOT EXISTS by_state ON jobs (state,created);
+    -- Linking a queued job must not rewrite its patch.
+    CREATE TABLE IF NOT EXISTS job_traces (job TEXT PRIMARY KEY, conversationId TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS job_trace_removed AFTER DELETE ON jobs BEGIN DELETE FROM job_traces WHERE job=old.id; END;
     CREATE TABLE IF NOT EXISTS changes (repo TEXT, number INTEGER, body TEXT, PRIMARY KEY(repo,number));
   `);
   // Triggers keep the finished count of each project, so a dashboard poll never counts the whole history.

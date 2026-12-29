@@ -11,7 +11,7 @@ import { act, dismiss, message, queryClient, requests, say, useDismissed, useFil
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
-import { ago, Search } from "../shared";
+import { ago, Search, turnstashLink } from "../shared";
 import { blocks, jobName, jobStates, waitWord, type Word } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
@@ -413,7 +413,13 @@ function append(shown: Output | undefined, next: JobDetail): Output {
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh, devices, jobs, now } = useHub();
+  const { setJobId, cancel, refresh, devices, jobs, now, sources } = useHub();
+  const { data: trace } = useQuery({
+    queryKey: ["jobTrace", id],
+    queryFn: ({ signal }) => requests.jobTrace(id, signal),
+    enabled: !!sources.traces,
+    gcTime: 0,
+  });
   const client = useQueryClient();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
@@ -589,6 +595,7 @@ export function JobDialog({ id }: { id: string }) {
             <code title={job.id}>{job.id.slice(0, 8)}</code>
             <CopyButton text={job.id} label="Copy job ID" />
           </span>
+          {turnstashLink(trace?.url, trace?.conversationId)}
           {job.finished === null && (
             <Twice
               className="action"

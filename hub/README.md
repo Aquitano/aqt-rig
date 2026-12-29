@@ -198,6 +198,24 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 - The hub retains up to 524,288 UTF-16 code units of output per job and drops the oldest parts first. It checks once a minute for finished jobs older than 14 days and removes them.
 - The fleet reply the dashboard polls carries every job a worker holds, the 30 newest queued jobs, the 30 most recently finished and the number of queued jobs per project. Forge reads its job list from `GET /api/jobs`. The list starts with 30 jobs, and **Show more jobs** loads up to 270 older ones. The request takes `section`, `project`, the `cursor` of the previous page and `limit`, the most jobs a page carries, from 1 to 300. Without `limit` that is 30. `GET /api/jobs/:id` and `GET /api/submit/jobs/:id` take `after`, the `logEnd` of an earlier reply for the same job, and then send only the output that ends after it. A value past the end returns no output. Each reply names `logStart` and `logEnd`, offsets in UTF-16 code units of the job's whole output. A `logStart` past `after` means the hub trimmed output the reader never got. The dashboard and `rig-hub` read output this way.
 
+### Link a job to a Turnstash conversation
+
+Copy the job ID from Forge. In **Models › Traces**, open the session and copy its **Session ID**. For an older conversation, use the UUID after `/conversations/` in its Turnstash address.
+
+As the operator, open the dashboard, replace both IDs below and run this in the browser console. Your normal access proxy handles sign-in.
+
+```js
+(await fetch("/api/jobs/<job-id>/trace", {
+  method: "PUT",
+  headers: { "X-Rig-Hub": "operator", "Content-Type": "application/json" },
+  body: JSON.stringify({ conversationId: "<conversation-id>" }),
+})).status
+```
+
+Expect `204`. With [Turnstash configured](#connect-the-data-sources), reopen the job and choose **Open in Turnstash**. The hub checks the UUID format without asking Turnstash whether the conversation exists. Turnstash controls who can read it.
+
+Repeat with a different UUID to correct the link or with `conversationId: null` to remove it. Only operators can read the link. A `GET` on the same path returns `conversationId` or `null`, plus the configured Turnstash base URL for a linked job. Each run has its own link. The hub removes it with the job 14 days after it finishes.
+
 ## Connect the data sources
 
 Each section in [settings.example.json](settings.example.json) is optional. **Settings › Integrations** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.

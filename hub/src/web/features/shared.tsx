@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { ArrowUpRight, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { age, offline, reportsOnly, type Device, type ReportState } from "../../domain/fleet";
 import type { Finding, HostDetail } from "../../contract";
@@ -140,6 +140,22 @@ export const accepting = (w: Worker) =>
 
 /** The ID Turnstash knows a machine by. */
 export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
+
+export function turnstashLink(url: string | undefined, id: string | null | undefined) {
+  if (!url || !id) {
+    return null;
+  }
+  return (
+    <a
+      href={url.replace(/\/+$/, "") + "/conversations/" + encodeURIComponent(id)}
+      target="_blank"
+      rel="noreferrer"
+      className="action"
+    >
+      Open in Turnstash <ArrowUpRight size={15} />
+    </a>
+  );
+}
 
 /** What keeps a machine from new jobs, or null for one that is offline or offers none. */
 export const holdNow = (machine: Device) => (machine.slots && !offline(machine) ? holdOf(machine) : null);
