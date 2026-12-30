@@ -132,7 +132,7 @@ const trial = Effect.gen(function* () {
   );
   const executable = fileURLToPath(new URL("rig-hub.cjs", dist));
   yield* Console.log(`Local trial at ${url}/#/forge
-After the worker connects, choose Send job and Queue job for the clean commit.
+When Forge shows "1 job to choose from", click "Send job". In the dialog, click "Send job" again to test the clean commit.
 To submit the uncommitted patch in another terminal, run:
 
 node "${executable}" --config "${configFile}" run example test --repo "${repo}" --wait --json

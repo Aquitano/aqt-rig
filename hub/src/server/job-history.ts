@@ -20,7 +20,7 @@ const nullable = (value: SQLOutputValue) => (value === null ? null : Number(valu
 
 function* spans(rows: Iterable<Record<string, SQLOutputValue>>) {
   for (const row of rows) {
-    yield { created: Number(row.created), started: nullable(row.started), finished: nullable(row.finished) };
+    yield { created: Number(row.created), started: nullable(row.started), finished: nullable(row.finished), count: Number(row.n) };
   }
 }
 
@@ -60,12 +60,13 @@ export function jobHistory(sql: Statements, clock: Clock) {
     };
   }
 
-  // Only a job still open after the first of the last 60 minutes is read, one row at a time.
+  // Jobs entering and leaving the same states in the same minutes contribute identical chart points.
   function stats(): NonNullable<HubData["jobStats"]> {
     const now = clock();
-    const open = sql("SELECT created, started, finished FROM jobs WHERE finished IS NULL OR finished>?").iterate(
-      (Math.floor(now / minute) - 58) * minute - 1,
-    );
+    const open = sql(
+      `SELECT created, started, finished, count(*) AS n FROM jobs WHERE finished IS NULL OR finished>?
+      GROUP BY floor(created/${minute}.0), floor(started/${minute}.0), floor(finished/${minute}.0)`,
+    ).iterate((Math.floor(now / minute) - 58) * minute - 1);
     return {
       finishedByProject: sql("SELECT project, count FROM finished_jobs ORDER BY project")
         .all()

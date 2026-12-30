@@ -36,13 +36,11 @@ type Runner = {
   offers: Heartbeat["offers"];
 };
 
-type Offer = { runner: Runner; head: string; fetch?: boolean };
+type Offer = { runner: Runner; project: string; task: string; head: string; fetch?: boolean };
 type Row = Record<string, SQLOutputValue>;
 
-const queuedFor = "state='queued' AND (pin IS NULL OR pin=?)";
 const load = ({ used, slots }: Runner) => used / slots;
 const recipe = (project: SQLOutputValue, task: SQLOutputValue) => `${project}\0${task}`;
-const group = (row: Row) => `${recipe(row.project, row.task)}\0${row.pin ?? ""}`;
 
 // Only a runner's first offer for a project and task counts.
 function offersByRecipe(fleet: ReadonlyArray<Runner>) {
@@ -52,7 +50,7 @@ function offersByRecipe(fleet: ReadonlyArray<Runner>) {
       const key = recipe(project, task);
       const offers = index.get(key) ?? [];
       if (offers.at(-1)?.runner !== runner) {
-        offers.push({ runner, head, fetch });
+        offers.push({ runner, project, task, head, fetch });
         index.set(key, offers);
       }
     }
@@ -183,14 +181,22 @@ export function jobQueue(sql: Statements, clock: Clock) {
     if (!row) {
       throw new NotFound({ message: "Unknown job" });
     }
-    const parts = sql("SELECT start, stop, text FROM job_log WHERE job=? AND stop>? ORDER BY seq").all(id, after);
+    // A watcher is usually at the end. Seek backwards to the last complete part it has seen,
+    // then join the rest in sequence order. A full read skips the backwards search.
+    const parts = sql(
+      `SELECT min(start) AS start, max(stop) AS stop, group_concat(text, '' ORDER BY seq) AS log FROM (
+        SELECT seq, start, stop, text FROM job_log WHERE job=?1 AND stop>?2 AND seq > coalesce((
+          SELECT seq FROM job_log WHERE job=?1 AND ?2>0 AND stop<=?2 ORDER BY seq DESC LIMIT 1
+        ), 0)
+      )`,
+    ).get(id, after);
     const logEnd = Number(
-      parts.at(-1)?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
+      parts?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
     );
     return detail({
       ...row,
-      log: parts.map((part) => String(part.text)).join(""),
-      logStart: Number(parts[0]?.start ?? logEnd),
+      log: parts?.log ?? "",
+      logStart: Number(parts?.start ?? logEnd),
       logEnd,
     });
   }
@@ -226,55 +232,74 @@ export function jobQueue(sql: Statements, clock: Clock) {
     return getJob(id);
   }
 
-  // A job's commit matters only when some worker has it checked out, so each project, task and pin is judged
-  // once per such commit, when the queue first shows it, and once for every other commit.
-  // A worker that would not get a commit nobody has checked out cannot get another worker's commit either:
-  // that worker is ahead of it, or if it is blocked the job goes where an unknown commit would, or nowhere.
-  // Such a worker can only win its own commit, so SQLite leaves the rest of the queue out.
-  function nextJob(worker: string) {
-    const groups = sql(`SELECT DISTINCT project, task, pin FROM jobs WHERE ${queuedFor}`).all(worker);
-    const index = offersByRecipe(groups.length ? available() : []);
-    const wins = new Map<string, (commit: string) => boolean>();
-    const own = new Set<string>();
-    let anyCommit = false;
-    for (const row of groups) {
-      const known = index.get(recipe(row.project, row.task)) ?? [];
-      const mine = known.find((o) => o.runner.worker === worker);
-      if (!mine) {
-        continue;
-      }
-      const offers = row.pin ? [mine] : known;
-      const heads = new Set(offers.map((o) => o.head));
-      const verdicts = new Map<string | null, boolean>();
-      const goes = (commit: string | null) => {
-        const key = commit !== null && heads.has(commit) ? commit : null;
-        const verdict = verdicts.get(key) ?? destination(offers, key) === worker;
-        verdicts.set(key, verdict);
-        return verdict;
-      };
-      if (goes(null)) {
-        anyCommit = true;
-      } else if (goes(mine.head)) {
-        own.add(mine.head);
-      } else {
-        continue;
-      }
-      wins.set(group(row), goes);
+  // Bind null too. With a literal IS NULL, SQLite can choose the state index and scan unrelated jobs.
+  const queued = (pin: string | null) => !!sql("SELECT 1 FROM jobs WHERE state='queued' AND pin IS ? LIMIT 1").get(pin);
+  const first = `SELECT id, created, rowid AS position, [commit] FROM jobs
+    WHERE state='queued' AND pin IS ? AND project=? AND task=?`;
+  const oldest = "ORDER BY created, rowid LIMIT 1";
+  const front = () =>
+    sql("SELECT id, project, task, pin, [commit] FROM jobs WHERE state='queued' ORDER BY created, rowid LIMIT 2").all();
+
+  // If a worker loses the first job, it can still win a later one at its own revision, or one
+  // without a better match. Leave the skipped revisions in SQLite even for a long queue.
+  function unpinned(mine: Offer, offers: ReadonlyArray<Offer>) {
+    const { project, task, runner, head } = mine;
+    const row = sql(`${first} ${oldest}`).get(null, project, task);
+    const wins = (revision: string | null) => destination(offers, revision) === runner.worker;
+    if (!row || wins(String(row.commit))) {
+      return row;
     }
-    if (!wins.size) {
+    if (!wins(null)) {
+      return wins(head) ? sql(`${first} AND [commit]=? ${oldest}`).get(null, project, task, head) : undefined;
+    }
+    const heads = new Set(offers.map((offer) => offer.head));
+    const other = [...heads].filter((revision) => !wins(revision));
+    return sql(`${first} AND [commit] NOT IN (SELECT value FROM json_each(?)) ${oldest}`).get(
+      null,
+      project,
+      task,
+      JSON.stringify(other),
+    );
+  }
+
+  // Each lookup follows the queue for one offer and pin. The earliest match across them
+  // wins, including when several jobs were submitted in the same millisecond.
+  function nextJob(worker: string, index: Map<string, Array<Offer>>, pinned: boolean, open: boolean) {
+    // The usual case is one job and many offers. Only look up its recipe.
+    const [job, more] = front();
+    const known = job && index.get(recipe(job.project, job.task));
+    if (known && (!job.pin || job.pin === worker)) {
+      const eligible = job.pin ? known.filter((o) => o.runner.worker === worker) : known;
+      if (destination(eligible, String(job.commit)) === worker) {
+        return String(job.id);
+      }
+    }
+    if (!more) {
       return null;
     }
-    const queue = sql(
-      `SELECT id, project, task, pin, [commit] FROM jobs
-      WHERE ${queuedFor} AND (? OR [commit] IN (SELECT value FROM json_each(?))) ORDER BY created, rowid`,
-    );
-    for (const row of queue.iterate(worker, Number(anyCommit), JSON.stringify([...own]))) {
-      if (wins.get(group(row))?.(String(row.commit))) {
-        return String(row.id);
+    let best: Row | undefined;
+    for (const offers of index.values()) {
+      const mine = offers.find((o) => o.runner.worker === worker);
+      if (!mine || mine.runner.blocked) {
+        continue;
+      }
+      const own = pinned && sql(`${first} ${oldest}`).get(worker, mine.project, mine.task);
+      for (const row of [own, open && unpinned(mine, offers)]) {
+        if (
+          row &&
+          (!best ||
+            Number(row.created) < Number(best.created) ||
+            (row.created === best.created && Number(row.position) < Number(best.position)))
+        ) {
+          best = row;
+        }
       }
     }
-    return null;
+    return best ? String(best.id) : null;
   }
+
+  const hasClaim = (worker: string, requestId: string) =>
+    !!sql("SELECT 1 FROM jobs WHERE worker=? AND claimKey=?").get(worker, requestId);
 
   // The patch stays on a claimed job until its worker acknowledges it.
   // A worker that lost the reply repeats the request id and receives the same job, never a second one.
@@ -282,46 +307,71 @@ export function jobQueue(sql: Statements, clock: Clock) {
   // so the worker takes a new id after every reply it reads.
   // A job cancelled before the acknowledgement is not delivered again. The repeat ends it as cancelled,
   // and if its worker did read the first reply, the next heartbeat stops the command.
-  function claim(id: string, requestId: string): Assignment | null {
-    expire();
-    if (sql("SELECT 1 FROM jobs WHERE worker=? AND claimKey=?").get(id, requestId)) {
-      sql(
-        `UPDATE jobs SET state='cancelled', finished=?, patch=NULL
-        WHERE worker=? AND claimKey=? AND state='cancelling' AND patch IS NOT NULL`,
-      ).run(clock(), id, requestId);
-      withdraw(id);
-      return assignment(
-        sql(
-          `UPDATE jobs SET lease=? WHERE worker=? AND claimKey=? AND state IN ${busy} AND patch IS NOT NULL
-          RETURNING ${assigned}`,
-        ).get(clock() + lease, id, requestId),
-      );
-    }
-    const next = nextJob(id);
-    if (!next) {
-      return null;
-    }
-    const now = clock();
+  function replay(id: string, requestId: string) {
+    sql(
+      `UPDATE jobs SET state='cancelled', finished=?, patch=NULL
+      WHERE worker=? AND claimKey=? AND state='cancelling' AND patch IS NOT NULL`,
+    ).run(clock(), id, requestId);
+    withdraw(id);
     return assignment(
       sql(
-        `UPDATE jobs SET state='running', worker=?, started=?, lease=?, claimKey=?
-        WHERE id=? AND state='queued' AND patch IS NOT NULL RETURNING ${assigned}`,
-      ).get(id, now, now + lease, requestId, next),
+        `UPDATE jobs SET lease=? WHERE worker=? AND claimKey=? AND state IN ${busy} AND patch IS NOT NULL
+        RETURNING ${assigned}`,
+      ).get(clock() + lease, id, requestId),
     );
+  }
+
+  // Held claims run together in one synchronous pass. Share the fleet until a claim changes its load.
+  function claimBatch() {
+    let index: Map<string, Array<Offer>> | undefined;
+    return (id: string, requestId: string): Assignment | null => {
+      if (!index) {
+        expire();
+      }
+      if (hasClaim(id, requestId)) {
+        index = undefined;
+        return replay(id, requestId);
+      }
+      const pinned = queued(id);
+      const open = queued(null);
+      if (!pinned && !open) {
+        return null;
+      }
+      index ??= offersByRecipe(available());
+      const next = nextJob(id, index, pinned, open);
+      if (!next) {
+        return null;
+      }
+      index = undefined;
+      const now = clock();
+      return assignment(
+        sql(
+          `UPDATE jobs SET state='running', worker=?, started=?, lease=?, claimKey=?
+          WHERE id=? AND state='queued' AND patch IS NOT NULL RETURNING ${assigned}`,
+        ).get(id, now, now + lease, requestId, next),
+      );
+    };
   }
 
   // A worker claims only when this is true, so an idle fleet does not send a claim with every heartbeat.
   // It may be true when another worker wins the job; it is never false while a claim could succeed.
   function waiting(worker: string, offers: Heartbeat["offers"]) {
-    return (
-      offers.length > 0 &&
-      sql(
-        `SELECT DISTINCT project, task FROM jobs
-        WHERE ${queuedFor} AND project IN (SELECT project FROM approvals WHERE id=?)`,
-      )
-        .all(worker, worker)
-        .some((row) => offers.some((o) => o.project === row.project && o.task === row.task))
-    );
+    if (!offers.length || (!queued(null) && !queued(worker))) {
+      return false;
+    }
+    if (offers.length > 1) {
+      const [job, more] = front();
+      if (job && !more) {
+        return (
+          offers.some((o) => o.project === job.project && o.task === job.task) &&
+          !!sql("SELECT 1 FROM approvals WHERE id=? AND project=?").get(worker, job.project)
+        );
+      }
+    }
+    const match = "SELECT 1 FROM jobs WHERE state='queued' AND project=?2 AND task=?3";
+    const approved = sql(`SELECT 1 FROM approvals WHERE id=?1 AND project=?2
+      AND (EXISTS (${match} AND pin IS ?4) OR EXISTS (${match} AND pin=?1))`);
+    return offers.some(({ project, task }) => approved.get(worker, project, task, null));
   }
 
   function renew(worker: string, active: ReadonlyArray<string>) {
@@ -400,7 +450,9 @@ export function jobQueue(sql: Statements, clock: Clock) {
     runners,
     getJob,
     submit,
-    claim,
+    claim: (worker: string, requestId: string) => claimBatch()(worker, requestId),
+    claimBatch,
+    hasClaim,
     waiting,
     renew,
     cancel,
