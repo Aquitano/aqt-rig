@@ -10,7 +10,7 @@ import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
 import { settings, sources } from "../src/server/sources.ts";
 import { observer, sessionKey } from "../src/server/observer.ts";
-import { routerHealth } from "../src/domain/traffic.ts";
+import { observerWarning, routerHealth } from "../src/domain/traffic.ts";
 import { openStore } from "../src/server/store.ts";
 
 await test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
@@ -425,12 +425,20 @@ await test("the observer accepts only its own metrics, deduplicates delivery and
   assert.equal(routerHealth(feeds, now).state, "Calls not measured");
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Some failed");
   assert.equal(routerHealth({ ...feeds, traffic: { ...traffic, count: 100 } }, now).state, "Serving");
+  assert.equal(observerWarning(traffic), "3 events dropped since the observer started");
   now += 70_000;
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Observer stale");
   now += 3_600_000;
   measurements.expire();
   assert.equal(measurements.snapshot().count, 0);
   assert.equal(store.db.prepare("SELECT count(*) n FROM observations").get()?.n, 0);
+  await send("observe", { records: [record], dropped: 1 });
+  const serving = measurements.snapshot();
+  assert.equal(routerHealth({ ...feeds, traffic: serving }, now).state, "Serving");
+  assert.equal(serving.failed, 0);
+  assert.equal(observerWarning(serving), "1 event dropped since the observer started");
+  await send("observe", { records: [], dropped: 0 });
+  assert.equal(observerWarning(measurements.snapshot()), null);
 });
 
 const readSources = async (reply: Response) =>

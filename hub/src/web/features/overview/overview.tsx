@@ -8,7 +8,7 @@ import { absent, capacity, count, fleetReport, offline, percent, reportsOnly, re
 import { firstError } from "../../../domain/brief";
 import { failures, hasFailed, overtakenBy, unsettled } from "../../../domain/work";
 import { paths, requests, useHub, useDismissed, type Page } from "../../hub";
-import { routerHealth } from "../../../domain/traffic";
+import { observerWarning, routerHealth } from "../../../domain/traffic";
 import { Badge, Meter, Metric } from "../../ui";
 import { minuteLabel, usePointedMinute, Usage } from "../../ui/usage";
 import { Sparkline, useJobHistory, WorkerLoad } from "../forge/heat";
@@ -382,7 +382,7 @@ function Services() {
             tone: health.tone,
             value: traffic?.count ?? router?.data?.models.length ?? "",
             unit: traffic ? "calls in the last hour" : router?.data ? "models" : "",
-            info: traffic ? `${traffic.failed} failed` : "",
+            info: traffic ? [`${traffic.failed} failed`, observerWarning(traffic)].filter(Boolean).join(" · ") : "",
             time: recent(traffic?.seen ?? router?.at),
             page: "Router",
           } satisfies Service,

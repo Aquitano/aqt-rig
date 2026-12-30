@@ -70,6 +70,11 @@ const failureLimit = 0.05;
 export const failingOften = ({ failed, count }: { failed: number; count: number }) =>
   count > 0 && failed / count > failureLimit;
 
+export function observerWarning(traffic?: Traffic) {
+  const dropped = traffic?.dropped;
+  return dropped ? `${dropped} ${dropped === 1 ? "event" : "events"} dropped since the observer started` : null;
+}
+
 export function routerHealth({ router, traffic }: Sources, now: number) {
   if (!router) {
     return { state: "Not linked", tone: "muted" };
