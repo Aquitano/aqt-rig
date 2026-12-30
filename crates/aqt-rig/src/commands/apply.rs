@@ -86,7 +86,7 @@ impl Apply {
             ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
         session.follow_release(&place.repo.path, dry_run);
-        let applied = Applied::new(session, &place, report, dry_run);
+        let applied = Applied::new(session, place, report, dry_run);
         Ok(Box::new(Ran { applied, require_values }))
     }
 }

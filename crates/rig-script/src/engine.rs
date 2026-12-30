@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, atomic};
 use std::time::Instant;
 
-use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
+use icu_collator::{Collator, options::CollatorOptions};
 use rquickjs::context::intrinsic;
 use rquickjs::convert::Coerced;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
@@ -20,14 +20,13 @@ use rquickjs::{
 use crate::imports::{ENTRY, Graph, HELPER};
 use crate::location::quoted;
 use crate::typescript::{self, IMPORT_LINE, Position};
-use crate::{BuildError, Limits, Reason, date};
+use crate::{BuildError, CALLS, Limits, PRINTED, RESULT, Reason, date};
 
 /// The largest stack rquickjs limits. It takes the limit away for a larger one.
 const LARGEST_STACK: usize = 16 << 20;
-/// What a plain call takes of it at most on Linux and macOS.
-const CALL_STACK: usize = LARGEST_STACK / 10_000;
 /// What the parser and the engine's own functions need beyond the calls of JavaScript.
 const SPARE_STACK: usize = typescript::STACK + (2 << 20);
+pub const STACK_SIZE: usize = LARGEST_STACK + SPARE_STACK;
 
 /// A module of aqt-rig itself, as the build script compiled it.
 struct Compiled(&'static [u8]);
@@ -40,7 +39,6 @@ macro_rules! compiled {
 
 const HELPER_CODE: Compiled = compiled!("helper.bin");
 const OWN_PRELUDE: Compiled = compiled!("quickjs.bin");
-const PRELUDE: Compiled = compiled!("prelude.bin");
 const DESCRIBE: Compiled = compiled!("describe.bin");
 
 impl Compiled {
@@ -63,21 +61,13 @@ type Globals = (
     intrinsic::Promise,
 );
 
-fn call_stack(limits: &Limits) -> usize {
-    LARGEST_STACK.min(limits.calls as usize * CALL_STACK)
-}
-
-pub fn stack_size(limits: &Limits) -> usize {
-    call_stack(limits) + SPARE_STACK
-}
-
 /// The plan as JSON, and the modules it came from.
 pub struct Evaluated {
     pub plan: String,
     pub graph: Graph,
 }
 
-/// Runs `rig.ts` on a thread whose stack is `stack_size`. `print` gets each line it prints, and `answer`
+/// Runs `rig.ts` on a thread whose stack is `STACK_SIZE`. `print` gets each line it prints, and `answer`
 /// what it gives, before the engine frees its memory.
 pub fn run(
     repo: &Path,
@@ -109,8 +99,8 @@ pub fn run(
         Err(BuildError { reason: Reason::Memory | Reason::Calls | Reason::Time, .. })
     );
     answer(match plan {
-        Ok(plan) if plan.len() > limits.result => {
-            let most = limits.result >> 20;
+        Ok(plan) if plan.len() > RESULT => {
+            let most = RESULT >> 20;
             let text = format!("rig.ts evaluated to more than {most} MiB, which no config needs");
             Err(BuildError::new(Reason::Result, text))
         }
@@ -130,7 +120,7 @@ fn engine(
 ) -> rquickjs::Result<(Runtime, Context)> {
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(limits.memory);
-    runtime.set_max_stack_size(call_stack(limits));
+    runtime.set_max_stack_size(LARGEST_STACK);
     let (late, stop) = (Rc::clone(late), Arc::clone(&limits.stop));
     runtime.set_interrupt_handler(Some(Box::new(move || {
         let is_over = || stop.load(atomic::Ordering::Relaxed) || Instant::now() >= deadline;
@@ -262,7 +252,6 @@ struct Run<'js> {
     shared: Shared,
 }
 
-/// Why the run ended early: a value rig.ts threw, or something that is already explained.
 enum Stop<'js> {
     Thrown(Value<'js>),
     Explained(BuildError),
@@ -279,7 +268,6 @@ impl<'js> Run<'js> {
         })
     }
 
-    /// Runs one of aqt-rig's own scripts, and gives its function.
     fn script(&self, script: &Compiled) -> Step<'js, Function<'js>> {
         let (module, done) = self.caught(script.declare(&self.ctx).and_then(Module::eval))?;
         self.settled(&done)?;
@@ -295,13 +283,10 @@ impl<'js> Run<'js> {
 
     fn plan(&self, print: impl Fn(String) + 'static) -> Step<'js, String> {
         let host = self.caught(self.host())?;
-        let own: Object = self.caught(self.script(&OWN_PRELUDE)?.call((host,)))?;
-        let stack_of: Function = self.caught(own.get("stackOf"))?;
-        self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
-        let sites: Function = self.caught(own.get("sites"))?;
         let print = self
             .caught(Function::new(self.ctx.clone(), move |line: Coerced<String>| print(line.0)))?;
-        self.caught(self.script(&PRELUDE)?.call::<_, ()>((print, sites.clone())))?;
+        let stack_of: Function = self.caught(self.script(&OWN_PRELUDE)?.call((host, print)))?;
+        self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
 
         let entry =
             self.caught(self.shared.clone().resolve(&self.ctx, "", &format!("./{ENTRY}"), None))?;
@@ -311,7 +296,7 @@ impl<'js> Run<'js> {
         self.settled(&done)?;
 
         let describe = self.script(&DESCRIBE)?;
-        let plan: Value = self.caught(describe.call((self.caught(entry.namespace())?, sites)))?;
+        let plan: Value = self.caught(describe.call((self.caught(entry.namespace())?,)))?;
         self.jobs()?;
         let Some(plan) = plan.into_function() else {
             return Err(Stop::Explained(BuildError::config(
@@ -362,22 +347,13 @@ impl<'js> Run<'js> {
             "parseDate",
             Function::new(self.ctx.clone(), |text: String| date::parse(&text).unwrap_or(f64::NAN))?,
         )?;
-        let collator: RefCell<Option<CollatorBorrowed<'static>>> = RefCell::default();
+        let collator = Collator::try_new(Default::default(), CollatorOptions::default())
+            .map_err(|_| Error::Unknown)?;
         host.set(
             "compare",
-            Function::new(
-                self.ctx.clone(),
-                move |a: String, b: String| -> rquickjs::Result<i32> {
-                    let mut collator = collator.borrow_mut();
-                    if collator.is_none() {
-                        *collator = Some(
-                            Collator::try_new(Default::default(), CollatorOptions::default())
-                                .map_err(|_| Error::Unknown)?,
-                        );
-                    }
-                    Ok(collator.as_ref().map_or(0, |collator| collator.compare(&a, &b) as i32))
-                },
-            )?,
+            Function::new(self.ctx.clone(), move |a: String, b: String| {
+                collator.compare(&a, &b) as i32
+            })?,
         )?;
         Ok(host)
     }
@@ -404,7 +380,7 @@ impl<'js> Run<'js> {
                 ),
             );
         }
-        let said = shortened(said, limits.printed);
+        let said = shortened(said, PRINTED);
         let graph = self.shared.0.graph.borrow();
         let first = self.stack(&value).and_then(|stack| {
             // The first frame is the class then, which did not run.
@@ -416,10 +392,7 @@ impl<'js> Run<'js> {
         });
         if said == "RangeError: Maximum call stack size exceeded" {
             let at = first.map_or_else(String::new, |frame| format!("\n at {}", frame.text()));
-            return BuildError::new(
-                Reason::Calls,
-                format!("{said}, at about {} calls{at}", limits.calls),
-            );
+            return BuildError::new(Reason::Calls, format!("{said}, at about {CALLS} calls{at}"));
         }
         if let Some((text, file, line)) = missing_export(&graph, &said) {
             return BuildError::located(text, &file, line);

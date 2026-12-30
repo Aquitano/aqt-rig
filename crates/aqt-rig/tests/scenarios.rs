@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
+#[allow(dead_code, reason = "other tests use the rest")]
+mod common;
+
+#[cfg(unix)]
+use common::{path_with_git, write_program};
+
 const SKILL: &str = "common/agents/skills/own/SKILL.md";
 const OTHER: &str = "common/agents/skills/team/other/SKILL.md";
 const COPIED: &str = "common/agents/skills/copied/SKILL.md";
@@ -33,12 +39,9 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn settle(path: &Path) {
-    for entry in fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            settle(&path);
-        } else {
-            age(&path);
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            settle(&entry.unwrap().path());
         }
     }
     age(path);
@@ -513,8 +516,7 @@ fn Test_s23_push_keeps_failing() {
     a.git(&["remote", "set-url", "--push", "origin", "../missing.git"]);
     a.edit(SKILL, "local");
     for _ in 0..2 {
-        let out = a.run(&["sync", "--json"]);
-        assert!(String::from_utf8_lossy(&out.stdout).contains("push-failed"), "{out:?}");
+        assert!(a.expect(&["sync", "--json"], 1).contains("push-failed"));
         assert_eq!(a.git(&["show", &format!("HEAD:{SKILL}")]), "local");
     }
 }
@@ -714,9 +716,7 @@ fn Test_s60_one_mark_per_path() {
     let m = Machine::single(
         r#"m.link("~/rc","common",{sync:true});m.link("~/inner","common/agents",{sync:true});"#,
     );
-    let out = m.run(&["validate"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("sync: true"), "{out:?}");
+    assert!(m.expect(&["validate"], 1).contains("sync: true"));
 }
 
 #[test]
@@ -828,29 +828,20 @@ export default rig({{profiles:{{work:profile("{os}",m=>{{{SETTINGS}}}),personal:
 
 mod steps {
     use super::*;
-    const POSIX_INSTALL: &str = r#"echo added > "$HOME/installed""#;
-    const POSIX_UNDO: &str = r#"rm "$HOME/installed""#;
-    const POSIX_READY: &str = r#"test -f "$HOME/ready" && "#;
-    const WINDOWS_INSTALL: &str = r#"Set-Content "$env:HOME/installed" added -Encoding ascii"#;
-    const WINDOWS_UNDO: &str = r#"Remove-Item "$env:HOME/installed""#;
-    const WINDOWS_READY: &str = r#"if (!(Test-Path "$env:HOME/ready")) { exit 1 }; "#;
+    const NOW: [&str; 2] = ["", ""];
+    const ONCE_READY: [&str; 2] =
+        [r#"test -f "$HOME/ready" && "#, r#"if (!(Test-Path "$env:HOME/ready")) { exit 1 }; "#];
 
-    fn step(run: &str, windows_run: &str, undo: &str, windows_undo: &str) -> String {
+    fn step([run, windows_run]: [&str; 2], [undo, windows_undo]: [&str; 2]) -> String {
         format!(
-            r#"m.step("tool",{{check:exists("~/installed"),run:m.os === "windows" ? pwsh`{windows_run}` : shell`{run}`,undo:m.os === "windows" ? pwsh`{windows_undo}` : shell`{undo}`}});"#
+            r#"m.step("tool",{{check:exists("~/installed"),run:m.os === "windows" ? pwsh`{windows_run}Set-Content "$env:HOME/installed" added -Encoding ascii` : shell`{run}echo added > "$HOME/installed"`,undo:m.os === "windows" ? pwsh`{windows_undo}Remove-Item "$env:HOME/installed"` : shell`{undo}rm "$HOME/installed"`}});"#
         )
     }
 
     #[test]
     fn Test_s12_apply_retry() {
-        let m = Machine::single(&step(
-            &format!("{POSIX_READY}{POSIX_INSTALL}"),
-            &format!("{WINDOWS_READY}{WINDOWS_INSTALL}"),
-            POSIX_UNDO,
-            WINDOWS_UNDO,
-        ));
-        let out = m.run(&["sync"]);
-        assert!(!out.status.success(), "{out:?}");
+        let m = Machine::single(&step(ONCE_READY, NOW));
+        m.expect(&["sync"], 1);
         assert!(!m.home.join("installed").exists());
         write(&m.home.join("ready"), "");
         m.sync();
@@ -859,7 +850,7 @@ mod steps {
 
     #[test]
     fn Test_s61_step_undone() {
-        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
+        let m = Machine::single(&step(NOW, NOW));
         m.apply();
         m.declare("");
         m.commit();
@@ -871,7 +862,7 @@ mod steps {
 
     #[test]
     fn Test_s62_step_found_in_place() {
-        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
+        let m = Machine::single(&step(NOW, NOW));
         write(&m.home.join("installed"), "mine");
         m.apply();
         m.declare("");
@@ -881,12 +872,7 @@ mod steps {
 
     #[test]
     fn Test_s63_undo_fails() {
-        let m = Machine::single(&step(
-            POSIX_INSTALL,
-            WINDOWS_INSTALL,
-            &format!("{POSIX_READY}{POSIX_UNDO}"),
-            &format!("{WINDOWS_READY}{WINDOWS_UNDO}"),
-        ));
+        let m = Machine::single(&step(NOW, ONCE_READY));
         m.apply();
         m.declare("");
         m.expect(&["apply"], 1);
@@ -898,12 +884,9 @@ mod steps {
 
     #[test]
     fn Test_s64_step_renamed() {
-        let m = Machine::single(&step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO));
+        let m = Machine::single(&step(NOW, NOW));
         m.apply();
-        m.declare(
-            &step(POSIX_INSTALL, WINDOWS_INSTALL, POSIX_UNDO, WINDOWS_UNDO)
-                .replace("tool", "renamed"),
-        );
+        m.declare(&step(NOW, NOW).replace("tool", "renamed"));
         m.apply();
         assert!(m.home.join("installed").exists());
         m.declare("");
@@ -1223,33 +1206,20 @@ fn a_profile_step_can_install_the_global_skill() {
     assert!(m.home.join(".agents/skills/aqt-rig/SKILL.md").is_file());
 }
 
-/// Ends aqt-rig where it is about to commit, as a killed process would.
 #[cfg(unix)]
 fn killed_before_commit(m: &Machine) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH").unwrap();
-    let git =
-        std::env::split_paths(&path).map(|folder| folder.join("git")).find(|git| git.is_file());
-    let programs = m.root.path().join("programs");
-    let script = format!(
-        "#!/bin/sh\ncase \" $* \" in *\" commit -q \"*) kill -9 $PPID; exit 1;; esac\nexec '{}' \"$@\"\n",
-        git.unwrap().display()
-    );
-    write(&programs.join("git"), &script);
-    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let paths = [programs].into_iter().chain(std::env::split_paths(&path));
+    let before = r#"case " $* " in *" commit -q "*) kill -9 $PPID; exit 1;; esac"#;
+    let path = path_with_git(m.root.path(), before);
     let mut sync = m.cmd(env!("CARGO_BIN_EXE_aqt-rig"));
     sync.arg("--home").arg(&m.home).arg("--repo").arg(&m.repo).arg("sync");
-    let ended = sync.env("PATH", std::env::join_paths(paths).unwrap()).output().unwrap();
+    let ended = sync.env("PATH", path).output().unwrap();
     assert_eq!(ended.status.code(), None, "{ended:?}");
 }
 
 #[cfg(unix)]
 fn sync_with_hook(m: &Machine, name: &str, body: &str) -> Output {
-    use std::os::unix::fs::PermissionsExt;
     let hook = m.repo.join(".git/hooks").join(name);
-    write(&hook, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&hook, &format!("#!/bin/sh\n{body}\n"));
     let output = m.run(&["sync"]);
     fs::remove_file(hook).unwrap();
     output

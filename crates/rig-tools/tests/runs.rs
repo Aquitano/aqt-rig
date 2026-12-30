@@ -249,7 +249,7 @@ fn a_message_about_a_public_value_never_quotes_a_secret() {
     let shown = format!("{values:?} {:?}", values.problems);
     assert!(!shown.contains("hunter2") && !shown.contains("swordfish"), "{shown}");
     assert_eq!(values.problems.len(), 2, "{:?}", values.problems);
-    assert_eq!(values.hidden().len(), 2);
+    assert_eq!(values.known.hidden.len(), 2);
 }
 
 #[test]

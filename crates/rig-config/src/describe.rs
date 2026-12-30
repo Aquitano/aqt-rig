@@ -110,7 +110,6 @@ pub enum CallChange {
     },
 }
 
-/// What a build gave that cannot be compared.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CompareError {
     #[error("read what rig.ts built: {0}")]
@@ -191,14 +190,8 @@ impl ProfilePlan {
 impl PlannedCall {
     fn new(call: &Call) -> Self {
         let what = call.what();
-        let mut env: Vec<_> = call
-            .references()
-            .into_iter()
-            .filter_map(Reference::env_name)
-            .map(String::from)
-            .collect();
-        env.sort();
-        env.dedup();
+        let env: BTreeSet<_> =
+            call.references().into_iter().filter_map(Reference::env_name).collect();
         let mut planned = Self {
             id: call.id.clone(),
             kind: PlannedKind::Clean,
@@ -211,7 +204,7 @@ impl PlannedCall {
             format: None,
             name: None,
             folders: Vec::new(),
-            env,
+            env: env.into_iter().map(String::from).collect(),
             when: call.when.iter().map(ToString::to_string).collect(),
             what,
             does: Does::Call { kind: Box::new(call.kind.clone()), when: call.when.clone() },
@@ -243,7 +236,7 @@ impl PlannedCall {
     }
 
     fn skills(call: &RawSkills) -> Self {
-        let from = call.from.clone().unwrap_or_default();
+        let from = call.from.clone();
         let options = call.options.as_ref().and_then(|json| serde_json::from_str(json.get()).ok());
         let mut options: serde_json::Value = options.unwrap_or_else(|| serde_json::json!({}));
         options.sort_all_objects();
@@ -390,11 +383,5 @@ fn longest_in_order(order: &[usize]) -> Vec<usize> {
             None => ends.push(*position),
         }
     }
-    let mut kept = Vec::new();
-    let mut at = ends.last().copied();
-    while let Some(position) = at {
-        kept.push(position);
-        at = before.get(&position).copied().flatten();
-    }
-    kept
+    std::iter::successors(ends.last().copied(), |at| before.get(at).copied().flatten()).collect()
 }

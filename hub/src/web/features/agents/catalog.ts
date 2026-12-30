@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AgentHosts } from "../../../contract";
+import { minute, type AgentHosts } from "../../../contract";
 import { requests, useHub, type Tagged } from "../../hub";
 
 const catalogKey = ["config", "catalog"] as const;
 const agentsKey = ["agents"] as const;
-const minute = 60_000;
 
 /** Each machine's inventory and skill folders by machine. A worker scans once a minute, so this asks as often. */
 export function useAgentHosts() {

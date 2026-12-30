@@ -5,7 +5,6 @@ import { Effect, Option, Schema } from "effect";
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const folder = Schema.NonEmptyString;
 const origin = Schema.String.check(
   Schema.makeFilter((value: string) => {
     const url = URL.canParse(value) ? new URL(value) : null;
@@ -22,7 +21,7 @@ const origin = Schema.String.check(
     );
   }),
 );
-const schema = Schema.Struct({ url: origin, tokenFile: folder });
+const schema = Schema.Struct({ url: origin, tokenFile: Schema.NonEmptyString });
 
 export type ClientConfig = typeof schema.Type;
 const parse = Schema.decodeUnknownSync(schema, { onExcessProperty: "error" });
@@ -60,7 +59,7 @@ export function client(config: ClientConfig): Client {
 const failure = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 const unreachable = (cause: unknown) => new HubError({ message: errorText(cause) });
 
-/** Sends one request and decodes its reply, null for a 204, with `reply`. */
+/** Sends one request and decodes its reply with `reply`. */
 export const request = Effect.fnUntraced(function* <A>(
   api: Client,
   path: string,
@@ -78,7 +77,6 @@ export const request = Effect.fnUntraced(function* <A>(
       status: response.status,
     });
   }
-  const value =
-    response.status === 204 ? null : yield* Effect.tryPromise({ try: () => response.json(), catch: unreachable });
+  const value = yield* Effect.tryPromise({ try: () => response.json(), catch: unreachable });
   return yield* Schema.decodeUnknownEffect(reply)(value);
 });

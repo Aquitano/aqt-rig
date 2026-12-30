@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use rig_yaml::{Event, EventData, ScalarStyle};
+use serde_json::Value as Json;
 use serde_json::error::Category;
 use serde_json::value::RawValue;
 use toml_edit::{Document, Item, TableLike, Value};
@@ -11,8 +12,6 @@ use toml_edit::{Document, Item, TableLike, Value};
 const UNSAFE_NUMBER: &str = "number outside JavaScript's safe range, quote it to keep it as text";
 const ANCHOR: &str = "YAML anchors and aliases are not supported";
 const SAFE: f64 = 9_007_199_254_740_992.0;
-/// As deep as Go's readers go.
-const DEEPEST: usize = 10_000;
 
 /// Data that does not parse, or that JavaScript cannot hold.
 #[derive(Debug)]
@@ -33,7 +32,6 @@ pub fn supported(name: &str) -> bool {
     [".json", ".toml", ".yaml", ".yml"].iter().any(|end| name.ends_with(end))
 }
 
-/// The JSON of a data file, whose name says its format.
 pub fn to_json(name: &str, data: &[u8]) -> Answer<String> {
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     let text = std::str::from_utf8(data).map_err(|_| Refused::new(1, "expected UTF-8 data"))?;
@@ -50,10 +48,6 @@ fn line_at(text: &str, offset: usize) -> usize {
     text.as_bytes()[..offset.min(text.len())].iter().filter(|&&byte| byte == b'\n').count() + 1
 }
 
-fn write_text(out: &mut String, text: &str) {
-    out.push_str(&serde_json::Value::from(text).to_string());
-}
-
 fn json(text: &str) -> Answer<String> {
     let whole: &RawValue = serde_json::from_str(text).map_err(|error| {
         let refused = unreadable_json(text, 0, &error);
@@ -65,23 +59,18 @@ fn json(text: &str) -> Answer<String> {
             + error.column();
         let (before, after) = text.split_at_checked(at.saturating_sub(1)).unwrap_or_default();
         let before = before.trim_end();
-        match error.to_string() {
-            reason if reason.starts_with("trailing characters") => {
-                Refused::new(1, "parse json: text after the value")
-            }
-            // Go points at the comma that nothing follows.
-            _ if before.ends_with(',')
-                && after.starts_with(['}', ']'])
-                && error.classify() == Category::Syntax =>
-            {
-                Refused { line: line_at(text, before.len()) as u32, ..refused }
-            }
-            // A word or a number that the end of its line cuts short counts to the next line there.
-            _ if error.column() == 0 && error.classify() == Category::Syntax => {
-                Refused { line: refused.line.saturating_sub(1).max(1), ..refused }
-            }
-            _ => refused,
+        if error.classify() != Category::Syntax {
+            return refused;
         }
+        // The line to edit is that of the comma that nothing follows, not that of the bracket.
+        if before.ends_with(',') && after.starts_with(['}', ']']) {
+            return Refused { line: line_at(text, before.len()) as u32, ..refused };
+        }
+        // A word or a number that the end of its line cuts short counts to the next line there.
+        if error.column() == 0 {
+            return Refused { line: refused.line.saturating_sub(1).max(1), ..refused };
+        }
+        refused
     })?;
     check_json(text)?;
     Ok(whole.get().into())
@@ -113,7 +102,7 @@ fn check_json(text: &str) -> Answer {
                 if let Some(names) = names.filter(|_| rest[length..].trim_start().starts_with(':'))
                     && let Some(twice) = names.replace(string)
                 {
-                    let name = serde_json::Value::from(twice);
+                    let name = Json::from(twice);
                     return Err(Refused::new(
                         line_at(text, at),
                         format!("parse json: duplicate object member name {name}"),
@@ -123,14 +112,11 @@ fn check_json(text: &str) -> Answer {
             '-' | '0'..='9' => {
                 length = rest.find([',', ']', '}', ' ', '\t', '\r', '\n']).unwrap_or(rest.len());
                 let number = &rest[..length];
-                if !safe(number, number.contains(['.', 'e', 'E'])) {
+                if !safe(number) {
                     return Err(Refused::new(line_at(text, at), UNSAFE_NUMBER));
                 }
             }
             _ => {}
-        }
-        if open.len() > DEEPEST {
-            return Err(Refused::new(line_at(text, at), "parse json: exceeded max depth"));
         }
         rest = &rest[length..];
     }
@@ -148,8 +134,8 @@ pub fn string_length(text: &str) -> usize {
     end.map_or(text.len(), |end| end + 2)
 }
 
-fn safe(number: &str, float: bool) -> bool {
-    if float {
+fn safe(number: &str) -> bool {
+    if number.contains(['.', 'e', 'E']) {
         return number.parse::<f64>().is_ok_and(|number| number.abs() < SAFE);
     }
     integer(number).is_some_and(|number| number.unsigned_abs() < 1 << 53)
@@ -187,9 +173,7 @@ fn toml(text: &str) -> Answer<String> {
             format!("parse toml: {}", error.message().replace('\n', ", ")),
         )
     })?;
-    let mut out = String::new();
-    write_toml_table(&mut out, text, document.as_table())?;
-    Ok(out)
+    Ok(toml_table(text, document.as_table())?.to_string())
 }
 
 /// Where a member first stands. toml_edit keeps the order of the headers of the tables themselves, and
@@ -203,62 +187,36 @@ fn first_mention(table: &dyn TableLike, key: &str, item: &Item) -> usize {
     own.into_iter().chain(inner).min().unwrap_or(usize::MAX)
 }
 
-fn write_toml_table(out: &mut String, text: &str, table: &dyn TableLike) -> Answer {
+fn toml_table(text: &str, table: &dyn TableLike) -> Answer<Json> {
     let mut members: Vec<_> = table.iter().collect();
     members.sort_by_cached_key(|(key, item)| first_mention(table, key, item));
-    out.push('{');
-    for (index, (key, item)) in members.into_iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        write_text(out, key);
-        out.push(':');
-        match item {
-            Item::None => out.push_str("null"),
-            Item::Value(value) => write_toml(out, text, value)?,
-            Item::Table(table) => write_toml_table(out, text, table)?,
-            Item::ArrayOfTables(tables) => {
-                out.push('[');
-                for (index, table) in tables.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    write_toml_table(out, text, table)?;
-                }
-                out.push(']');
-            }
-        }
-    }
-    out.push('}');
-    Ok(())
+    let read = |item: &Item| match item {
+        Item::None => Ok(Json::Null),
+        Item::Value(value) => toml_value(text, value),
+        Item::Table(table) => toml_table(text, table),
+        Item::ArrayOfTables(tables) => tables.iter().map(|table| toml_table(text, table)).collect(),
+    };
+    members.into_iter().map(|(key, item)| Ok((key.to_owned(), read(item)?))).collect()
 }
 
-fn write_toml(out: &mut String, text: &str, value: &Value) -> Answer {
+fn toml_value(text: &str, value: &Value) -> Answer<Json> {
     let span = value.span().unwrap_or_default();
-    let written = &text[span.clone()];
-    let refused = || Refused::new(line_at(text, span.start), UNSAFE_NUMBER);
-    match value {
-        Value::String(string) => write_text(out, string.value()),
-        Value::Boolean(yes) => out.push_str(if *yes.value() { "true" } else { "false" }),
-        Value::Datetime(_) => write_text(out, written),
-        Value::Integer(number) if safe(written, false) => out.push_str(&number.value().to_string()),
-        Value::Float(_) if safe(&written.replace('_', ""), true) => {
-            out.push_str(written.replace('_', "").trim_start_matches('+'))
+    Ok(match value {
+        Value::String(string) => string.value().as_str().into(),
+        Value::Boolean(yes) => (*yes.value()).into(),
+        Value::Datetime(_) => text[span].into(),
+        Value::Integer(number) if number.value().unsigned_abs() < 1 << 53 => {
+            (*number.value()).into()
         }
-        Value::Integer(_) | Value::Float(_) => return Err(refused()),
-        Value::InlineTable(table) => write_toml_table(out, text, table)?,
+        Value::Float(number) if number.value().abs() < SAFE => (*number.value()).into(),
+        Value::Integer(_) | Value::Float(_) => {
+            return Err(Refused::new(line_at(text, span.start), UNSAFE_NUMBER));
+        }
+        Value::InlineTable(table) => toml_table(text, table)?,
         Value::Array(array) => {
-            out.push('[');
-            for (index, item) in array.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_toml(out, text, item)?;
-            }
-            out.push(']');
+            array.iter().map(|item| toml_value(text, item)).collect::<Answer<_>>()?
         }
-    }
-    Ok(())
+    })
 }
 
 fn yaml(text: &str) -> Answer<String> {
@@ -270,15 +228,12 @@ fn yaml(text: &str) -> Answer<String> {
     if documents.next().transpose()?.is_some() {
         return Err(Refused::new(1, "yaml: expected single document, found multiple"));
     }
-    let mut out = String::new();
     let mut events = first.events.into_iter();
-    if let Some(event) = events.next() {
-        write_yaml(&mut out, event, &mut events)?;
-    }
-    Ok(out)
+    let value = events.next().map(|event| yaml_value(event, &mut events)).transpose()?;
+    Ok(value.unwrap_or_default().to_string())
 }
 
-fn write_yaml(out: &mut String, event: Event, events: &mut std::vec::IntoIter<Event>) -> Answer {
+fn yaml_value(event: Event, events: &mut std::vec::IntoIter<Event>) -> Answer<Json> {
     let refused = |message: String| Refused { line: event.line, message };
     if event.anchor.is_some() || matches!(event.data, EventData::Alias(_)) {
         return Err(refused(ANCHOR.into()));
@@ -286,22 +241,17 @@ fn write_yaml(out: &mut String, event: Event, events: &mut std::vec::IntoIter<Ev
     match event.data {
         EventData::Scalar { text, style } => {
             let plain = style == ScalarStyle::Plain;
-            write_yaml_scalar(out, event.tag.as_deref(), &text, plain).map_err(refused)?;
+            yaml_scalar(event.tag.as_deref(), &text, plain).map_err(refused)
         }
         EventData::ListStart { .. } => {
-            out.push('[');
-            let mut first = true;
+            let mut items = Vec::new();
             while let Some(item) = events.next().filter(|item| item.data != EventData::ListEnd) {
-                if !std::mem::take(&mut first) {
-                    out.push(',');
-                }
-                write_yaml(out, item, events)?;
+                items.push(yaml_value(item, events)?);
             }
-            out.push(']');
+            Ok(items.into())
         }
         EventData::MappingStart { .. } => {
-            out.push('{');
-            let mut names = HashSet::new();
+            let mut members = serde_json::Map::new();
             while let Some(key) = events.next().filter(|key| key.data != EventData::MappingEnd) {
                 let refused = |message: String| Refused { line: key.line, message };
                 let plain = if let EventData::Scalar { text, style } = key.data {
@@ -313,25 +263,18 @@ fn write_yaml(out: &mut String, event: Event, events: &mut std::vec::IntoIter<Ev
                 let name = plain.ok_or_else(|| {
                     refused("expected a plain key without anchors or merges".into())
                 })?;
-                if !names.is_empty() {
-                    out.push(',');
-                }
-                write_text(out, &name);
-                out.push(':');
-                if names.contains(&name) {
+                if members.contains_key(&name) {
                     let name = crate::location::quoted(&name);
                     return Err(refused(format!("duplicate YAML key {name}")));
                 }
-                names.insert(name);
                 if let Some(value) = events.next() {
-                    write_yaml(out, value, events)?;
+                    members.insert(name, yaml_value(value, events)?);
                 }
             }
-            out.push('}');
+            Ok(members.into())
         }
-        EventData::Alias(_) | EventData::ListEnd | EventData::MappingEnd => {}
+        EventData::Alias(_) | EventData::ListEnd | EventData::MappingEnd => Ok(Json::Null),
     }
-    Ok(())
 }
 
 fn is_merge(tag: Option<&str>, value: &str, style: ScalarStyle) -> bool {
@@ -402,18 +345,10 @@ impl Scalar {
     }
 }
 
-fn write_yaml_scalar(
-    out: &mut String,
-    tag: Option<&str>,
-    value: &str,
-    plain: bool,
-) -> Result<(), String> {
+fn yaml_scalar(tag: Option<&str>, value: &str, plain: bool) -> Result<Json, String> {
     let tag = tag.map(short_tag);
     let scalar = match tag.as_deref() {
-        Some("!") => {
-            write_text(out, value);
-            return Ok(());
-        }
+        Some("!") => return Ok(value.into()),
         Some("!!str" | "!!timestamp") => Scalar::Text,
         Some("!!null" | "!!bool" | "!!int" | "!!float") | None if plain || tag.is_some() => {
             Scalar::read(value)
@@ -426,26 +361,13 @@ fn write_yaml_scalar(
     {
         return Err(format!("yaml: cannot construct {} `{value}` as a {tag}", scalar.tag()));
     }
-    match scalar {
-        Scalar::Null => out.push_str("null"),
-        Scalar::Bool(yes) => out.push_str(if yes { "true" } else { "false" }),
-        Scalar::Integer(number) if number.unsigned_abs() < 1 << 53 => {
-            out.push_str(&number.to_string())
-        }
-        Scalar::Float(number) if number.abs() < SAFE => out.push_str(&format!("{number:?}")),
-        Scalar::Float(number) if !number.is_finite() => {
-            let name = if number.is_nan() {
-                "NaN"
-            } else if number > 0.0 {
-                "+Inf"
-            } else {
-                "-Inf"
-            };
-            return Err(format!("json: unsupported value: {name}"));
-        }
+    Ok(match scalar {
+        Scalar::Null => Json::Null,
+        Scalar::Bool(yes) => yes.into(),
+        Scalar::Integer(number) if number.unsigned_abs() < 1 << 53 => number.into(),
+        Scalar::Float(number) if number.abs() < SAFE => number.into(),
         Scalar::Integer(_) | Scalar::Float(_) => return Err(UNSAFE_NUMBER.into()),
         Scalar::Merge => return Err("unsupported YAML tag !!merge".into()),
-        Scalar::Text => write_text(out, value),
-    }
-    Ok(())
+        Scalar::Text => value.into(),
+    })
 }

@@ -390,7 +390,6 @@ fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {
     }
 }
 
-/// How many commits, and what they hold.
 fn told(outgoing: &Outgoing) -> String {
     let what = match (outgoing.has_skills, outgoing.has_marks) {
         (true, true) => "own skills and files marked sync: true",
@@ -400,7 +399,6 @@ fn told(outgoing: &Outgoing) -> String {
     format!("{} of {what}", commits(outgoing.revisions))
 }
 
-/// Counts the waiting files by why they wait, the marked ones apart from those of skills.
 fn counted(waiting: &[Waiting], scope: &Scope) -> String {
     let is_mark = |file: &Waiting| {
         scope.mark_of(&file.path).is_some() && scope.skill_of(&file.path).is_none()

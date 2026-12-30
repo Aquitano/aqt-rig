@@ -13,7 +13,6 @@ pub fn to_typed(value: &Value) -> String {
     out
 }
 
-/// Reads a value [`to_typed`] wrote.
 pub fn from_typed(data: &[u8]) -> Result<Value, ParseError> {
     // A level of a value is an object, a list and a member here.
     let tree = json::read(data, 3 * (MAX_DEPTH + 1))?;

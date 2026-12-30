@@ -7,7 +7,7 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::{Broken, Disk, Faults, File, Key, Saved, Value};
+use common::{Broken, Disk, Faults, File, Key, Saved, Value, run};
 use rig_domain::{Address, Authority, Failure, Intent, Mode, Plan, Release};
 
 const OWNER: Value = Value(1);
@@ -60,7 +60,7 @@ impl Machine {
         intents: Vec<(Key, Intent<Key, Value>)>,
         faults: Faults,
     ) -> Result<(), Failure<Broken, Broken>> {
-        self.plan(intents, faults).run(self.journal(faults)).map(drop)
+        run(self.plan(intents, faults), self.journal(faults))
     }
 
     fn live(&self) -> Vec<(Key, Value)> {

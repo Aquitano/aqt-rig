@@ -139,7 +139,6 @@ export function useSort<T>(
     return !low && !rows.some((row) => isText(by?.(row)));
   };
   const wayOf = (label: string) => (falls(label) === sort.startsWith("-") ? "ascending" : "descending");
-  /** The head cell of a column, with the button that sorts by it. */
   const head = (label: string, props?: ComponentProps<"th">) => {
     const way = sort.replace(/^-/, "") === label ? wayOf(label) : undefined;
     const Way = { ascending: ArrowUp, descending: ArrowDown, none: ChevronsUpDown }[way ?? "none"];
@@ -218,7 +217,6 @@ export function Records<T>({
   /** Where this browser tab remembers the table's sort order. */
   memory: string;
   param?: "sort" | "order";
-  /** Controls above the table. */
   tools?: ReactNode;
   /** Keeps the columns where they are when a filter changes the rows. */
   steady?: boolean;
@@ -238,8 +236,8 @@ export function Records<T>({
           </tr>
         </thead>
         <tbody ref={sort.body}>
-          {sort.rows.map((row, index) => (
-            <tr key={id?.(row) ?? index} data-opens={id?.(row)} className={open && "row"} onClick={open && (() => open(row))}>
+          {sort.rows.map((row) => (
+            <tr key={id(row)} data-opens={id(row)} className={open && "row"} onClick={open && (() => open(row))}>
               {columns.map((column, first) => (
                 <td key={column.label} data-label={first ? column.label : undefined} className={classOf(column, row)}>
                   {column.cell(row)}

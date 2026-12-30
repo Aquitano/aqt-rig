@@ -13,7 +13,6 @@ use crate::error::FileError;
 /// How a file ended, or would end, summed up from its addresses.
 #[derive(Debug)]
 pub enum State {
-    /// There was no file, so it was written.
     Created,
     /// The file already holds what its parts want.
     InStep,
@@ -105,7 +104,6 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     LineGone,
-    /// The part that sets it is under a condition that does not hold any more.
     ConditionFalse,
     OtherProfile,
 }
@@ -164,7 +162,6 @@ impl Addresses {
 }
 
 impl<N> Address<N> {
-    /// The same address by another name.
     pub fn with_name<M>(&self, name: M) -> Address<M> {
         Address { name, effect: self.effect, why: self.why }
     }
@@ -253,11 +250,7 @@ pub struct FileChange {
     pub target: String,
     #[serde(serialize_with = "path_text::one")]
     pub path: PathBuf,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "path_text::optional"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "path_text::optional")]
     pub moved_to: Option<PathBuf>,
 }
 

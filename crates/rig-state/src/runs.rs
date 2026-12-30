@@ -24,7 +24,6 @@ use crate::compiled::{CompiledId, CompiledStore};
 use crate::moment::Moment;
 use crate::state::Event;
 
-/// How many runs are kept.
 pub const KEPT_RUNS: usize = 30;
 const VERSION: u32 = 1;
 const ENDING: &str = "json";
@@ -108,7 +107,6 @@ pub enum RunEnd {
     Failed,
 }
 
-/// How a run ended, in numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ended {
     pub at: Moment,
@@ -269,7 +267,6 @@ impl Journal {
         Ok(found)
     }
 
-    /// The run with this name, or `None` when there is none.
     pub fn run(&self, id: &RunId) -> Result<Option<Run>, JournalError> {
         match self.read(id) {
             Err(JournalError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {

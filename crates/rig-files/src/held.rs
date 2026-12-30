@@ -1,13 +1,14 @@
 //! Which values of a file aqt-rig holds, by its records.
 
 use rig_config::{Decision, FileFormat, Known};
+use rig_domain::Content as _;
 use rig_native::doc::{self, Format};
 use rig_native::records::{Record, StateError};
 use serde::Serialize;
 
 use crate::decide::Files;
 use crate::render::{Wants, render};
-use crate::store::{Held as Content, with_newlines};
+use crate::store::Held as Content;
 use crate::target::TargetFile;
 
 /// Who put a declared value where it is. It never says what was there before.
@@ -72,12 +73,8 @@ impl Files<'_> {
 
     fn renders_as_kept(&self, file: &TargetFile<'_>, record: &Record) -> Result<bool, StateError> {
         let base = self.record_of(file, record)?.base;
-        Ok(match (base, wanted(self.known, file)) {
-            (Some(Content::Whole(base)), Some(text)) => {
-                with_newlines(&base) == with_newlines(&text)
-            }
-            (Some(Content::Whole(_) | Content::Key(_)) | None, _) => false,
-        })
+        let wants = wanted(self.known, file).map(Content::Whole);
+        Ok(base.zip(wants).is_some_and(|(base, wants)| base.same(&wants)))
     }
 }
 

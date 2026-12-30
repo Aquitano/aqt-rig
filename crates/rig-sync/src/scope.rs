@@ -121,17 +121,9 @@ impl Scope {
 /// The folders of `path` directly in `dir` and one below that.
 fn two_levels(path: &RepoPath, dir: &RepoPath) -> Vec<RepoPath> {
     let Some(rest) = path.below(dir) else { return Vec::new() };
-    let mut folders = Vec::new();
-    let mut names = rest.split(|b| *b == b'/').peekable();
-    let mut folder = dir.clone();
-    while let Some(name) = names.next()
-        && names.peek().is_some()
-        && folders.len() < 2
-    {
-        folder = folder.join(name);
-        folders.push(folder.clone());
-    }
-    folders
+    let path = path.as_bytes();
+    let ends = (path.len() - rest.len()..path.len()).filter(|at| path[*at] == b'/');
+    ends.take(2).map(|end| RepoPath::new(&path[..end])).collect()
 }
 
 /// The skill folders among the files of a revision: directly in one of `dirs`, or in a group there.
@@ -152,7 +144,6 @@ pub(crate) fn skill_folders(files: &[TreeFile], dirs: &[RepoPath]) -> Vec<RepoPa
         .collect()
 }
 
-/// Every folder where a skill could be, whether it is one or not.
 pub(crate) fn possible_skills(files: &[TreeFile], dirs: &[RepoPath]) -> BTreeSet<RepoPath> {
     files.iter().flat_map(|file| dirs.iter().flat_map(|dir| two_levels(&file.path, dir))).collect()
 }
@@ -208,32 +199,27 @@ pub(crate) fn sort_changes(
     now: SystemTime,
 ) -> Result<Pending, ScopeError> {
     let mut pending = Pending::default();
-    let mut skills: BTreeMap<&RepoPath, Vec<&LocalChange>> = BTreeMap::new();
-    let mut marks: BTreeMap<&RepoPath, Vec<&LocalChange>> = BTreeMap::new();
+    let mut groups: BTreeMap<(bool, &RepoPath), Vec<&LocalChange>> = BTreeMap::new();
     for change in changes {
-        if let Some(skill) = scope.skill_of(&change.path) {
-            skills.entry(skill).or_default().push(change);
-        } else if let Some(mark) = scope.mark_of(&change.path) {
-            marks.entry(mark).or_default().push(change);
+        let skill = scope.skill_of(&change.path);
+        if let Some(owner) = skill.or_else(|| scope.mark_of(&change.path)) {
+            groups.entry((skill.is_some(), owner)).or_default().push(change);
         } else {
             pending.waiting.push(Waiting { path: change.path.clone(), why: Why::OutsideSkills });
         }
     }
-    for (groups, ready, are_skills) in
-        [(marks, &mut pending.marks, false), (skills, &mut pending.skills, true)]
-    {
-        for (path, changes) in groups {
-            let why = if are_skills && scope.copied.contains(path.name()) {
-                Some(Why::CopiedSkill)
-            } else {
-                waits(&path.local(root), &changes, now)?
-            };
-            match why {
-                None => ready.push(path.clone()),
-                Some(why) => pending
-                    .waiting
-                    .extend(changes.iter().map(|c| Waiting { path: c.path.clone(), why })),
-            }
+    for ((is_skill, path), changes) in groups {
+        let why = if is_skill && scope.copied.contains(path.name()) {
+            Some(Why::CopiedSkill)
+        } else {
+            waits(&path.local(root), &changes, now)?
+        };
+        match why {
+            None if is_skill => pending.skills.push(path.clone()),
+            None => pending.marks.push(path.clone()),
+            Some(why) => pending
+                .waiting
+                .extend(changes.iter().map(|c| Waiting { path: c.path.clone(), why })),
         }
     }
     Ok(pending)

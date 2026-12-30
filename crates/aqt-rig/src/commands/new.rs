@@ -9,7 +9,7 @@ use rig_native::joined;
 use rig_native::links::clean;
 use serde::Serialize;
 
-use crate::agent_skill::{self, Installed, global_folders, install_global, version_tag};
+use crate::agent_skill::{Installed, global_folders, install_global, install_local};
 use crate::command::{Command, Operands};
 use crate::commands::skill::tell_installed;
 use crate::editor;
@@ -60,8 +60,7 @@ impl Command for New {
     const OPERANDS: Operands = Operands::AtMost(1);
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
-        let release = session.release();
-        let mut choices = self.choices(release.clone()).map_err(Failure::usage)?;
+        let mut choices = self.choices(session.release()).map_err(Failure::usage)?;
         let remembered = Remembered::load(&session.home)?;
         let folder = match operands.first() {
             Some(named) => clean(&session.absolute(&expand_home(Path::new(named), &session.home))),
@@ -75,23 +74,17 @@ impl Command for New {
         let _held =
             (choices.skill == SkillPlace::Global).then(|| session.lock_skills()).transpose()?;
         let building = Building::start(&folder, &choices).map_err(Failure::new)?;
+        let (mut skills, mut stop) = (Vec::new(), None);
+        if choices.skill == SkillPlace::Local {
+            let installed = install_local(building.path(), SKILLS, choices.release.as_ref());
+            skills.push(installed.map_err(Failure::new)?);
+        }
         let (branch, config) = build(session, &building)?;
         building.finish().map_err(Failure::new)?;
 
-        let mut skills = Vec::new();
-        let mut stop = None;
-        match choices.skill {
-            SkillPlace::Local => skills.push(Installed {
-                shown: format!("{SKILLS}/{}", agent_skill::NAME),
-                outcome: agent_skill::Outcome::Installed,
-                previous: None,
-                version: version_tag(release.as_ref()),
-            }),
-            SkillPlace::Global => {
-                let ended = install_global(&session.home, release.as_ref(), &mut skills);
-                stop = ended.err().map(Failure::new);
-            }
-            SkillPlace::None => {}
+        if choices.skill == SkillPlace::Global {
+            let ended = install_global(&session.home, choices.release.as_ref(), &mut skills);
+            stop = ended.err().map(Failure::new);
         }
         let next =
             NextSteps::of(session, &folder, other_profile(&remembered, &config, session.os()));
@@ -103,7 +96,7 @@ impl Command for New {
 /// repo that does not build is never moved into place.
 fn build(session: &Session<'_>, building: &Building) -> Result<(String, Config), Failure> {
     let (rig, problems) = Rig::load(building.path());
-    problems.or(rig.clone())?;
+    problems.or(())?;
     let named_by = NamedBy::Flag;
     let repo = Repo { path: building.path().into(), named_by, skipped: None };
     let place = session.place(repo);
@@ -162,7 +155,6 @@ impl New {
         })
     }
 
-    /// Asks at a terminal for what no flag says.
     fn ask(&self, session: &mut Session<'_>, choices: &mut Choices) -> Result<(), Failure> {
         let Some(person) = &mut session.machine.terminal else { return Ok(()) };
         if self.agents.is_none() {
@@ -216,7 +208,6 @@ impl New {
     }
 }
 
-/// The profile this machine takes in place of the one it remembers.
 struct OtherProfile {
     remembered: String,
     default: String,

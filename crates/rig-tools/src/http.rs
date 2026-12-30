@@ -69,7 +69,6 @@ pub enum FetchError {
 }
 
 impl FetchError {
-    /// Whether a server answered that it has nothing at the address.
     pub fn is_not_there(&self) -> bool {
         matches!(self, Self::Status { status: StatusCode::NOT_FOUND, .. })
     }

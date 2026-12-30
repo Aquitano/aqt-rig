@@ -33,7 +33,6 @@ export type Issue = {
   go: () => void;
 };
 
-/** What is wrong with the router, or null. */
 function routerIssue({ router, traffic }: Hub["sources"], { tone, state }: ReturnType<typeof routerHealth>) {
   if (router?.error) {
     return router.error;

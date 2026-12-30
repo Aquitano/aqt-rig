@@ -84,7 +84,6 @@ fn real_git(before: &str) -> String {
     format!("PATH='{path}'; export PATH\n{before}\nexec '{}' \"$@\"", installed_git().display())
 }
 
-/// A repo with `rig.yaml` and `rig.ts` in one commit.
 fn committed(repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     fs::write(repo.join("rig.yaml"), "").unwrap();
@@ -102,8 +101,7 @@ fn committed(repo: &Path) {
     }
 }
 
-/// An earlier release cloned in `<name>/clone` and removed what was there, also the repo it was told to
-/// clone, with the files that no commit has.
+/// The repo and a link have names like the folder that init clones in, so a cleanup by name would take them.
 #[test]
 fn a_clone_removes_nothing_that_it_did_not_make() {
     for (fails, is_alone) in [(false, true), (true, true), (false, false), (true, false)] {

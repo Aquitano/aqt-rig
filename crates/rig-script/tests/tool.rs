@@ -32,7 +32,6 @@ fn step_for(os: &str, tool: &str) -> Value {
     plan["profiles"]["host"]["calls"][0].clone()
 }
 
-/// Runs the command with nothing on its path but `programs`.
 #[cfg(unix)]
 fn install(step: &Value, programs: &Path) -> (Option<i32>, String, String) {
     let ended = Command::new("/bin/sh")

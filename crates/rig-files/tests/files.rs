@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use common::{Declared, NOTE, Run, SETTINGS, put};
 use rig_domain::Kept;
 use rig_files::{
-    Addresses, Consent, Difference, Effect, FileError, Held, Outcome, Point, SettingsError, State,
-    TargetFile,
+    Addresses, AfterRelease, Consent, Difference, Effect, FileError, Held, Outcome, Point,
+    SettingsError, State, TargetFile,
 };
 use rig_native::atomic::write_private;
 use rig_native::records::{LinkRecord, StateError};
@@ -46,7 +46,6 @@ fn settings(run: &Run, doc: Json) -> Run {
     run.declaring("json", SETTINGS, doc)
 }
 
-/// Applies the one file of a run and calls `meanwhile` at each point.
 fn apply(run: &Run, meanwhile: &mut dyn FnMut(Point)) -> Outcome {
     run.on_files(|files, declared| files.decide(&declared[0]).apply(meanwhile))
 }
@@ -280,13 +279,11 @@ fn a_yes_covers_only_what_it_was_given_for() {
     put(&machine.settings, "{\"model\": \"mine\"}");
     settings(&machine.run, json!({"model": "opus"})).on_files(|mut files, declared| {
         files.consent = Consent::to(files.questions(declared));
-        assert_eq!(
-            files.decide(&declared[0]).outcome().addresses.effects(),
-            [Effect::Wrote { reset: false }]
-        );
+        let effects =
+            || files.preview(&declared[0], &mut AfterRelease::default()).addresses.effects();
+        assert_eq!(effects(), [Effect::Wrote { reset: false }]);
         put(&machine.settings, "{\"model\": \"newer\"}");
-        let kept = [Effect::Kept(Kept::InTheWay)];
-        assert_eq!(files.decide(&declared[0]).outcome().addresses.effects(), kept);
+        assert_eq!(effects(), [Effect::Kept(Kept::InTheWay)]);
     });
 
     put(&machine.note.join("kept"), "the owner's");
@@ -361,9 +358,8 @@ fn an_error_of_writing_a_secret_into_a_file_names_no_key() {
 
 #[test]
 fn a_secret_found_as_declared_stays_hidden_once_its_line_is_gone() {
-    let with_token = |run: Run| {
-        let mut run = run;
-        run.values.insert("TOKEN".into(), "hunter2".into());
+    let with_token = |mut run: Run| {
+        run.raw.insert("TOKEN".into(), json!("hunter2"));
         run.sensitive = vec!["TOKEN".into()];
         run
     };

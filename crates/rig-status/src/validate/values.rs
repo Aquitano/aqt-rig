@@ -6,9 +6,7 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 use rig_config::{Call, Exposed, Plan, Reference, Site, suggest};
-use rig_tools::{
-    Cause, Item, LOCAL, SCHEMA, Tool, Tools, Unread, declare_hint, or_pin, profile_header,
-};
+use rig_tools::{Cause, Item, LOCAL, SCHEMA, Tools, Unread, declare_hint, or_pin, profile_header};
 
 use super::{CheckError, Problem};
 
@@ -61,14 +59,11 @@ pub struct Checked {
 /// Runs Varlock once, as apply does, and checks what it gives against what the calls read. A value
 /// that this machine has not set yet is no problem of the repo.
 pub fn check(tools: &Tools<'_>, plans: &Plans) -> io::Result<Checked> {
-    let mut used: Vec<String> = Vec::new();
-    for plan in plans.values() {
-        used.extend(plan.values());
-    }
+    let used: Vec<_> = plans.values().flat_map(Plan::values).collect();
     let items = match tools.load(&used)? {
         None => BTreeMap::new(),
         Some(Ok(loaded)) => loaded.items,
-        Some(Err(unread)) => return Ok(why_unread(tools, &unread)),
+        Some(Err(unread)) => return Ok(why_unread(&unread)),
     };
     let repo = &tools.place().repo.path;
     let mut problems: Vec<_> =
@@ -78,7 +73,7 @@ pub fn check(tools: &Tools<'_>, plans: &Plans) -> io::Result<Checked> {
     Ok(Checked { problems, unread: None })
 }
 
-fn why_unread(tools: &Tools<'_>, unread: &Unread) -> Checked {
+fn why_unread(unread: &Unread) -> Checked {
     let unchecked = "so the values and the names rig.ts reads went unchecked";
     let note = |note| Checked { problems: Vec::new(), unread: Some(note) };
     let file = match unread {
@@ -87,9 +82,9 @@ fn why_unread(tools: &Tools<'_>, unread: &Unread) -> Checked {
             let hint = hint.as_ref().map(|hint| format!("; {hint}")).unwrap_or_default();
             return note(format!("varlock is not on the tool path, {unchecked}{hint}"));
         }
-        Unread::NoMiseVersion { .. } => {
+        Unread::NoMiseVersion { hint } => {
             let how = or_pin(
-                tools.install_hint(Tool::Varlock).as_deref(),
+                hint.as_deref(),
                 "with mise use, globally with -g or in a mise file in the repo",
             );
             return note(format!(

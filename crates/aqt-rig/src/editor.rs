@@ -166,7 +166,6 @@ pub fn generate_in(place: &Place, folder: &str, output: &str) -> Result<String, 
     })
 }
 
-/// Fails when a folder of the repo is a link that leads out of it.
 fn inside(repo: &Path, folder: &str) -> Result<(), EditorError> {
     let failed = |source| EditorError::Write { file: folder.into(), source };
     let root = links::resolve(repo).map_err(failed)?;
@@ -178,7 +177,6 @@ fn inside(repo: &Path, folder: &str) -> Result<(), EditorError> {
     }
 }
 
-/// Writes a file of the repo when its text differs, through a file beside it that is renamed.
 fn write(repo: &Path, name: &str, text: &str) -> Result<(), EditorError> {
     let path = repo.join(name);
     let is_file = path.symlink_metadata().is_ok_and(|found| found.is_file());

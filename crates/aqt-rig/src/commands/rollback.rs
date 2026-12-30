@@ -136,7 +136,7 @@ fn apply_historical(
         if let Some(stopped @ Stopped::WorkerPolicy(_)) = &report.stopped {
             return Err(Failure::from(stopped).ending(Exit::NeedsYou));
         }
-        Ok(Applied::new(session, &place, report, false))
+        Ok(Applied::new(session, place, report, false))
     });
     let done = match &applied {
         Ok(Applied { report, .. })
@@ -160,7 +160,6 @@ fn apply_historical(
 /// What the rollback did to this machine before it stopped.
 pub const NOTHING: &str = "nothing was applied";
 
-/// Where the checkout of a rollback is.
 pub enum Whereabouts {
     Branch,
     /// Detached at the target.
@@ -505,7 +504,6 @@ impl Preview {
         }
     }
 
-    /// What the checkout declares now for the profile of this machine.
     fn now(found: &Checkout, session: &Session<'_>) -> Result<Declared, Failure> {
         let config = session.read_config(&found.repo.path)?;
         let choice = config.choose_profile(&found.remembered, session.os())?;
@@ -513,7 +511,6 @@ impl Preview {
         Ok(Declared::of(&config, &choice.profile)?)
     }
 
-    /// What the revision of the run asks of this machine for its profile.
     fn target(
         run: &Run,
         found: &Checkout,
@@ -554,7 +551,6 @@ impl Preview {
     }
 }
 
-/// What a revision declares for a profile.
 struct Declared {
     plan: ProfilePlan,
     /// Its links, those of skills among them.
@@ -630,7 +626,6 @@ fn touched_policies(
     touched.map_err(Failure::new)
 }
 
-/// The names of the steps that only one plan has or that differ.
 fn different_steps(now: &ProfilePlan, target: &ProfilePlan) -> BTreeSet<String> {
     let steps = |plan: &ProfilePlan| -> BTreeSet<(String, String)> {
         let steps = plan.calls.iter().filter(|call| call.kind == PlannedKind::Step);

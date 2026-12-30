@@ -1,7 +1,6 @@
 //! Installs the extensions of the commit a checkout is on and runs them after a run. An extension
 //! observes: it reads the status on its standard input, and nothing it does changes the run.
 
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -90,7 +89,6 @@ fn is_name(name: &str) -> bool {
     name.bytes().next().is_some_and(plain) && name.bytes().all(|b| plain(b) || b == b'-')
 }
 
-/// Whether the commit that `repo` is on has an extension.
 pub fn has_extension(repo: &Path) -> Result<bool> {
     let failed = |source| ExtensionError::Read { repo: repo.into(), source };
     let Some((commits, head)) = Commits::checked_out(repo).map_err(failed)? else {
@@ -169,6 +167,9 @@ pub fn install_extensions(
 
 /// The editor helper can summarize a whole folder, hiding extra entry points.
 fn only_installed_files(install: &Path, entries: &[Entry]) -> io::Result<bool> {
+    if !fs::symlink_metadata(install)?.is_dir() {
+        return Ok(false);
+    }
     let mut want: BTreeSet<_> = entries.iter().map(|e| e.path.local(install)).collect();
     want.insert(install.join(HELPER));
     let mut folders = vec![install.to_owned()];
@@ -195,16 +196,9 @@ fn holds(install: &Path, entries: &[Entry]) -> bool {
     }) && only_installed_files(install, entries).unwrap_or(false)
 }
 
-/// Reads a file of an install, and whether it is executable. An install has no links, so one on the way is
-/// an error.
+/// Reads a file of an install, and whether it is executable.
 fn read_installed(install: &Path, file: &RepoPath) -> io::Result<(Vec<u8>, bool)> {
     let path = file.local(install);
-    let folders = path.ancestors().skip(1).take_while(|folder| folder.starts_with(install));
-    for folder in folders {
-        if !fs::symlink_metadata(folder)?.is_dir() {
-            return Err(ErrorKind::NotADirectory.into());
-        }
-    }
     let info = fs::symlink_metadata(&path)?;
     if !info.is_file() {
         return Err(ErrorKind::InvalidInput.into());
@@ -277,7 +271,6 @@ fn remove_others(at: &Path, install: &str) -> Result<()> {
     result
 }
 
-/// Where the node is looked for that extensions run with.
 pub struct NodeSearch<'a> {
     pub programs: &'a dyn Programs,
     pub folder: &'a StateFolder,
@@ -301,7 +294,6 @@ pub enum NodeError {
     Io { path: PathBuf, source: io::Error },
 }
 
-/// Why the node of the tool path runs no extension.
 #[derive(Debug, thiserror::Error)]
 pub enum NoNode {
     #[error("; found none")]
@@ -356,18 +348,16 @@ impl NodeSearch<'_> {
     }
 }
 
-/// Whether the version that `node --version` prints runs `.ts` files.
 fn runs_typescript(version: &str) -> bool {
     let parts = version.strip_prefix('v').unwrap_or(version).split('.').map(str::parse::<u32>);
     let Ok(parts) = parts.collect::<Result<Vec<_>, _>>() else { return false };
     match parts[..] {
         [23, minor, _] => minor >= 6,
-        [major, minor, _] => (major, minor).cmp(&(22, 18)) != Ordering::Less,
+        [major, minor, _] => (major, minor) >= (22, 18),
         _ => false,
     }
 }
 
-/// What the installed extensions run with.
 pub struct ExtensionRun<'a> {
     pub node: NodeSearch<'a>,
     /// The commands the run was, in order. A sync that also upgraded was two.
@@ -375,7 +365,6 @@ pub struct ExtensionRun<'a> {
     /// What `status --json` prints.
     pub status: &'a [u8],
     pub now: &'a dyn Fn() -> Moment,
-    /// Gets what the extensions print.
     pub output: Watch,
 }
 
@@ -456,15 +445,10 @@ fn names_in(at: &Path) -> Result<Vec<String>> {
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(at).map_err(failed)? {
         let entry = entry.map_err(failed)?;
-        let is_folder = entry.file_type().map_err(failed)?.is_dir();
-        let has_entry = || {
-            let entry = fs::symlink_metadata(entry.path().join(ENTRY));
-            entry.is_ok_and(|entry| entry.is_file())
-        };
+        let has_entry = fs::symlink_metadata(entry.path().join(ENTRY)).is_ok_and(|e| e.is_file());
         if let Ok(name) = entry.file_name().into_string()
             && is_name(&name)
-            && is_folder
-            && has_entry()
+            && has_entry
         {
             names.insert(name);
         }

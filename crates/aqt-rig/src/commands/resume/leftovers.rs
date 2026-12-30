@@ -6,7 +6,6 @@ use std::path::Path;
 use rig_config::shell_word;
 use rig_sync::{AtHead, Flagged, Git, GitError, LocalChange, RepoPath, Revision, SyncSource};
 
-/// What stands in the checkout at a path.
 enum Standing {
     Nothing,
     /// A file or a link.

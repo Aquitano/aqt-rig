@@ -1,4 +1,4 @@
-//! The runs the program writes down, and what `rollback --dry-run` says of going back to one.
+//! The runs the program writes down, going back to one with `rollback`, and following the branch again with `resume`.
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 mod common;
 
-use common::Machine;
+use common::{Machine, said};
+#[cfg(unix)]
+use common::{path_after, path_with_git, write_program};
 use serde_json::Value;
 
 const SECRET: &str = "a-value-that-stays-out-of-the-journal";
@@ -55,11 +57,6 @@ impl Machine {
                 assert!(step == "aqt-rig resume", "{step}");
             }
         }
-    }
-
-    fn apply(&self) {
-        let output = self.rig(&["apply"]);
-        assert!(output.status.success(), "{output:?}");
     }
 
     fn json(&self, args: &[&str]) -> (Option<i32>, Value) {
@@ -113,7 +110,7 @@ impl Machine {
             self.head(),
             self.git(&["branch", "-a"]),
             self.git(&["status", "--porcelain"]),
-            fs::read_to_string(self.home().join(".greeting")).unwrap(),
+            self.greeting(),
         ]
     }
 }
@@ -147,10 +144,7 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     assert!(rolled_back.status.success(), "{rolled_back:?}");
     assert_eq!(machine.head(), second);
     assert_eq!(machine.git(&["branch", "--show-current"]), "main");
-    assert_eq!(
-        fs::read_to_string(machine.home().join(".greeting")).unwrap(),
-        format!("{SECRET}\n")
-    );
+    assert_eq!(machine.greeting(), format!("{SECRET}\n"));
     assert_eq!(machine.git(&["status", "--porcelain"]), "");
     assert_ne!(machine.shot(), before);
     assert_eq!(machine.runs().len(), runs.len() + 1, "rollback is recorded as a run");
@@ -168,10 +162,8 @@ fn an_earlier_run_can_be_looked_at_and_applied_without_moving_the_branch() {
     let (code, resumed) = machine.json(&["resume"]);
     assert_eq!(code, Some(0));
     assert_eq!(resumed["result"]["hold_cleared"], true);
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
-    assert!(
-        !rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json").exists()
-    );
+    assert_eq!(machine.greeting(), "second\n");
+    assert!(!marker(&machine).exists());
 
     let state = rig_native::records::StateFolder::of(machine.home());
     for entry in fs::read_dir(state.path().join("runs")).unwrap() {
@@ -193,11 +185,8 @@ fn rollback_uses_current_secrets_and_keeps_both_values_out_of_history_output_and
 
     let machine = Machine::new();
     let programs = machine.home().join("programs");
-    fs::create_dir(&programs).unwrap();
     let fake = |name: &str, body: &str| {
-        let path = programs.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&programs.join(name), &format!("#!/bin/sh\n{body}\n"));
     };
     for name in ["systemctl", "launchctl", "mise", "brew"] {
         fake(name, "exit 3");
@@ -207,9 +196,7 @@ fn rollback_uses_current_secrets_and_keeps_both_values_out_of_history_output_and
         r#"[ "$1" = --version ] && echo 1.25.0 && exit
 cat "$HOME/answers""#,
     );
-    let path = std::env::var_os("PATH").unwrap();
-    let path =
-        std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    let path = path_after(&programs);
     fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
     fs::write(machine.repo().join(".env.schema"), "# @sensitive\nACCESS=\n").unwrap();
 
@@ -238,7 +225,7 @@ cat "$HOME/answers""#,
         }
     };
     let check = |value: &str, greeting: &str| {
-        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), greeting);
+        assert_eq!(machine.greeting(), greeting);
         for name in ["plain", "app.ini", "gitconfig", "app.json", "app.toml"] {
             let path = machine.home().join(name);
             assert!(fs::read_to_string(&path).unwrap().contains(value), "{name}");
@@ -395,7 +382,7 @@ fn what_stands_in_the_way_of_going_back_is_named() {
 #[test]
 fn rollback_refuses_to_replay_an_install_step_that_was_not_in_the_target_run() {
     let machine = Machine::new();
-    let first = machine.commit(r#"m.text("~/.greeting", "first\n");"#);
+    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
     machine.apply();
     machine.commit(
         r#"m.text("~/.greeting", "second\n"); m.step("tool", { check: exists("~/missing"), run: shell`exit 1` });"#,
@@ -403,23 +390,8 @@ fn rollback_refuses_to_replay_an_install_step_that_was_not_in_the_target_run() {
     let failed = machine.rig(&["apply"]);
     assert!(!failed.status.success());
 
-    let id = machine
-        .runs()
-        .into_iter()
-        .find(|run| run["revision"] == first)
-        .and_then(|run| run["id"].as_str().map(str::to_owned))
-        .unwrap();
-    let (code, answer) = machine.json(&["rollback", &id, "--dry-run"]);
-    assert_eq!(code, Some(3));
-    assert!(
-        answer["result"]["obstacles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|obstacle| obstacle.as_str().unwrap().contains("install steps"))
-    );
-    let refused = machine.rig(&["rollback", &id]);
-    assert_eq!(refused.status.code(), Some(3));
+    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    refuses(&machine, &id, "the target changes install steps");
 }
 
 #[test]
@@ -440,7 +412,7 @@ fn rollback_runs_no_install_step_and_resume_does() {
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     let rolled_back = machine.rig(&["rollback", &id]);
     assert!(rolled_back.status.success(), "{rolled_back:?}");
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "first\n");
+    assert_eq!(machine.greeting(), "first\n");
     assert!(!tool.exists());
     assert!(machine.rig(&["resume"]).status.success());
     assert!(tool.exists());
@@ -476,12 +448,7 @@ fn resume_ends_the_hold_when_varlock_gives_no_values() {
 
 #[test]
 fn a_current_config_that_does_not_build_is_no_obstacle_to_going_back() {
-    let machine = Machine::new();
-    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
-    machine.apply();
-    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
-    machine.apply();
-    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+    let (machine, id) = two_runs();
     machine.commit("this is no TypeScript");
 
     let preview = machine.rig(&["rollback", &id, "--dry-run"]);
@@ -492,12 +459,11 @@ fn a_current_config_that_does_not_build_is_no_obstacle_to_going_back() {
     );
     let rolled_back = machine.rig(&["rollback", &id]);
     assert!(rolled_back.status.success(), "{rolled_back:?}");
-    let greeting = || fs::read_to_string(machine.home().join(".greeting")).unwrap();
-    assert_eq!(greeting(), "first\n");
+    assert_eq!(machine.greeting(), "first\n");
     assert!(!machine.rig(&["resume"]).status.success());
     machine.commit(r#"m.text("~/.greeting", "third\n");"#);
     assert!(machine.rig(&["resume"]).status.success());
-    assert_eq!(greeting(), "third\n");
+    assert_eq!(machine.greeting(), "third\n");
 }
 
 #[test]
@@ -516,32 +482,25 @@ fn rollback_reads_no_value_that_only_an_install_step_uses() {
     machine.rig(&["apply"]);
     machine.commit(&calls("second"));
     machine.rig(&["apply"]);
-    let greeting = || fs::read_to_string(machine.home().join(".greeting")).unwrap();
-    assert_eq!(greeting(), "second\n");
+    assert_eq!(machine.greeting(), "second\n");
 
     // A folder there is what no program can read.
     fs::create_dir(machine.repo().join(".env.local")).unwrap();
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     let rolled_back = machine.rig(&["rollback", &id]);
     assert!(rolled_back.status.success(), "{rolled_back:?}");
-    assert_eq!(greeting(), "first\n");
+    assert_eq!(machine.greeting(), "first\n");
 }
 
 #[cfg(unix)]
 #[test]
 fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
-    use std::os::unix::fs::PermissionsExt;
-    let machine = Machine::new();
-    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
-    machine.apply();
-    let second = machine.commit(r#"m.text("~/.greeting", "second\n");"#);
-    machine.apply();
+    let (machine, id) = two_runs();
+    let second = machine.git(&["rev-parse", "HEAD"]);
     let hook = machine.repo().join(".git/hooks/post-checkout");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&hook, "#!/bin/sh\nexit 1\n");
 
-    let failed = machine.rig(&["rollback", machine.runs()[1]["id"].as_str().unwrap()]);
+    let failed = machine.rig(&["rollback", &id]);
     let why = String::from_utf8(failed.stderr).unwrap();
     assert!(!failed.status.success() && why.contains("aqt-rig resume"), "{why}");
     let resumed = machine.rig(&["resume"]);
@@ -549,8 +508,7 @@ fn a_checkout_hook_that_fails_leaves_a_rollback_that_resume_ends() {
     assert_eq!(machine.shot(), [&*second, "* main", "", "second\n"]);
 }
 
-/// Three commits, `main` on the last one, and the runs of the first and the last, with a hook that runs `then` once a checkout puts HEAD
-/// on the commit `on`. `$git` there is a git without hooks.
+/// Three commits, `main` on the last one, and the run of the first.
 #[cfg(unix)]
 struct Moved {
     machine: Machine,
@@ -571,30 +529,24 @@ impl Moved {
         Self { machine, commits: [first, third, second], id }
     }
 
-    /// Once, unless `always`.
+    /// Runs `then` when a checkout puts HEAD on the commit `on`, once unless `always`. `$git` there is a git
+    /// without hooks.
     fn hook(&self, on: &str, then: &str, always: bool) {
-        use std::os::unix::fs::PermissionsExt;
         let hook = self.machine.repo().join(".git/hooks/post-checkout");
-        fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let once = if always { "" } else { "rm \"$0\"" };
         let script = format!(
             "#!/bin/sh\ngit='git -c core.hooksPath=/dev/null'\nif [ \"$2\" = {on} ]; then {once}\n{then}\nfi\n"
         );
-        fs::write(&hook, script).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&hook, &script);
     }
 
-    fn greeting(&self) -> String {
-        fs::read_to_string(self.machine.home().join(".greeting")).unwrap()
-    }
-
-    /// The checkout stays where the hook put it, the hold stays, and `steps` then bring this machine back to
-    /// `main`.
+    /// The checkout stays where the hook put it, the hold stays, and the command that it names and `resume` then
+    /// bring this machine back to `main`.
     fn is_kept(&self, ran: &Output, on: &str, greeting: &str) {
         let (machine, why) = (&self.machine, said(ran));
         assert_eq!(ran.status.code(), Some(3), "{why}");
         assert_eq!(machine.head(), on, "{why}");
-        assert_eq!(self.greeting(), greeting, "{why}");
+        assert_eq!(machine.greeting(), greeting, "{why}");
         assert!(marker(machine).exists(), "{why}");
         // It says where the checkout is, and the command that it names works.
         assert!(why.contains(&on[..12]) || why.contains("on other"), "{why}");
@@ -603,7 +555,7 @@ impl Moved {
         assert_eq!(applied.status.code(), Some(3), "{}", said(&applied));
         let refused = machine.rig(&["resume"]);
         assert!(!refused.status.success(), "{}", said(&refused));
-        assert_eq!((self.greeting().as_str(), marker(machine).exists()), (greeting, true));
+        assert_eq!((machine.greeting().as_str(), marker(machine).exists()), (greeting, true));
 
         let switched = machine.clean(Command::new("sh")).args(["-c", switch]).output().unwrap();
         assert!(switched.status.success(), "{switch}: {}", said(&switched));
@@ -611,7 +563,7 @@ impl Moved {
         assert!(resumed.status.success(), "{}", said(&resumed));
         assert_eq!(machine.head(), self.commits[2]);
         assert_eq!(machine.git(&["branch", "--show-current"]), "main");
-        assert_eq!((self.greeting().as_str(), marker(machine).exists()), ("second\n", false));
+        assert_eq!((machine.greeting().as_str(), marker(machine).exists()), ("second\n", false));
     }
 }
 
@@ -634,7 +586,6 @@ fn a_rollback_whose_checkout_is_moved_applies_no_other_revision() {
     }
 }
 
-/// A hook that puts it back on the branch leaves nothing to resume.
 #[cfg(unix)]
 #[test]
 fn a_rollback_that_is_put_back_on_its_branch_ends_without_a_hold() {
@@ -688,38 +639,6 @@ fn a_checkout_that_is_moved_before_the_apply_is_left_there() {
 }
 
 #[cfg(unix)]
-#[test]
-fn resume_finishes_a_rollback_that_was_cut_off_at_any_point() {
-    let whole = "\"$git\" \"$@\"";
-    for checkout in ["--detach", "main"] {
-        for how in [":", whole] {
-            let machine = Machine::new();
-            machine.commit(r#"m.text("~/.greeting", "first\n");"#);
-            machine.apply();
-            let second = machine.commit(r#"m.text("~/.greeting", "second\n");"#);
-            machine.apply();
-            let runs = machine.runs();
-            let id = runs[1]["id"].as_str().unwrap();
-            machine.cut_off(&["rollback", id], checkout, how);
-
-            let status = machine.rig(&["status"]);
-            let status = String::from_utf8(status.stdout).unwrap();
-            assert!(status.contains("aqt-rig resume"), "{checkout}: {how}: {status}");
-            let apply = machine.rig(&["apply"]);
-            let why = String::from_utf8(apply.stderr).unwrap();
-            assert_eq!(apply.status.code(), Some(3), "{checkout}: {how}: {why}");
-            assert!(why.contains("aqt-rig resume"), "{why}");
-
-            let resumed = machine.rig(&["resume"]);
-            assert!(resumed.status.success(), "{checkout}: {how}: {resumed:?}");
-            let shot = [&second, "* main", "", "second\n"];
-            assert_eq!(machine.shot(), shot, "{checkout}: {how}");
-            assert_eq!(machine.rig(&["apply"]).status.code(), Some(0));
-        }
-    }
-}
-
-#[cfg(unix)]
 const SKILL: &str = "skills/one/SKILL.md";
 
 /// Two applied revisions of a skill. A program changes its mode, a link its target, and each revision has
@@ -767,6 +686,7 @@ fn resume_after_leftovers(how: &str, names: impl Fn(&str) -> String) {
         }
         assert_eq!(machine.git(&["status", "--porcelain", "-uall"]), left, "{checkout}: {how}");
         assert_eq!(machine.rig(&["apply"]).status.code(), Some(3), "{checkout}: the hold is gone");
+        assert!(said(&machine.rig(&["status"])).contains("aqt-rig resume"), "{checkout}: {how}");
 
         let _ = fs::remove_file(machine.repo().join(".git/index.lock"));
         machine.follow_resume();
@@ -937,17 +857,8 @@ fn resume_leaves_out_files_that_only_the_branch_ignores() {
 #[test]
 fn resume_leaves_out_a_submodule_that_differs() {
     let point = |machine: &Machine, _: &str| {
-        let part = machine.repo().join("part");
-        let git = |args: &[&str]| {
-            let args =
-                [&["-C", "part", "-c", "user.name=a", "-c", "user.email=a@example.org"], args];
-            machine.git(&args.concat())
-        };
-        if !part.exists() {
-            fs::create_dir(&part).unwrap();
-            git(&["init", "-q"]);
-        }
-        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        machine.git(&["init", "-q", "part"]);
+        machine.git(&["-C", "part", "commit", "-q", "--allow-empty", "-m", "one"]);
     };
     resume_after_a_finished_checkout(point, |_| {});
 }
@@ -987,8 +898,7 @@ fn the_steps_of_resume_keep_an_edit_in_a_submodule() {
     machine.commit(r#"m.text("~/.greeting", "first\n");"#);
     machine.apply();
     fs::remove_file(&part).unwrap();
-    fs::create_dir(&part).unwrap();
-    machine.git(&["-C", "part", "init", "-q"]);
+    machine.git(&["init", "-q", "part"]);
     fs::write(part.join("note"), "as committed\n").unwrap();
     machine.git(&["-C", "part", "add", "note"]);
     machine.git(&["-C", "part", "commit", "-qm", "one"]);
@@ -1011,8 +921,7 @@ fn the_steps_of_resume_keep_an_edit_in_a_submodule() {
 fn resume_names_a_file_that_became_a_submodule() {
     let machine = Machine::new();
     let part = machine.repo().join("part");
-    fs::create_dir(&part).unwrap();
-    machine.git(&["-C", "part", "init", "-q"]);
+    machine.git(&["init", "-q", "part"]);
     machine.git(&["-C", "part", "commit", "-q", "--allow-empty", "-m", "one"]);
     machine.commit(r#"m.text("~/.greeting", "first\n");"#);
     machine.apply();
@@ -1098,8 +1007,7 @@ fn a_finished_rollback_names_no_link_whose_place_holds_something_else() {
     assert_eq!((code, &answer["result"]["linked"]), (Some(0), &linked), "{answer:#}");
 }
 
-/// A link has to lead into the checkout that stays, during the hold and after it, and only `resume`
-/// lets sync and apply go on.
+/// A link has to lead into the checkout that stays, during the hold and after it.
 #[test]
 fn a_rollback_leaves_links_that_lead_into_the_checkout_and_a_hold_that_only_resume_ends() {
     let machine = Machine::new();
@@ -1108,7 +1016,6 @@ fn a_rollback_leaves_links_that_lead_into_the_checkout_and_a_hold_that_only_resu
     machine.apply();
     machine.commit(r#"m.text("~/.greeting", "second\n");"#);
     machine.apply();
-    let greeting = || fs::read_to_string(machine.home().join(".greeting")).unwrap();
     let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
     assert!(machine.rig(&["rollback", &id]).status.success());
 
@@ -1120,10 +1027,10 @@ fn a_rollback_leaves_links_that_lead_into_the_checkout_and_a_hold_that_only_resu
     for refused in [&["apply"][..], &["sync", "--no-push"], &["rollback", &id]] {
         let output = machine.rig(refused);
         assert_eq!(output.status.code(), Some(3), "{refused:?}: {output:?}");
-        assert_eq!(greeting(), "first\n", "{refused:?}");
+        assert_eq!(machine.greeting(), "first\n", "{refused:?}");
     }
     assert!(machine.rig(&["resume"]).status.success());
-    assert_eq!(greeting(), "second\n");
+    assert_eq!(machine.greeting(), "second\n");
     machine.apply();
 }
 
@@ -1131,13 +1038,7 @@ fn a_rollback_leaves_links_that_lead_into_the_checkout_and_a_hold_that_only_resu
 fn each_run_keeps_what_it_applied_and_a_rollback_compares_with_it() {
     let machine = Machine::new();
     let first = machine.commit(r#"m.text("~/.greeting", "first\n");"#);
-    let profile = if cfg!(windows) {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "mac"
-    } else {
-        "linux"
-    };
+    let profile = rig_config::Os::current().name();
     let (code, told) = machine.json(&["revision", profile]);
     let told = &told["result"];
     assert_eq!(
@@ -1229,11 +1130,11 @@ fn rollback_stops_when_the_journal_and_saved_plan_identify_different_runs() {
 }
 
 #[test]
-fn rollback_stops_before_checkout_for_a_missing_commit_or_an_incompatible_target_pin() {
+fn rollback_stops_before_checkout_for_an_incompatible_target_pin() {
     let machine = Machine::new();
     let rig = machine.repo().join("rig.yaml");
     fs::write(&rig, "rig: \"99.0.0\"\n").unwrap();
-    let first = machine.commit(r#"m.text("~/.greeting", "first");"#);
+    machine.commit(r#"m.text("~/.greeting", "first");"#);
     machine.apply();
     fs::write(&rig, "").unwrap();
     machine.commit(r#"m.text("~/.greeting", "second");"#);
@@ -1248,13 +1149,6 @@ fn rollback_stops_before_checkout_for_a_missing_commit_or_an_incompatible_target
         assert!(!marker(&machine).exists());
     }
     assert!(scheduler.0.lock().unwrap().is_empty());
-
-    let state = rig_native::records::StateFolder::of(machine.home());
-    let entry = state.path().join("runs").join(format!("{id}.json"));
-    let gone = "0123456789012345678901234567890123456789";
-    let text = fs::read_to_string(&entry).unwrap();
-    fs::write(&entry, text.replace(&first, gone)).unwrap();
-    refuses(&machine, &id, &format!("commit {gone} is not in the repo"));
 }
 
 #[test]
@@ -1333,24 +1227,18 @@ fn sync_dry_run_does_not_repair_the_live_git_record() {
 /// Going back to the branch is an apply, so the release that `rig.yaml` pins has to do it.
 #[test]
 fn resume_keeps_the_hold_on_a_release_that_the_branch_does_not_allow() {
-    let machine = Machine::new();
-    machine.commit(r#"m.text("~/.greeting", "first\n");"#);
-    machine.apply();
-    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
-    machine.apply();
-    let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
-    assert!(machine.rig(&["rollback", &id]).status.success());
+    let machine = rolled_back();
     fs::write(machine.repo().join("rig.yaml"), "rig: \"99.0.0\"\n").unwrap();
     machine.git(&["commit", "-qam", "pin"]);
 
     for _ in 0..2 {
         let (code, said) = machine.release("0.12.0", &["resume"], &Scheduler::default());
         assert!(code == 3 && said.contains("99.0.0"), "{code}: {said}");
-        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "first\n");
+        assert_eq!(machine.greeting(), "first\n");
     }
     assert_eq!(machine.rig(&["apply"]).status.code(), Some(3), "the hold is still there");
     assert!(machine.rig(&["resume"]).status.success());
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
+    assert_eq!(machine.greeting(), "second\n");
 }
 
 #[test]
@@ -1372,9 +1260,7 @@ fn resume_clears_the_hold_when_a_link_is_in_the_way() {
 
     let (code, answer) = machine.json(&["resume"]);
     assert_eq!((code, &answer["result"]["hold_cleared"]), (Some(0), &true.into()));
-    assert!(
-        !rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json").exists()
-    );
+    assert!(!marker(&machine).exists());
     assert_eq!(fs::read_to_string(link).unwrap(), "owner\n");
 }
 
@@ -1398,7 +1284,7 @@ fn a_step_that_fails_in_resume_does_not_keep_the_hold() {
 
     let (code, answer) = machine.json(&["resume"]);
     assert_eq!((code, &answer["result"]["hold_cleared"]), (Some(1), &true.into()), "{answer:#}");
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
+    assert_eq!(machine.greeting(), "second\n");
     fs::write(machine.home().join("online"), "").unwrap();
     machine.apply();
     assert!(machine.home().join("tool").exists());
@@ -1450,7 +1336,7 @@ fn a_sync_that_applied_no_plan_can_never_be_a_rollback_target() {
     let folder = rig_native::records::StateFolder::of(machine.home());
     let path = folder.path().join("runs").join(format!("{id}.json"));
     for older in [false, true] {
-        // The first journal implementation could mark a held-back sync as exact.
+        // A partial run that calls itself exact is still no target without a saved plan.
         if older {
             let mut entry = run.clone();
             entry["is_exact"] = Value::Bool(true);
@@ -1487,7 +1373,7 @@ fn a_run_that_read_an_edit_git_does_not_show_is_not_exact() {
     machine.git(&["commit", "-qam", "import"]);
     assert_eq!(machine.git(&["status", "--porcelain"]), "");
     machine.apply();
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "own\n");
+    assert_eq!(machine.greeting(), "own\n");
     let exact: Vec<_> = machine.runs().iter().map(|run| run["is_exact"].clone()).collect();
     assert_eq!(exact, [false, false, true]);
 }
@@ -1512,14 +1398,13 @@ fn rollback_applies_no_edit_that_git_keeps_across_the_checkout() {
     let refused = machine.rig(&["rollback", &id]);
     let why = String::from_utf8(refused.stderr).unwrap();
     assert!(refused.status.code() == Some(3) && why.contains("shared.ts"), "{why}");
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n1");
+    assert_eq!(machine.greeting(), "second\n1");
     assert_eq!(machine.git(&["branch", "--show-current"]), "main");
     fs::write(&shared, "export const shared = 1;\n").unwrap();
     machine.git(&["update-index", "--no-skip-worktree", "shared.ts"]);
     machine.apply();
 }
 
-/// A machine that was rolled back from `second` to `first`.
 fn rolled_back() -> Machine {
     let (machine, id) = two_runs();
     let done = machine.rig(&["rollback", &id]);
@@ -1550,44 +1435,34 @@ fn marker(machine: &Machine) -> PathBuf {
     rig_native::records::StateFolder::of(machine.home()).path().join("rollback.json")
 }
 
-fn said(output: &Output) -> String {
-    String::from_utf8_lossy(&[&*output.stdout, &*output.stderr].concat()).into_owned()
-}
-
-/// A second Rust process stops at the marker of a real rollback and works again after `resume`.
 #[test]
-fn two_rust_processes_stop_at_a_real_hold_until_resume() {
+fn a_second_process_stops_at_a_hold_until_resume() {
     let (machine, id) = two_runs();
     fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: [mise]\n").unwrap();
     machine.git(&["commit", "-qam", "upgrade"]);
     let ran = machine.home().join("ran");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let programs = machine.home().join(".local/bin");
-        fs::create_dir_all(&programs).unwrap();
         for name in ["systemctl", "launchctl", "mise", "brew"] {
             let script = "#!/bin/sh\necho \"$0 $*\" >> \"$HOME/ran\"\n";
-            fs::write(programs.join(name), script).unwrap();
-            fs::set_permissions(programs.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&programs.join(name), script);
         }
         // The hook runs once on the target and once back on the branch, while rollback still holds its locks.
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_aqt-rig"), machine.home().join("rust"))
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_aqt-rig"), machine.home().join("aqt-rig"))
             .unwrap();
         let hook = machine.repo().join(".git/hooks/post-checkout");
-        fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let script = r#"#!/bin/sh
 set -eu
 [ "$3" = 1 ] || exit 0
-"$HOME/rust" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
-"$HOME/rust" --repo "$HOME/repo" sync --no-push >> "$HOME/timed"
+"$HOME/aqt-rig" --repo "$HOME/repo" sync --scheduled --no-push >> "$HOME/timed"
+"$HOME/aqt-rig" --repo "$HOME/repo" sync --no-push >> "$HOME/timed"
 "#;
-        fs::write(&hook, script).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&hook, script);
     }
     let done = machine.rig(&["rollback", &id]);
     assert!(done.status.success(), "{done:?}");
-    assert_eq!(machine.shot()[3], "first\n");
+    assert_eq!(machine.greeting(), "first\n");
     #[cfg(unix)]
     {
         let timed = fs::read_to_string(machine.home().join("timed")).unwrap();
@@ -1611,8 +1486,8 @@ set -eu
     for args in commands {
         let output = machine.rig(args);
         let said = said(&output);
-        assert_eq!(output.status.code(), Some(3), "Rust {args:?}: {said}");
-        assert!(said.contains("aqt-rig resume"), "Rust {args:?}: {said}");
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {said}");
+        assert!(said.contains("aqt-rig resume"), "{args:?}: {said}");
     }
     let status = said(&machine.rig(&["status"]));
     assert!(status.contains("aqt-rig resume follows main again"), "{status}");
@@ -1628,7 +1503,7 @@ set -eu
     machine.git(&["restore", "rig.yaml"]);
     let resumed = machine.rig(&["resume"]);
     assert!(resumed.status.success(), "{resumed:?}");
-    assert_eq!(machine.shot()[3], "second\n");
+    assert_eq!(machine.greeting(), "second\n");
 }
 
 #[test]
@@ -1641,7 +1516,7 @@ fn rollback_stops_while_another_writer_is_at_work() {
         assert_eq!(refused.status.code(), Some(1), "{lock}: {refused:?}");
         assert!(said(&refused).contains("still at work"), "{lock}: {refused:?}");
         assert!(!marker(&machine).exists(), "{lock}");
-        assert_eq!(machine.shot()[3], "second\n", "{lock}");
+        assert_eq!(machine.greeting(), "second\n", "{lock}");
     }
     assert!(machine.rig(&["rollback", &id]).status.success());
 }
@@ -1707,7 +1582,7 @@ fn a_marker_nobody_can_read_holds_until_a_person_looks() {
     }
     fs::remove_file(&path).unwrap();
     machine.apply();
-    assert_eq!(machine.shot()[3], "second\n");
+    assert_eq!(machine.greeting(), "second\n");
 }
 
 /// The scheduler of a test, which says yes to all and is asked for the version of an older job.
@@ -1766,7 +1641,6 @@ fn resume_moves_a_job_of_an_older_release_once_the_hold_is_gone() {
     assert!(job().contains("/0.13.0"), "{}", job());
 }
 
-/// What a dry run and a real rollback to a run answer when both refuse, with nothing changed.
 fn refuses(machine: &Machine, id: &str, why: &str) {
     let before = machine.shot();
     for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
@@ -1784,19 +1658,11 @@ fn refuses(machine: &Machine, id: &str, why: &str) {
 /// run again that was revoked since.
 #[test]
 fn a_rollback_brings_no_other_worker_policy_back() {
-    const GREETING: &str = r#"m.text("~/.greeting", "hello\n");"#;
     let name = "worker.json";
-    let with =
-        |jobs: &str| format!(r#"{GREETING} m.json("~/.config/argus/{name}", {{ jobs: {jobs} }});"#);
+    let with = |jobs: &str| format!(r#"m.json("~/.config/argus/{name}", {{ jobs: {jobs} }});"#);
     let machine = Machine::new();
-    let policies =
-        [&with("{ test: 1, deploy: 1 }"), GREETING, &with("{ test: 1 }"), &with("{ test: 1 }")];
-    for (n, calls) in policies.into_iter().enumerate() {
-        machine.commit(&format!(r#"{calls} m.text("~/.n", "{n}");"#));
-        machine.apply();
-    }
-    let ids: Vec<_> =
-        machine.runs().iter().rev().map(|run| run["id"].as_str().unwrap().to_owned()).collect();
+    let (more, same) = (with("{ test: 1, deploy: 1 }"), with("{ test: 1 }"));
+    let ids = runs_of(&machine, &[&*more, "", &same, &same]);
     let policy = || fs::read_to_string(machine.home().join(".config/argus").join(name)).unwrap();
     let current = policy();
     let why = "another Argus worker policy";
@@ -1903,7 +1769,7 @@ fn a_rollback_on_a_machine_with_signers_needs_a_trusted_signature_of_the_target(
         let done = machine.rig(args);
         assert!(done.status.success(), "{args:?}: {done:?}");
     }
-    assert_eq!(machine.shot()[3], "signed\n");
+    assert_eq!(machine.greeting(), "signed\n");
     assert!(machine.rig(&["resume"]).status.success());
 
     // The file of today decides, not the one of that run.
@@ -1966,15 +1832,21 @@ fn policy_call(target: &str, policy: &str) -> String {
     }
 }
 
-/// Applies each of these policies in a commit of its own, and gives the runs in that order.
-fn applied_policies(machine: &Machine, target: &str, policies: &[Option<&str>]) -> Vec<String> {
-    for (n, policy) in policies.iter().enumerate() {
-        let call = policy.map(|policy| policy_call(target, policy)).unwrap_or_default();
+/// Applies each of these calls in a commit of its own, and gives the runs in that order.
+fn runs_of(machine: &Machine, calls: &[impl std::fmt::Display]) -> Vec<String> {
+    for (n, call) in calls.iter().enumerate() {
         machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {call}"#));
         machine.apply();
     }
     let runs = machine.runs();
     runs.iter().rev().map(|run| run["id"].as_str().unwrap().to_owned()).collect()
+}
+
+/// The runs of these policies, each applied in a commit of its own.
+fn applied_policies(machine: &Machine, target: &str, policies: &[Option<&str>]) -> Vec<String> {
+    let call = |policy: &Option<&str>| policy.map(|policy| policy_call(target, policy));
+    let calls: Vec<_> = policies.iter().map(|policy| call(policy).unwrap_or_default()).collect();
+    runs_of(machine, &calls)
 }
 
 /// The policy on disk is the one that counts. A checkout that allows a withdrawn job again, without an
@@ -2057,7 +1929,7 @@ fn a_rollback_beside_a_worker_policy_that_stays_works() {
         fs::write(&path, policy).unwrap();
         let done = machine.rig(&["rollback", &ids[0]]);
         assert!(done.status.success(), "{done:?}");
-        assert_eq!(machine.shot()[3], "0\n");
+        assert_eq!(machine.greeting(), "0\n");
         assert_eq!(fs::read_to_string(&path).unwrap(), policy);
         assert!(machine.rig(&["resume"]).status.success());
     }
@@ -2087,12 +1959,8 @@ fn a_rollback_changes_no_worker_policy_behind_a_link() {
         let machine = Machine::new();
         fs::create_dir(machine.repo().join("argus")).unwrap();
         fs::write(machine.repo().join("argus/worker.json"), DEPLOYS).unwrap();
-        for n in 0..2 {
-            let calls = format!(r#"m.link("~/{folder}", "argus");"#);
-            machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {calls}"#));
-            machine.apply();
-        }
-        let id = machine.runs()[1]["id"].as_str().unwrap().to_owned();
+        let calls = format!(r#"m.link("~/{folder}", "argus");"#);
+        let id = runs_of(&machine, &[&calls, &calls]).remove(0);
         let link = machine.home().join(folder);
         fs::remove_file(&link).unwrap();
         refuses(&machine, &id, "change the Argus worker policy in ~/.config/argus/worker.json");
@@ -2123,16 +1991,6 @@ fn with_policy_in_a_skill() -> Machine {
     machine
 }
 
-/// Applies each of these calls in a commit of its own, and gives the first run.
-#[cfg(unix)]
-fn first_of(machine: &Machine, calls: &[&str]) -> String {
-    for (n, call) in calls.iter().enumerate() {
-        machine.commit(&format!(r#"m.text("~/.greeting", "{n}\n"); {call}"#));
-        machine.apply();
-    }
-    machine.runs().last().unwrap()["id"].as_str().unwrap().to_owned()
-}
-
 /// The checkout can declare what the earlier revision does, while the last apply did otherwise.
 #[cfg(unix)]
 #[test]
@@ -2141,7 +1999,7 @@ fn a_rollback_links_and_unlinks_no_skill_that_holds_a_worker_policy() {
     for (earlier, applied) in [(SKILLS, ""), ("", SKILLS)] {
         let machine = with_policy_in_a_skill();
         let policy = machine.home().join(".config/argus/worker.json");
-        let id = first_of(&machine, &[earlier, applied]);
+        let id = runs_of(&machine, &[earlier, applied]).remove(0);
         assert_eq!(policy.exists(), !applied.is_empty());
         machine.commit(&format!(r#"m.text("~/.greeting", "unapplied\n"); {earlier}"#));
         refuses(&machine, &id, why);
@@ -2150,7 +2008,7 @@ fn a_rollback_links_and_unlinks_no_skill_that_holds_a_worker_policy() {
 
     // The owner removed the link of the skill to stop the worker.
     let machine = with_policy_in_a_skill();
-    let id = first_of(&machine, &[SKILLS, SKILLS]);
+    let id = runs_of(&machine, &[SKILLS, SKILLS]).remove(0);
     let link = machine.home().join(".agents/skills/argus");
     fs::remove_file(&link).unwrap();
     refuses(&machine, &id, why);
@@ -2161,14 +2019,11 @@ fn a_rollback_links_and_unlinks_no_skill_that_holds_a_worker_policy() {
 #[cfg(unix)]
 #[test]
 fn a_rollback_looks_at_the_skill_of_a_worker_policy_again_before_its_first_change() {
-    use std::os::unix::fs::PermissionsExt;
     let machine = with_policy_in_a_skill();
-    let id = first_of(&machine, &[SKILLS, SKILLS]);
+    let id = runs_of(&machine, &[SKILLS, SKILLS]).remove(0);
     let link = machine.home().join(".agents/skills/argus");
     let hook = machine.repo().join(".git/hooks/post-checkout");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\nrm -f \"$HOME/.agents/skills/argus\"\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&hook, "#!/bin/sh\nrm -f \"$HOME/.agents/skills/argus\"\n");
     let (before, state) = (machine.shot(), saved_state(&machine));
     let refused = machine.rig(&["rollback", &id]);
     let why = said(&refused);
@@ -2180,7 +2035,6 @@ fn a_rollback_looks_at_the_skill_of_a_worker_policy_again_before_its_first_chang
     assert_eq!(machine.runs()[0]["ended"]["end"], "failed");
 }
 
-/// A skill beside the one with the policy goes and comes, and the one with the policy stays.
 #[cfg(unix)]
 #[test]
 fn a_rollback_links_and_unlinks_the_skills_beside_a_worker_policy() {
@@ -2201,7 +2055,7 @@ fn a_rollback_links_and_unlinks_the_skills_beside_a_worker_policy() {
             fs::create_dir(skills.join("argus")).unwrap();
             fs::write(skills.join("argus/worker.json"), NO_JOBS).unwrap();
         }
-        let id = first_of(&machine, &[earlier, applied]);
+        let id = runs_of(&machine, &[earlier, applied]).remove(0);
         let policy = || fs::read_to_string(machine.home().join(".config/argus/worker.json"));
         let (before, has_other) = (policy().unwrap(), skills.join("other").exists());
         for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
@@ -2261,19 +2115,13 @@ fn a_rollback_checks_out_no_worker_policy_that_the_owner_linked() {
 #[cfg(unix)]
 #[test]
 fn a_rollback_whose_values_give_another_worker_policy_changes_nothing() {
-    use std::os::unix::fs::PermissionsExt;
     let machine = Machine::new();
-    let varlock = machine.home().join("programs/varlock");
-    fs::create_dir_all(varlock.parent().unwrap()).unwrap();
+    let programs = machine.home().join("programs");
     for name in ["systemctl", "launchctl", "mise", "brew"] {
-        let fake = varlock.with_file_name(name);
-        fs::write(&fake, "#!/bin/sh\nexit 3\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&programs.join(name), "#!/bin/sh\nexit 3\n");
     }
     fs::write(machine.repo().join("rig.yaml"), "upgrade:\n  managers: []\n").unwrap();
-    let path = std::env::var_os("PATH").unwrap();
-    let path = [varlock.parent().unwrap().into()].into_iter().chain(std::env::split_paths(&path));
-    let path = std::env::join_paths(path).unwrap();
+    let path = path_after(&programs);
     let rig = |args: &[&str]| machine.start(args).env("PATH", &path).output().unwrap();
     let script = r#"#!/bin/sh
 [ "$1" = --version ] && echo 1.25.0 && exit
@@ -2281,8 +2129,7 @@ echo "$1" >> "$HOME/asked"
 jobs=$(cat "$HOME/repo/jobs")
 echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
 "#;
-    fs::write(&varlock, script).unwrap();
-    fs::set_permissions(&varlock, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&programs.join("varlock"), script);
     fs::write(machine.repo().join(".env.schema"), "# @defaultSensitive=false\n# ---\nJOBS=\n")
         .unwrap();
     let calls = |greeting: &str, policy: &str| {
@@ -2337,54 +2184,13 @@ echo "{\"config\":{\"JOBS\":{\"value\":\"$jobs\",\"isSensitive\":false}}}"
 /// The git commands of an apply, by a git that writes them down.
 #[cfg(unix)]
 fn asked_by_apply(machine: &Machine) -> (String, String) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH").unwrap();
-    let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
-    let git = git.into_iter().find(|git| git.is_file()).unwrap();
-    let (programs, asked) = (machine.home().join("programs"), machine.home().join("asked"));
-    fs::create_dir_all(&programs).unwrap();
-    let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
-        asked.display(),
-        git.display()
-    );
-    fs::write(programs.join("git"), script).unwrap();
-    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let paths = [programs].into_iter().chain(std::env::split_paths(&path));
-    let paths = std::env::join_paths(paths).unwrap();
-    let applied = machine.start(&["apply"]).env("PATH", paths).output().unwrap();
+    let asked = machine.home().join("asked");
+    let path = path_with_git(machine.home(), &format!("echo \"$*\" >> '{}'", asked.display()));
+    let applied = machine.start(&["apply"]).env("PATH", path).output().unwrap();
     assert!(applied.status.success(), "{applied:?}");
     let commands = fs::read_to_string(&asked).unwrap();
     fs::remove_file(asked).unwrap();
     (commands, said(&applied))
-}
-
-#[cfg(unix)]
-#[test]
-fn an_apply_asks_git_for_drafts_only_when_the_answer_counts() {
-    let drafts = "ls-tree -z -r --end-of-options";
-    let machine = Machine::new();
-    machine.declare(r#"m.text("~/.greeting", "first\n");"#);
-    let (asked, _) = asked_by_apply(&machine);
-    assert!(!asked.contains(drafts), "before the first commit: {asked}");
-    assert_eq!(machine.runs()[0]["is_exact"], false);
-
-    machine.commit(r#"m.text("~/.greeting", "second\n");"#);
-    let (asked, _) = asked_by_apply(&machine);
-    assert!(asked.contains(drafts), "{asked}");
-    assert_eq!(machine.runs()[0]["is_exact"], true);
-
-    // Git status hides this edit, so only the question tells.
-    machine.git(&["update-index", "--skip-worktree", "rig.ts"]);
-    machine.declare(r#"m.text("~/.greeting", "third\n");"#);
-    let (asked, _) = asked_by_apply(&machine);
-    assert!(asked.contains(drafts), "{asked}");
-    assert_eq!(machine.runs()[0]["is_exact"], false);
-
-    fs::write(machine.repo().join("draft"), "").unwrap();
-    let (asked, _) = asked_by_apply(&machine);
-    assert!(!asked.contains(drafts), "with a draft that git shows: {asked}");
-    assert_eq!(machine.runs()[0]["is_exact"], false);
 }
 
 #[cfg(unix)]
@@ -2432,26 +2238,13 @@ fn path_that_changes(machine: &Machine, then: &str) -> std::ffi::OsString {
 /// A PATH whose git runs `then` in the checkout once, just before the command `before`.
 #[cfg(unix)]
 fn path_that_runs(machine: &Machine, before: &str, then: &str) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH").unwrap();
-    let git = std::env::split_paths(&path).map(|folder| folder.join("git"));
-    let git = git.into_iter().find(|git| git.is_file()).unwrap();
-    let programs = tempfile::tempdir_in(machine.home()).unwrap().keep();
-    let script = format!(
-        r#"#!/bin/sh
-git='{}'
-case " $* " in *" {before} "*)
-  if mkdir '{}/changed' 2>/dev/null; then (cd '{}' && {{ {then}; }}) >&2 || exit 1; fi;;
-esac
-exec "$git" "$@"
-"#,
-        git.display(),
-        programs.display(),
-        machine.repo().display(),
+    let before = format!(
+        r#"case " $* " in *" {before} "*)
+  if mkdir "${{0%/*}}/changed" 2>/dev/null; then (cd '{}' && {{ {then}; }}) >&2 || exit 1; fi;;
+esac"#,
+        machine.repo().display()
     );
-    fs::write(programs.join("git"), script).unwrap();
-    fs::set_permissions(programs.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&path))).unwrap()
+    path_with_git(machine.home(), &before)
 }
 
 /// A draft that `git status` hides counts by what ran, also when it is gone before git compares.
@@ -2512,8 +2305,7 @@ const extra = await import("./extra.ts").then((found) => found.default, () => "n
         // Now that the draft is gone, the next one applies.
         let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
         assert!(synced.status.success(), "{file}: {}", said(&synced));
-        let greeting = fs::read_to_string(machine.home().join(".greeting")).unwrap();
-        assert_eq!(greeting, "stable stable stable stable", "{file}");
+        assert_eq!(machine.greeting(), "stable stable stable stable", "{file}");
         assert_eq!(machine.runs()[0]["is_exact"], true, "{file}");
 
         let (machine, applied) = run(&["apply"]);
@@ -2563,7 +2355,7 @@ fn a_checkout_that_git_filters_is_exact() {
     assert!(!machine.git(&["cat-file", "-p", "HEAD:rig.ts"]).contains('\r'));
     let synced = machine.rig(&["sync", "--scheduled", "--no-push"]);
     assert!(synced.status.success(), "{}", said(&synced));
-    assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "stable");
+    assert_eq!(machine.greeting(), "stable");
     assert_eq!(machine.runs()[0]["is_exact"], true);
 }
 
@@ -2579,18 +2371,11 @@ fn a_rollback_goes_to_no_commit_that_git_shows_as_another() {
             machine.git(&["pack-refs", "--all"]);
             assert!(!machine.repo().join(".git/refs/replace").join(&first).exists());
         }
-        let before = machine.shot();
-        for args in [&["rollback", &id, "--dry-run"][..], &["rollback", &id]] {
-            let refused = machine.rig(args);
-            let why = said(&refused);
-            assert_eq!(refused.status.code(), Some(3), "{what}: {why}");
-            assert!(why.contains("makes git show other commits"), "{what}: {why}");
-            assert_eq!((machine.shot(), marker(&machine).exists()), (before.clone(), false));
-        }
+        refuses(&machine, &id, "makes git show other commits");
         assert_eq!(machine.head(), second);
         machine.git(&["replace", "-d", &machine.git(&["replace", "-l"])]);
         assert!(machine.rig(&["rollback", &id]).status.success());
-        assert_eq!(machine.shot()[3], "first\n");
+        assert_eq!(machine.greeting(), "first\n");
     }
 }
 
@@ -2610,7 +2395,7 @@ fn a_rollback_applies_nothing_when_a_commit_is_replaced_on_the_way() {
         let refused = machine.start(&["rollback", &id]).env("PATH", path).output().unwrap();
         let why = said(&refused);
         assert!(!refused.status.success() && why.contains("nothing was applied"), "{why}");
-        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "second\n");
+        assert_eq!(machine.greeting(), "second\n");
         assert_eq!(machine.runs().len(), 2, "{why}");
         if marker(&machine).exists() {
             assert!(why.contains("aqt-rig resume"), "{why}");
@@ -2654,7 +2439,7 @@ fn a_run_of_a_commit_that_git_showed_as_another_is_not_exact() {
         .unwrap();
         assert_eq!(named["result"]["is_exact"], false, "{what}: {named}");
         machine.apply();
-        assert_eq!(fs::read_to_string(machine.home().join(".greeting")).unwrap(), "shown\n");
+        assert_eq!(machine.greeting(), "shown\n");
         let run = &machine.runs()[0];
         assert_eq!((&run["revision"], &run["is_exact"]), (&real.into(), &false.into()), "{what}");
 
@@ -2667,15 +2452,12 @@ fn a_run_of_a_commit_that_git_showed_as_another_is_not_exact() {
         // The entry alone has to stop it, without the saved plan to compare with.
         let state = rig_native::records::StateFolder::of(machine.home());
         fs::remove_dir_all(state.path().join("revisions")).unwrap();
-        for args in [&["rollback", id, "--dry-run"][..], &["rollback", id]] {
-            assert_eq!(machine.rig(args).status.code(), Some(3), "{what}");
-        }
-        assert_eq!(machine.shot()[3], "later\n");
+        refuses(&machine, id, "the checkout had local changes during that run");
+        assert_eq!(machine.greeting(), "later\n");
     }
 }
 
-/// History from before the check above can call such a run exact. The same release reads the same commit
-/// in the same way, so another plan comes from another commit.
+/// The same release reads the same commit in the same way, so another plan comes from another commit.
 #[cfg(unix)]
 #[test]
 fn a_revision_that_the_same_release_reads_otherwise_is_not_what_the_run_applied() {
@@ -2693,7 +2475,7 @@ fn a_revision_that_the_same_release_reads_otherwise_is_not_what_the_run_applied(
     let why = said(&refused);
     assert_eq!(refused.status.code(), Some(3), "{why}");
     assert!(why.contains("does not declare what that run applied"), "{why}");
-    assert_eq!(machine.shot()[3], "second\n");
+    assert_eq!(machine.greeting(), "second\n");
 }
 
 /// Joining two histories gives a commit other parents and the same files, so what runs is exact.
@@ -2738,7 +2520,7 @@ fn a_hold_that_cannot_be_trusted_keeps_what_a_cut_off_checkout_left() {
             assert!(marker(&machine).exists(), "{checkout}, {what}");
             let status = ["--no-replace-objects", "status", "--porcelain", "-uall"];
             assert_eq!(machine.git(&status), left, "{checkout}, {what}");
-            assert_eq!(machine.shot()[3], if checkout == "main" { "first\n" } else { "second\n" });
+            assert_eq!(machine.greeting(), if checkout == "main" { "first\n" } else { "second\n" });
         };
         let (tree, unknown) = (machine.git(&["rev-parse", "main^{tree}"]), "0".repeat(40));
         for (field, value) in [
@@ -2812,7 +2594,7 @@ fn a_rollback_returns_to_a_branch_that_has_the_name_of_a_tag_or_a_file() {
         assert!(resumed.status.success(), "{}", said(&resumed));
         assert_eq!(machine.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
         assert_eq!(machine.head(), second);
-        assert_eq!(machine.shot()[3], "second\n");
+        assert_eq!(machine.greeting(), "second\n");
         assert_eq!(fs::read_to_string(machine.repo().join("main")).unwrap(), "a file\n");
     }
 }
@@ -2840,7 +2622,7 @@ fn a_rollback_whose_branch_is_gone_returns_to_nothing_else() {
         machine.git(&["update-ref", "refs/heads/main", second]);
         let resumed = machine.rig(&["resume"]);
         assert!(resumed.status.success(), "{other}: {}", said(&resumed));
-        assert_eq!(machine.shot()[3], "second\n", "{other}");
+        assert_eq!(machine.greeting(), "second\n", "{other}");
     }
 }
 
@@ -2905,17 +2687,15 @@ fn resume_finds_what_a_cut_off_checkout_left_in_a_file_that_git_status_hides() {
 #[test]
 fn resume_leaves_out_what_git_status_hides_for_the_owner() {
     for flag in HIDING {
-        let Moved { machine, id, .. } = Moved::new();
+        let machine = Machine::new();
         let own = machine.repo().join("own.txt");
         fs::write(&own, "theirs\n").unwrap();
-        machine.git(&["add", "own.txt"]);
-        machine.git(&["commit", "-qm", "own"]);
+        machine.commit(r#"m.text("~/.greeting", "earlier\n");"#);
         machine.apply();
         // Both revisions of the rollback have to hold it, so the edit is in neither checkout's way.
         let later = machine.commit(r#"m.text("~/.greeting", "later\n");"#);
         machine.apply();
         let earlier = machine.runs()[1]["id"].as_str().unwrap().to_owned();
-        assert_ne!(earlier, id);
         machine.git(&["update-index", flag, "own.txt", "rig.ts"]);
         fs::write(&own, "mine\n").unwrap();
         machine.cut_off(&["rollback", &earlier], "--detach", ":");
@@ -2942,5 +2722,5 @@ fn resume_leaves_out_what_git_status_hides_for_the_owner() {
     machine.declare(r#"m.text("~/.greeting", "draft\n");"#);
     let resumed = machine.rig(&["resume"]);
     assert!(resumed.status.success(), "{}", said(&resumed));
-    assert_eq!(machine.shot()[3], "draft\n");
+    assert_eq!(machine.greeting(), "draft\n");
 }

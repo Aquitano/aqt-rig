@@ -7,7 +7,6 @@ use rig_native::links;
 use crate::machine::{Machine, machine_file};
 use crate::rig_file::has_rig_file;
 
-/// The config repo a command works on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {
     pub path: PathBuf,
@@ -27,7 +26,6 @@ pub enum NamedBy {
     Dotfiles,
 }
 
-/// Where a command looks for the repo.
 #[derive(Clone, Copy, Debug)]
 pub struct Search<'a> {
     /// What `--repo` says.
@@ -41,7 +39,6 @@ pub struct Search<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FindRepoError {
-    /// A folder somebody named holds no repo.
     #[error("{by} names {}, which has no rig.yaml", .folder.display())]
     NoRigFile { by: String, folder: PathBuf },
     #[error(
@@ -138,7 +135,6 @@ impl Search<'_> {
     }
 }
 
-/// Gives a path that starts with `~` its place in the home folder.
 pub fn expand_home(path: &Path, home: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(rest) if rest.as_os_str().is_empty() => home.into(),

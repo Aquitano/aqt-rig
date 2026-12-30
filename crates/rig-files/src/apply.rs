@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use rig_domain::{Failure, Plan, WriteError};
-use rig_native::links::{Found, GivenBack, give_back};
+use rig_native::links::{Found, give_back};
 use rig_native::records::{StateError, StateFolder};
 
 use crate::error::FileError;
@@ -19,17 +19,12 @@ use crate::store::{FileStore, Job, is_taken};
 pub enum Point {
     /// The records are saved, and nothing is written yet or at all.
     Claimed,
-    /// The file is written.
     Written,
     /// The records of a file that was written hold what is there now.
     Based,
 }
 
-/// What carries a decision out.
 pub(crate) struct Step<'a> {
-    pub home: &'a Path,
-    pub repo: &'a Path,
-    pub state: &'a StateFolder,
     pub plan: Plan<FileStore<'a>>,
     pub journal: FileJournal<'a>,
     pub stored: Stored,
@@ -48,7 +43,7 @@ impl Step<'_> {
             facts.sum_up(outcome, Some(Undone::NotApplied), false);
             return Err(FileError::SaveRecords(error));
         }
-        let job = self.journal.job.clone();
+        let (job, state) = (self.journal.job.clone(), self.journal.state);
         let ran = run(self.plan, self.journal, &job, passed);
         let undone = match ran.as_ref().map_err(Box::as_ref) {
             Ok(()) | Err(Failure::Settle(_)) => None,
@@ -61,20 +56,12 @@ impl Step<'_> {
             facts.sum_up(outcome, undone, false);
         }
         let mut job = job.borrow_mut();
-        let replaced = match (&job.found, &facts.live) {
-            (Found::Replaceable(_) | Found::OtherLink(_), Some(live))
-                if ran.is_ok() && !job.done.written && !job.done.removed =>
-            {
+        let is_link = matches!(job.found, Found::Replaceable(_) | Found::OtherLink(_));
+        let replaced = match &facts.live {
+            Some(live) if is_link && ran.is_ok() && !job.done.written && !job.done.removed => {
                 job.write(Some(live))
             }
-            (
-                Found::Nothing
-                | Found::Replaceable(_)
-                | Found::OtherLink(_)
-                | Found::RealFile
-                | Found::RealFolder,
-                _,
-            ) => Ok(()),
+            Some(_) | None => Ok(()),
         };
         (outcome.written, outcome.removed) = (job.done.written, job.done.removed);
         (outcome.moved, outcome.copy) = (job.done.moved.take(), job.done.copy.take());
@@ -98,7 +85,7 @@ impl Step<'_> {
             Err(WriteError::Failed(error)) => return Err(error),
         }
         if facts.rendering.is_nothing() {
-            return bring_folder_back(self.home, self.repo, self.state, outcome);
+            return bring_folder_back(job.home, job.repo, state, outcome);
         }
         Ok(())
     }
@@ -118,7 +105,7 @@ impl Step<'_> {
             all.format.clone_from(&self.journal.file.format);
         }
         all.secret = marks;
-        self.state.save_records(all)?;
+        self.journal.state.save_records(all)?;
         self.journal.file.secret = marks;
         Ok(())
     }
@@ -166,7 +153,6 @@ fn bring_folder_back(
     };
     let from = PathBuf::from(std::mem::take(&mut stored.moved_to));
     let back = outcome.folder_back.insert(FolderBack { from: from.clone(), how: None });
-    let how: GivenBack = give_back(&from, &outcome.path, home, home, repo)?;
-    back.how = Some(how);
+    back.how = Some(give_back(&from, &outcome.path, home, home, repo)?);
     state.save_records(&stored).map_err(FileError::SaveRecords)
 }

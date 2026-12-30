@@ -47,15 +47,10 @@ impl Standalone {
 /// Who decides whether a worker may start work. The service's registration names it.
 #[derive(Clone, Debug)]
 pub enum Authority {
-    /// aqt-rig, for the program with the digest `binary`.
-    Managed {
-        worker: ManagedWorker,
-        binary: Digest,
-    },
+    Managed { worker: ManagedWorker, binary: Digest },
     Standalone(Standalone),
 }
 
-/// Why a job may not start, or a worker may not offer any.
 #[derive(Debug, thiserror::Error)]
 pub enum Denied {
     #[error(transparent)]
@@ -287,7 +282,6 @@ pub struct Started {
     pub job: Job,
 }
 
-/// A job with everything it was offered under.
 #[derive(Debug)]
 pub struct Job {
     grant: Grant,

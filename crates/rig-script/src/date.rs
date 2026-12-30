@@ -224,8 +224,6 @@ impl Reader<'_> {
                 } else if !(1..=31).contains(&number) {
                     date.year = century(number);
                     has_year = true;
-                } else if numbers.len() == 3 {
-                    return None;
                 } else {
                     numbers.push(number);
                 }
@@ -267,7 +265,7 @@ impl Reader<'_> {
             }
             _ => return None,
         }
-        (date.month > 0 && date.day > 0).then_some(date)
+        Some(date)
     }
 
     fn zone(&mut self) -> Option<i64> {

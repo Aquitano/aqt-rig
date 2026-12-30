@@ -65,7 +65,7 @@ impl Command for Why {
         let targets = TargetFile::of_plan(&plan);
         let declared = plan.calls.iter().map(|call| describe(call, &files, &targets));
         let declared = declared.collect::<Result<_, _>>()?;
-        Ok(Box::new(Declared { path, profile: plan.profile.clone(), declared }))
+        Ok(Box::new(Declared { path, profile: plan.profile, declared }))
     }
 }
 
@@ -101,7 +101,6 @@ fn declares(call: &Call, path: &str, home: &Path) -> bool {
     !target.is_empty() && at(target) == at(path)
 }
 
-/// The calls that declare a path, as `--json` prints them.
 #[derive(Serialize)]
 struct Declared {
     path: String,
@@ -142,7 +141,7 @@ struct Origin {
     fallback: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "source", content = "name", rename_all = "lowercase")]
 enum Source {
     Literal,

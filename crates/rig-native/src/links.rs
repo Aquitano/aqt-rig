@@ -210,7 +210,6 @@ pub struct Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GivenBack {
     Restored,
-    /// The copy no longer exists.
     Gone,
     /// The owner has something at the path, or the copy belongs to another home folder.
     Kept,
@@ -493,7 +492,6 @@ impl Plan {
         linkable(source)
     }
 
-    /// The same plan for some of its entries.
     pub fn with(&self, entries: Vec<Entry>) -> Self {
         Self { entries, home: self.home.clone(), repo: self.repo.clone(), skills: self.skills }
     }

@@ -222,17 +222,15 @@ impl<S: SyncSource> Judge<'_, S> {
     /// The config in which a revision differs from each of its parents, so a merge that keeps one
     /// side's config introduces nothing.
     fn introduced(&self, each: &Incoming) -> Result<Vec<RepoPath>, Stopped> {
-        let mut first = Vec::new();
-        for (i, parent) in each.parents.iter().enumerate() {
+        let mut first = None;
+        for parent in &each.parents {
             let files = self.config_changes(parent, &each.revision)?;
             if files.is_empty() {
                 return Ok(files);
             }
-            if i == 0 {
-                first = files;
-            }
+            first.get_or_insert(files);
         }
-        Ok(first)
+        Ok(first.unwrap_or_default())
     }
 }
 

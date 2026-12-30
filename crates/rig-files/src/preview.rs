@@ -9,7 +9,7 @@ use rig_native::links::{Found, LinkError, Seen, clean, in_home, is_link, on_the_
 
 use crate::decide::{Files, Place, ended, in_the_way};
 use crate::outcome::{InTheWay, Outcome, State};
-use crate::render::render;
+use crate::render::{NotRendered, render};
 use crate::target::TargetFile;
 
 /// What each target would hold once a dry run had given back what is of another kind there. The
@@ -64,7 +64,7 @@ impl Files<'_> {
     pub fn preview(&self, file: &TargetFile<'_>, after: &mut AfterRelease) -> Outcome {
         let path = file.path(self.home);
         if let Some(restored) = after.0.get(&path)
-            && file.exposes(self.known).is_none()
+            && !matches!(render(self.known, file), Err(NotRendered::Exposes(_)))
         {
             return self.preview_after(file, path, restored);
         }
@@ -99,21 +99,17 @@ impl Files<'_> {
             let way = InTheWay { found, waits: Vec::new(), refused: None, if_replaced: None };
             return in_the_way(file, path, way).outcome;
         }
-        let (at, content, freed) = match restored {
-            Restored::Nothing => (path, None, None),
-            Restored::Content(content) => (path, Some(content.clone()), None),
-            Restored::Moved(copy) => (copy.clone(), None, Some(copy.clone())),
+        let (at, content) = match restored {
+            Restored::Nothing => (path, None),
+            Restored::Content(content) => (path, Some(content.clone())),
+            Restored::Moved(copy) => (copy.clone(), None),
         };
         let seen = match Seen::at(&at) {
             Ok(seen) => seen,
             Err(error) => return ended(file, at, State::Unreadable(error.into())).outcome,
         };
         let mut outcome = self
-            .decide_at(
-                file,
-                render(self.known, file),
-                Place { path: at, found, seen, content, freed },
-            )
+            .decide_at(file, render(self.known, file), Place { path: at, found, seen, content })
             .outcome;
         outcome.path = file.path(self.home);
         outcome

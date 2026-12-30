@@ -22,7 +22,7 @@ const liveHost = (overrides: Partial<Host>): Host => ({
   readings: { from: 0, read: [], write: [], busy: [], cpu: [], ram: [] },
   ...overrides,
 });
-const findings = (host: Host, schema?: number) => issues({ ...host, reported: [] }, now, schema);
+const findings = (host: Host, schema = 8) => issues({ ...host, reported: [] }, now, schema);
 const summary = (timer: string): Rig => ({
   version: "0.6.0",
   profile: "lin",
@@ -262,7 +262,7 @@ await test("a previous rejection now supported by Argus needs a fresh report", (
   assert.match(advice.message, /now reads schema 8.*fresh report.*sync or apply/);
   assert.equal(advice.check, undefined);
   assert.equal(advice.guide, undefined);
-  assert.doesNotMatch(rejectionAdvice({ at: now, reason: "schema" }, "atlas").message, /now reads/);
+  assert.doesNotMatch(rejectionAdvice({ at: now, reason: "schema" }, "atlas", 8).message, /now reads/);
 });
 
 await test("an unresolved rejection outranks an accepted, failed or stale report and is listed first", () => {

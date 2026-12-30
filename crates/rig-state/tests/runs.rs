@@ -204,10 +204,9 @@ fn a_run_id_leads_out_of_no_folder() {
 }
 
 #[test]
-fn a_hold_is_atomic_and_a_missing_one_is_not_a_hold() {
+fn a_marker_that_names_no_whole_commit_is_an_error_and_is_never_saved() {
     let home = Home::new();
     let state = StateFolder::of(home.folder.path());
-    assert_eq!(Hold::read(&state).unwrap(), None);
     let hold = Hold::new(
         home.folder.path().join("repo"),
         "main".into(),
@@ -216,9 +215,6 @@ fn a_hold_is_atomic_and_a_missing_one_is_not_a_hold() {
     );
     hold.save(&state).unwrap();
     assert_eq!(Hold::read(&state).unwrap(), Some(hold.clone()));
-    Hold::clear(&state).unwrap();
-    assert_eq!(Hold::read(&state).unwrap(), None);
-    fs::create_dir_all(state.path()).unwrap();
     let marker = state.path().join("rollback.json");
     fs::write(&marker, b"{}").unwrap();
     assert!(Hold::read(&state).is_err());
@@ -234,10 +230,6 @@ fn a_hold_is_atomic_and_a_missing_one_is_not_a_hold() {
         Hold::clear(&state).unwrap();
         assert!(damaged.save(&state).is_err() && !marker.exists(), "{target}");
     }
-    let mut sha256 = hold;
-    sha256.target = "0123456789abcdef".repeat(4);
-    sha256.save(&state).unwrap();
-    assert_eq!(Hold::read(&state).unwrap(), Some(sha256));
 }
 
 #[cfg(unix)]

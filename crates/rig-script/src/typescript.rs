@@ -43,7 +43,6 @@ impl Language {
     }
 }
 
-/// What a script is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     /// aqt-rig's own helper, which no error points at.
@@ -168,7 +167,6 @@ pub fn strip(
     })
 }
 
-/// The language of a file, or `None` for one that is no TypeScript or JavaScript.
 pub fn language_of(name: &str) -> Option<Language> {
     match Path::new(name).extension()?.to_str()? {
         "js" | "mjs" => Some(Language::JavaScript),
@@ -189,8 +187,7 @@ pub fn importing_line(name: &str, source: &str, specifier: &str) -> Option<u32> 
     nesting::on_stack(nesting::stack_for(source).max(STACK), first_line).ok()?
 }
 
-/// The line of the first require of `specifier`, or import() of it as a template. The engine that runs
-/// `rig.ts` has neither, but Node does.
+/// The line of the first require or templated import() of `specifier`, which `Script::imports` leaves out.
 fn calling_line(source: &str, language: Language, specifier: &str) -> Option<u32> {
     let allocator = Allocator::default();
     let program = Parser::new(&allocator, source, language.source_type()).parse().program;
@@ -323,7 +320,7 @@ fn strip_here(
     if !mistakes.is_empty() {
         return Err(unreadable(mistakes));
     }
-    // A name that nothing in the file declares can only be a type, as esbuild sees it.
+    // A name that nothing in the file declares can only be a type.
     if language == Language::TypeScript {
         for statement in &mut program.body {
             if let Statement::ExportNamedDeclaration(export) = statement {
@@ -500,7 +497,6 @@ struct Placer<'a, 's> {
     holder: &'a str,
 }
 
-/// The names a file has for its constants, for its enums, and for anything that starts as `HOLDER`.
 #[derive(Default)]
 struct Names {
     constants: HashSet<String>,

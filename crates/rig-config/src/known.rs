@@ -64,7 +64,6 @@ pub enum Withheld {
 #[error("{}", .0.iter().map(|name| format!("env.{name} is sensitive, so it may go only into a file's content")).collect::<Vec<_>>().join("; "))]
 pub struct Exposed(pub Vec<String>);
 
-/// Whether the conditions of a call hold on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision<'c> {
     Holds,
@@ -113,7 +112,6 @@ impl From<Value> for Resolved {
     }
 }
 
-/// Adds each name that is not there yet.
 pub fn add_new(names: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     for name in more {
         if !names.contains(&name) {
@@ -123,7 +121,6 @@ pub fn add_new(names: &mut Vec<String>, more: impl IntoIterator<Item = String>) 
 }
 
 impl Resolved {
-    /// Takes the value and keeps the names in `all`.
     fn noted_in(self, all: &mut Self) -> Value {
         add_new(&mut all.missing, self.missing);
         add_new(&mut all.sensitive, self.sensitive);
@@ -202,10 +199,8 @@ impl Known {
     fn is_unset(&self, reference: &Reference) -> bool {
         matches!(
             reference,
-            Reference::Env { name, or: None } if matches!(
-                self.values.get(name),
-                Some(Available::Public(Given::Unset) | Available::Sensitive(Given::Unset))
-            )
+            Reference::Env { name, or: None }
+                if self.values.get(name) == Some(&Available::Public(Given::Unset))
         )
     }
 
@@ -311,13 +306,12 @@ pub fn facts(home: &Path, user: Option<String>, os: Os) -> BTreeMap<Fact, Litera
         "x86" => "386",
         other => other,
     };
-    let text = |text: String| Literal::Text(text);
     let mut facts = BTreeMap::from([
-        (Fact::Home, text(home.to_string_lossy().into_owned())),
-        (Fact::Hostname, text(gethostname::gethostname().to_string_lossy().into_owned())),
-        (Fact::Arch, text(arch.into())),
+        (Fact::Home, Literal::Text(home.to_string_lossy().into_owned())),
+        (Fact::Hostname, Literal::Text(gethostname::gethostname().to_string_lossy().into_owned())),
+        (Fact::Arch, Literal::Text(arch.into())),
     ]);
-    facts.extend(user.map(|user| (Fact::User, text(user))));
+    facts.extend(user.map(|user| (Fact::User, Literal::Text(user))));
     if os == Os::Linux {
         let kernel = std::fs::read("/proc/version").unwrap_or_default();
         facts.insert(Fact::Wsl, Literal::Bool(is_wsl(&kernel)));

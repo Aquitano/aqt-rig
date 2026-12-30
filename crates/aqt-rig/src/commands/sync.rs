@@ -275,7 +275,6 @@ fn open_log(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// A sync that ran.
 struct Synced {
     result: SyncResult,
     applied: Option<ApplyReport>,
@@ -296,7 +295,7 @@ impl Synced {
     }
 
     /// How the run ended, for its last line and its exit code.
-    fn ended(&self) -> Ended<'_> {
+    fn ended(&self) -> Ended {
         let Report { state, reason, local_only, .. } = &self.result.report;
         let why = || reason.as_ref().map(|r| format!(": {}", r.message)).unwrap_or_default();
         match state {
@@ -326,12 +325,12 @@ impl Synced {
     }
 }
 
-enum Ended<'a> {
+enum Ended {
     /// Someone has to act before sync goes on.
     Stopped(String),
     Failed(String),
     Offline,
-    Well(&'a str),
+    Well(&'static str),
 }
 
 impl Outcome for Synced {

@@ -33,7 +33,6 @@ struct Entry {
     section: usize,
     line: Range<usize>,
     value: Range<usize>,
-    inline: bool,
 }
 
 struct TomlFile {
@@ -223,8 +222,7 @@ impl TomlFile {
             let indent = before.len() - before.trim_start_matches([' ', '\t']).len();
             section.indent = before[..indent].into();
             section.entries += 1;
-            let inline = value.is_inline_table();
-            self.entries.insert(path, Entry { section: index, line, value: span, inline });
+            self.entries.insert(path, Entry { section: index, line, value: span });
         }
         Ok(())
     }
@@ -242,9 +240,9 @@ impl TomlFile {
             return Err(Problem::ThroughLeaf);
         }
         for depth in 1..path.len() {
-            let (above, rest) = path.split_at(depth);
-            if let Some(entry) = self.entries.get(above).filter(|entry| entry.inline) {
-                return self.edit_inline(above, entry, rest, value);
+            let above = &path[..depth];
+            if let Some(entry) = self.entries.get(above) {
+                return self.edit_inline(above, entry, path, value);
             }
         }
         match (found, value) {
@@ -316,25 +314,20 @@ impl TomlFile {
     /// goes with its line.
     fn edit_inline(
         &self,
-        path: &[String],
+        above: &[String],
         entry: &Entry,
-        rest: &[String],
+        path: &[String],
         value: Option<&Value>,
     ) -> Result<String, Problem> {
-        let Found::Here(table) = find(&self.root, path) else {
-            return Err(Problem::TomlNoPlace);
-        };
-        let mut table = table.clone();
+        let mut root = self.root.clone();
         match value {
-            Some(value) => set(&mut table, rest, value.clone())?,
-            None => {
-                remove(&mut table, rest);
-                if table.members().is_some_and(Members::is_empty) {
-                    return Ok(self.remove_entry(entry));
-                }
-            }
+            Some(value) => set(&mut root, path, value.clone())?,
+            None => remove(&mut root, path),
         }
-        Ok(splice(&self.text, entry.value.clone(), &toml_text(&table)?))
+        match find(&root, above) {
+            Found::Here(table) => Ok(splice(&self.text, entry.value.clone(), &toml_text(table)?)),
+            Found::Absent | Found::Blocked => Ok(self.remove_entry(entry)),
+        }
     }
 
     /// Takes out the lines of an entry. A [table] that is left without keys and comments goes too,

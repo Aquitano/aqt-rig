@@ -283,7 +283,6 @@ impl Value {
         }
     }
 
-    /// The value as one word of text: a text as it is, and anything else as JSON.
     pub fn plain(&self) -> String {
         self.text().map_or_else(|| self.json(), String::from)
     }
@@ -326,7 +325,6 @@ impl Reference {
         }
     }
 
-    /// This value and every one inside it.
     pub fn references(&self) -> Vec<&Self> {
         let mut found = vec![self];
         match self {

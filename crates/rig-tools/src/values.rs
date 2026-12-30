@@ -136,11 +136,6 @@ impl Values {
         })
     }
 
-    /// The values that output must never show.
-    pub fn hidden(&self) -> &[Secret<String>] {
-        &self.known.hidden
-    }
-
     /// Says how to get the missing values a call waits for.
     pub fn hint(&self, missing: &[String]) -> String {
         if self.unread.is_some() {
@@ -190,8 +185,8 @@ impl Values {
         names
     }
 
-    /// Asks for each value after its description, and appends the answers to `.env.local`. A value
-    /// that is not declared counts as sensitive. A cancelled question saves nothing.
+    /// Asks for each value after its description, and appends the answers to `.env.local`. A
+    /// cancelled question saves nothing.
     pub fn ask(
         &self,
         tools: &Tools<'_>,
@@ -201,13 +196,12 @@ impl Values {
     ) -> Result<(), AskError> {
         let mut lines = String::new();
         for name in names {
-            let item = self.items.get(name);
-            if let Some(description) = item.and_then(|_| tools.describe(name)) {
+            if let Some(description) = tools.describe(name) {
                 // A terminal that cannot be written to shows nothing of the question either.
                 let _ = writeln!(out, "{description}");
             }
             let prompt = format!("{name}: ");
-            let answer = if item.is_none_or(Item::is_sensitive) {
+            let answer = if self.items.get(name).is_none_or(Item::is_sensitive) {
                 prompter.secret(&prompt)
             } else {
                 prompter.line(&prompt).map(|line| Secret::new(Vec::new(), line))

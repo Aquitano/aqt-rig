@@ -7,7 +7,6 @@ use rig_yaml::ScalarStyle;
 use crate::rig_file::RIG_FILE;
 use crate::yaml::{Documents, Node, NodeData, Reader, SyntaxError, parse};
 
-/// Where the releases of aqt-rig are published.
 pub const RELEASES: &str = "https://github.com/Aquitano/aqt-rig/releases";
 
 /// A release, as MAJOR.MINOR.PATCH.
@@ -32,8 +31,7 @@ impl Release {
 
     /// Each number by its length and digits, since it may have any size.
     fn numbers(&self) -> Vec<(usize, &str)> {
-        let number = |part: &'_ str| part.len() - part.trim_start_matches('0').len();
-        self.0.split('.').map(|part| &part[number(part)..]).map(|part| (part.len(), part)).collect()
+        self.0.split('.').map(|n| n.trim_start_matches('0')).map(|n| (n.len(), n)).collect()
     }
 }
 
@@ -47,7 +45,6 @@ impl Display for Release {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pin {
     Exact(Release),
-    /// This release and every later one.
     Minimum(Release),
     /// What this release cannot read, such as a pin that a newer one wrote. It holds every run back.
     Unreadable(String),
@@ -82,7 +79,6 @@ impl Pin {
         }
     }
 
-    /// The release it names, which is the lowest one of a minimum.
     pub fn release(&self) -> Option<&Release> {
         match self {
             Self::Exact(release) | Self::Minimum(release) => Some(release),
@@ -94,7 +90,6 @@ impl Pin {
         !PinCheck::new(Some(self.clone()), Some(release.clone())).holds()
     }
 
-    /// How to install a release that may apply the repo.
     pub fn how_to_install(&self) -> Option<String> {
         let (release, latest) = match self {
             Self::Exact(release) => (release, ""),
@@ -215,22 +210,11 @@ impl PinCheck {
 
     pub fn dev_warning(&self) -> Option<String> {
         let applies = "and this is a dev build, which applies anyway";
-        match (self.verdict, self.want.as_ref()?) {
-            (PinVerdict::Dev, Pin::Minimum(want)) => {
-                Some(format!("the repo needs release {want} or later {applies}"))
-            }
-            (PinVerdict::Dev, want @ (Pin::Exact(_) | Pin::Unreadable(_))) => {
-                Some(format!("the repo pins release {want} {applies}"))
-            }
-            (
-                PinVerdict::Unpinned
-                | PinVerdict::Matches
-                | PinVerdict::Mismatch
-                | PinVerdict::Satisfied
-                | PinVerdict::TooOld,
-                _,
-            ) => None,
-        }
+        let want = self.want.as_ref().filter(|_| self.verdict == PinVerdict::Dev)?;
+        Some(match want {
+            Pin::Minimum(want) => format!("the repo needs release {want} or later {applies}"),
+            Pin::Exact(_) | Pin::Unreadable(_) => format!("the repo pins release {want} {applies}"),
+        })
     }
 }
 
@@ -281,7 +265,6 @@ pub fn with_pin(data: &[u8], pin: &Pin) -> Result<Vec<u8>, SetPinError> {
     if only_pin_changed(top.as_ref(), &out, pin) { Ok(out) } else { Err(cannot) }
 }
 
-/// The comment behind a value on its line, with a space before it.
 fn comment_after(line: &[u8], value: &Node) -> String {
     let line = String::from_utf8_lossy(line);
     let line = line.strip_prefix('\u{feff}').unwrap_or(&line);
@@ -291,18 +274,16 @@ fn comment_after(line: &[u8], value: &Node) -> String {
 }
 
 fn only_pin_changed(before: Option<&Node>, after: &[u8], pin: &Pin) -> bool {
-    let Ok(Documents { first: Some(after), .. }) = parse(after) else { return false };
-    let others = |node: &Node| -> Vec<(Node, Node)> {
-        node.members()
+    fn others(node: Option<&Node>) -> impl Iterator<Item = &(Node, Node)> {
+        node.and_then(Node::members)
             .unwrap_or_default()
             .iter()
             .filter(|(key, _)| key.name() != "rig")
-            .cloned()
-            .collect()
-    };
+    }
+    let Ok(Documents { first: Some(after), .. }) = parse(after) else { return false };
     let pinned = matches!(
         after.get("rig").map(|node| &node.data),
         Some(NodeData::Scalar { text, style: ScalarStyle::DoubleQuoted }) if *text == pin.to_string()
     );
-    pinned && after.is_settled() && before.map(&others).unwrap_or_default() == others(&after)
+    pinned && after.is_settled() && others(before).eq(others(Some(&after)))
 }

@@ -57,7 +57,6 @@ pub struct AgentSchemas {
     _until: Sender<()>,
 }
 
-/// The schemas that a repo uses.
 pub struct Schemas(Vec<Saved>);
 
 impl AgentSchemas {

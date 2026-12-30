@@ -46,7 +46,6 @@ dialog .traffic .legend { flex-wrap: wrap; gap: 12px }
 dialog .traffic .legend b { font-size: var(--fs) }
 dialog .traffic .cursor b { font-size: var(--fs-s) }
 .metric .meter { flex-shrink: 1; min-width: 0 }
-.meter i { flex-shrink: 1 }
 .machines .section-title { margin: 0 0 12px }
 .section-title h2 small { margin-left: 4px; font-weight: 400; letter-spacing: 0 }
 .machines table { table-layout: fixed }
@@ -78,11 +77,9 @@ dialog .traffic .cursor b { font-size: var(--fs-s) }
 @media (max-width: 1160px) {
   .machines .row button { font-size: var(--fs); gap: 8px }
   .machines [data-mode="Resources"] :is(th, td):is(:nth-child(-n + 5)) { padding-right: 14px }
-  .gauge small { font-size: 12px }
 }
 @media (max-width: 760px) {
   .machines table, .machines tbody { display: block }
-  .machines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   .machines thead button { visibility: hidden }
   .machines tbody { border-top: 1px solid var(--line) }
   .machines .row {
@@ -123,7 +120,6 @@ dialog::backdrop { transition: opacity .18s ease-out }
 }
 .disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: var(--fs); border-top: 1px solid var(--line) }
 .disk > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.disk > span:nth-child(2) { font: var(--fs-s) var(--mono) }
 .disk progress { grid-column: span 2; height: 4px }
 .section-title + .disk { margin-top: 8px }
 .metrics.compact .readout b { font-size: 26px; white-space: normal }
@@ -172,7 +168,6 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .disc { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 50% }
 .model-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 14px; color: var(--muted); padding: 4px 0 20px }
 .model-list > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
-.model-list small { font-size: var(--fs-s) }
 .chart.daily > span { flex: 1; padding-inline: .5% }
 .traffic .empty { margin-top: 23px; min-height: 150px }
 @media (max-width: 960px) {
@@ -211,6 +206,5 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .metric .readout { align-items: center }
   .metric .readout > span:not(.meter) { align-self: end; padding-bottom: 3px }
   .disk { font-size: var(--fs-s) }
-  .disk > span:nth-child(2) { font-size: 12px }
 }
 }

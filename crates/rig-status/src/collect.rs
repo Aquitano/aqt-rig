@@ -4,9 +4,9 @@ use std::thread;
 
 use rig_config::{Call, CallKind, Choice, Config, Os, Plan, Reference, Rig, facts, user};
 use rig_files::{Files as Generated, TargetFile};
-use rig_native::joined;
 use rig_native::links::{self, Action, own_paths};
 use rig_native::records::{StateError, StateFolder};
+use rig_native::{if_there, joined};
 use rig_state::{
     AgentSkills, Hold, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
 };
@@ -36,7 +36,6 @@ pub struct Request<'a> {
 pub struct Sources<'a, S> {
     /// Asked only about a repo the user chose, since the git config of a repo can start programs.
     pub checkout: &'a S,
-    /// `None` where there is nothing to ask.
     pub scheduler: Option<&'a (dyn Scheduler + std::marker::Sync)>,
 }
 
@@ -325,10 +324,8 @@ fn known(request: &Request<'_>, plan: &Plan) -> Result<rig_config::Known, LoadEr
         return Values::load(&Tools::new(place), plan, facts).map(|values| values.known);
     }
     profile_header(&place.repo.path).map_err(LoadError::Schema)?;
-    match std::fs::read(place.repo.path.join(LOCAL)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(LoadError::Local(error)),
-        Ok(_) | Err(_) => Ok(rig_config::Known { facts, ..Default::default() }),
-    }
+    if_there(std::fs::read(place.repo.path.join(LOCAL))).map_err(LoadError::Local)?;
+    Ok(rig_config::Known { facts, ..Default::default() })
 }
 
 fn skills(

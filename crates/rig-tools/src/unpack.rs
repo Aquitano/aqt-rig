@@ -130,3 +130,47 @@ fn inside(name: &[u8]) -> Option<Vec<&str>> {
     let plain = names.iter().all(|name| !name.contains(['\\', ':', '\0']));
     plain.then_some(names)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::io::Write;
+
+    use flate2::{Compression, write::GzEncoder};
+    use tar::{EntryType, Header};
+
+    use super::*;
+
+    // The builder refuses such names, so they go into the header itself.
+    fn unpacked(name: &str, kind: EntryType, link: &str) -> Result<(), UnpackError> {
+        let folder = tempfile::tempdir()?;
+        let mut header = Header::new_gnu();
+        header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.as_gnu_mut().unwrap().linkname[..link.len()].copy_from_slice(link.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(0o755);
+        header.set_size(0);
+        header.set_cksum();
+        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        archive.append(&header, io::empty())?;
+        let download = folder.path().join("download");
+        File::create(&download)?.write_all(&archive.into_inner()?.finish()?)?;
+        let into = folder.path().join("into");
+        fs::create_dir(&into)?;
+        unpack(&download, Packing::TarGz, &into, "program")
+    }
+
+    #[test]
+    fn a_download_cannot_reach_outside_its_folder() {
+        for name in ["/program", "../program", "a/../../program"] {
+            let answer = unpacked(name, EntryType::Regular, "");
+            assert!(matches!(answer, Err(UnpackError::Outside(_))), "{name}: {answer:?}");
+        }
+        for kind in [EntryType::Symlink, EntryType::Link] {
+            let answer = unpacked("program", kind, "../download");
+            assert!(matches!(answer, Err(UnpackError::NoProgram(_))), "{kind:?}: {answer:?}");
+        }
+        assert!(unpacked("program", EntryType::Regular, "").is_ok());
+    }
+}

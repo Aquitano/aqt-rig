@@ -199,7 +199,6 @@ fn read_report(fields: &Fields<'_>, reader: &mut Reader<'_>) -> Option<String> {
     url
 }
 
-/// Reads a setting that is on or off.
 fn read_switch(key: &str, fields: &Fields<'_>, reader: &mut Reader<'_>) -> Option<bool> {
     let node = fields.get(key)?;
     let mut reader = reader.within(key);
@@ -280,10 +279,10 @@ fn assignments(top: Option<&Node>, found: &mut Problems) -> Vec<Assignment> {
     for (key, value) in reader.members(top) {
         let (mut id, line) = (key.name(), key.line);
         let mut problems = Problems::default();
-        let mut add = |message: String| problems.0.push(Problem::new(MACHINES_FILE, line, message));
+        let mut own = Reader::new(MACHINES_FILE, &mut problems);
         let mut profile = None;
         if !key.is_scalar() || key.is_anchored() {
-            add(format!("{id}: {ONE_PROFILE}"));
+            own.add(line, format_args!("{id}: {ONE_PROFILE}"));
             id = "";
         } else if let Some(first) = seen.get(id).and_then(|first| assignments.get_mut(*first)) {
             let message = format!("{id} is assigned again; line {} assigns it too", first.line);
@@ -292,14 +291,12 @@ fn assignments(top: Option<&Node>, found: &mut Problems) -> Vec<Assignment> {
         } else {
             seen.insert(id, assignments.len());
             if let Err(error) = check_id(id) {
-                add(error.to_string());
+                own.add(line, error);
             }
             if value.is_anchored() {
-                add(format!("{id}: {ONE_PROFILE}"));
+                own.add(line, format_args!("{id}: {ONE_PROFILE}"));
             } else {
-                let mut reader = Reader::new(MACHINES_FILE, &mut problems);
-                let mut reader = reader.within(id);
-                profile = reader.text(Some(value)).filter(|profile| !profile.is_empty());
+                profile = own.within(id).text(Some(value)).filter(|profile| !profile.is_empty());
                 if profile.is_none() && problems.is_empty() {
                     let message = format!("{id}: names no profile");
                     problems.0.push(Problem::new(MACHINES_FILE, line, message));

@@ -308,7 +308,6 @@ impl Event {
     }
 }
 
-/// When a report was sent, and why it did not arrive.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportResult {
     pub at: Moment,
@@ -323,7 +322,6 @@ pub struct SkillLayout {
     pub dirs: Vec<PathBuf>,
 }
 
-/// A release that could not be installed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfUpgradeFailure {
     pub release: String,

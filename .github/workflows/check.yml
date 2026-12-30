@@ -27,11 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        with:
-          install_args: rust cargo-nextest github:dmno-dev/varlock node npm:typescript
       - if: runner.os == 'Windows'
         shell: bash
         # The git that comes first on the PATH only starts this one, and the tests start git thousands of times.

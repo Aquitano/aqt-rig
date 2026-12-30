@@ -67,11 +67,6 @@ impl GitError {
         let operation = command.split_ascii_whitespace().next().unwrap_or(command);
         format!("git {operation}: {message}")
     }
-
-    /// What git said, for a git that ran and refused.
-    fn refusal(&self) -> Option<&str> {
-        if let Self::Failed { message, .. } = self { Some(message) } else { None }
-    }
 }
 
 type Result<T, E = GitError> = std::result::Result<T, E>;
@@ -134,7 +129,6 @@ const UNASKED: [(&str, &str); 4] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
 ];
 
-/// Lists what differs from the last commit.
 pub(crate) const CHANGES: [&str; 5] = ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"];
 
 /// The files that mark a git command left half done, with its name.
@@ -365,14 +359,13 @@ impl<M: Mode> Git<M> {
     /// Turns a refusal into a value, unless git refused only because another git command is at
     /// work, which the next run gets past.
     fn refused<T>(&self, error: GitError, refusal: impl FnOnce(&str) -> T) -> Result<T> {
-        let Some(message) = error.refusal() else { return Err(error) };
+        let GitError::Failed { message, .. } = &error else { return Err(error) };
         if self.index_lock()?.is_some() {
             return Err(GitError::Busy(message.into()));
         }
         Ok(refusal(message))
     }
 
-    /// How git signs commits here: `None` when it does not, or the format.
     fn signing_format(&self) -> Result<Option<String>> {
         let sign = self.ask(["config", "--type=bool", "--get", "commit.gpgSign"])?;
         if sign.as_deref() != Some("true") {
@@ -539,37 +532,25 @@ impl<M: Mode> SyncSource for Git<M> {
 
     fn checkout(&self) -> Result<Checkout<Upstream>> {
         let not_ready = |code, message| Ok(Checkout::NotReady { code, message });
-        // Ask the same batch of questions as the Go implementation. `--path-format=absolute`
-        // makes the marker paths usable without another Git process, and the final HEAD query is
-        // allowed to return 1 before the first commit.
+        // `--path-format=absolute` makes the marker paths usable without another Git process, and
+        // the final HEAD query returns 1 before the first commit.
         let start = ["rev-parse", "--path-format=absolute"];
         let place = ["--is-inside-work-tree", "--show-prefix"];
         let markers = OPERATIONS.map(|(marker, _)| ["--git-path", marker]);
         let query = [&start[..], &place, markers.as_flattened()].concat();
         let found = match self.run(query.iter().chain(&["--verify", "-q", "HEAD^{commit}"])) {
             Ok(found) => found,
-            // `--verify -q HEAD^{commit}` is the expected answer for an empty checkout.
             Err(GitError::Failed { code: 1, .. }) => self.run(&query)?,
             Err(error) => return Err(error),
         };
-        let mut lines: Vec<_> = found
-            .split(|byte| *byte == b'\n')
-            .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-            .collect();
-        if lines.last().is_some_and(|line| line.is_empty()) {
-            lines.pop();
-        }
+        let lines: Vec<_> = line(&found).split(|byte| *byte == b'\n').collect();
         let expected = 7..=8;
         let (paths, head) = if expected.contains(&lines.len()) {
             let paths = lines[..7].iter().map(|line| line.to_vec()).collect();
-            let head = lines
-                .get(7)
-                .filter(|line| !line.is_empty())
-                .map(|line| Revision::new(String::from_utf8_lossy(line)));
+            let head = lines.get(7).map(|line| Revision::new(String::from_utf8_lossy(line)));
             (paths, head)
         } else {
-            // A checkout path may contain a newline, which makes the batch output ambiguous. Ask
-            // each value on its own, just as the Go implementation does in that case.
+            // A newline in the path makes the batch output ambiguous, so ask for each value alone.
             let queries = place.chunks(1).chain(markers.as_flattened().chunks(2));
             let paths = queries
                 .map(|query| self.text(start.iter().chain(query)).map(String::into_bytes))
@@ -577,7 +558,7 @@ impl<M: Mode> SyncSource for Git<M> {
             let head = self.resolve("HEAD").ok();
             (paths, head)
         };
-        if paths.len() != 7 || paths[0] != b"true" || !paths[1].is_empty() {
+        if paths[0] != b"true" || !paths[1].is_empty() {
             return Err(GitError::NotACheckout(self.root.clone()));
         }
         M::finish_record(self)?;

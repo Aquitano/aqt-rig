@@ -36,7 +36,6 @@ impl Environment {
         self.0.iter().find(|(other, _)| same(other)).map(|(_, value)| value.clone())
     }
 
-    /// The first of `names` that holds a text.
     pub(crate) fn text(&self, names: &[&str]) -> Option<String> {
         let mut values = names.iter().filter_map(|name| self.get(name)?.into_string().ok());
         values.find(|value| !value.is_empty())
@@ -47,7 +46,6 @@ impl Environment {
         kept.cloned().collect()
     }
 
-    /// The variables whose name `matches`.
     pub(crate) fn matching(&self, matches: impl Fn(&str) -> bool) -> Vec<(&str, &OsStr)> {
         let named = self.0.iter().filter_map(|(name, value)| Some((name.to_str()?, &**value)));
         named.filter(|(name, _)| matches(name)).collect()
@@ -120,8 +118,6 @@ impl Interrupt {
     }
 }
 
-/// How a program runs.
-#[derive(Clone, Default)]
 pub(crate) struct How {
     /// With a limit it ends with its process tree. Without one it shares the terminal, where someone
     /// can stop it.
@@ -138,7 +134,6 @@ impl How {
 }
 
 impl Place {
-    /// Whether the tool path has the program.
     pub fn has_command(&self, program: &str) -> bool {
         self.find(program, &self.tool_path()).is_some()
     }

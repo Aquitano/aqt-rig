@@ -12,7 +12,6 @@ use rig_native::if_there;
 use rig_sync::{Git, GitError, list};
 use rig_tools::SCHEMA;
 
-use crate::agent_skill::{self, SkillError};
 use crate::library::MANIFEST;
 
 pub static EXAMPLE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../examples/config-repo");
@@ -26,7 +25,6 @@ const WORKFLOW: &str = ".github/workflows/aqt-rig.yml";
 const RIG: &str = "rig.yaml";
 const BASE: &str = "modules/base.ts";
 
-/// Where the agent skill of a new repo goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillPlace {
     Local,
@@ -65,8 +63,6 @@ pub enum NewError {
     #[error("the example's {file} has {found} of {text:?} to replace, not one")]
     Example { file: &'static str, found: usize, text: &'static str },
     #[error(transparent)]
-    Skill(#[from] SkillError),
-    #[error(transparent)]
     Git(#[from] GitError),
 }
 
@@ -98,7 +94,6 @@ pub fn is_empty_folder(path: &Path) -> Result<bool, NewError> {
 }
 
 impl Building {
-    /// Writes the example as the choices want it.
     pub fn start(to: &Path, choices: &Choices) -> Result<Self, NewError> {
         let is_there = is_empty_folder(to)?;
         let beside = to.parent().unwrap_or(to);
@@ -154,7 +149,7 @@ impl Building {
     }
 
     fn adjust(&self, choices: &Choices) -> Result<(), NewError> {
-        let Choices { agents, values, workflow, skill, upgrade, release } = choices;
+        let Choices { agents, values, workflow, upgrade, release, .. } = choices;
         let agents: Vec<_> = agents.iter().map(|agent| format!("{agent}: {{}}")).collect();
         let agents = match agents[..] {
             [] => "for: {}".into(),
@@ -180,12 +175,6 @@ impl Building {
             pin().map_err(NewError::at(&path))?;
             let version = format!("\"version\": \"{release}\"");
             self.replace(MANIFEST, "\"version\": \"dev\"", &version)?;
-        }
-        match skill {
-            SkillPlace::Local => {
-                agent_skill::install_local(self.path(), SKILLS, release.as_ref())?;
-            }
-            SkillPlace::Global | SkillPlace::None => {}
         }
         if let (true, Some(release)) = (workflow, release) {
             let path = self.path().join(WORKFLOW);
@@ -218,7 +207,6 @@ fn write_all(folder: &Dir<'_>, to: &Path) -> Result<(), NewError> {
     Ok(())
 }
 
-/// Writes a file for this user alone.
 fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -227,7 +215,6 @@ fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
     options.open(path)?.write_all(data)
 }
 
-/// Says that something appeared at a path, or why the move failed otherwise.
 fn appeared(path: &Path, error: io::Error) -> NewError {
     if [ErrorKind::AlreadyExists, ErrorKind::DirectoryNotEmpty].contains(&error.kind()) {
         NewError::Appeared(path.display().to_string())

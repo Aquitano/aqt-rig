@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Check, ChevronRight, Minus } from "lucide-react";
-import { age, agentsIn } from "../../../domain/fleet";
+import { agentsIn } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
 import { Detail, Sheet } from "../../ui";
 import { Records } from "../records";
-import { MachineName, useMachines } from "../shared";
+import { ago, MachineName, useMachines } from "../shared";
 import { alignments } from "../words";
 
 const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
@@ -97,6 +97,7 @@ function Legend() {
 }
 
 const profileOf = (r: Inspection, name: string) => r.profiles.find((p) => agentsIn(p.agent).includes(name));
+const observed = ({ machine: { host }, scanned }: Inspection) => (scanned ? host.observed : host.lastReport?.at) ?? null;
 
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
   const { now } = useHub();
@@ -106,10 +107,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
   const row = rows.find((r) => r.machine.name === selected);
   const profiles = rows.flatMap((r) => r.profiles);
   const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
-  const elapsed = ({ machine: m, scanned }: Inspection) => {
-    const timestamp = scanned ? (m.host.observed ?? -Infinity) : (m.host.lastReport?.at ?? -Infinity);
-    return (now - timestamp) / 1000;
-  };
   return (
     <section>
       <Records
@@ -149,7 +146,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
             className: (r: Inspection) => (profileOf(r, name) ? "" : "tw:max-md:hidden"),
             cell: (r: Inspection) => <Alignment profile={profileOf(r, name)} />,
           })),
-          { label: "Observed", className: "aside", by: (r) => (Number.isFinite(elapsed(r)) ? -elapsed(r) : null), cell: (r) => age(elapsed(r)) },
+          { label: "Observed", className: "aside", by: observed, cell: (r) => ago(now, observed(r)) },
         ]}
       />
       {listed.none}

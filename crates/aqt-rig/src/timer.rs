@@ -67,7 +67,6 @@ fn interval(every: Duration) -> String {
     if minutes.is_multiple_of(60) { format!("{}h", minutes / 60) } else { format!("{minutes}m") }
 }
 
-/// How often the timer syncs, and what its sync upgrades.
 fn summary(rig: &Rig) -> String {
     let every = interval(rig.sync.every);
     let names = rig.upgrade.managers.iter().flatten().map(|manager| match manager {
@@ -142,7 +141,6 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// The job that runs sync for a repo with the program at `binary`.
     fn job(&self, repo: &Path, binary: Option<&Path>, rig: &Rig) -> Result<Job, Failure> {
         let binary = binary.ok_or_else(|| {
             Failure::new("cannot tell where this binary is, so the job could not run it")

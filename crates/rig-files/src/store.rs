@@ -96,8 +96,7 @@ impl Staged {
             Self::Keys { format, changes, .. } => (*format, changes),
             Self::Whole(text) => return Ok(text.clone()),
         };
-        let empty: &[u8] = if format == Format::Json { b"{}\n" } else { b"" };
-        let content = doc::edit(format, job.live.as_deref().unwrap_or(empty), changes)
+        let content = doc::edit(format, job.live.as_deref().unwrap_or_default(), changes)
             .map_err(|error| Unusable::new(error, format, job.hides))?;
         if !job.created || job.live.is_none() || changes.is_empty() {
             return Ok(Some(content));
@@ -179,7 +178,6 @@ impl Job<'_> {
         self.replace(content)
     }
 
-    /// Puts `content` at the path, and removes the copy again when that fails.
     fn replace(&mut self, content: &[u8]) -> Written {
         if let Err(error) = replace_checked(&self.path, self.live.as_deref(), content) {
             // Without the write the copy is only clutter, and why the write failed is the news.

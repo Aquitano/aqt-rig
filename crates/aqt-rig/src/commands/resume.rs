@@ -65,7 +65,7 @@ impl Command for Resume {
             config: Some(config),
             ..Applying::by_hand(Event::Apply, &place, &remembered, &source)
         });
-        let applied = Applied::new(session, &place, report, false);
+        let applied = Applied::new(session, place, report, false);
         // The rollback ran no step, so one that fails now is for the next apply to try again. A hold
         // would keep that from running.
         let is_failed_step = |item: &&Item| (item.kind, item.action) == (Kind::Step, Action::Fail);
@@ -167,11 +167,11 @@ impl Outcome for Resumed {
     }
 
     fn json(&self) -> serde_json::Result<Json> {
-        Json::result(&serde_json::json!({
+        Ok(Json::Result(serde_json::json!({
             "resume": true,
             "hold_cleared": self.clear,
             "apply": self.applied.json(),
-        }))
+        })))
     }
 
     fn end(&self) -> Result<Exit, Failure> {

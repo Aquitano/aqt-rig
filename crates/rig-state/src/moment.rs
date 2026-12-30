@@ -44,7 +44,6 @@ impl Moment {
             .map_or_else(|_| Self::default(), |at| Self { at, offset: zone.to_offset(at) })
     }
 
-    /// Whether this is the time Go writes for none.
     pub fn is_never(self) -> bool {
         self.at.as_second() == NEVER
     }
@@ -70,7 +69,6 @@ impl Moment {
         Self { offset: Offset::UTC, ..self }
     }
 
-    /// The text without the parts of a second.
     pub fn to_the_second(self) -> String {
         Self { at: self.whole_second(), ..self }.to_string()
     }

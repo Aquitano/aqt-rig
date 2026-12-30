@@ -20,7 +20,6 @@ pub enum Policy {
 }
 
 impl Policy {
-    /// Reads the value of `--install-tools`, whose default an empty one takes.
     pub fn read(text: &str) -> Result<Self, String> {
         match text {
             "" | "ask" => Ok(Self::Ask),
@@ -139,7 +138,6 @@ impl Session<'_> {
         Ok(missing)
     }
 
-    /// Asks at a terminal, and takes no for the answer where nobody is.
     fn confirm(&mut self, question: &str) -> io::Result<bool> {
         self.machine.terminal.as_mut().map_or(Ok(false), |person| person.confirm(question))
     }

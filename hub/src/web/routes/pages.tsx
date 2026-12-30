@@ -1,24 +1,22 @@
 import type { ReactNode } from "react";
 import { Agents } from "../features/agents/agents";
 import { Forge } from "../features/forge/forge";
-import { Disk, Rig, Telemetry } from "../features/machines/machines";
+import { Disk } from "../features/machines/disk";
+import { Telemetry } from "../features/machines/machines";
+import { Rig } from "../features/machines/rig";
 import { Overview } from "../features/overview/overview";
-import { Router, Tokens, Traces } from "../features/services/services";
+import { Router } from "../features/services/router";
+import { Tokens } from "../features/services/tokens";
+import { Traces } from "../features/services/traces";
 import { Appearance, CommandLine, Integrations, MachineAccess } from "../features/settings/settings";
 import type { Page } from "../hub";
-import { useDrafts } from "./drafts";
-
-function AgentsPage() {
-  const { drafts, setDrafts } = useDrafts();
-  return <Agents drafts={drafts} setDrafts={setDrafts} />;
-}
 
 export const pages = {
   Overview,
   Telemetry,
   Rig,
   Disk,
-  Agents: AgentsPage,
+  Agents,
   Forge,
   Router,
   Tokens,

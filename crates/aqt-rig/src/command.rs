@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use clap::builder::{OsStringValueParser, Str, TypedValueParser};
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, ArgMatches, ValueHint};
 use rig_apply::Level;
@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::commands::ROOT;
 use crate::machine::Machine;
-use crate::outcome::{Answer, ENVELOPE_VERSION, Envelope, ErrorCode, Exit, Failure, Json, Outcome};
+use crate::outcome::{Answer, ENVELOPE_VERSION, Envelope, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::{Flags, Session};
 
@@ -34,7 +34,6 @@ pub trait Command: clap::Args {
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer;
 }
 
-/// What a command takes beside its flags.
 #[derive(Clone, Copy, Debug)]
 pub enum Operands {
     None,
@@ -145,7 +144,7 @@ impl Entry {
     /// The command as a shell completes it, without what the help hides.
     fn completed(&self) -> clap::Command {
         let defined = (self.define)(clap::Command::new(self.name()));
-        let flags = flags_of(&defined).into_iter().filter(|arg| !arg.is_hide_set()).cloned();
+        let flags = defined.get_arguments().filter(|arg| !arg.is_hide_set()).cloned();
         let flags = flags.map(|arg| match arg.get_long().map_or(&[][..], words_of) {
             [] if arg.get_long().is_some_and(|flag| flag.ends_with("-file")) => {
                 arg.value_hint(ValueHint::FilePath)
@@ -266,7 +265,6 @@ impl Named {
         Failure::operands(text)
     }
 
-    /// The commands below this one that the help names, with what each does.
     fn listed(&self) -> Vec<(&'static str, &'static str)> {
         let shown = self.entry().children.iter().filter(|child| !child.is_hidden);
         let mut listed: Vec<_> = shown.map(|child| (child.name(), child.about)).collect();
@@ -346,7 +344,6 @@ fn define() -> clap::Command {
 fn wrong_usage(error: &clap::Error, named: &Named) -> Failure {
     let context = |kind| match error.get(kind) {
         Some(ContextValue::String(text)) => text.as_str(),
-        Some(ContextValue::Strings(texts)) => texts.first().map_or("", String::as_str),
         _ => "",
     };
     let flag = context(ContextKind::InvalidArg);
@@ -375,8 +372,7 @@ fn wrong_usage(error: &clap::Error, named: &Named) -> Failure {
 
 /// Whether an argument asks for `--json`. After wrong usage no parser can say what it would have read.
 fn asks_for_json(args: &[OsString]) -> bool {
-    let args = args.iter().map(|arg| arg.to_string_lossy()).take_while(|arg| arg != "--");
-    args.into_iter().any(|arg| {
+    args.iter().map(|arg| arg.to_string_lossy()).take_while(|arg| arg != "--").any(|arg| {
         arg == "--json" || arg.strip_prefix("--json=").and_then(read_switch) == Some(true)
     })
 }
@@ -394,7 +390,6 @@ impl Outcome for Text {
     }
 }
 
-/// A command line that was read.
 struct Line {
     named: Named,
     flags: Flags,
@@ -559,10 +554,7 @@ fn envelope(
         lines: screen.take_lines(),
         result,
         error: failure.and_then(|failure| failure.message.clone()),
-        error_code: failure.and_then(|failure| {
-            let usage = failure.exit == Exit::WrongUsage && failure.message.is_some();
-            failure.code.or(usage.then_some(ErrorCode::Usage))
-        }),
+        error_code: failure.and_then(|failure| failure.code),
     }
 }
 
@@ -578,13 +570,4 @@ pub(crate) fn folder(flag: &'static str) -> impl TypedValueParser<Value = PathBu
             Ok(PathBuf::from(folder))
         }
     })
-}
-
-/// The flags of a definition as the help lists them.
-fn flags_of(command: &clap::Command) -> Vec<&Arg> {
-    command.get_arguments().filter(|arg| arg.get_id() != OPERANDS).collect()
-}
-
-fn text_of(value: Option<&Str>) -> &str {
-    value.map_or("", |value| value.as_str())
 }

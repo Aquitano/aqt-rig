@@ -5,7 +5,6 @@ const most = 200;
 // How test runners, compilers and shells begin the line that says what went wrong.
 const wrong = /(^|\s)(FAIL(ED|URE)?\b|ERROR\b|FATAL\b|not ok\b|[✖✗×]\s|(fatal|panic|error(\[\w+\]| \w+)?|\w*(Error|Exception)):)/;
 
-/** The first line of a job's output that reads like an error. */
 export const firstError = (log: string) => log.split("\n").find((line) => wrong.test(line))?.trim();
 
 /** A failed job as text for a coding agent: what ran where, how it ended, and the end of its output. */
@@ -42,7 +41,6 @@ export function brief(job: JobDetail, { state, system, passed, notes = [] }: { s
 
 type Problem = { label: string; code: string; message: string; next?: string; run?: string };
 
-/** A machine's problems as text for a coding agent. */
 export function machineBrief(name: string, system: string, problems: ReadonlyArray<Problem>) {
   return [
     `The machine ${name} (${system}) needs attention. Find the cause of each problem and fix it.`,

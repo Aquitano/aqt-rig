@@ -1,7 +1,6 @@
 //! How a file differs from what its parts want, for the status and the diff.
 
 use rig_config::{Available, Given, Known, Value};
-use rig_domain::Kept;
 use rig_native::doc;
 use rig_native::links::Found;
 use similar::TextDiff;
@@ -96,17 +95,7 @@ impl Facts {
         if self.live.is_none() && !self.rendering.is_nothing() && writes {
             return Difference::NotGenerated;
         }
-        addresses.retain(|address| match address.effect {
-            Effect::Wrote { .. } | Effect::GaveBack => true,
-            Effect::Kept(
-                Kept::InTheWay | Kept::ChangedOutside | Kept::Conflict | Kept::Blocked,
-            ) => true,
-            Effect::FoundAsDeclared
-            | Effect::Released
-            | Effect::ChangedSince
-            | Effect::Raced
-            | Effect::NotApplied => false,
-        });
+        addresses.retain(|a| a.effect.writes() || matches!(a.effect, Effect::Kept(_)));
         let Some(first) = addresses.first() else { return Difference::Same };
         if self.hides {
             return Difference::Secret(addresses.iter().map(Address::withheld).collect());

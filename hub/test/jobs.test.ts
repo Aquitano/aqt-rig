@@ -50,7 +50,6 @@ const sample: Heartbeat["sample"] = {
   total: 128,
 };
 
-// Enrolls the worker "build" and gives it one job.
 function runningJob(store: ReturnType<typeof openStore>) {
   const head = "c".repeat(40);
   const beat: Heartbeat = {

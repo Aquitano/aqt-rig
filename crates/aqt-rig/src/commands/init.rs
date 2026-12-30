@@ -108,11 +108,10 @@ impl Command for Init {
         let (reported, before) = (repo.clone(), remembered.clone());
         session.afterwards(move |session| session.after_init(&reported, &before));
         let id = remembered.id.clone();
-        let no_timer = self.no_timer;
         let (profile, applied) = self.set_up(session, &repo, remembered, url.as_deref(), policy)?;
         // launchd starts a sync as soon as it has the job.
         drop(held);
-        let timer = if no_timer { Ok(()) } else { session.turn_timer_on(&repo.path) };
+        let timer = if self.no_timer { Ok(()) } else { session.turn_timer_on(&repo.path) };
         let branch = if session.is_json() { branch_of(&repo) } else { String::new() };
         Ok(Box::new(SetUp { repo: repo.path, branch, profile, id, applied, timer: timer.err() }))
     }
@@ -122,7 +121,7 @@ impl Init {
     /// Clones the repo when it is missing, saves the profile and applies it. The caller holds the run
     /// lock.
     fn set_up(
-        self,
+        &self,
         session: &mut Session<'_>,
         repo: &Repo,
         mut remembered: Remembered,
@@ -177,7 +176,7 @@ impl Init {
         });
         match &report.stopped {
             Some(stopped) => Err(stopped.into()),
-            None => Ok((profile, Applied::new(session, &place, report, false))),
+            None => Ok((profile, Applied::new(session, place, report, false))),
         }
     }
 
@@ -193,7 +192,6 @@ impl Init {
         let os = session.os();
         let choice = config.choose_profile(remembered, os);
         if let Some(flag) = &self.profile {
-            // The assignment wins at the next sync.
             if let Ok(Some(choice)) = choice
                 && choice.by == ChosenBy::Assignment
                 && choice.profile != *flag
@@ -228,7 +226,6 @@ fn is_flag(name: &str) -> bool {
     name == "help" || command.get_arguments().any(|flag| flag.get_long() == Some(name))
 }
 
-/// Lists the profiles of the repo that init would work on, for a `--profile` without a name.
 fn needs_name(session: &Session<'_>) -> Failure {
     let list = || {
         let found = session.find_repo()?;
@@ -261,8 +258,7 @@ impl Fleet {
     /// Writes the settings over those of machine.yaml, which it reads under the run lock so that no
     /// other init's settings are lost, and gives what machine.yaml says then.
     fn save(&self, session: &mut Session<'_>) -> Result<Remembered, Failure> {
-        let home = session.home.clone();
-        let mut remembered = Remembered::load(&home)?;
+        let mut remembered = Remembered::load(&session.home)?;
         let file = self.report_token_file.as_ref().filter(|file| !file.as_os_str().is_empty());
         let token = file.map(|file| {
             let file = session.absolute(file);
@@ -275,16 +271,16 @@ impl Fleet {
         if id.is_some() || url.is_some() {
             remembered.id = id.cloned().or(remembered.id);
             remembered.report_url = url.cloned().or(remembered.report_url);
-            let file = machine_file(&home);
+            let file = machine_file(&session.home);
             let file = file.display();
-            let saved = remembered.save(&home);
+            let saved = remembered.save(&session.home);
             saved.map_err(|error| Failure::new(format!("save {file}: {error}")))?;
             session.screen.ok("fleet", format!("saved in {file}"));
         }
         if let Some(token) = token {
-            let file = report_token_file(&home);
+            let file = report_token_file(&session.home);
             let file = file.display();
-            let saved = save_report_token(&home, token.expose());
+            let saved = save_report_token(&session.home, token.expose());
             saved.map_err(|error| Failure::new(format!("save {file}: {error}")))?;
             session.screen.ok("token", format!("saved in {file}"));
         }
@@ -292,12 +288,10 @@ impl Fleet {
     }
 }
 
-/// A flag with an empty value counts as left out.
 fn given(flag: Option<&String>) -> Option<&String> {
     flag.filter(|value| !value.is_empty())
 }
 
-/// The branch the checkout is on, or nothing when git cannot tell.
 fn branch_of(repo: &Repo) -> String {
     let git = Git::new(repo.path.clone(), String::new(), None);
     let args = ["symbolic-ref", "-q", "--short", "HEAD"].map(OsStr::new);
@@ -331,15 +325,14 @@ impl Outcome for SetUp {
             profile: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             id: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            apply: Option<ApplyJson<'a>>,
+            apply: ApplyJson<'a>,
         }
         Json::result(&Whole {
             repo: &self.repo.to_string_lossy(),
             branch: &self.branch,
             profile: &self.profile,
             id: self.id.as_deref(),
-            apply: self.applied.report.saved.then(|| self.applied.json()),
+            apply: self.applied.json(),
         })
     }
 

@@ -29,9 +29,8 @@ fn files(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
             files(root, &path, found);
         } else {
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            let mode = if mode == 0o700 { "-rwx------" } else { "-rw-------" };
             let name = path.strip_prefix(root).unwrap().to_str().unwrap().to_owned();
-            found.insert(name, format!("{mode} {}", fs::read_to_string(&path).unwrap()));
+            found.insert(name, format!("{mode:o} {}", fs::read_to_string(&path).unwrap()));
         }
     }
 }
@@ -200,27 +199,21 @@ fn a_wrong_rig_yaml_stops_only_extensions_that_changed() {
     assert_eq!(installed(&folder), before);
 }
 
-/// A node that is `version` and writes down how it was started.
-fn node(at: &Path, version: &str) {
-    let script = format!(
-        r#"#!/bin/sh
-{{ echo "$(basename "$PWD") $*"; env | grep -E '^(PATH|HOME|DOTFILES|AQT_RIG_EVENT|MISE_AUTO_INSTALL|MISE_NOT_FOUND_AUTO_INSTALL|KEPT|OP_TOKEN)=' | sort; }} >> "$HOME/log"
-if [ "$1" = --version ]; then {version}; exit; fi
-cat >> "$HOME/log"
-echo "said by $(basename "$PWD")"
-case "$(basename "$PWD")" in
-bad) printf 'x.ts:3\n\nError:   no\thub\n    at x.ts:3 {{\n  code: 1\n}}\n\nNode.js v24.1.0\n' >&2; exit 3 ;;
-quiet) exit 4 ;;
-esac
-"#
-    );
+/// A node that writes down how it was started.
+fn node(at: &Path) {
+    let script = r#"#!/bin/sh
+{ echo "$(basename "$PWD") $*"; env; } >> "$HOME/log"
+if [ "$1" = --version ]; then echo v24.1.0; exit; fi
+echo started
+exit 3
+"#;
     fs::create_dir_all(at.parent().unwrap()).unwrap();
     fs::write(at, script).unwrap();
     fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// A home with three extensions, a folder of helpers and a node.
-fn home(home: &Path, version: &str) {
+fn home(home: &Path) {
     let folder = StateFolder::of(home);
     let at = folder.path().join("extensions").join("live").join("extensions");
     for file in ["bad/index.ts", "good/index.ts", "quiet/index.ts", "lib/x.ts", "Upper/index.ts"] {
@@ -229,7 +222,7 @@ fn home(home: &Path, version: &str) {
     }
     rig_state::update(&folder, |state| state.extensions = Some(Extensions::new("c0", "live")))
         .unwrap();
-    node(&home.join(".local/bin/node"), version);
+    node(&home.join(".local/bin/node"));
 }
 
 /// The programs of a home. Homebrew's folder is first on the tool path of macOS, where a Node would
@@ -260,7 +253,7 @@ impl Programs for WithoutHomebrew {
 }
 
 fn environment() -> Environment {
-    let variables = [("PATH", "/usr/bin:/bin"), ("KEPT", "1"), ("OP_TOKEN", "s3cret")];
+    let variables = [("PATH", "/usr/bin:/bin"), ("OP_TOKEN", "s3cret")];
     variables
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .into_iter()
@@ -275,7 +268,7 @@ fn at() -> Moment {
 #[test]
 fn no_extension_starts_after_an_interrupt() {
     let root = tempfile::tempdir().unwrap();
-    home(root.path(), "echo v24.1.0");
+    home(root.path());
     let interrupt = Interrupt::default();
     let programs = WithoutHomebrew::new(root.path(), interrupt.clone());
     let folder = StateFolder::of(root.path());

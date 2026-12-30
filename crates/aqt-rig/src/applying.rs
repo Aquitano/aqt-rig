@@ -1,6 +1,6 @@
 //! Applies a checkout, and what every command that does so tells of it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rig_apply::{Attendance, Attended, Env, Extent, Gap, Item, Level, Options, Report, run};
 use rig_config::{Config, Machine as Remembered, Os};
@@ -41,7 +41,6 @@ pub enum By {
 }
 
 impl<'a> Applying<'a> {
-    /// A whole apply that someone asked for, which replaces nothing in the way unasked.
     pub fn by_hand(
         command: Event,
         place: &'a Place,
@@ -169,7 +168,6 @@ impl Session<'_> {
         CompiledStore::of(&self.state()).save(&compiled).map(Some)
     }
 
-    /// Warns that a step reaches this machine also from another home folder.
     pub fn warn_of_other_home(&mut self) {
         if self.is_own_home() {
             return;
@@ -203,7 +201,6 @@ impl<'a> Decisions<'a> {
         }
     }
 
-    /// A run that stopped before it decided anything.
     pub fn none(dry_run: bool) -> Self {
         Self { dry_run, profile: "", complete: false, incomplete: &[Gap::Stopped], items: &[] }
     }
@@ -239,33 +236,23 @@ impl<'a> ApplyJson<'a> {
 /// An apply that ran, to its end or not.
 pub struct Applied {
     pub report: Report,
-    pub dry_run: bool,
-    /// Whether the user chose the repo. In another one a dry run leaves out what the repo names.
-    pub is_chosen: bool,
-    pub repo: PathBuf,
-    pub home: PathBuf,
+    dry_run: bool,
+    place: Place,
     /// What is in the way, as people name it.
     in_the_way: Vec<String>,
 }
 
 impl Applied {
-    pub fn new(session: &Session<'_>, place: &Place, report: Report, dry_run: bool) -> Self {
+    pub fn new(session: &Session<'_>, place: Place, report: Report, dry_run: bool) -> Self {
         let in_the_way = report.result.in_the_way.iter().map(|path| session.shown(path)).collect();
-        Self {
-            report,
-            dry_run,
-            is_chosen: place.repo.is_chosen(),
-            repo: place.repo.path.clone(),
-            home: place.home.clone(),
-            in_the_way,
-        }
+        Self { report, dry_run, place, in_the_way }
     }
 
     pub fn json(&self) -> ApplyJson<'_> {
         let Report { result, saved, .. } = &self.report;
         let decisions = Decisions::of(&self.report, self.dry_run);
         let ended = saved.then_some(result);
-        ApplyJson::new(decisions, ended, &result.waiting, &self.repo, &self.home)
+        ApplyJson::new(decisions, ended, &result.waiting, &self.place.repo.path, &self.place.home)
     }
 
     /// Says how the apply ended, unless what stopped it says that.
@@ -281,7 +268,7 @@ impl Applied {
         }
         if !failed.is_empty() {
             screen.fail("failed", failed.join(", "));
-        } else if self.dry_run && !self.is_chosen {
+        } else if self.dry_run && !self.place.repo.is_chosen() {
             screen.warn("done", "dry run, nothing changed, and without Varlock or a step check, which a repo you chose gets");
         } else if self.dry_run {
             screen.ok("done", "dry run, nothing changed");
@@ -310,7 +297,7 @@ impl Applied {
     }
 
     /// What keeps the machine from matching the checkout, though nothing failed.
-    fn exceptions(&self) -> Option<String> {
+    fn exceptions(&self) -> Vec<String> {
         let mut parts = Vec::new();
         if !self.in_the_way.is_empty() {
             parts.push(format!("what is in the way: {}", list(&self.in_the_way)));
@@ -327,6 +314,6 @@ impl Applied {
                 parts.push(format!("{n} files that keep values of their own: {}", list(kept)));
             }
         }
-        (!parts.is_empty()).then(|| parts.join("; and "))
+        parts
     }
 }

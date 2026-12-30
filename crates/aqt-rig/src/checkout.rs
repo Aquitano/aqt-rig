@@ -25,7 +25,6 @@ pub struct Checkout {
     pub remembered: Remembered,
 }
 
-/// Git in a checkout, with the branch that its rig.yaml names.
 pub fn git_of(repo: &Path) -> Git {
     Git::new(repo.into(), Rig::load(repo).0.sync.branch, None)
 }
@@ -148,7 +147,6 @@ impl Session<'_> {
         Ok(config)
     }
 
-    /// Runs `rig.ts` and reads what the profile this machine takes declares.
     pub fn read_plan(&self, found: &Checkout) -> Result<Plan, Failure> {
         let config = self.read_config(&found.repo.path)?;
         let os = self.os();

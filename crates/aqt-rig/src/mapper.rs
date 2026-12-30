@@ -124,7 +124,6 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(body))
 }
 
-/// The answer to a method, or `None` when there is no such method.
 fn answer(
     machine: &Machine,
     projects: &mut HashMap<String, Project>,

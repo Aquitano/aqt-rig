@@ -267,9 +267,6 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
         head: Option<Revision>,
     ) -> Result<Option<Revision>, Stopped> {
         let changes = self.steps.source(S::local_changes)?;
-        if changes.is_empty() {
-            return Ok(head);
-        }
         let (root, now) = (self.options.root, self.options.now);
         let pending = self
             .steps

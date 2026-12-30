@@ -95,7 +95,6 @@ pub fn leftovers(input: &Input<'_>) -> Vec<Leftover> {
 }
 
 impl Leftover {
-    /// Whether `input` asks for a link at the path or has one on record there.
     pub fn is_named_by(&self, input: &Input<'_>) -> bool {
         let recorded = input.recorded.iter().map(|record| &record.path);
         let mut paths = input.want.iter().map(|want| &want.path).chain(recorded);

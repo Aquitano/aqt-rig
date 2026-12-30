@@ -19,16 +19,12 @@ pub enum End {
 pub struct Script {
     ends: Vec<End>,
     next: Cell<usize>,
-    pub ran: RefCell<Vec<Vec<String>>>,
+    pub ran: RefCell<Vec<String>>,
 }
 
 impl Script {
     pub fn new(ends: Vec<End>) -> Self {
         Self { ends, next: Cell::new(0), ran: RefCell::default() }
-    }
-
-    pub fn lines(&self) -> Vec<String> {
-        self.ran.borrow().iter().map(|call| call.join(" ")).collect()
     }
 }
 
@@ -38,8 +34,7 @@ impl Programs for Script {
     }
 
     fn run(&self, call: &Call<'_>) -> Result<Vec<u8>, CallError> {
-        let words = [&call.program].into_iter().chain(&call.args);
-        self.ran.borrow_mut().push(words.map(|word| word.to_str().unwrap().to_owned()).collect());
+        self.ran.borrow_mut().push(call.to_string());
         let at = self.next.replace(self.next.get() + 1);
         match &self.ends[at % self.ends.len()] {
             End::Prints(text) => Ok(text.clone().into()),

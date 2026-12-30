@@ -35,7 +35,6 @@ static ABOUT: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../internal/rigts/l
 
 type Files = BTreeMap<String, Vec<u8>>;
 
-/// A module of the library.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shipped {
@@ -97,7 +96,6 @@ pub enum ManifestError {
     Unlisted(String),
 }
 
-/// Why a module was not copied or updated.
 #[derive(Debug, thiserror::Error)]
 pub enum CopyError {
     #[error(transparent)]
@@ -142,11 +140,13 @@ pub enum CopyError {
 }
 
 /// What a copy of a module changed in the repo.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Added {
+    pub module: String,
     /// Every file it wrote or changed.
     pub files: Vec<String>,
     /// The places that still name the module otherwise than in an import with a plain string.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub untouched: Vec<String>,
 }
 
@@ -170,7 +170,6 @@ impl Display for Copy {
     }
 }
 
-/// The manifest of a repo. One that has none lists nothing.
 struct Manifest {
     data: Option<Vec<u8>>,
     modules: Vec<Copied>,
@@ -198,7 +197,6 @@ impl Manifest {
         self.modules.iter().find(|module| module.name == name)
     }
 
-    /// Lists a module in place of the one of its name.
     fn write(self, copied: Copied, changes: &mut Changes<'_>) -> Result<(), CopyError> {
         #[derive(Serialize)]
         struct Written {
@@ -234,7 +232,6 @@ pub fn standing(repo: &Path, release: &str) -> Result<Vec<Copy>, ManifestError> 
     Ok(Manifest::read(repo)?.modules.into_iter().map(stands).collect())
 }
 
-/// Every module that ships, by name.
 pub fn library() -> Vec<Shipped> {
     let mut library: Vec<_> =
         ABOUT.files().filter_map(|file| about(file.path().file_stem()?.to_str()?)).collect();
@@ -290,7 +287,8 @@ pub fn add(repo: &Path, name: &str, release: &str) -> Result<Added, CopyError> {
     match write() {
         Ok(()) => {
             let copied = files.keys().map(|file| format!("{into}/{file}"));
-            Ok(Added { files: copied.chain(changes.into_files()).collect(), untouched })
+            let files = copied.chain(changes.into_files()).collect();
+            Ok(Added { module: name.into(), files, untouched })
         }
         Err(why) => Err(match changes.undo() {
             Ok(()) => why,
@@ -562,7 +560,6 @@ fn is_as_copied(own: &Files, copied: &Copied, shipped: Option<&Files>) -> bool {
     own == copied.hash || shipped.is_some_and(|shipped| hash(shipped) == own)
 }
 
-/// How a copy differs from the module that ships, as a unified diff.
 pub fn difference(repo: &Path, copy: &Copy) -> io::Result<String> {
     // A copy that is gone, or that a link leads to, differs in every file.
     let own = unless_missing(read_copy(repo, &copy.path))?.unwrap_or_default();

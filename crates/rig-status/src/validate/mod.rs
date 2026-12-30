@@ -22,7 +22,6 @@ use types::Types;
 pub use types::{MAPPER_MANIFEST, is_own_mapper, uses_mapper};
 use values::Checked;
 
-/// What a check found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// Each once, by file and line.
@@ -121,8 +120,6 @@ pub fn run(
     Ok(report)
 }
 
-/// An input on disk that git ignores. An unattended run holds back while it is there, and no commit
-/// takes it to another machine.
 fn ignored_input(Departed { path, how }: Departed) -> Option<Problem> {
     let rule = match how {
         Departure::NotInHead { ignored_by } => ignored_by?,

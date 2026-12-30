@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,10 +121,8 @@ fn git(place: &Place, args: &[&str]) -> Result<Output, RunError> {
         ("GIT_ICASE_PATHSPECS", "".as_ref()),
         ("GIT_OPTIONAL_LOCKS", "0".as_ref()),
     ];
-    let mut all: Vec<OsString> = vec!["-C".into(), place.repo.path.clone().into()];
-    all.push("--no-optional-locks".into());
-    all.extend(args.iter().map(OsString::from));
-    let all: Vec<&OsStr> = all.iter().map(OsString::as_os_str).collect();
+    let mut all: Vec<&OsStr> = vec!["-C".as_ref(), place.repo.path.as_os_str()];
+    all.extend(args.iter().map(OsStr::new));
     let how = How::captured(Duration::from_mins(1));
     match place.run(&program, &all, environment.with(&set), how) {
         // Git is done. A monitor it started may hold its output.

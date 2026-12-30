@@ -1,5 +1,5 @@
 //! Runs of apply, each on a home folder of its own.
-#![allow(clippy::unwrap_used, clippy::panic, dead_code)]
+#![allow(clippy::unwrap_used, dead_code)]
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,11 +7,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 
 use rig_config::{
-    Available, Call, CallKind, File, FileFormat, Given, Known, Literal, Os, Plan, Secret, Site,
-    Value,
+    Available, Call, CallKind, File, FileFormat, Given, Known, Os, Plan, Secret, Site, Value,
 };
 use rig_files::{Consent, Files, TargetFile};
-use rig_native::doc::{self, Format, from_json};
+use rig_native::doc::{self, from_json};
 use rig_native::records::StateFolder;
 use serde_json::Value as Json;
 
@@ -25,19 +24,17 @@ pub fn put(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// One run on one home folder.
 #[derive(Clone, Debug, Default)]
 pub struct Run {
     pub home: PathBuf,
     pub repo: PathBuf,
     pub profile: String,
     pub calls: Vec<Declared>,
-    pub values: BTreeMap<String, String>,
     pub raw: BTreeMap<String, Json>,
     pub sensitive: Vec<String>,
     pub overwrite: Vec<String>,
     pub agree: bool,
-    /// The point the run ends at: 1 claimed, 2 written, 3 based, or 0 for none.
+    /// The point each file ends at: 1 claimed, 2 written, 3 based, or 0 for none.
     pub cut: u8,
 }
 
@@ -49,21 +46,7 @@ pub struct Declared {
     pub doc: Json,
 }
 
-fn value(json: &Json) -> Value {
-    Value::from_plan(&json.to_string()).unwrap()
-}
-
-pub fn format_named(name: &str) -> FileFormat {
-    match name {
-        "json" => FileFormat::Keys(Format::Json),
-        "toml" => FileFormat::Keys(Format::Toml),
-        "text" => FileFormat::Text,
-        _ => panic!("no format is called {name}"),
-    }
-}
-
 impl Run {
-    /// A run on a new home folder below `root`.
     pub fn at(root: &Path) -> Self {
         let run = Self {
             home: root.join("home"),
@@ -87,8 +70,8 @@ impl Run {
         let calls = self.calls.iter().map(|call| {
             let file = File {
                 target: call.target.clone(),
-                format: format_named(&call.format),
-                content: value(&call.doc),
+                format: FileFormat::named(&call.format).unwrap(),
+                content: Value::from_plan(&call.doc.to_string()).unwrap(),
             };
             Call {
                 id: format!("file:{}", call.target),
@@ -117,10 +100,6 @@ impl Run {
                 Available::Public(Given::Value(value))
             }
         };
-        for (name, text) in &self.values {
-            values
-                .insert(name.clone(), given(name, doc::Value::from(&Literal::Text(text.clone()))));
-        }
         for (name, json) in &self.raw {
             values
                 .insert(name.clone(), given(name, from_json(json.to_string().as_bytes()).unwrap()));
@@ -128,7 +107,6 @@ impl Run {
         Known { values, ..Known::default() }
     }
 
-    /// Gives `act` the home folder of the run and the files it declares.
     pub fn on_files<T>(&self, act: impl FnOnce(Files<'_>, &[TargetFile<'_>]) -> T) -> T {
         let (plan, known, state) = (self.plan(), self.known(), StateFolder::of(&self.home));
         let files = Files {
@@ -144,7 +122,7 @@ impl Run {
         act(files, &TargetFile::of_plan(&plan))
     }
 
-    /// Applies what is declared and gives back the rest. Says whether the run was cut off.
+    /// Applies what is declared and gives back the rest. Says whether a file was cut off.
     pub fn apply(&self) -> bool {
         self.on_files(|mut files, declared| {
             let released = files.released(declared).unwrap();
@@ -156,6 +134,7 @@ impl Run {
             if self.agree {
                 files.consent = Consent::to(questions);
             }
+            let mut was_cut = false;
             for file in all {
                 let made = catch_unwind(AssertUnwindSafe(|| {
                     files.decide(file).apply(&mut |point| {
@@ -166,11 +145,11 @@ impl Run {
                 }));
                 match made {
                     Ok(_) => {}
-                    Err(cut) if cut.is::<Cut>() => return true,
+                    Err(cut) if cut.is::<Cut>() => was_cut = true,
                     Err(broken) => resume_unwind(broken),
                 }
             }
-            false
+            was_cut
         })
     }
 }

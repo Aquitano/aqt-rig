@@ -1,5 +1,3 @@
-//! Whether the machine runs on its battery.
-
 use std::time::Duration;
 
 use rig_system::Programs;
@@ -38,9 +36,8 @@ pub fn read(_: &dyn Programs, _: Duration) -> Option<Power> {
 
 #[cfg(any(target_os = "macos", test))]
 fn from_pmset(said: &str) -> Option<Power> {
-    let before = said.split('%').next().filter(|before| before.len() < said.len())?;
-    let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-    let percent = before[before.len() - digits..].parse::<u8>().ok()?;
+    let (before, _) = said.split_once('%')?;
+    let percent = before.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse::<u8>().ok()?;
     let on_battery = said.contains("Battery Power");
     (on_battery || said.contains("AC Power"))
         .then(|| Power { on_battery, percent: Some(percent).filter(|percent| *percent <= 100) })

@@ -35,7 +35,6 @@ pub fn file_path(url: &str) -> PathBuf {
     }
 }
 
-/// The text a part of a URL stands for.
 pub fn decoded(part: &str) -> String {
     unescape(part)
         .map_or_else(|_| part.into(), |bytes| String::from_utf8_lossy(&bytes).into_owned())

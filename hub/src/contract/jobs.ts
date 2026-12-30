@@ -8,10 +8,9 @@ const target = { project: name, task: name, commit };
 const patch = Schema.String.check(Schema.isBase64(), Schema.isMaxLength(4 * Math.ceil(maxPatch / 3))).pipe(
   Schema.withDecodingDefault(Effect.succeed("")),
 );
-const request = { ...target, patch, pin: Schema.optional(machineId) };
 
-export const submission = strict(record({ ...request, replaces: Schema.optional(uuid) }));
-export const assignment = record({ ...request, id: uuid });
+export const submission = strict(record({ ...target, patch, pin: Schema.optional(machineId), replaces: Schema.optional(uuid) }));
+export const assignment = record({ ...target, patch, id: uuid });
 export type Submission = typeof submission.Type;
 export type Assignment = typeof assignment.Type;
 
@@ -78,12 +77,11 @@ export const jobQuery = record({
 });
 export type JobQuery = typeof jobQuery.Type;
 
-const offset = count.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
 /** The output a job reply carries: what ends after the `logEnd` of an earlier reply, or all of it. */
 export const logQuery = record({
   after: Schema.optional(
     Schema.String.check(Schema.isPattern(/^\d{1,16}$/)).pipe(
-      Schema.decodeTo(offset, SchemaTransformation.numberFromString),
+      Schema.decodeTo(count, SchemaTransformation.numberFromString),
     ),
   ),
 });

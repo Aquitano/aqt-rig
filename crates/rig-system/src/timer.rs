@@ -1,7 +1,7 @@
 //! The job that keeps a machine in step without anyone watching: sync at the interval of `rig.yaml`.
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -23,7 +23,6 @@ pub const DEFAULT_TIMER_NAME: &str = "aqt-rig";
 /// Marks the timer's sync, the only one that also upgrades.
 pub const SCHEDULED_FLAG: &str = "--scheduled";
 
-/// What the timer runs and how often.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     binary: String,
@@ -56,7 +55,6 @@ impl Job {
     }
 }
 
-/// The machine the job is scheduled on.
 #[derive(Clone, Debug)]
 pub struct Host {
     pub os: Os,
@@ -126,7 +124,6 @@ enum Name {
     Never,
 }
 
-/// Turns the job on and off and reads whether it is on.
 pub struct Timer<'a> {
     programs: &'a dyn Programs,
     scheduler: Scheduler,
@@ -276,10 +273,6 @@ impl<'a> Timer<'a> {
     /// replaces ExecStart makes it. Such a job keeps its command when the file is written again.
     pub fn is_overridden(&self, job: &Job) -> Result<bool> {
         let Some(name) = self.name() else { return Ok(false) };
-        match self.scheduler {
-            Scheduler::Systemd { .. } => {}
-            Scheduler::Launchd { .. } | Scheduler::WindowsTasks { .. } => return Ok(false),
-        }
         let Some(binary) = self.written_binary(name, job) else { return Ok(false) };
         let job = Job { binary, ..job.clone() };
         Ok(!self.command_matches(name, &job)?)

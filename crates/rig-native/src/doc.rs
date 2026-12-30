@@ -6,11 +6,10 @@ mod toml;
 mod typed;
 mod whole;
 
-use std::cmp::Ordering;
 use std::fmt;
 
 use num_bigint::BigInt;
-use rig_domain::{Content, Observation};
+use rig_domain::Observation;
 
 pub use json::{from_json, to_json};
 pub use typed::{from_typed, to_typed};
@@ -57,7 +56,6 @@ pub enum Value {
 }
 
 impl Value {
-    /// Text of any bytes, such as a whole file.
     pub fn text(bytes: Vec<u8>) -> Self {
         String::from_utf8(bytes).map_or_else(|e| Self::Bytes(e.into_bytes()), Self::String)
     }
@@ -110,12 +108,6 @@ impl PartialEq for Value {
 }
 
 impl Eq for Value {}
-
-impl Content for Value {
-    fn same(&self, other: &Self) -> bool {
-        self == other
-    }
-}
 
 /// Reads an integer as JSON or TOML writes it.
 fn integer(text: &str) -> Option<BigInt> {
@@ -339,12 +331,11 @@ pub fn edit(format: Format, data: &[u8], changes: &[Change]) -> Result<Vec<u8>, 
 fn utf8(format: Format, data: &[u8]) -> Result<&str, ParseError> {
     str::from_utf8(data).map_err(|error| ParseError {
         format,
-        line: 1 + newlines(data.get(..error.valid_up_to()).unwrap_or(data)),
+        line: 1 + newlines(&data[..error.valid_up_to()]),
         message: Problem::NotUtf8.to_string(),
     })
 }
 
-/// Gives new lines the line ending the file already uses.
 fn with_line_breaks_of(file: &str, text: String) -> String {
     if file.contains("\r\n") { text.replace('\n', "\r\n") } else { text }
 }
@@ -357,7 +348,6 @@ fn position(members: &Members, key: &str) -> Option<usize> {
     members.iter().position(|(name, _)| name == key)
 }
 
-/// The value under `key`, which is `new` when there was none.
 fn at_or<'a>(members: &'a mut Members, key: &str, new: Value) -> &'a mut Value {
     let at = position(members, key).unwrap_or_else(|| {
         members.push((key.into(), new));
@@ -462,9 +452,8 @@ fn remove(tree: &mut Value, path: &[String]) {
     let Some(at) = position(members, key) else {
         return;
     };
-    if !rest.is_empty()
-        && let Some((_, child)) = members.get_mut(at)
-    {
+    if !rest.is_empty() {
+        let child = &mut members[at].1;
         remove(child, rest);
         if child.members().is_none_or(|members| !members.is_empty()) {
             return;
@@ -479,14 +468,11 @@ fn remove(tree: &mut Value, path: &[String]) {
 pub fn in_format(format: Format, value: Value) -> Option<Value> {
     match (format, value) {
         (Format::Json | Format::Toml, value) => Some(value),
-        (Format::Gitconfig, Value::Array(mut items)) => {
-            let single = !matches!(items.last(), Some(Value::Object(_) | Value::Array(_)));
-            match items.len().cmp(&1) {
-                Ordering::Less => None,
-                Ordering::Equal if single => items.pop().map(as_text),
-                Ordering::Equal | Ordering::Greater => Some(as_text(Value::Array(items))),
-            }
-        }
+        (Format::Gitconfig, Value::Array(mut items)) => match items.as_slice() {
+            [] => None,
+            [Value::Object(_) | Value::Array(_)] | [_, _, ..] => Some(as_text(Value::Array(items))),
+            [_] => items.pop().map(as_text),
+        },
         (Format::Ini | Format::Gitconfig, value) => Some(as_text(value)),
     }
 }

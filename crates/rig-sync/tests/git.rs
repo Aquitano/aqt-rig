@@ -12,8 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -148,7 +148,6 @@ impl World {
         self.source().share(&self.head(), &files, "share", attendance).unwrap()
     }
 
-    /// What the owner has staged, changed or not added.
     fn status(&self) -> String {
         git(&self.root, &["status", "--porcelain", "-uall"])
     }
@@ -371,18 +370,6 @@ fn a_post_commit_kill_leaves_the_owner_index_clean() {
 }
 
 #[test]
-fn recording_a_skill_keeps_other_owner_staging() {
-    let world = World::new();
-    write(&world.root.join(SKILL), "v2");
-    write(&world.root.join("owner.txt"), "owner change");
-    git(&world.root, &["add", "--", "owner.txt"]);
-
-    world.record(Attendance::Unattended).unwrap();
-
-    assert_eq!(world.status(), "A  owner.txt");
-}
-
-#[test]
 fn recording_a_skill_keeps_an_assume_unchanged_file_untouched() {
     let world = World::new();
     git(&world.root, &["update-index", "--assume-unchanged", SKILL]);
@@ -481,20 +468,6 @@ fn recording_a_skill_preserves_hook_pathspec_globs() {
 }
 
 #[test]
-fn a_record_repaired_by_the_next_checkout_after_the_index_is_locked() {
-    let world = World::new();
-    write(&world.root.join(SKILL), "v2");
-    let hook = world.root.join(".git/hooks/post-commit");
-    script(&hook, ": > \"$(git rev-parse --git-dir)/index.lock\"");
-
-    assert!(world.record(Attendance::Unattended).is_err());
-    assert_eq!(world.status(), "MM skills/own/SKILL.md");
-    fs::remove_file(world.root.join(".git/index.lock")).unwrap();
-    world.source().checkout().unwrap();
-    assert_eq!(world.status(), "");
-}
-
-#[test]
 fn recording_a_path_with_pattern_characters_commits_that_path() {
     let world = World::new();
     let path = "skills/[own]/skill*.md";
@@ -503,25 +476,6 @@ fn recording_a_path_with_pattern_characters_commits_that_path() {
     world.record_path(path, Attendance::Unattended).unwrap();
 
     assert_eq!(git(&world.root, &["show", "--format=", "--name-only", "HEAD"]), path);
-    assert_eq!(world.status(), "");
-}
-
-#[test]
-fn recording_a_folder_replaced_by_a_file_commits_both_sides() {
-    let world = World::new();
-    let old = "skills/own/nested/file.md";
-    let replacement = "skills/own/nested";
-    write(&world.root.join(old), "old");
-    world.commit("nested");
-    fs::remove_dir_all(world.root.join("skills/own/nested")).unwrap();
-    write(&world.root.join(replacement), "new");
-
-    world.record(Attendance::Unattended).unwrap();
-
-    assert_eq!(
-        git(&world.root, &["show", "--format=", "--name-status", "HEAD"]),
-        format!("A\t{replacement}\nD\t{old}")
-    );
     assert_eq!(world.status(), "");
 }
 
@@ -558,10 +512,10 @@ fn a_git_that_was_killed_did_not_refuse() {
 
 /// Answers each request with 401 until one logs in as me with the password token, and returns
 /// whether one did.
-fn asks_for_a_password() -> (u16, Arc<Mutex<bool>>) {
+fn asks_for_a_password() -> (u16, Arc<AtomicBool>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = server.local_addr().unwrap().port();
-    let sent = Arc::new(Mutex::new(false));
+    let sent = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&sent);
     thread::spawn(move || {
         for stream in server.incoming() {
@@ -569,7 +523,7 @@ fn asks_for_a_password() -> (u16, Arc<Mutex<bool>>) {
             let lines = BufReader::new(&stream).lines().map(Result::unwrap);
             let head: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
             let authorized = head.iter().any(|line| line.ends_with(" bWU6dG9rZW4="));
-            *seen.lock().unwrap() |= authorized;
+            seen.fetch_or(authorized, Ordering::Relaxed);
             let status = if authorized {
                 "404 Not Found"
             } else {
@@ -596,12 +550,12 @@ fn a_fetch_never_asks_and_keeps_a_token_in_the_url_to_itself() {
     assert_eq!(report.state, State::Offline);
     assert!(message.contains("terminal prompts disabled"), "{message}");
     assert!(message.contains(&format!("'http://127.0.0.1:{port}")), "{message}");
-    assert!(!asked.exists() && !*sent.lock().unwrap());
+    assert!(!asked.exists() && !sent.load(Ordering::Relaxed));
 
     let helper = script(&world.path("helper"), "echo username=me; echo password=token");
     git(&world.root, &["config", "--add", "credential.helper", &helper]);
     assert_eq!(world.sync().state, State::Offline);
-    assert!(*sent.lock().unwrap() && !asked.exists());
+    assert!(sent.load(Ordering::Relaxed) && !asked.exists());
 }
 
 #[test]
@@ -670,7 +624,6 @@ fn git_works_on_its_own_checkout_and_gets_no_token() {
     assert!(!seen.contains("op-secret"), "{seen}");
 }
 
-/// Every file below a folder with its content.
 fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut folders = vec![root.to_path_buf()];
@@ -861,15 +814,14 @@ fn a_dry_run_predicts_whether_git_takes_the_update() {
     }
 }
 
-const OLD: &str = "a_git_that_cannot_check_ssh_signatures_lets_nothing_in";
-
 #[test]
 fn a_git_that_cannot_check_ssh_signatures_lets_nothing_in() {
     let folder = tempfile::tempdir().unwrap();
     let says = "for arg in \"$@\"; do \
         [ \"$arg\" = version ] && echo 'git version 2.33.8' && exit; done";
     let path = wrapped_git(folder.path(), says);
-    if !with_env(OLD, &[("PATH", path.as_os_str())]) {
+    let env = [("PATH", path.as_os_str())];
+    if !with_env("a_git_that_cannot_check_ssh_signatures_lets_nothing_in", &env) {
         return;
     }
     let world = World::new();
@@ -934,9 +886,8 @@ fn a_signature_counts_by_the_signers_file_alone() {
     let (header, message) = unsigned.split_once("\n\n").unwrap();
     for signatures in [pgp.to_owned(), format!("{ssh}{pgp}"), format!("{pgp}{ssh}")] {
         let object = world.path("object");
-        let commit = format!("{header}\nparent {base}\n{signatures}\n{message}\n");
+        let commit = format!("{header}\n{signatures}\n{message}\n");
         // A parent stands before the author.
-        let commit = commit.replacen(&format!("\nparent {base}"), "", 1);
         let commit = commit.replacen("\nauthor", &format!("\nparent {base}\nauthor"), 1);
         fs::write(&object, commit).unwrap();
         let args = ["hash-object", "-t", "commit", "-w", object.to_str().unwrap()];

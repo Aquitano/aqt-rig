@@ -43,7 +43,6 @@ function inSection(job: Job, section: Section) {
   }
 }
 
-/** How long a job ran, or has run so far. */
 export const ran = ({ started, finished }: Job, now: number) => elapsed(started, finished ?? now);
 
 /** That a failed job runs again, for its entry in a list and its panel. */
@@ -476,7 +475,6 @@ export function JobDialog({ id }: { id: string }) {
   // Whether it is under Needs attention, or would be had nobody dismissed it.
   const asking = unsettled(jobs, dismissed.filter((other) => other !== id), now);
   const asks = asking.some((other) => other.id === id);
-  // A newer commit passed, and the failure is still listed.
   const outdated = !!pass && asks && !off;
   const next = job && !rerun && !passed && nextStep(job, jobs, devices, { pass, before, outdated, isStuck: !!usual });
   const stood = failed && !asks && !passed ? dismissedSince(job, jobs, dismissed) : undefined;
@@ -745,7 +743,6 @@ function Wait({ job }: { job: Job }) {
   );
 }
 
-/** Where the job ran, how long it waited and ran, and what it ran. */
 function JobFacts({ job }: { job: Job }) {
   const { devices, jobs, now, setMachineId } = useHub();
   const usual = usualRun(job, jobs);

@@ -95,9 +95,6 @@ impl Hold {
         }
         let hold: Self =
             serde_json::from_slice(&data).map_err(|error| damaged(error.to_string()))?;
-        if hold.version != VERSION {
-            return Err(damaged(format!("no aqt-rig wrote version {}", hold.version)));
-        }
         hold.check(path)?;
         Ok(Some(hold))
     }

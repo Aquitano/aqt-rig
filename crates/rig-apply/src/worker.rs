@@ -3,10 +3,9 @@
 use std::fs;
 
 use rig_config::{CallKind, ConfigError, Decision, Problem, Withheld};
-use rig_native::atomic::with_suffix;
 use rig_native::links;
 use rig_tools::Step;
-use rig_worker::{ManagedWorker, Policy};
+use rig_worker::{ManagedWorker, Policy, Standalone};
 
 use crate::run::{Calls, Extent, Run, Stopped};
 
@@ -37,8 +36,7 @@ impl Run<'_> {
         // A crash after service installation can leave the file claim without a step record.
         if service.is_none()
             && installed.is_none()
-            && (fs::symlink_metadata(with_suffix(&path, ".activation"))
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            && (Standalone::new(path.clone()).check().is_ok()
                 || self.state.records(POLICY).map_err(Stopped::State)?.is_none())
         {
             return Ok(());

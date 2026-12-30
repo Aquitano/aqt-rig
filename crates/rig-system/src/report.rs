@@ -1,7 +1,7 @@
 //! Sends the status of this machine to the URL that `machine.yaml` names, once after each run.
 
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
@@ -95,7 +95,6 @@ struct Uncollected<'a> {
     error: &'a str,
 }
 
-/// The machine behind a report.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Sender<'a> {
     /// Of `status --json`.

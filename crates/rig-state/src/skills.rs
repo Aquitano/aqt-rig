@@ -212,7 +212,6 @@ impl SkillPlan {
         Ok(Self { agents, source: None })
     }
 
-    /// The links to ask `rig_native::links` for.
     pub fn wants(&self, home: &Path) -> Vec<Want> {
         let mut wants = Vec::new();
         for agent in &self.agents {
@@ -278,10 +277,7 @@ impl SkillPlan {
 /// name.
 pub fn skill_records(state: &State, home: &Path) -> SkillRecords {
     let mut made = SkillRecords { records: state.skill_links.clone(), unreadable: Vec::new() };
-    let Some(layout) = state.skills.as_ref().filter(|layout| !layout.source.as_os_str().is_empty())
-    else {
-        return made;
-    };
+    let Some(layout) = &state.skills else { return made };
     let mut unreadable =
         |path: &Path, error| made.unreadable.push(UnreadableFolder { path: path.into(), error });
     let source = match canonical(&layout.source) {

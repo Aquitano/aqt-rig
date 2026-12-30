@@ -15,6 +15,5 @@ pub use decision::{
     Authority, Content, Decision, Intent, Kept, Mode, Observation, Record, Release,
 };
 pub use transaction::{
-    Address, Claimed, Decided, Failure, Journal, Plan, Records, RunResult, Store, WriteError,
-    Written,
+    Address, Claimed, Decided, Failure, Journal, Plan, Records, Store, WriteError, Written,
 };

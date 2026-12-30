@@ -43,25 +43,29 @@ impl Machine {
     }
 
     fn run(&self, program: &Path, args: &[&str]) -> Vec<u8> {
+        self.ends(program, args, 0)
+    }
+
+    fn ends(&self, program: &Path, args: &[&str], code: i32) -> Vec<u8> {
         let mut cmd = command(program, &self.home);
         cmd.arg("--home").arg(&self.home);
         if args[0] != "new" {
             cmd.arg("--repo").arg(&self.repo);
         }
         let output = cmd.args(args).output().unwrap();
-        assert!(output.status.success(), "{program:?} {args:?}: {output:?}");
+        assert_eq!(output.status.code(), Some(code), "{program:?} {args:?}: {output:?}");
         output.stdout
     }
 
+    fn git(&self, args: &[&str]) {
+        let mut git = command(Path::new("git"), &self.home);
+        let output = git.current_dir(&self.repo).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
     fn commit(&self) {
-        for args in [vec!["add", "-A"], vec!["commit", "-qm", "change"]] {
-            let output = command(Path::new("git"), &self.home)
-                .current_dir(&self.repo)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-        }
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-qm", "change"]);
     }
 }
 
@@ -182,21 +186,11 @@ export default rig({ profiles: {
 #[ignore = "requires AQT_RIG_TEST_RELEASE"]
 fn round_trip_preserves_originals_and_edits() {
     let go = previous();
-    let area = tempfile::tempdir().unwrap();
     let rust = Path::new(env!("CARGO_BIN_EXE_aqt-rig"));
-    let home = area.path().join("home");
-    let repo = area.path().join("config");
-    fs::create_dir(&home).unwrap();
-    fs::create_dir(&repo).unwrap();
-
-    let run = |program: &Path, args: &[&str], code: i32| {
-        let output = command(program, &home).current_dir(&repo).args(args).output().unwrap();
-        assert_eq!(output.status.code(), Some(code), "{program:?} {args:?}: {output:?}");
-        output.stdout
-    };
-    let git = |args: &[&str]| run(Path::new("git"), args, 0);
-    git(&["init", "-q", "-b", "main"]);
-    git(&["config", "core.autocrlf", "false"]);
+    let m = Machine::new();
+    let (home, repo) = (&m.home, &m.repo);
+    fs::create_dir(repo).unwrap();
+    m.git(&["init", "-q"]);
     fs::write(repo.join(".gitignore"), ".rig/\n").unwrap();
     fs::write(repo.join("rig.yaml"), "").unwrap();
     let declare = |calls: &str| {
@@ -210,21 +204,9 @@ export default rig({{
 "#
         );
         fs::write(repo.join("rig.ts"), source).unwrap();
-        git(&["add", "-A"]);
-        git(&[
-            "-c",
-            "user.name=Tester",
-            "-c",
-            "user.email=t@example.org",
-            "commit",
-            "-qm",
-            "declare",
-        ]);
+        m.commit();
     };
-    let rig = |program: &Path, args: &[&str], code| {
-        let paths = ["--repo", repo.to_str().unwrap(), "--home", home.to_str().unwrap()];
-        run(program, &[&paths, args].concat(), code)
-    };
+    let rig = |program: &Path, args: &[&str], code| m.ends(program, args, code);
     let original = home.join("original.txt");
     let edited = home.join("edited.txt");
     fs::write(&original, b"before Rig").unwrap();

@@ -108,14 +108,12 @@ const ORDER: [&str; 11] = [
     "installed",
 ];
 
-/// The records that were read, and why each of the others was not.
 #[derive(Default)]
 pub struct Listing {
     pub read: Vec<StoreRecords>,
     pub failed: Vec<StateError>,
 }
 
-/// The state folder of one home folder.
 #[derive(Clone, Debug)]
 pub struct StateFolder(PathBuf);
 
@@ -141,7 +139,6 @@ impl StateFolder {
         self.path().join("report.lock")
     }
 
-    /// The records of the store at `target`, or `None` when it has no record file.
     pub fn records(&self, target: &str) -> Result<Option<StoreRecords>, StateError> {
         let path = self.records_path(target);
         let Some(data) = read(&path)? else { return Ok(None) };
@@ -153,8 +150,6 @@ impl StateFolder {
         Ok(Some(records))
     }
 
-    /// Replaces the records of the store at their target. A store without records, without a mark and
-    /// without a folder to move back has no file.
     pub fn save_records(&self, records: &StoreRecords) -> Result<(), StateError> {
         let path = self.records_path(&records.target);
         if records.records.is_empty() && !records.secret && records.moved_to.is_empty() {
@@ -227,7 +222,6 @@ impl StateFolder {
         Ok(Some(records))
     }
 
-    /// The error for a state file that does not read, with what to do about it.
     pub fn damaged_state(&self, why: &dyn Display) -> StateError {
         let reason = format!(
             "{why}; put a copy of it back, or remove it, after which aqt-rig no longer knows which links and steps are its own"

@@ -92,7 +92,6 @@ impl Code {
         (Self::ReportFailed, Severity::Attention),
     ];
 
-    /// What to say about it, or `None` when it does not apply.
     fn message(self, facts: &Facts, now: Moment) -> Option<String> {
         let Facts { sync, apply, timer, .. } = facts;
         let when = |applies: bool, message: &str| applies.then(|| message.to_owned());
@@ -202,7 +201,6 @@ impl Code {
     }
 }
 
-/// Judges a machine at the time `now`.
 pub fn judge(facts: &Facts, now: Moment) -> Health {
     let findings: Vec<_> = Code::ALL
         .into_iter()
@@ -233,7 +231,6 @@ pub(crate) fn count(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
-/// How many wait, or `None` for none.
 fn waits(n: usize, word: &str) -> Option<String> {
     let verb = if n == 1 { "waits" } else { "wait" };
     (n > 0).then(|| format!("{} {verb}", count(n, word)))
@@ -249,7 +246,6 @@ pub(crate) fn extension_name(failure: &Remembered<ExtensionFailure>) -> &str {
 }
 
 impl Sync {
-    /// Whether something has gone on for three intervals of the timer.
     fn has_lasted(&self, since: Option<Moment>, now: Moment) -> bool {
         let three = Duration::from_secs(self.interval_seconds.saturating_mul(3));
         since.is_some_and(|since| now.since(since) >= three)

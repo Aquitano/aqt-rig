@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use common::{Disk, Faults, File, Key, Saved, Value};
+use common::{Disk, Faults, File, Key, Saved, Value, run};
 use fastrand::Rng;
 use rig_domain::{Address, Authority, Decision, Intent, Kept, Mode, Plan, Release};
 
@@ -80,8 +80,8 @@ impl Asked {
         let plan = self.plan(&disk, faults);
         let journal = Saved { disk: disk.clone(), faults };
         match breaks {
-            None => drop(plan.run(journal).unwrap()),
-            Some(Break::Fails(_)) => drop(plan.run(journal)),
+            None => run(plan, journal).unwrap(),
+            Some(Break::Fails(_)) => drop(run(plan, journal)),
             Some(Break::CutAfterClaim) => drop(plan.claim(journal).unwrap()),
             Some(Break::CutAfterWrite) => drop(plan.claim(journal).unwrap().write().unwrap()),
         }
@@ -107,7 +107,6 @@ struct Met {
     given_back: usize,
 }
 
-/// A failed check shows the steps that led to it.
 impl Drop for History {
     fn drop(&mut self) {
         if std::thread::panicking() {

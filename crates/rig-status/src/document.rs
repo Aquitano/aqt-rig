@@ -294,7 +294,6 @@ pub enum Difference {
 }
 
 impl Difference {
-    /// `None` for a file that does not differ.
     pub fn of(state: &FileState) -> Option<Self> {
         match state {
             FileState::Same => None,
@@ -427,7 +426,6 @@ pub fn json(document: &impl Serialize) -> Result<String, serde_json::Error> {
     serde_json::to_string_pretty(document).map(|json| escape_html(&json))
 }
 
-/// Writes what is not there as an empty text.
 fn or_empty<S: Serializer, T: Serialize>(value: &Option<T>, to: S) -> Result<S::Ok, S::Error> {
     match value {
         Some(value) => value.serialize(to),

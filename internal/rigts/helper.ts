@@ -460,7 +460,7 @@ export function sync(value: unknown, choices?: unknown): unknown {
 }
 
 function wrap<T>(mode: Mode, value: T, choices?: readonly string[]): Setting<T> {
-  const wrapper = Object.freeze({ [SETTING]: choices ? { mode, value, choices } : { mode, value } });
+  const wrapper = Object.freeze({ [SETTING]: { mode, value, choices } });
   wrappers.add(wrapper);
   return wrapper as unknown as Setting<T>;
 }
@@ -475,8 +475,7 @@ function command<K extends "shell" | "pwsh">(kind: K) {
   return (strings: TemplateStringsArray, ...values: (string | number)[]) => {
     const where = `${kind}\`...\``;
     let text = written(strings.raw[0]);
-    for (let i = 0; i < values.length; i++) {
-      const value = values[i];
+    for (const [i, value] of values.entries()) {
       if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read "$NAME"`);
       if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
       text += String(value) + written(strings.raw[i + 1]);
@@ -546,24 +545,16 @@ function knownText(value: string, where: string): string {
   return value;
 }
 
+const MARK = new RegExp(`${OPEN}(\\d+)${CLOSE}`);
+
 function splitMarks(value: string, where: string): Encoded[] {
-  const parts: Encoded[] = [];
-  let rest = value;
-  for (;;) {
-    const open = rest.indexOf(OPEN);
-    if (open < 0) break;
-    const close = rest.indexOf(CLOSE, open);
-    const data = close < 0 ? undefined : marked[Number(rest.slice(open + 1, close))];
-    if (!data || !/^\d+$/.test(rest.slice(open + 1, close))) {
-      fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
-    }
-    if (open > 0) parts.push(rest.slice(0, open));
-    parts.push({ $rig: data });
-    rest = rest.slice(close + 1);
-  }
-  if (rest.includes(CLOSE)) fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
-  if (rest !== "" || parts.length === 0) parts.push(rest);
-  return parts;
+  const parts = value.split(MARK).map((part, i) => {
+    if (i % 2 === 0 && !part.includes(OPEN) && !part.includes(CLOSE)) return part;
+    const data = i % 2 ? marked[Number(part)] : undefined;
+    if (!data) fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
+    return { $rig: data };
+  }).filter((part) => part !== "");
+  return parts.length > 0 ? parts : [""];
 }
 
 // encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
@@ -574,7 +565,7 @@ function encode(value: unknown, where: string, modes: "taken" | "in-list" | "ref
   if (wrapped) {
     if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
     if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
-    if (wrapped.mode === "sync") return { $rig: { mode: "sync", value: wrapped.value as boolean | string, choices: [...(wrapped.choices ?? [])] } };
+    if (wrapped.mode === "sync") return { $rig: { mode: "sync", value: wrapped.value as boolean | string, choices: wrapped.choices ?? [] } };
     return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };
   }
   const ref = refOf(value);
@@ -621,7 +612,7 @@ interface Recorder {
 // the frames of this file. The engine sets it before rig.ts runs, so profile() can record its own.
 // The helper takes it off globalThis, so rig.ts has only the globals of the language.
 const engine = globalThis as { [key: symbol]: unknown };
-let sites: () => string[] = (engine[Symbol.for("aqt-rig.sites")] as (() => string[]) | undefined) ?? (() => []);
+const sites: () => string[] = (engine[Symbol.for("aqt-rig.sites")] as (() => string[]) | undefined) ?? (() => []);
 delete engine[Symbol.for("aqt-rig.sites")];
 
 // late is the first call made after its profile was read. A promise would swallow the error such a
@@ -637,9 +628,7 @@ function record(recorder: Recorder, id: string, call: EncodedObject & Declaratio
 
 function homePath(value: unknown, where: string, allowHome = false): string {
   const path = text(value, where);
-  if (path !== "~" || !allowHome) {
-    if (!path.startsWith("~/") || path === "~/") fail(`${where} takes a path under ~/, not ${path}`);
-  }
+  if (!(allowHome && path === "~") && (!path.startsWith("~/") || path === "~/")) fail(`${where} takes a path under ~/, not ${path}`);
   return path;
 }
 
@@ -864,10 +853,9 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   // Taken now, so that no code that runs later can change them.
   const defaults = encode(spec.default ?? {}, "rig(): default");
   const oldSkillsBlock = (spec as { skills?: unknown }).skills !== undefined;
-  // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
-  // it returns for the plan once the promises the profiles queued have run.
-  const describe = (engineSites: () => string[]) => {
-    sites = engineSites;
+  // The engine calls this once rig.ts has run, and calls what it returns for the plan once the
+  // promises the profiles queued have run.
+  const describe = () => {
     const profiles: EncodedObject = Object.create(null);
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
       const made = (declared as { [PROFILE]?: { os: OS; modules: Module[]; at: string } } | null)?.[PROFILE];

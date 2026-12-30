@@ -140,7 +140,6 @@ impl Tree {
         Ok(names.map(|path| RepoPath::new(path.clone()).name().into()).collect())
     }
 
-    /// Says that a path does not exist, and names a close one beside it.
     pub(crate) fn missing(&self, written: &str) -> String {
         let slashed = if cfg!(windows) { written.replace('\\', "/") } else { written.into() };
         format!("{written} does not exist{}", self.close_to(&slashed))

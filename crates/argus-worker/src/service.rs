@@ -25,7 +25,6 @@ $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue -ErrorVariable lookup
 if ($lookup -and $lookup[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $lookup[0] }";
 
-/// What to do with the registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Registration {
     Install,
@@ -33,24 +32,22 @@ pub enum Registration {
     Uninstall,
 }
 
-/// Who runs the service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Manager {
     Systemd,
     /// launchd, for the user with this number.
     Launchd(u32),
-    /// The current user's Windows Task Scheduler registration.
     TaskScheduler,
 }
 
 impl Manager {
-    pub fn current() -> Option<Self> {
+    pub fn current() -> Self {
         #[cfg(target_os = "macos")]
-        return Some(Self::Launchd(rustix::process::getuid().as_raw()));
+        return Self::Launchd(rustix::process::getuid().as_raw());
         #[cfg(target_os = "linux")]
-        return Some(Self::Systemd);
+        return Self::Systemd;
         #[cfg(windows)]
-        return Some(Self::TaskScheduler);
+        return Self::TaskScheduler;
     }
 }
 
@@ -60,8 +57,6 @@ pub enum ServiceError {
     LineBreak,
     #[error("a service path is not UTF-8: {0}")]
     NotText(PathBuf),
-    #[error("ARGUS_POLICY is not valid UTF-8")]
-    PolicyEnvironment,
     #[error("Argus policy differs from the profile")]
     PolicyMismatch,
     #[error("{what} {path}: {source}")]
@@ -174,7 +169,6 @@ impl Service<'_> {
         })
     }
 
-    /// Whether the installed file is the running program, or a copy of it.
     fn matching_source(&self) -> Result<Option<Vec<u8>>, ServiceError> {
         let installed = self.installed();
         let running =

@@ -42,7 +42,6 @@
 .records .row:has(button:focus-visible) { background: var(--hover) }
 @media (max-width: 760px) {
   .records { display: block; white-space: normal }
-  .records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   .records tbody { display: block; border-top: 1px solid var(--line) }
   .records tbody tr {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 14px;
@@ -70,7 +69,7 @@
   .steady tbody td[data-label]::before { display: none }
 }
 
-.timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }
+.timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); overflow-y: auto }
 .timeline li { overflow-wrap: anywhere }
 .timeline li small { display: block }
 .timeline time, .timeline li > span:last-child { font: var(--fs-s) var(--mono) }
@@ -78,7 +77,6 @@
 .session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
 .session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }
 .session-columns .detail { min-height: 38px }
-.session-columns .timeline { max-height: none }
 .session-columns p { font-size: var(--fs-s); margin-top: 6px }
 @media (max-width: 470px) {
   .timeline time, .timeline li > span:last-child { font-size: 12px }

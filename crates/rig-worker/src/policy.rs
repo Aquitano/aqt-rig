@@ -172,7 +172,6 @@ impl Policy {
         Ok(Self { settings, digest: Digest::of(data) })
     }
 
-    /// Which bytes this policy was read from.
     pub fn digest(&self) -> &Digest {
         &self.digest
     }
@@ -285,7 +284,6 @@ fn is_name(text: &str) -> bool {
         && !text.starts_with('.')
 }
 
-/// Whether `text` is a UUID in the form with hyphens.
 pub fn is_uuid(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(i, byte)| match i {
@@ -422,7 +420,6 @@ fn clean(path: &Path) -> PathBuf {
     if parts.is_empty() { ".".into() } else { clean.into() }
 }
 
-/// The SHA-256 of some bytes, in hex.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Digest(String);

@@ -66,7 +66,6 @@ pub fn is_real(found: &Found) -> bool {
     }
 }
 
-/// What of the owner is where the link goes.
 pub fn in_the_way(action: &Action) -> Option<&Found> {
     if let Action::InTheWay(found) = action { Some(found) } else { None }
 }
@@ -90,11 +89,10 @@ pub fn is_failed(outcome: &Outcome) -> bool {
     matches!(outcome.entry.action, Action::SourceMissing) || outcome.error().is_some()
 }
 
-/// What a link changed on the machine.
 pub fn change_of(outcome: &Outcome) -> Option<LinkChange> {
     let is_made = match &outcome.entry.action {
         Action::Create | Action::Relink => outcome.error().is_none(),
-        Action::InTheWay(_) => outcome.replaced && outcome.error().is_none(),
+        Action::InTheWay(_) => outcome.replaced,
         Action::InPlace
         | Action::SourceMissing
         | Action::RemoveDead
@@ -135,11 +133,9 @@ impl<'a> Run<'a> {
         let home = &self.place.home;
         // One that cannot be told is planned, which says why it cannot be reached.
         let is_here = |path: &Path| in_home(path, home).unwrap_or(true);
-        let foreign: Vec<_> = records
-            .extract_if(.., |record| {
-                !is_here(&record.path) || record.moved_to.as_deref().is_some_and(|to| !is_here(to))
-            })
-            .collect();
+        let foreign = records.extract_if(.., |record| {
+            !is_here(&record.path) || record.moved_to.as_deref().is_some_and(|to| !is_here(to))
+        });
         for LinkRecord { path, .. } in foreign {
             let target = path.display().to_string();
             let what = self.would(
@@ -215,7 +211,6 @@ impl<'a> Run<'a> {
         Ok(plan)
     }
 
-    /// Carries out a plan, or looks at what it would meet.
     pub fn execute(&mut self, plan: links::Plan, replace: bool) -> Vec<Outcome> {
         if self.is_preview {
             return plan.preview();
@@ -245,7 +240,7 @@ impl<'a> Run<'a> {
             let Some(entry) = one.entries.first() else { continue };
             let (path, restore) = (entry.path.clone(), entry.restore.clone());
             let goes = matches!(entry.action, Action::RemoveStale | Action::MoveBack);
-            self.link(one)?;
+            self.link(one);
             let done = self.links.outcomes.iter().any(|o| o.entry.path == path && !is_failed(o));
             if !done {
                 self.links.unsettled.insert(path);
@@ -325,7 +320,7 @@ impl<'a> Run<'a> {
         for one in singly(plan) {
             let Some(entry) = one.entries.first() else { continue };
             if entry.source.is_none() {
-                self.link(one)?;
+                self.link(one);
             } else {
                 self.links.declared.insert(entry.path.clone());
                 self.links.waiting.insert(entry.path.clone(), one);
@@ -340,15 +335,14 @@ impl<'a> Run<'a> {
         call: &Call,
         link: &Link,
         verdict: &Decision<'_>,
-    ) -> Result<(), Stopped> {
+    ) {
         if self.is_unsettled(call, &link.target, "link")
             || self.is_held(calls, call, "link", verdict)
         {
-            return Ok(());
+            return;
         }
-        match self.links.waiting.remove(&path_of(&link.target, &self.place.home)) {
-            Some(plan) => self.link_from(plan, Some((calls, link))),
-            None => Ok(()),
+        if let Some(plan) = self.links.waiting.remove(&path_of(&link.target, &self.place.home)) {
+            self.link_from(plan, Some((calls, link)));
         }
     }
 
@@ -372,7 +366,7 @@ impl<'a> Run<'a> {
         let mut plan = links::plan(&input)?;
         plan.entries.retain(|entry| is_free(&entry.path));
         for one in singly(plan) {
-            self.link(one)?;
+            self.link(one);
         }
         Ok(())
     }
@@ -389,16 +383,12 @@ impl<'a> Run<'a> {
         true
     }
 
-    fn link(&mut self, plan: links::Plan) -> Result<(), Stopped> {
-        self.link_from(plan, None)
+    fn link(&mut self, plan: links::Plan) {
+        self.link_from(plan, None);
     }
 
     /// Carries out the plan of one link and tells what became of it.
-    fn link_from(
-        &mut self,
-        mut plan: links::Plan,
-        from: Option<(&Calls<'_>, &Link)>,
-    ) -> Result<(), Stopped> {
+    fn link_from(&mut self, mut plan: links::Plan, from: Option<(&Calls<'_>, &Link)>) {
         let agreed = plan.entries.iter().any(|entry| self.links.agreed.contains(&entry.path));
         if agreed && !self.is_preview {
             let of_links = |state: &mut State| std::mem::take(&mut state.links);
@@ -419,7 +409,7 @@ impl<'a> Run<'a> {
                     let item = Item::new(Kind::Link, &target, item::Action::Fail);
                     self.out.item(item.because(Reason::Error).at(&entry.path));
                     self.out.fail(target);
-                    return Ok(());
+                    return;
                 }
                 (self.passed)(Point::LinksClaimed);
             }
@@ -431,7 +421,6 @@ impl<'a> Run<'a> {
             self.tell_link(&outcome, from);
             self.links.outcomes.push(outcome);
         }
-        Ok(())
     }
 
     /// Saves the records of links that are about to be made, with where a file or folder in the way
@@ -473,9 +462,9 @@ impl<'a> Run<'a> {
         }
         self.links.in_place += usize::from(is_in_place);
         let target = &outcome.entry.target;
-        let (mut level, mut text) = self.describe_link(outcome);
+        let (level, mut text) = self.describe_link(outcome);
         match &outcome.entry.action {
-            Action::InPlace if outcome.error().is_none() => return,
+            Action::InPlace => return,
             Action::InTheWay(_) if !outcome.replaced => self.out.in_the_way(&outcome.entry.path),
             Action::SourceMissing => {
                 if let Some((calls, link)) = from {
@@ -483,7 +472,6 @@ impl<'a> Run<'a> {
                 }
             }
             Action::Create
-            | Action::InPlace
             | Action::Relink
             | Action::InTheWay(_)
             | Action::RemoveDead
@@ -493,7 +481,6 @@ impl<'a> Run<'a> {
             | Action::Unreadable(_) => {}
         }
         if is_failed(outcome) {
-            level = Level::Fail;
             self.out.fail(target);
         }
         self.out.say(level, "link", format!("{target}: {text}"));
@@ -502,7 +489,7 @@ impl<'a> Run<'a> {
     /// What the output says of a link that is not in place.
     pub fn describe_link(&self, outcome: &Outcome) -> (Level, String) {
         let entry = &outcome.entry;
-        let (mut level, text) = match &entry.action {
+        let (mut level, mut text): (Level, String) = match &entry.action {
             Action::Create => (Level::Ok, self.would("would be created", "created").into()),
             Action::Relink => {
                 let planned = "would be pointed at the repo again";
@@ -535,7 +522,6 @@ impl<'a> Run<'a> {
                 (Level::Fail, "cannot be looked at, so nothing there changed".into())
             }
         };
-        let mut text: String = text;
         if let Some(copy) = &entry.restore {
             let stays = matches!(entry.action, Action::Forget | Action::Unreadable(_));
             text = format!("{text}; {}", self.describe_copy(copy, stays, outcome.copy));
@@ -582,7 +568,6 @@ pub fn path_of(target: &str, home: &Path) -> PathBuf {
     links::clean(&expand_home(Path::new(target), home))
 }
 
-/// The same for a file.
 pub fn told_of_file(text: String, error: &FileError) -> String {
     match error {
         FileError::Exposes(_) => error.to_string(),

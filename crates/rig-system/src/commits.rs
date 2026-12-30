@@ -116,7 +116,6 @@ impl Commits {
         }
         let variables = vec![
             ("GIT_DIR", dot.into()),
-            ("GIT_CEILING_DIRECTORIES", folder.parent().unwrap_or(folder).into()),
             ("GIT_NO_LAZY_FETCH", "1".into()),
             ("GIT_NO_REPLACE_OBJECTS", "1".into()),
         ];
@@ -125,13 +124,11 @@ impl Commits {
             return Ok(Some((commits, head)));
         }
         let Some(head) = commits.head()? else { return Ok(None) };
-        let [commit] = &commits.look(&[format!("{head}^{{commit}}")])?[..] else {
-            return Err(CommitError::Unreadable { command: "cat-file" });
-        };
-        if commit.is_none() {
-            return Err(CommitError::NoCommit(head));
+        match commits.ask(&["rev-parse", "-q", "--verify", &format!("{head}^{{commit}}")]) {
+            Ok(_) => Ok(Some((commits, head))),
+            Err(GitError::Failed { code: 1, .. }) => Err(CommitError::NoCommit(head)),
+            Err(error) => Err(error.into()),
         }
-        Ok(Some((commits, head)))
     }
 
     fn ask<A: AsRef<OsStr>>(&self, args: &[A]) -> Result<Vec<u8>, GitError> {
@@ -185,26 +182,6 @@ impl Commits {
         if exists { Err(CommitError::BrokenRef(branch)) } else { Ok(None) }
     }
 
-    /// The object each name stands for, such as `<commit>:<path>`. One that git cannot read has none,
-    /// as has one that does not exist.
-    pub fn look(&self, names: &[String]) -> Result<Vec<Option<String>>> {
-        let input = names.iter().flat_map(|name| [name, "\n"]).collect::<String>();
-        let answer = self.ask_with(&["cat-file", "--batch-check"], input.into())?;
-        let answer = String::from_utf8_lossy(&answer);
-        let mut found = Vec::new();
-        for line in answer.lines() {
-            found.push(match line.split(' ').collect::<Vec<_>>()[..] {
-                [object, _, size] if size.parse::<u64>().is_ok() => Some(object.to_owned()),
-                _ => None,
-            });
-        }
-        if found.len() == names.len() {
-            Ok(found)
-        } else {
-            Err(CommitError::Unreadable { command: "cat-file --batch-check" })
-        }
-    }
-
     pub fn has(&self, commit: &str) -> Result<bool> {
         self.resolve(commit).map(|found| found.is_some())
     }
@@ -218,7 +195,6 @@ impl Commits {
         }
     }
 
-    /// Everything a commit holds, or what it holds in one folder.
     pub fn entries(&self, commit: &str, folder: Option<&str>) -> Result<Vec<Entry>> {
         let spec = format!(":(literal){}", folder.unwrap_or_default());
         let args = ["ls-tree", "-z", "-r", "--full-tree", "--end-of-options", commit, "--", &spec];
@@ -323,10 +299,8 @@ impl Commits {
     }
 
     fn git_path(&self, query: &[&str]) -> Result<PathBuf> {
-        let mut path = self.ask(&[&["rev-parse", "--path-format=absolute"], query].concat())?;
-        while path.last().is_some_and(|b| b"\r\n".contains(b)) {
-            path.pop();
-        }
+        let path = self.ask(&[&["rev-parse", "--path-format=absolute"], query].concat())?;
+        let path = path.strip_suffix(b"\n").unwrap_or(&path);
         // Git for Windows writes slashes.
         Ok(RepoPath::new(path).local(Path::new("")).components().collect())
     }

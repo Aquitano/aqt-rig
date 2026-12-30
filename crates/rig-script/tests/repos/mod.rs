@@ -8,7 +8,6 @@ pub struct Repo {
     pub links: Vec<(String, String)>,
 }
 
-/// Copies a folder.
 pub fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -97,7 +96,7 @@ impl Repos {
         });
     }
 
-    /// `rig.ts` runs `top` from its third line, and `inside` in its one profile from the line after.
+    /// `rig.ts` runs `top` from its third line, and `inside` in its one profile from the second line after `top`.
     fn run(&mut self, name: impl Into<String>, top: &str, inside: &str, files: &[(&str, &str)]) {
         let rig = format!(
             "{HEAD}\n{top}\nexport default rig({{ profiles: {{ lin: profile(\"linux\", (m) => {{\n{inside}\n}}) }} }});\n"

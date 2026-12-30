@@ -45,7 +45,7 @@ impl Outcome for Listed {
     fn json(&self) -> serde_json::Result<Json> {
         let Self(Runs { runs, damaged }) = self;
         let damaged: Vec<_> = damaged.iter().map(ToString::to_string).collect();
-        Json::result(&json!({ "runs": runs, "damaged": damaged }))
+        Ok(Json::Result(json!({ "runs": runs, "damaged": damaged })))
     }
 
     fn end(&self) -> Result<Exit, Failure> {
@@ -53,7 +53,6 @@ impl Outcome for Listed {
     }
 }
 
-/// One run on one line.
 fn described(run: &Run) -> String {
     let revision = run.revision.as_ref().map_or("no commit", |at| at.short());
     let changes = if run.is_exact { "" } else { " with local changes" };

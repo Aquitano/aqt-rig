@@ -8,7 +8,6 @@ import { ago, MachineName, useMachines } from "../shared";
 export const diskLow = (m: Device) =>
   m.host.findings.some((f) => f.code === "disk-below-reserve" || f.code === "disk-nearly-full");
 
-/** How full the machine's volume is, amber while the hub reports a disk finding for it. */
 export function DiskUse({ machine: m }: { machine: Device }) {
   const used = diskUsed(m);
   return (

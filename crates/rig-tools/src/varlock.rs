@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -46,7 +45,6 @@ pub struct Item {
     pub is_set: bool,
 }
 
-/// Why a value cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemProblem {
     pub cause: Cause,
@@ -80,7 +78,7 @@ pub enum Unread {
     #[error("varlock could not load {SCHEMA}: mise has no version of varlock for this folder; {}", or_pin(.hint.as_deref(), "in a mise file the profile links"))]
     NoMiseVersion { hint: Option<String> },
     #[error("varlock could not read {0}{SEE_WHY}")]
-    File(EnvFile),
+    File(&'static str),
     #[error("varlock could not load {SCHEMA}{SEE_WHY}")]
     Schema,
     #[error("varlock could not load {SCHEMA}: {0}")]
@@ -91,13 +89,6 @@ pub enum Unread {
         "{SCHEMA}:{line} still says @currentEnv=$RIG_PROFILE, which aqt-rig no longer supports, so no value is read until that line goes; aqt-rig validate says where the values of .env.<profile> files go"
     )]
     ProfileHeader { line: usize },
-}
-
-/// A file Varlock reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EnvFile {
-    Schema,
-    Local,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -115,15 +106,6 @@ pub enum CodegenError {
     Files(#[from] io::Error),
 }
 
-impl Display for EnvFile {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Schema => SCHEMA,
-            Self::Local => LOCAL,
-        })
-    }
-}
-
 fn after_semicolon(hint: Option<&str>) -> String {
     hint.map(|hint| format!("; {hint}")).unwrap_or_default()
 }
@@ -139,12 +121,10 @@ pub fn or_pin(hint: Option<&str>, place: &str) -> String {
 struct Ran {
     stdout: Vec<u8>,
     stderr: String,
-    /// `None` for one that succeeded.
     failure: Option<Failure>,
 }
 
 impl Ran {
-    /// Whether the first line is the one of a mise shim that has no version for the folder.
     fn is_refused_by_mise(&self) -> bool {
         let line = self.stderr.lines().map(str::trim).find(|line| !line.is_empty());
         line == Some("mise ERROR No version is set for shim: varlock")
@@ -329,9 +309,9 @@ fn written<'de: 'a, 'a, D: Deserializer<'de>>(value: D) -> Result<Option<&'a Raw
 /// Its message is not taken over, since it can quote what the schema's loader printed.
 fn root_error(messages: &[String]) -> Unread {
     let named = messages.iter().find_map(|message| {
-        [EnvFile::Schema, EnvFile::Local].into_iter().find(|file| {
-            message.strip_prefix(&file.to_string()).is_some_and(|rest| rest.starts_with(':'))
-        })
+        [SCHEMA, LOCAL]
+            .into_iter()
+            .find(|file| message.strip_prefix(file).is_some_and(|rest| rest.starts_with(':')))
     });
     named.map_or(Unread::Schema, Unread::File)
 }
@@ -478,7 +458,6 @@ fn dependency(message: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains(char::is_whitespace)).then_some(name)
 }
 
-/// The function that `name(): ` at the start names, and what follows.
 fn after_function(message: &str) -> Option<(&str, &str)> {
     let (name, rest) = message.split_once("(): ")?;
     is_word(name).then_some((name, rest))

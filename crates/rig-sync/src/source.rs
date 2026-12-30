@@ -29,7 +29,6 @@ impl Revision {
         matches!(self.0.len(), 40 | 64) && self.0.bytes().all(is_digit)
     }
 
-    /// Its first twelve characters, for a line of text.
     pub fn short(&self) -> &str {
         self.0.get(..12).unwrap_or(&self.0)
     }
@@ -100,7 +99,6 @@ pub enum Published {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShareCommit {
     Made(Revision),
-    /// Signing needs a person.
     SignByHand,
     SignFailed(String),
     /// A dry run makes none.
@@ -197,7 +195,6 @@ pub trait SyncSource {
     ) -> Result<History, Self::Error>;
 }
 
-/// A source that can work out what a run would do.
 pub trait PlansSync: SyncSource {
     /// Answers as this source would after each step, and changes neither the checkout nor the
     /// remote.

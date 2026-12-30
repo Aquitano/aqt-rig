@@ -1,7 +1,7 @@
-// Runs before internal/rigts/prelude.js. It removes QuickJS globals the host does not expose and
+// Runs before rig.ts. It removes QuickJS globals the host does not expose and
 // every way the script can reach the clock or the machine's time zone and
 // locale. It captures what it calls later, so that rig.ts cannot put its own function in between.
-(function (host) {
+(function (host, print) {
   const { apply, construct, defineProperty, getOwnPropertyDescriptor, ownKeys } = Reflect;
   const RealError = Error, RealDate = Date, RealString = String, RealTypeError = TypeError;
   const { UTC } = RealDate;
@@ -57,25 +57,34 @@
     }
     return typeof value === "string" ? host.parseDate(value) : value;
   }
-  // The shared prelude refuses both calls that read the clock before they get here.
-  function OwnDate(...args) {
-    if (!new.target || args.length === 0) throw new RealTypeError("Date needs a date");
-    return construct(RealDate, [timeOf(args)], new.target);
+  function refuse(what, hint = "") {
+    return function refused() {
+      throw new RealError(`aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ${what}${hint}`);
+    };
   }
+  const OwnDate = function Date(...args) {
+    if (!new.target) refuse("read the clock (Date())")();
+    if (args.length === 0) refuse("read the clock (new Date())", "; write the date as a literal")();
+    return construct(RealDate, [timeOf(args)], new.target);
+  };
   OwnDate.prototype = RealDate.prototype;
+  OwnDate.now = refuse("read the clock (Date.now())");
   OwnDate.UTC = UTC;
   OwnDate.parse = function parse(text) {
     return host.parseDate(RealString(text));
   };
   globalThis.Date = OwnDate;
+  Math.random = refuse("use Math.random()");
 
   const date = RealDate.prototype;
   const method = (name, value) => defineProperty(date, name, { value, writable: true, configurable: true });
+  // So that .constructor does not lead back to the real one.
+  method("constructor", OwnDate);
   for (const part of ["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"]) {
     method(`get${part}`, date[`getUTC${part}`]);
     if (part !== "Day") method(`set${part}`, date[`setUTC${part}`]);
   }
-  const { getUTCFullYear, getUTCMonth, getUTCDate, getUTCDay, getUTCHours, getUTCMinutes, getUTCSeconds, setUTCFullYear } = date;
+  const { getUTCFullYear, getUTCMonth, setUTCFullYear, toUTCString } = date;
   method("getTimezoneOffset", function getTimezoneOffset() {
     return apply(getTime, this, []) * 0 + 0;
   });
@@ -86,15 +95,12 @@
     const whole = Math.trunc(year);
     return apply(setUTCFullYear, this, [whole >= 0 && whole <= 99 ? 1900 + whole : whole]);
   });
-  const digits = (number, width = 2) => (number < 0 ? "-" : "") + RealString(Math.abs(number)).padStart(width, "0");
-  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const written = (name, format) => method(name, { [name]() {
-    if (Number.isNaN(apply(getTime, this, []))) return "Invalid Date";
-    const get = (getter) => apply(getter, this, []);
-    const month = get(getUTCMonth), day = digits(get(getUTCDate)), year = digits(get(getUTCFullYear), 4);
-    const time = [getUTCHours, getUTCMinutes, getUTCSeconds].map((getter) => digits(get(getter))).join(":");
-    return format(`${days[get(getUTCDay)]} ${months[month]} ${day} ${year}`, time, `${digits(month + 1)}/${day}/${year}`);
+    const text = apply(toUTCString, this, []);
+    if (text === "Invalid Date") return text;
+    const [weekday, day, month, year, time] = text.replace(",", "").split(" ");
+    const number = RealString(apply(getUTCMonth, this, []) + 1).padStart(2, "0");
+    return format(`${weekday} ${month} ${day} ${year}`, time, `${number}/${day}/${year}`);
   } }[name]);
   written("toString", (date, time) => `${date} ${time} GMT+0000 (UTC)`);
   written("toDateString", (date) => date);
@@ -108,5 +114,11 @@
     return host.compare(RealString(this), RealString(other));
   }, writable: true, configurable: true });
 
-  return { stackOf, sites: () => host.sites(stackOf(new RealError())) };
+  // Names where rig.ts stands, which the helper reads.
+  defineProperty(globalThis, Symbol.for("aqt-rig.sites"), { value: () => host.sites(stackOf(new RealError())), configurable: true });
+
+  const say = (...args) => print(args.map(String).join(" "));
+  globalThis.console = Object.freeze({ log: say, info: say, debug: say, warn: say, error: say });
+
+  return stackOf;
 });

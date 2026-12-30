@@ -24,8 +24,8 @@ const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
 const frame = 480;
 const steps = 16;
 
-export type LinkKind = "running" | "publishing" | "waiting" | "available";
-export type Link = {
+type LinkKind = "running" | "publishing" | "waiting" | "available";
+type Link = {
   key: string;
   kind: LinkKind;
   project: string;
@@ -37,7 +37,7 @@ export type Link = {
   end: string;
 };
 
-export function links(
+function links(
   projects: ReadonlyArray<ProjectQueue>,
   workers: ReadonlyArray<Worker>,
   recipes: ReadonlyArray<Recipe>,
@@ -50,20 +50,8 @@ export function links(
       .flatMap((job) => takers(job, workers).flatMap(({ worker, block }) => (block ? [`${job.project}\n${worker.machine.name}`] : []))),
   );
   const offers = groupBy(recipes, (recipe) => recipe.project);
-  const loads = workers.map((w) => {
-    const load = new Map<string, { running: number; publishing: number }>();
-    for (const job of w.assigned) {
-      let entry = load.get(job.project);
-      if (!entry) {
-        load.set(job.project, (entry = { running: 0, publishing: 0 }));
-      }
-      entry[job.state === "publishing" ? "publishing" : "running"]++;
-    }
-    return load;
-  });
   return projects.flatMap((p, row) => {
     const held = holders(p.name, { workers, recipes });
-    const pins = new Set(p.pins);
     const start = colors[row % colors.length];
     return workers.flatMap((w, target) => {
       const name = w.machine.name;
@@ -78,14 +66,16 @@ export function links(
         start,
         end: w.machine.accent,
       });
-      const load = loads[target].get(p.name);
-      if (load) {
+      const mine = w.assigned.filter((job) => job.project === p.name);
+      if (mine.length) {
+        const publishing = mine.filter((job) => job.state === "publishing").length;
+        const running = mine.length - publishing;
         return [
-          ...(load.running ? [link("running", load.running)] : []),
-          ...(load.publishing ? [link("publishing", load.publishing)] : []),
+          ...(running ? [link("running", running)] : []),
+          ...(publishing ? [link("publishing", publishing)] : []),
         ];
       }
-      if (pins.has(name) || awaited.has(`${p.name}\n${name}`)) {
+      if (p.pins.includes(name) || awaited.has(`${p.name}\n${name}`)) {
         return [link("waiting", 1)];
       }
       return held?.has(name) || offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
@@ -102,7 +92,6 @@ function shape(link: Link, projects: number, workers: number, width: number, hei
   const y = (value: number) => Math.round((value * height * 10) / frame) / 10;
   const curve = (n: number, lead = 151, trail = 329) =>
     `M0 ${y(from)}C${x(lead + n * 6)} ${y(from + n * 8.5)} ${x(trail + n * 6)} ${y(to - n * 8.5)} ${x(frame)} ${y(to)}`;
-  // One line for each job, up to six.
   const lines = Math.min(6, link.count);
   const flowing = link.kind === "running" || link.kind === "publishing";
   return {

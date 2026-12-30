@@ -81,7 +81,6 @@ impl Outcome for Compared {
     }
 }
 
-/// What changed in one call, for a person.
 pub fn described(change: &CallChange) -> String {
     let runs = |after: &Option<String>| {
         after.as_ref().map_or("first".into(), |after| format!("after {after}"))

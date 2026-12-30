@@ -101,11 +101,7 @@ esac
   writeFileSync(path("home/.note"), "owner edit");
   await run(next, ["apply"]);
   assert.equal(readFileSync(path("home/.note"),"utf8"), "owner edit");
-  if (version === "0.11.1") {
-    assert.ok("apply" in await run(next, ["status"]));
-  } else {
-    assert.ok((await run(next, ["history"])).result.runs.length > 0);
-  }
+  assert.ok((await run(next, ["history"])).result.runs.length > 0);
   assert.ok(requests >= 3);
   // Start again from the old installation. A committed minimum and explicit opt-in
   // must run the same sync under the new executable and move the existing job.

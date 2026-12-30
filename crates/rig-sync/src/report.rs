@@ -127,7 +127,6 @@ pub struct Setting {
     pub state: SettingState,
 }
 
-/// One run of sync.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub state: State,
@@ -154,7 +153,6 @@ pub fn one_line(text: &str) -> String {
     format!("{}...", &text[..text.floor_char_boundary(MOST)])
 }
 
-/// A few names for a person, then how many more.
 pub fn list<T: std::fmt::Display>(names: &[T]) -> String {
     const MOST: usize = 3;
     let shown: Vec<_> = names.iter().take(MOST).map(ToString::to_string).collect();

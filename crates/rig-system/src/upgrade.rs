@@ -53,7 +53,6 @@ fn commands(manager: Manager) -> Commands {
     }
 }
 
-/// What a person should know of one manager.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpgradeNote {
     pub manager: Manager,
@@ -114,7 +113,6 @@ pub enum UpgradeError {
     Save(#[source] StateError),
 }
 
-/// An upgrade of some package managers, in turn.
 pub struct Upgrade<'a> {
     pub programs: &'a dyn Programs,
     pub managers: &'a [Manager],
@@ -170,7 +168,12 @@ impl Upgrade<'_> {
                         say(UpgradeStep::UpToDate);
                     }
                     outdated.into_iter().for_each(&mut say);
-                    ended(*manager, UpgradeOutcome::Ran, None, Vec::new())
+                    ManagerUpgrade {
+                        manager: *manager,
+                        outcome: UpgradeOutcome::Ran,
+                        message: None,
+                        changed: Vec::new(),
+                    }
                 }
                 Err(why) => stopped(*manager, why, Vec::new(), &mut say),
             }
@@ -193,10 +196,7 @@ impl Upgrade<'_> {
                     (Some(Ended::Failed(first)), Ended::Failed(then)) => {
                         Ended::Failed(format!("{first}\n{then}"))
                     }
-                    (None, why) => why,
-                    (Some(Ended::NotInstalled), _) | (Some(_), Ended::NotInstalled) => {
-                        Ended::NotInstalled
-                    }
+                    (_, why) => why,
                 };
                 return stopped(manager, why, Vec::new(), &mut say);
             }
@@ -209,7 +209,7 @@ impl Upgrade<'_> {
                 if changed.is_empty() {
                     say(UpgradeStep::NothingChanged);
                 }
-                ended(manager, UpgradeOutcome::Ran, None, changed)
+                ManagerUpgrade { manager, outcome: UpgradeOutcome::Ran, message: None, changed }
             }
         }
     }
@@ -238,7 +238,6 @@ impl Upgrade<'_> {
                     (!active.is_empty()).then(|| (tool, active.join(", ")))
                 })
                 .collect()),
-            // The linked version, or the newest installed one when none is linked.
             Manager::BrewFormulae => Ok(read::<Brew<BrewInstalled>>("brew info", &list)?
                 .formulae
                 .unwrap_or_default()
@@ -282,15 +281,6 @@ impl Upgrade<'_> {
     }
 }
 
-fn ended(
-    manager: Manager,
-    outcome: UpgradeOutcome,
-    message: Option<String>,
-    changed: Vec<ToolChange>,
-) -> ManagerUpgrade {
-    ManagerUpgrade { manager, outcome, message, changed }
-}
-
 fn stopped(
     manager: Manager,
     why: Ended,
@@ -305,7 +295,7 @@ fn stopped(
         Ended::Failed(message) => (UpgradeOutcome::Failed, message, UpgradeStep::Failed),
     };
     say(step(message.clone()));
-    ended(manager, outcome, Some(message), changed)
+    ManagerUpgrade { manager, outcome, message: Some(message), changed }
 }
 
 fn changes(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<ToolChange> {
@@ -376,16 +366,11 @@ const TAIL_BYTES: usize = 2000;
 /// state and the report.
 pub(crate) fn cause(error: &CallError) -> String {
     let text = meaningful(&error.stderr);
-    match error.why {
-        // The text says more than an exit code.
-        Why::Exit(_) if !text.is_empty() => format!("{}: {text}", error.command),
-        Why::Exit(_) => error.to_string(),
-        Why::NotFound(_)
-        | Why::Deadline(_)
-        | Why::Interrupted
-        | Why::NotStarted
-        | Why::Other(_) => CallError { stderr: text, ..error.clone() }.to_string(),
+    if !matches!(error.why, Why::Exit(_)) {
+        return CallError { stderr: text, ..error.clone() }.to_string();
     }
+    // The text says more than an exit code.
+    if text.is_empty() { error.to_string() } else { format!("{}: {text}", error.command) }
 }
 
 /// The last lines, where a manager says why it failed, without empty ones and the footer of mise. The
@@ -410,10 +395,7 @@ fn meaningful(stderr: &str) -> String {
     let text = lines.join("\n");
     match text.len().checked_sub(TAIL_BYTES) {
         None | Some(0) => text,
-        Some(start) => {
-            let start = (start..=text.len()).find(|at| text.is_char_boundary(*at));
-            format!("...{}", start.and_then(|start| text.get(start..)).unwrap_or_default())
-        }
+        Some(start) => format!("...{}", &text[text.ceil_char_boundary(start)..]),
     }
 }
 
@@ -428,8 +410,7 @@ pub fn is_due(
 ) -> bool {
     let Some(last) = last else { return true };
     let failed = last.managers.iter().any(|manager| manager.outcome == UpgradeOutcome::Failed);
-    let day = Duration::from_hours(24);
-    let wait = if failed { every.duration().min(day) } else { every.duration() };
+    let wait = if failed { Duration::from_hours(24) } else { every.duration() };
     // The timer fires on a fixed beat on macOS and Windows, and an upgrade starts a few seconds after
     // its firing, sometimes more than the last time. Without this a firing just short of the period
     // would wait a whole interval, and every later upgrade would start that much later.

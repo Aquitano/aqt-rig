@@ -253,12 +253,9 @@ impl Mode for Live {
         };
         if let Some(format) = &format
             && scheduled
+            && !git.signs_quietly(format).unwrap_or_default()
         {
-            match git.signs_quietly(format) {
-                Ok(true) => {}
-                Ok(false) => return Ok(ShareCommit::SignByHand),
-                Err(error) => return Ok(not_signed(scheduled, &error)),
-            }
+            return Ok(ShareCommit::SignByHand);
         }
         let tree = git.tree_from(onto.as_str(), |run| {
             for (path, content) in files {

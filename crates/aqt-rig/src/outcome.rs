@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use crate::screen::{Line, Screen};
 
-/// How a command ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     Done,
@@ -56,7 +55,6 @@ impl Outcome for Told {
     }
 }
 
-/// What `--json` prints of an outcome.
 pub enum Json {
     Nothing,
     /// The result in the envelope every command shares.
@@ -103,14 +101,12 @@ pub enum ErrorCode {
     Interrupted,
 }
 
-/// Why a command stopped.
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub exit: Exit,
     /// `None` when the lines already said it.
     pub message: Option<String>,
     pub code: Option<ErrorCode>,
-    /// Whether the usage of the command helps.
     pub(crate) shows_usage: bool,
 }
 
@@ -129,7 +125,6 @@ impl Failure {
         Self { exit: Exit::WrongUsage, code: Some(ErrorCode::Usage), ..Self::new(message) }
     }
 
-    /// Wrong operands, which the usage line explains.
     pub fn operands(message: impl std::fmt::Display) -> Self {
         Self { shows_usage: true, ..Self::usage(message) }
     }

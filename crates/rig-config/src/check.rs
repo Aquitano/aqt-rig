@@ -9,11 +9,10 @@ use crate::call::{
     Action, Call, CallKind, Download, File, FileFormat, Link, Os, Shell, Site, Step,
 };
 use crate::problem::{Problem, Problems};
-use crate::text::{clean, fold_case, inside, is_or_is_in, quote};
+use crate::text::{clean, fold_case, inside, quote};
 use crate::tree::Tree;
 use crate::value::{Data, Leaf, Mode, Value};
 
-/// Adds a problem on the line of a call.
 pub(crate) fn at(found: &mut Problems, site: &Site, message: impl Into<String>) {
     found.add_once(Problem::new(clean(&site.file), site.line(), message));
 }
@@ -33,8 +32,7 @@ impl AtCall<'_> {
 /// The folders of aqt-rig's own files: machine.yaml with the report token, and the state.
 const OWN_FOLDERS: [&str; 2] = ["~/.config/aqt-rig", "~/.local/state/aqt-rig"];
 
-/// Says how a target touches a folder of aqt-rig's own.
-pub(crate) fn touches_own_folder(target: &str, os: Option<Os>) -> Option<String> {
+pub(crate) fn touches_own_folder(target: &str, os: Os) -> Option<String> {
     let written = target_key(target, os);
     OWN_FOLDERS.into_iter().find_map(|folder| {
         let own = target_key(folder, os);
@@ -51,14 +49,14 @@ pub(crate) fn touches_own_folder(target: &str, os: Option<Os>) -> Option<String>
     })
 }
 
-/// A target as the file systems of `os` compare it. `None` is an OS no profile can be for.
-pub(crate) fn target_key(target: &str, os: Option<Os>) -> String {
+/// A target as the file systems of `os` compare it.
+pub(crate) fn target_key(target: &str, os: Os) -> String {
     let path = clean(&target.replace('\\', "/"));
-    if os.is_some_and(Os::ignores_case) { fold_case(&path) } else { path }
+    if os.ignores_case() { fold_case(&path) } else { path }
 }
 
 /// Why a file or link may not be made at a target.
-fn unsafe_target(target: &str, os: Option<Os>) -> Option<String> {
+fn unsafe_target(target: &str, os: Os) -> Option<String> {
     let problem = if holds_home(target) {
         "is the home folder or a folder above it, which would move the home folder aside"
     } else if target.contains('\\') {
@@ -92,7 +90,7 @@ fn names_parent(target: &str) -> bool {
 }
 
 /// Checks each call and what spans two calls of a profile.
-pub(crate) fn check_calls(tree: &Tree, os: Option<Os>, calls: &[Call], found: &mut Problems) {
+pub(crate) fn check_calls(tree: &Tree, os: Os, calls: &[Call], found: &mut Problems) {
     let mut seen = Seen {
         tree,
         os,
@@ -123,7 +121,7 @@ pub(crate) fn check_calls(tree: &Tree, os: Option<Os>, calls: &[Call], found: &m
 /// The calls of a profile so far. Links and files are kept by the key of their target.
 struct Seen<'c> {
     tree: &'c Tree,
-    os: Option<Os>,
+    os: Os,
     links: BTreeMap<String, &'c Call>,
     parts: BTreeMap<String, Vec<(&'c Call, &'c File)>>,
     steps: BTreeMap<&'c str, &'c Call>,
@@ -162,7 +160,7 @@ impl<'c> Seen<'c> {
         if let Some((earlier, first)) = parts.first() {
             let (site, format) = (earlier.at.short(), file.format);
             if first.target != file.target {
-                let os = self.os.map_or("", Os::name);
+                let os = self.os.name();
                 problems.add(format_args!(
                     "is {} at {site}, which {os} reads as the same file; write it one way",
                     first.target
@@ -331,7 +329,7 @@ fn same_in_file(format: Format, a: &Value, b: &Value) -> bool {
 
 /// Reports a target inside the target of a link, which would be made in the repo. A link to the very
 /// file the outer link already reaches changes nothing and stays allowed.
-fn check_nesting(os: Option<Os>, calls: &[Call], found: &mut Problems) {
+fn check_nesting(os: Os, calls: &[Call], found: &mut Problems) {
     let links: Vec<(&Call, &Link)> = calls
         .iter()
         .filter_map(|call| match &call.kind {
@@ -400,7 +398,7 @@ pub(crate) fn mark_of(call: &Call) -> Option<String> {
 }
 
 pub(crate) fn nested(a: &str, b: &str) -> bool {
-    is_or_is_in(a, b) || is_or_is_in(b, a)
+    a == b || inside(a, b) || inside(b, a)
 }
 
 /// Reports a path of the repo under two marks, or under a mark and a folder of skills. Sync takes the

@@ -247,7 +247,6 @@ export function useFailures() {
   return { open: `${asking.length}${more ? "+" : ""}`, failed: workload.failed, tone };
 }
 
-/** The fleet and its jobs in four figures, each a way into the page behind it. */
 function Summary() {
   const { open, visit, devices, workload, jobs } = useHub();
   const failing = useFailures();

@@ -13,7 +13,6 @@ use rig_system::{
 use crate::session::Session;
 
 impl Session<'_> {
-    /// Fails unless the release exists, and says whether there is none or nobody could be asked.
     pub fn check_released(&self, release: &Release) -> Result<(), String> {
         let sums = format!("{RELEASES}/download/v{release}/checksums.txt");
         let found = self.machine.http().found(&sums, &self.machine.interrupt);

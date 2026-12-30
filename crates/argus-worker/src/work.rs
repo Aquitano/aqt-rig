@@ -53,7 +53,6 @@ impl Default for Timing {
     }
 }
 
-/// Everything a worker needs of the machine.
 pub struct Setup {
     pub config: PathBuf,
     pub authority: Authority,
@@ -472,7 +471,6 @@ impl Worker {
         self.scan_troubles.now(troubles, &self.setup.log);
     }
 
-    /// A heartbeat without offers.
     fn heartbeat(&self, policy: &Policy, sample: Sample) -> Heartbeat {
         let inventory = self.scanned.inventory.clone();
         let digest = inventory.as_ref().and_then(|items| inventory_digest(items).ok());

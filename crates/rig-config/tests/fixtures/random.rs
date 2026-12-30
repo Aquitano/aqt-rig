@@ -177,7 +177,6 @@ fn skills(random: &mut Random) -> Value {
     json!({"at": format!("rig.ts:{}:1", 1 + random.below(5)), "dir": dir, "from": from, "options": options})
 }
 
-/// A plan of one to three profiles.
 pub fn plan(random: &mut Random) -> Value {
     let mut plan = json!({"at": "rig.ts:9:1", "profiles": {}, "default": {}});
     for name in ["lin", "mac", "win"].into_iter().take(1 + random.below(3)) {

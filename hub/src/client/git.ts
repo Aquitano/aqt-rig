@@ -2,8 +2,7 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Schema } from "effect";
-import { commit, maxPatch } from "../contract/index.ts";
+import { maxPatch } from "../contract/index.ts";
 
 const timeout = 60_000;
 
@@ -28,15 +27,9 @@ export async function git(cwd: string, args: Array<string>, index?: string) {
   return new TextDecoder("utf-8", { fatal: true }).decode(await gitBytes(cwd, args, index));
 }
 
-const decodeCommit = Schema.decodeUnknownSync(commit);
-
-export async function head(repo: string) {
-  return decodeCommit((await git(repo, ["rev-parse", "--verify", "HEAD"])).trim());
-}
-
 export async function capture(repo: string, include: Array<string>) {
   const root = (await git(repo, ["rev-parse", "--show-toplevel"])).trimEnd();
-  const base = await head(root);
+  const base = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
   if (await git(root, ["ls-files", "-u"])) {
     throw new Error("Resolve merge conflicts before submitting a job");
   }

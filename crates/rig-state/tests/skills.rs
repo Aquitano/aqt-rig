@@ -1,6 +1,3 @@
-#![cfg(unix)]
-#![allow(clippy::panic, clippy::unwrap_used)]
-
 use std::collections::BTreeMap;
 
 use rig_config::{Site, SkillFolder, Tree};

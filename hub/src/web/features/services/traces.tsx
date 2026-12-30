@@ -147,18 +147,16 @@ export function Traces() {
                 <code className="tw:[overflow-wrap:anywhere]">{selected.id}</code> <CopyButton text={selected.id} label="Copy session ID" />
               </Detail>
               <MatchedCalls calls={calls.get(selected.id)} />
-              {data.url && (
-                <div className="actions">
-                  <a
-                    href={data.url.replace(/\/$/, "") + "/conversations/" + encodeURIComponent(selected.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="action"
-                  >
-                    Open in Turnstash <ArrowUpRight size={15} />
-                  </a>
-                </div>
-              )}
+              <div className="actions">
+                <a
+                  href={data.url.replace(/\/$/, "") + "/conversations/" + encodeURIComponent(selected.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="action"
+                >
+                  Open in Turnstash <ArrowUpRight size={15} />
+                </a>
+              </div>
             </section>
             <section>
               <Timeline key={selected.id} session={selected} />
