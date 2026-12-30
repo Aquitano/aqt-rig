@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { Schema } from "effect";
 import { ChevronRight } from "lucide-react";
 import { Clock, Warning } from "../../ui/icons";
-import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
+import { jobSections, maxLog, uuid, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { brief, firstError } from "../../../domain/brief";
 import type { Device } from "../../../domain/fleet";
 import { dismissedSince, failedToo, hasFailed, heldUp, holders, hung, newestRun, offersAgain, overdue, overtakenBy, passedBefore, passedSince, rerunOf, sameJob, takers, unsettled, usualRun, type Worker } from "../../../domain/work";
@@ -11,7 +12,7 @@ import { act, dismiss, message, queryClient, requests, say, useDismissed, useFil
 import { Badge, Code, CopyButton, Fact, Pill, Sheet, Tabs, Twice } from "../../ui";
 import { keepPlace } from "../../ui/origin";
 import { Held, isText, useSort } from "../records";
-import { ago, Search } from "../shared";
+import { ago, Search, turnstashLink } from "../shared";
 import { blocks, jobName, jobStates, waitWord, type Word } from "../words";
 import { elapsed, momentOf, span } from "../time";
 
@@ -412,8 +413,103 @@ function append(shown: Output | undefined, next: JobDetail): Output {
   return { ...next, log: kept, parts: [{ at: at + next.log.length - kept.length, text: kept }], trimmed: true };
 }
 
+const isSession = Schema.is(uuid);
+
+function SessionEditor({
+  id,
+  current,
+  close,
+  saved,
+}: {
+  id: string;
+  current: string | null;
+  close: () => void;
+  saved: (conversationId: string | null) => Promise<void>;
+}) {
+  const [value, setValue] = useState(current ?? "");
+  const next = value.trim();
+  const save = useMutation({
+    // Reopening this job can start a second edit before the first reply arrives.
+    scope: { id: `jobTrace:${id}` },
+    mutationFn: (conversationId: string | null) => requests.linkJob(id, { conversationId }),
+    onSuccess: (_, conversationId) => saved(conversationId),
+  });
+  const wrong = !!next && !isSession(next);
+  const busy = save.isPending;
+  const ready = !!next && !wrong && next !== current && !busy;
+  return (
+    <form
+      className="job-session tw:w-full"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) {
+          save.mutate(next);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          if (!busy) {
+            close();
+          }
+        }
+      }}
+    >
+      <label className="field">
+        Turnstash session ID
+        <input
+          autoFocus
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={value}
+          readOnly={busy}
+          aria-invalid={wrong}
+          placeholder="Paste the UUID from Models › Traces"
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => {
+            save.reset();
+            setValue(event.target.value);
+          }}
+        />
+      </label>
+      {wrong && <p role="alert">Paste the session UUID without the rest of the address.</p>}
+      {save.isError && <p role="alert">{message(save.error)}</p>}
+      <div className="actions">
+        {current && (
+          <button type="button" className="quiet tw:mr-auto" disabled={busy} onClick={() => save.mutate(null)}>
+            Remove link
+          </button>
+        )}
+        <button type="button" className="action" disabled={busy} onClick={close}>
+          Cancel
+        </button>
+        <button type="submit" className="action primary" disabled={!ready}>
+          {busy ? "Saving…" : "Save link"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function JobDialog({ id }: { id: string }) {
-  const { setJobId, cancel, refresh, devices, jobs, now } = useHub();
+  const { setJobId, cancel, submit, refresh, devices, jobs, now, real } = useHub();
+  const moved = useRef(-Infinity);
+  const [editing, setEditing] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
+  const stopEditing = () => {
+    moved.current = performance.now();
+    setEditing(false);
+    requestAnimationFrame(() => edit.current?.focus());
+  };
+  const traceKey = ["jobTrace", id];
+  const trace = useQuery({
+    queryKey: traceKey,
+    queryFn: ({ signal }) => requests.jobTrace(id, signal),
+    enabled: !!real?.turnstash,
+    gcTime: 0,
+  });
+  const session = real?.turnstash && trace.data;
   const client = useQueryClient();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
@@ -426,6 +522,11 @@ export function JobDialog({ id }: { id: string }) {
       state.data ? (state.data.finished === null ? 1000 : false) : state.status === "error" ? false : 1000,
   });
   const stopping = useMutation({ mutationFn: () => cancel(id) });
+  // The link editor takes the button's place while a submission can still be in flight.
+  const sending = useMutation({
+    mutationFn: (job: Job) => submit(job, job.pin),
+    onSuccess: (id, job) => saySent(jobName(job), id, cancel),
+  });
   const log = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const job = detail.data;
@@ -443,12 +544,11 @@ export function JobDialog({ id }: { id: string }) {
 
   const state = job?.state;
   const shown = useRef(state);
-  const ended = useRef(-Infinity);
   useEffect(() => {
     const previous = shown.current;
     shown.current = state;
     if (previous && state && previous !== state) {
-      ended.current = performance.now();
+      moved.current = performance.now();
       refresh();
     }
   }, [state, refresh]);
@@ -462,7 +562,7 @@ export function JobDialog({ id }: { id: string }) {
   const reruns = !!rerun;
   useEffect(() => {
     if (reruns) {
-      return () => void (ended.current = performance.now());
+      return () => void (moved.current = performance.now());
     }
   }, [reruns]);
   const usual = job?.state === "timed-out" ? hung(job, jobs) : null;
@@ -582,13 +682,37 @@ export function JobDialog({ id }: { id: string }) {
       status={<Pill tone={stands.tone}>{stands.label}</Pill>}
       about={<JobTimes job={job} />}
       close={close}
-      footer={
+      footer={editing && session ? (
+        <SessionEditor
+          id={id}
+          current={session.conversationId}
+          close={stopEditing}
+          saved={async (conversationId) => {
+            await client.cancelQueries({ queryKey: traceKey });
+            client.setQueryData(traceKey, { ...session, conversationId });
+            stopEditing();
+            say(conversationId ? "Linked Turnstash session" : "Removed Turnstash link");
+          }}
+        />
+      ) : (
         <>
           <span className="job-id">
             Job&nbsp;
             <code title={job.id}>{job.id.slice(0, 8)}</code>
             <CopyButton text={job.id} label="Copy job ID" />
           </span>
+          {session ? (
+            <>
+              {turnstashLink(session.url, session.conversationId)}
+              <button type="button" ref={edit} className="action job-session" onClick={() => setEditing(true)}>
+                {session.conversationId ? "Edit link" : "Link Turnstash session"}
+              </button>
+            </>
+          ) : real?.turnstash && trace.isError && (
+            <button type="button" className="action" onClick={() => void trace.refetch()}>
+              Retry session link
+            </button>
+          )}
           {job.finished === null && (
             <Twice
               className="action"
@@ -601,8 +725,8 @@ export function JobDialog({ id }: { id: string }) {
             </Twice>
           )}
           {!rerun && (
-            // Its button takes the place of Cancel, so a press meant for that one must not send the job again.
-            <RunAgain job={job} quiet={!failed || !!newest || outdated} meant={() => performance.now() - ended.current > 1500} />
+            // A second press on Cancel job or Save link must not send the job again.
+            <RunAgain job={job} sending={sending} quiet={!failed || !!newest || outdated} meant={() => performance.now() - moved.current > 1500} />
           )}
           {/* It keeps its place and its meaning when that run ends. */}
           {newest && (
@@ -611,7 +735,7 @@ export function JobDialog({ id }: { id: string }) {
             </button>
           )}
         </>
-      }
+      )}
     >
       {alert}
       <JobFacts job={job} />
@@ -826,12 +950,14 @@ export const sent = (name: string, submitted: Promise<string>, cancel: Hub["canc
   );
 
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
-function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** Another button is the main one. */ quiet: boolean }) {
-  const { devices, submit, cancel } = useHub();
-  const sending = useMutation({
-    mutationFn: () => submit(job, job.pin),
-    onSuccess: (id) => saySent(jobName(job), id, cancel),
-  });
+function RunAgain({ job, sending, meant, quiet }: {
+  job: Job;
+  sending: UseMutationResult<string, Error, Job>;
+  meant: () => boolean;
+  /** Another button is the main one. */
+  quiet: boolean;
+}) {
+  const { devices } = useHub();
   if (job.finished === null) {
     return <button type="button" hidden data-key="r" onClick={() => say("It has not ended yet")} />;
   }
@@ -862,7 +988,7 @@ function RunAgain({ job, meant, quiet }: { job: Job; meant: () => boolean; /** A
         onClick={(event) => {
           if (meant()) {
             keepPlace(event.currentTarget);
-            sending.mutate();
+            sending.mutate(job);
           }
         }}
       >

@@ -419,6 +419,25 @@ export function openStore(file: string, clock: Clock = Date.now) {
     return history.page(query);
   }
 
+  function getJobTrace(id: string) {
+    const row = sql("SELECT conversationId FROM jobs LEFT JOIN job_traces ON job=id WHERE id=?").get(id);
+    if (!row) {
+      throw new NotFound({ message: "Unknown job" });
+    }
+    return row.conversationId === null ? null : String(row.conversationId);
+  }
+
+  function setJobTrace(id: string, conversationId: string | null) {
+    if (getJobTrace(id) === conversationId) {
+      return;
+    }
+    if (conversationId === null) {
+      sql("DELETE FROM job_traces WHERE job=?").run(id);
+    } else {
+      sql("INSERT OR REPLACE INTO job_traces(job, conversationId) VALUES(?,?)").run(id, conversationId);
+    }
+  }
+
   const output: typeof queue.output = (...part) => relaxed(() => queue.output(...part));
 
   return {
@@ -443,6 +462,8 @@ export function openStore(file: string, clock: Clock = Date.now) {
     output,
     finish: queue.finish,
     jobs,
+    getJobTrace,
+    setJobTrace,
     snapshot,
     sweep: queue.sweep,
   };

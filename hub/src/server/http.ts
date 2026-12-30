@@ -18,6 +18,7 @@ import {
   heartbeat,
   inventory,
   jobQuery,
+  linkJob,
   logQuery,
   maxPatch,
   registration,
@@ -31,6 +32,7 @@ import {
   type ClientRef,
   type HostDetail,
   type HubData,
+  type jobTrace,
   type Sources,
 } from "../contract/index.ts";
 import { Forbidden, Invalid, isRouteFailure, status, TooLarge, Unauthorized } from "./errors.ts";
@@ -120,6 +122,7 @@ type Options = {
   pilot?: boolean;
   proxySecret?: string;
   config?: GitHub;
+  turnstashUrl?: string;
   /** Aborted when the server stops, which answers every held claim with null. */
   shutdown?: AbortSignal;
 } & Partial<Pick<Integrations, "feeds" | "read" | "measurements" | "loadTimeline">>;
@@ -132,6 +135,7 @@ export function createApp({
   pilot,
   proxySecret,
   config,
+  turnstashUrl,
   shutdown,
   feeds,
   read,
@@ -267,7 +271,9 @@ export function createApp({
       }),
     );
   }
-  app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
+  app.get("/api/fleet", (c) =>
+    c.json({ ...store.snapshot(), config: !!config, turnstash: !!turnstashUrl, reportSchema } satisfies HubData),
+  );
   app.get("/api/hosts/:id", (c) => c.json(store.host(c.req.param("id")) satisfies HostDetail));
   // The dashboard sends the tags it holds itself, since every reply carries Cache-Control: no-store.
   app.use("/api/agents", etag());
@@ -364,6 +370,16 @@ export function createApp({
   app.post("/api/worker/:job/finish", async (c) => {
     const result = await body(c, completion);
     store.finish(c.get("id"), c.req.param("job"), result);
+    return c.body(null, 204);
+  });
+  // Only operators can see a link. The routes below also serve submitters.
+  app.get("/api/jobs/:job/trace", (c) => {
+    const conversationId = store.getJobTrace(c.req.param("job"));
+    return c.json({ conversationId, url: turnstashUrl } satisfies typeof jobTrace.Type);
+  });
+  app.put("/api/jobs/:job/trace", async (c) => {
+    const { conversationId } = await body(c, linkJob);
+    store.setJobTrace(c.req.param("job"), conversationId);
     return c.body(null, 204);
   });
   const jobs = new Hono()
