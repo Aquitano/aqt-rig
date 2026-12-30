@@ -184,10 +184,10 @@ export function jobQueue(sql: Statements, clock: Clock) {
     // A watcher is usually at the end. Seek backwards to the last complete part it has seen,
     // then join the rest in sequence order. A full read skips the backwards search.
     const parts = sql(
-      `SELECT min(start) AS start, max(stop) AS stop, group_concat(text, '') AS log FROM (
-        SELECT start, stop, text FROM job_log WHERE job=?1 AND stop>?2 AND seq > coalesce((
+      `SELECT min(start) AS start, max(stop) AS stop, group_concat(text, '' ORDER BY seq) AS log FROM (
+        SELECT seq, start, stop, text FROM job_log WHERE job=?1 AND stop>?2 AND seq > coalesce((
           SELECT seq FROM job_log WHERE job=?1 AND ?2>0 AND stop<=?2 ORDER BY seq DESC LIMIT 1
-        ), 0) ORDER BY seq
+        ), 0)
       )`,
     ).get(id, after);
     const logEnd = Number(
