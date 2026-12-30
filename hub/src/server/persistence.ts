@@ -55,6 +55,8 @@ export function openDatabase(file: string) {
   `);
   // Triggers keep the finished count of each project, so a dashboard poll never counts the whole history.
   db.exec(`
+    CREATE INDEX IF NOT EXISTS by_offer ON jobs (pin, project, task, created) WHERE state='queued';
+    CREATE INDEX IF NOT EXISTS busy_workers ON jobs (worker) WHERE state IN ${busy};
     CREATE INDEX IF NOT EXISTS by_created ON jobs (created);
     CREATE INDEX IF NOT EXISTS by_project ON jobs (project,created);
     CREATE INDEX IF NOT EXISTS by_finished ON jobs (finished);

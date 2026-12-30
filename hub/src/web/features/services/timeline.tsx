@@ -84,7 +84,7 @@ export function Timeline({ session }: { session: Session }) {
       try {
         return await requests.timeline(session.id, step ?? {}, signal);
       } catch (error_) {
-        // The session grew while a later page was open, so its cursor is void. Page 1 is read again.
+        // Events or prices changed, so the cursor is void. Page 1 is read again.
         if (step && versionChanged(error_)) {
           restart();
           setRestarted(true);
@@ -119,7 +119,7 @@ export function Timeline({ session }: { session: Session }) {
           {absent ? "Summary only" : data ? (data.items.length < data.totalEvents ? `${data.items.length} of ${data.totalEvents} events, page ${history.length + 1}` : `${data.totalEvents} ${data.totalEvents === 1 ? "event" : "events"}`) : ""}
         </small>
       </div>
-      {restarted && <p role="status">The session recorded new events. The timeline starts again at page 1.</p>}
+      {restarted && <p role="status">The timeline changed. Starting again at page 1.</p>}
       {absent ? (
         <p role="status">
           {message(error)}{" "}

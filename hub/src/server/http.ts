@@ -160,9 +160,9 @@ export function createApp({
     return data;
   };
   const body = async <S extends Decoder>(c: Context, schema: S): Promise<S["Type"]> => parse(schema, await json(c));
-  // A claim that names a wait and finds no job waits for a submission, at most one per worker. Another claim or a
+  // A claim that names a wait and finds no job waits for work, at most one per worker. Another claim or a
   // heartbeat from that worker means it stopped waiting. The token is checked again before a held claim takes a job.
-  const waiters = new Map<string, { wake: () => void; drop: () => void }>();
+  const waiters = new Map<string, { wake: (claim: Store["claim"]) => void; drop: () => void }>();
   const hold = (c: Context, worker: string, requestId: string, seconds: number) =>
     Effect.callback<Assignment | null, Unauthorized>((resume) => {
       const token = bearerToken(c) ?? "";
@@ -173,14 +173,14 @@ export function createApp({
       };
       const waiter = {
         // A failure ends this claim alone, never the submission that woke it.
-        wake: () => {
+        wake: (claim: Store["claim"]) => {
           try {
             const sender = store.identify(token);
             if (sender?.kind !== "worker" || sender.id !== worker) {
               settle(Effect.fail(new Unauthorized({ message: "Invalid client token" })));
               return;
             }
-            const job = store.claim(worker, requestId);
+            const job = claim(worker, requestId);
             if (job) {
               settle(Effect.succeed(job));
             }
@@ -194,6 +194,18 @@ export function createApp({
       return Effect.sync(forget);
     }).pipe(Effect.timeoutOrElse({ duration: Duration.seconds(seconds), orElse: () => Effect.succeed(null) }));
   const drop = (worker: string) => waiters.get(worker)?.drop();
+  // Taking a job can make an earlier waiter the best choice for another job.
+  // Each new pass has at least one fewer waiter.
+  function wake() {
+    const claim = store.claimBatch();
+    let before;
+    do {
+      before = waiters.size;
+      for (const waiter of waiters.values()) {
+        waiter.wake(claim);
+      }
+    } while (waiters.size && waiters.size < before);
+  }
   shutdown?.addEventListener("abort", () => [...waiters.keys()].forEach(drop), { once: true });
   app.onError((error, c) => {
     if (isRouteFailure(error)) {
@@ -350,7 +362,11 @@ export function createApp({
     const worker = c.get("id");
     drop(worker);
     const job = store.claim(worker, requestId);
-    if (job || !wait || shutdown?.aborted) {
+    if (job) {
+      wake();
+      return c.json(job);
+    }
+    if (!wait || shutdown?.aborted || store.hasClaim(worker, requestId)) {
       return c.json(job);
     }
     const held = hold(c, worker, requestId, Math.min(wait, claimWait));
@@ -374,7 +390,7 @@ export function createApp({
         throw new TooLarge({ message: "Patch exceeds 4 MiB" });
       }
       const job = store.submit(input);
-      [...waiters.values()].forEach((waiter) => waiter.wake());
+      wake();
       return c.json(job, 201);
     })
     .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"), parse(logQuery, c.req.query()).after)))

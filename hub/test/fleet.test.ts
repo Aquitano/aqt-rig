@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, type TestContext } from "node:test";
+import { suite, test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
 import {
@@ -14,6 +15,7 @@ import {
   minute,
   type Heartbeat,
   type Job,
+  type Submission,
 } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
@@ -164,6 +166,7 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     store.submit({ ...input(), pin: i % 2 ? "build" : undefined });
   }
   const backlog = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  assert.equal(backlog.jobStats?.queued.at(-1), 41);
   assert.equal(backlog.jobs.filter((job) => job.state === "queued").length, 30);
   assert.equal(backlog.jobs.filter((job) => job.state === "queued" && job.pin).length, 15);
   assert.ok(backlog.jobs.some((job) => job.id === running.id));
@@ -171,6 +174,20 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
     { project: "demo", count: 40, pinned: 20, pins: ["build"] },
     { project: "site", count: 1, pinned: 0, pins: [] },
   ]);
+});
+
+await test("the fleet still reports the live queue when the clock steps back between submission and claim", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2 }));
+  const jobs = [store.submit(input()), store.submit(input()), store.submit(input())];
+  time.now -= minute;
+  for (const job of jobs.slice(0, 2)) {
+    assert.equal(store.claim("build", crypto.randomUUID())?.id, job.id);
+  }
+  const fleet = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  assert.deepEqual(fleet.jobStats?.queued.slice(-2), [0, 1]);
+  assert.deepEqual(fleet.jobStats?.running.slice(-2), [0, 2]);
 });
 
 await test("a reader of the job history chooses how many jobs one reply carries, up to 300", async (t) => {
@@ -248,6 +265,10 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   store.heartbeat("behind", beat(other));
   const submit = (revision: string, pin?: string) => store.submit({ ...input(), commit: revision, pin }).id;
   const theirs = submit(commit);
+  // A worker's first eligible job can be hundreds of rows into the queue.
+  for (let i = 1; i < 300; i++) {
+    submit(commit);
+  }
   const pinned = submit(commit, "behind");
   const mine = submit(other);
   const unknown = submit("c".repeat(40));
@@ -260,6 +281,127 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   assert.equal(store.claim("ahead", crypto.randomUUID())?.id, theirs);
   store.heartbeat("ahead", beat(commit, ["demo"], { active: [theirs] }));
   assert.equal(store.claim("behind", crypto.randomUUID())?.id, unknown);
+});
+
+function checkQueue(t: TestContext, seed: number) {
+  const { store, enroll, time } = hub(t);
+  const pick = <T>(values: ReadonlyArray<T>) => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return values[(seed >>> 8) % values.length];
+  };
+  const workers = ["c", "b", "a"].map((id) => {
+    enroll(id, ["demo", "site"]);
+    // Always offer one job in common. A repeated offer can disagree with the first.
+    const recipes = [["demo", "check"], ["demo", "ship"], ["site", "check"], ["demo", "check"]];
+    const offers = recipes.flatMap(([project, task], i) => {
+      if (i > 0 && pick([true, false, false])) {
+        return [];
+      }
+      return [{ project, task, head: pick([commit, other]), fetch: pick([true, false]), timeout: 10 }];
+    });
+    const slots = pick([1, 2, 3, 4]);
+    const cpu = pick([10, 10, 80, null]);
+    const info = beat(commit, [], { offers, slots, sample: { ...sample, cpu } });
+    store.heartbeat(id, info);
+    const running: Array<string> = [];
+    return { id, info, slots, cpu: cpu ?? 100, running };
+  });
+  const jobs = Array.from({ length: 16 }, (_, index) => {
+    time.now += pick([0, 0, 1]);
+    const worker = pick(workers);
+    const { project, task } = pick(worker.info.offers);
+    const pin = pick([worker.id, undefined, undefined]);
+    const job = { project, task, pin, commit: pick([commit, other, "c".repeat(40)]), patch: "" };
+    return { ...job, index, id: store.submit(job).id };
+  });
+  const queue = [...jobs];
+  let reserved: string | undefined = pick(workers).id;
+  store.reserve(reserved, true);
+
+  const match = (worker: (typeof workers)[number], job: Submission) =>
+    (!job.pin || job.pin === worker.id) &&
+    worker.info.offers.find((o) => o.project === job.project && o.task === job.task);
+
+  // A full worker can make a job wait for its revision. A reserved worker cannot.
+  function winner(job: Submission) {
+    const offers = workers.flatMap((worker) => {
+      const offer = match(worker, job);
+      return offer && worker.id !== reserved ? [{ ...worker, ...offer }] : [];
+    });
+    const free = offers
+      .filter((o) => o.running.length < o.slots)
+      .sort(
+        (a, b) =>
+          a.running.length * b.slots - b.running.length * a.slots ||
+          a.cpu - b.cpu ||
+          b.slots - a.slots ||
+          a.id.localeCompare(b.id, "en"),
+      );
+    return (
+      free.find((o) => o.head === job.commit)?.id ??
+      free.find((o) => o.fetch)?.id ??
+      (offers.some((o) => o.head === job.commit || o.fetch) ? undefined : free[0]?.id)
+    );
+  }
+
+  while (queue.length) {
+    const before = queue.length;
+    const claim = store.claimBatch();
+    let remaining;
+    do {
+      remaining = queue.length;
+      for (const { id, running } of workers) {
+        const context = `job index for worker ${id} with ${queue.length} jobs left`;
+        const expected = queue.find((job) => winner(job) === id);
+        const request = crypto.randomUUID();
+        const actual = claim(id, request);
+        assert.equal(actual && jobs.findIndex((job) => job.id === actual.id), expected?.index ?? null, context);
+        if (!expected) {
+          continue;
+        }
+        assert.deepEqual(store.claim(id, request), actual, context);
+        running.push(expected.id);
+        queue.splice(queue.indexOf(expected), 1);
+      }
+    } while (queue.length < remaining);
+    for (const worker of workers) {
+      for (const id of worker.running) {
+        store.finish(worker.id, id, succeeded);
+      }
+      worker.running.length = 0;
+      const { queued } = store.heartbeat(worker.id, worker.info);
+      assert.equal(queued, queue.some((job) => match(worker, job)), `queue hint for ${worker.id}`);
+    }
+    if (reserved) {
+      store.reserve(reserved, false);
+      reserved = undefined;
+    } else {
+      assert.ok(queue.length < before, "all workers were free but no job started");
+    }
+  }
+}
+
+await suite("each worker takes its earliest eligible job as slots and reservations change", () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    void test(`queue seed ${seed}`, (t) => checkQueue(t, seed));
+  }
+});
+
+await test("a claim that fills a worker's last slot lets waiting workers take the next jobs", async (t) => {
+  const { store, post, enroll } = hub(t);
+  const worker = (id: string) => {
+    const authorization = `Bearer ${enroll(id)}`;
+    store.heartbeat(id, beat(commit));
+    return async () => (await post("/api/worker/claim", { requestId: crypto.randomUUID(), wait: 1 }, { authorization })).json();
+  };
+  const a = worker("a");
+  const b = worker("b");
+  const c = worker("c");
+  const jobs = [store.submit(input()), store.submit(input()), store.submit(input())];
+  const third = c();
+  const second = b();
+  await setImmediate();
+  assert.deepEqual(await Promise.all([a(), second, third]), jobs.map(({ id }) => ({ ...input(), id })));
 });
 
 await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
@@ -279,7 +421,7 @@ await test("a repeated claim receives the same job until the worker acknowledges
   assert.equal(store.getJob(second.id).state, "queued");
 
   assert.deepEqual(store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active: [first.id] })).cancel, []);
-  assert.equal(await claim({ requestId }), null);
+  assert.equal(await Promise.race([claim({ requestId, wait: 1 }), setImmediate("still waiting")]), null);
   assert.equal(store.getJob(second.id).state, "queued");
   assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(first.id)?.patch, null);
 
@@ -308,7 +450,7 @@ await test("a request whose body arrives after its token was revoked is refused,
       body: body.readable,
       ...halfDuplex,
     });
-    await new Promise(setImmediate);
+    await setImmediate();
     return async () => {
       const writer = body.writable.getWriter();
       void writer.write(text);
