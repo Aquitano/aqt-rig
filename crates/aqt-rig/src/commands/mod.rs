@@ -3,6 +3,7 @@
 use crate::command::Entry;
 
 mod apply;
+mod completion;
 mod diff;
 mod env;
 mod history;
@@ -30,46 +31,56 @@ pub const ROOT: Entry =
     Entry::group("aqt-rig", "Make this machine match its config repository", COMMANDS)
         .with_example("aqt-rig status");
 
+const DAILY: &str = "Everyday";
+const START: &str = "Set up";
+const WRITE: &str = "Write the config";
+const BACK: &str = "Look back and undo";
+const UPGRADE: &str = "Upgrade";
+
 const COMMANDS: &[Entry] = &[
-    Entry::of::<new::New>(),
-    Entry::of::<init::Init>(),
-    Entry::of::<plan::Plan>(),
-    Entry::of::<apply::Apply>(),
-    Entry::of::<diff::Diff>(),
-    Entry::of::<why::Why>(),
-    Entry::of::<sync::Sync>(),
-    Entry::of::<status::Status>(),
-    Entry::of::<upgrade::Upgrade>(),
-    Entry::of::<self_upgrade::SelfUpgrade>(),
-    Entry::of::<timer::Timer>(),
-    Entry::of::<tools::Tools>(),
-    Entry::of::<validate::Validate>(),
-    Entry::of::<profiles::Profiles>(),
-    Entry::of::<revision::Revision>(),
-    Entry::of::<pin::Pin>(),
+    Entry::of::<status::Status>().under(DAILY),
+    Entry::of::<sync::Sync>().under(DAILY),
+    Entry::of::<apply::Apply>().under(DAILY),
+    Entry::of::<diff::Diff>().under(DAILY),
+    Entry::of::<new::New>().under(START),
+    Entry::of::<init::Init>().under(START),
+    Entry::of::<timer::Timer>().under(START),
+    Entry::of::<tools::Tools>().under(START),
+    Entry::group(
+        "skill",
+        "Install or print the embedded aqt-rig agent skill",
+        &[Entry::of::<skill::Install>(), Entry::of::<skill::Print>()],
+    )
+    .under(START),
+    Entry::of::<completion::Completion>().under(START),
+    Entry::of::<validate::Validate>().under(WRITE),
+    Entry::of::<plan::Plan>().under(WRITE),
+    Entry::of::<why::Why>().under(WRITE),
+    Entry::of::<profiles::Profiles>().under(WRITE),
     Entry::group(
         "module",
-        "List the modules of aqt-rig's library, copy one into the repo, update a copy, or say which copies are behind",
+        "List the modules of aqt-rig's library, copy one into the repo, or update a copy",
         &[
             Entry::of::<module::List>(),
             Entry::of::<module::Add>(),
             Entry::of::<module::Update>(),
             Entry::of::<module::Outdated>(),
         ],
-    ),
+    )
+    .under(WRITE),
     Entry::group(
         "env",
         "Declare the values rig.ts reads as env.NAME, which aqt-rig reads with Varlock",
         &[Entry::of::<env::Add>()],
-    ),
-    Entry::group(
-        "skill",
-        "Install or print the embedded aqt-rig agent skill",
-        &[Entry::of::<skill::Install>(), Entry::of::<skill::Print>()],
-    ),
-    Entry::of::<history::History>(),
-    Entry::of::<rollback::Rollback>(),
-    Entry::of::<resume::Resume>(),
+    )
+    .under(WRITE),
+    Entry::of::<history::History>().under(BACK),
+    Entry::of::<rollback::Rollback>().under(BACK),
+    Entry::of::<resume::Resume>().under(BACK),
+    Entry::of::<revision::Revision>().under(BACK),
+    Entry::of::<upgrade::Upgrade>().under(UPGRADE),
+    Entry::of::<self_upgrade::SelfUpgrade>().under(UPGRADE),
+    Entry::of::<pin::Pin>().under(UPGRADE),
     Entry::group("hook", "Run a git hook aqt-rig installed", &[Entry::of::<hook::PrePush>()])
         .hidden(),
 ];

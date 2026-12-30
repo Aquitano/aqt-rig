@@ -31,6 +31,21 @@ const endpoint = Schema.String.check(
   }),
 );
 const file = Schema.String.check(Schema.isMinLength(1));
+// Checked on the whole record, because a record schema skips a key its key schema rejects.
+const headerFiles = Schema.Record(Schema.String, file).check(
+  Schema.makeFilter((headers) => {
+    for (const name of Object.keys(headers)) {
+      if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) {
+        return { path: [name], issue: "Use a valid header name" };
+      }
+      if (name.toLowerCase() === "authorization") {
+        return { path: [name], issue: "Use keyFile or tokenFile for the Authorization header" };
+      }
+    }
+    return undefined;
+  }),
+);
+const service = { url: endpoint, headerFiles: Schema.optional(headerFiles) };
 const timeZone = Schema.String.check(
   Schema.isPattern(/^[A-Za-z][A-Za-z0-9_+/-]*$/),
   Schema.makeFilter((value) => {
@@ -53,14 +68,14 @@ export const settings = strict(
     ),
     router: Schema.optional(
       Schema.Struct({
-        url: endpoint,
+        ...service,
         keyFile: Schema.optional(Schema.String),
         panel: Schema.optional(endpoint),
         observerTokenFile: Schema.optional(file),
       }),
     ),
     turnstash: Schema.optional(
-      Schema.Struct({ url: endpoint, tokenFile: file, timeZone: Schema.optional(timeZone) }),
+      Schema.Struct({ ...service, tokenFile: file, timeZone: Schema.optional(timeZone) }),
     ),
   }),
 );
@@ -84,7 +99,7 @@ function timelineFailure(error: ProviderError) {
     : new Upstream({ message: "Timeline unavailable. Refresh the session or open it in Turnstash." });
 }
 
-const unreachable = "Could not reach service. Check the URL and token file.";
+const unreachable = "Could not reach service. Check the URL and the token and header files.";
 function describe(error: ProviderError | TimingsUnavailable) {
   switch (error._tag) {
     case "Provider.Rejected":
@@ -135,11 +150,18 @@ export function sources(store: Store, { router, turnstash }: Settings) {
     provider({
       base: router.url.replace(/\/+$/, "").replace(/\/v1$/, ""),
       tokenFile: router.keyFile,
+      headerFiles: router.headerFiles,
       timeout: "8 seconds",
     });
   const archive =
     turnstash &&
-    provider({ base: turnstash.url, tokenFile: turnstash.tokenFile, timeout: "8 seconds", retryReads: true });
+    provider({
+      base: turnstash.url,
+      tokenFile: turnstash.tokenFile,
+      headerFiles: turnstash.headerFiles,
+      timeout: "8 seconds",
+      retryReads: true,
+    });
 
   const time = (at: number, elapsed: number) =>
     Effect.try({

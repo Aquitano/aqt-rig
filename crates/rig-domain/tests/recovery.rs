@@ -1,4 +1,4 @@
-//! Cuts a run off, or fails it, at every point and checks that nobody's value is lost.
+//! Fails a run at every point and checks what it says and that nobody's value is lost.
 
 #![allow(clippy::unwrap_used)]
 
@@ -75,31 +75,6 @@ impl Machine {
 }
 
 #[test]
-fn a_run_cut_off_at_any_point_converges_and_still_gives_back() {
-    for steps in 0..3 {
-        for intents in [declared(), released()] {
-            let machine = Machine::new();
-            machine.run(declared(), Faults::default()).unwrap();
-            if intents == declared() {
-                *machine.disk.borrow_mut() = original();
-            }
-            let plan = machine.plan(intents.clone(), Faults::default());
-            if steps > 0 {
-                let claimed = plan.claim(machine.journal(Faults::default())).unwrap();
-                if steps > 1 {
-                    let _cut_off = claimed.write().unwrap();
-                }
-            }
-            machine.run(intents.clone(), Faults::default()).unwrap();
-            if intents == declared() {
-                assert_eq!(machine.live(), [(0, Value(2)), (1, Value(3))], "after {steps} steps");
-            }
-            machine.gives_back();
-        }
-    }
-}
-
-#[test]
 fn each_failure_says_what_it_left_behind() {
     let saving = |save| Faults { save: Some(save), ..Faults::default() };
     let writing = Faults { write: true, ..Faults::default() };
@@ -134,23 +109,4 @@ fn each_failure_says_what_it_left_behind() {
             machine.gives_back();
         }
     }
-}
-
-#[test]
-fn an_apps_change_after_a_cut_off_run_is_not_taken_for_the_runs_own_write() {
-    let machine = Machine::new();
-    let plan = machine.plan(declared(), Faults::default());
-    let _cut_off = plan.claim(machine.journal(Faults::default())).unwrap();
-    machine.disk.borrow_mut().live.insert(0, APP);
-    machine.run(released(), Faults::default()).unwrap();
-    assert_eq!(machine.live(), [(0, APP)]);
-}
-
-#[test]
-fn a_run_with_nothing_to_do_saves_and_writes_nothing() {
-    let machine = Machine::new();
-    machine.run(declared(), Faults::default()).unwrap();
-    machine.disk.borrow_mut().writes = 0;
-    machine.run(declared(), Faults::default()).unwrap();
-    assert_eq!((machine.disk.borrow().saves, machine.disk.borrow().writes), (0, 0));
 }

@@ -211,6 +211,15 @@ Each section in [settings.example.json](settings.example.json) is optional. **Se
 
 An observed call links to a recent Turnstash session only when the agent family and session UUID match. A match can appear on the next refresh after Turnstash syncs. Some clients omit this ID. Unmatched calls stay visible in Router. Router counts individual model executions, including retries. Tokens and Traces always use Turnstash for usage and costs, so the hub never adds those counts together.
 
+If a proxy in front of CLIProxyAPI or Turnstash needs its own headers, add `headerFiles` to that section, with a file for each value. For a Cloudflare Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/):
+
+```json
+"headerFiles": {
+  "CF-Access-Client-Id": "/run/hub/access.id",
+  "CF-Access-Client-Secret": "/run/hub/access.secret"
+}
+```
+
 ### Session timelines
 
 The hub asks Turnstash for one path per opened session, `/api/conversations/:id/timeline`, and never requests conversation detail, excerpts, commands or messages in its place. Its reply to the browser depends on what Turnstash answers.
@@ -224,7 +233,7 @@ The hub asks Turnstash for one path per opened session, `/api/conversations/:id/
 
 The hub also replies 404, without a request to Turnstash, for a session that is not in its latest list of 50. A Turnstash server that has the stats and conversation list endpoints but not the timeline endpoint therefore works for Tokens and for the session list in Traces, and every opened session shows the 404 notice.
 
-Machines › Agents edits existing regular files in the config repo. Supported paths include `common/agents/AGENTS.md`, `common/agents/skills/<name>/SKILL.md`, `common/agents/agent/*.md`, `modules/agents.ts`, `machines.yaml`, the four [optional fleet modules](rig/README.md) and the agent settings listed in [the GitHub adapter](src/server/github.ts). Drafts live in the tab. When the base revision changes, download your patch and review the new baseline before proposing the edit again.
+Machines › Agents edits existing regular files in the config repo. Supported paths include `common/agents/AGENTS.md`, `common/agents/skills/<name>/SKILL.md`, also in a group folder, `common/agents/agent/*.md`, `modules/agents.ts`, `machines.yaml`, the four [optional fleet modules](rig/README.md) and the agent settings listed in [the GitHub adapter](src/server/github.ts). Drafts live in the tab. When the base revision changes, download your patch and review the new baseline before proposing the edit again.
 
 Merge through GitHub. While Machines › Agents is open, it refreshes the baseline and the last ten hub PRs every minute. A machine counts as **Applied** after a successful rig apply at the merge or a descendant. **Checked out** means only the checkout includes the revision. **Pending** means the observed revision is earlier or divergent. **Unknown** means there is no usable report or ancestry check. Use the inventory for file-level evidence. A profile can exclude a skill even when its machine has applied the merge.
 

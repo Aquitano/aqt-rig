@@ -221,9 +221,12 @@ fn a_job_the_hub_assigns_again_is_refused_and_not_reported() {
     let offers = || gate.grant().unwrap().offer(|_, _| Some("a".repeat(40)));
     let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
     let _ = run(assign_as(id, &offers(), "test")).unwrap();
-    for _ in 1..1024 {
-        let _ = assign(&offers(), "test").admit().unwrap();
-    }
+    // All but one of the jobs that the journal remembers beside this one.
+    let journal = machine.home.join("worker.json.claims");
+    let mut jobs: Vec<String> = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    jobs.extend((0..1022).map(|n| format!("00000000-0000-4000-8000-{n:012}")));
+    fs::write(&journal, serde_json::to_vec(&jobs).unwrap()).unwrap();
+    let _ = assign(&offers(), "test").admit().unwrap();
     let _ = machine.worker().withdraw().unwrap();
     machine.apply(&config(&JOBS));
     let refused = run(assign_as(id, &offers(), "test")).unwrap_err();

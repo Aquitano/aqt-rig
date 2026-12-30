@@ -13,6 +13,8 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { assignment, jobDetail, type Heartbeat, type JobDetail } from "../src/contract/index.ts";
 import { capture } from "../src/client/git.ts";
+import { device } from "../src/domain/fleet.ts";
+import { pauseOf } from "../src/domain/work.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
@@ -378,6 +380,30 @@ await test("reservations, limited slots, cancellation and expired leases control
   now += 100_000;
   assert.equal(store.getJob(second.id).state, "lost");
   assert.throws(() => store.finish("runner", second.id, { state: "succeeded", exitCode: 0, error: null }));
+});
+
+await test("a heartbeat reply says reserved while the operator, the disk reserve or the battery holds a worker back", (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const { id, beat } = runningJob(store);
+  // What the worker is told, and what the dashboard shows as reserved by the operator or paused.
+  const reply = (rest: Partial<Heartbeat> = {}) => {
+    const { reserved, cancel } = store.heartbeat("build", { ...beat, active: [id], ...rest });
+    assert.deepEqual(cancel, []);
+    const [host] = store.snapshot().hosts;
+    return [reserved, host.reserved, pauseOf(device(host, Date.now()))];
+  };
+  const low = { reserve: 10, sample: { ...sample, free: 2 } };
+  const unplugged = { sample: { ...sample, battery: true } };
+  assert.deepEqual(reply(), [false, false, null]);
+  assert.deepEqual(reply(low), [true, false, "disk"]);
+  assert.deepEqual(reply(), [false, false, null]);
+  assert.deepEqual(reply(unplugged), [true, false, "battery"]);
+  assert.deepEqual(reply({ ...unplugged, onBattery: true }), [false, false, null]);
+  store.reserve("build", true);
+  assert.deepEqual(reply(), [true, true, null]);
+  store.reserve("build", false);
+  assert.deepEqual(reply(), [false, false, null]);
 });
 
 await test("a heartbeat offers at most 256 jobs", async (t) => {

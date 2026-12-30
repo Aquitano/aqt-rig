@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rig_config::{FileFormat, Plan, expand_home};
 use rig_domain::{Journal, Record, Records};
 use rig_native::doc::{self, from_typed, to_typed};
-use rig_native::links::{located, same_place};
+use rig_native::links::{located, same_entry};
 use rig_native::records::{self, LinkRecord, StateError, StateFolder, StoreRecords};
 use serde_json::value::RawValue;
 
@@ -72,12 +72,26 @@ impl Files<'_> {
             };
             let file = TargetFile { target: records.target, format, parts: Vec::new() };
             let only_marked = records.records.is_empty() && records.moved_to.is_empty();
-            let of_its_format = || files.iter().filter(|declared| declared.format == format);
             // Most have the same name, and the disk is slow to ask about every pair.
-            let declared = of_its_format().any(|declared| declared.target == file.target) || {
+            let mut named = files.iter().filter(|other| other.target == file.target).peekable();
+            // One of its own name in another format takes its place, so it goes back first for sure.
+            let is_named = named.peek().is_some();
+            let mut declared = named.any(|other| other.format == format);
+            if !declared {
                 let path = file.path(self.home);
-                of_its_format().any(|declared| same_place(&declared.path(self.home), &path))
-            };
+                let mut unsure = None;
+                for other in files {
+                    match is_same(&other.path(self.home), &path) {
+                        Ok(same) => declared |= same && other.format == format,
+                        // Also in another format, since that one is not written then.
+                        Err(error) => unsure = Some(error),
+                    }
+                }
+                if let (false, false, Some(error)) = (declared, is_named, unsure) {
+                    released.unread.push(error);
+                    continue;
+                }
+            }
             if !(declared || only_marked && is_taken(&file.path(self.home))) {
                 released.files.push(file);
             }
@@ -106,11 +120,13 @@ impl Files<'_> {
         if !is_taken(&path) {
             return Ok(None);
         }
-        let listing = self.state.all_records()?;
-        Ok(listing.read.into_iter().find(|records| {
-            records.target != file.target
-                && same_place(&expand_home(Path::new(&records.target), self.home), &path)
-        }))
+        for records in self.state.all_records()?.read {
+            let other = expand_home(Path::new(&records.target), self.home);
+            if records.target != file.target && is_same(&other, &path)? {
+                return Ok(Some(records));
+            }
+        }
+        Ok(None)
     }
 
     /// The error of a record whose value cannot be read. It quotes nothing, since a record can hold
@@ -142,6 +158,15 @@ impl Files<'_> {
             enforced: record.enforced,
         })
     }
+}
+
+/// Whether two targets are one file. When nothing can tell, neither may take the other's records.
+fn is_same(a: &Path, b: &Path) -> Result<bool, StateError> {
+    same_entry(a, b).map_err(|source| StateError::Io {
+        doing: "list the folder of",
+        path: b.into(),
+        source,
+    })
 }
 
 fn whole(value: doc::Value) -> Option<Held> {

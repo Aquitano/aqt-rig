@@ -111,6 +111,85 @@ fn a_long_directory_link_stays_when_replacement_is_refused() {
     assert_eq!(fs::read_link(path).unwrap(), real);
 }
 
+/// `~/.bash_profile` is often a link to `~/.bashrc`. Each has its own text from before.
+#[cfg(unix)]
+#[test]
+fn a_declared_link_takes_no_records_of_the_file_it_leads_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let declare = |target: &str, text: &str| Declared {
+        target: target.into(),
+        format: "text".into(),
+        doc: json!(text),
+    };
+    let file = declare("~/.bashrc", "ours\n");
+    let mut cases =
+        vec![("both", ".bash_profile", true), ("the file alone", ".bash_profile", false)];
+    // Where names tell case apart, these two are as different as any others.
+    put(&folder.path().join("case"), "");
+    if !folder.path().join("CASE").exists() {
+        cases.push(("another case", ".Bashrc", false));
+    }
+    for (name, link_name, is_declared) in cases {
+        let link = declare(&format!("~/{link_name}"), "login\n");
+        let mut first = vec![file.clone()];
+        first.extend(is_declared.then(|| link.clone()));
+        let run = Run { agree: true, ..Run::at(&folder.path().join(name)) };
+        let (bashrc, profile) = (run.home.join(".bashrc"), run.home.join(link_name));
+        put(&bashrc, "owner\n");
+        std::os::unix::fs::symlink(".bashrc", &profile).unwrap();
+        let first = Run { calls: first, ..run.clone() };
+        first.apply();
+        first.apply();
+        assert_eq!(read(&bashrc), "ours\n", "{name}");
+
+        let last = Run { calls: vec![link], ..run };
+        last.apply();
+        // The first run changed what the link leads to, so the yes no longer covers it.
+        last.apply();
+        assert_eq!((&*read(&bashrc), &*read(&profile)), ("owner\n", "login\n"), "{name}");
+    }
+}
+
+/// Two hard links can have names that differ only in case, and only their folder tells.
+#[cfg(unix)]
+#[test]
+fn a_file_stays_when_nothing_can_tell_whether_it_is_declared_under_another_spelling() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let machine = Machine::new();
+    let folder = machine.run.home.join(".app");
+    machine.run.declaring("text", "~/.app/Settings", json!("ours\n")).apply();
+    if !folder.join("settings").exists() {
+        return;
+    }
+    fs::hard_link(folder.join("Settings"), folder.join("other")).unwrap();
+    for (format, doc) in [("text", json!("new\n")), ("json", json!({"model": "opus"}))] {
+        let run = machine.run.declaring(format, "~/.app/settings", doc);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        allow(0o300).unwrap();
+        let released = run.on_files(|files, declared| files.released(declared).unwrap());
+        run.apply();
+        allow(0o700).unwrap();
+        let targets: Vec<_> = released.files.iter().map(|file| &file.target).collect();
+        assert_eq!((targets.len(), released.unread.len()), (0, 1), "{format}: {targets:?}");
+        assert_eq!(read(&folder.join("Settings")), "ours\n", "{format}");
+        assert_eq!(machine.records().len(), 1, "{format}");
+    }
+
+    // Under its own name there is no doubt, whatever else is declared.
+    std::os::unix::fs::symlink(".app", machine.run.home.join(".alias")).unwrap();
+    for (format, doc) in [("text", json!("new\n")), ("json", json!({"model": "opus"}))] {
+        let mut run = machine.run.declaring("json", "~/.app/Settings", json!({"model": "opus"}));
+        run.calls.extend(machine.run.declaring(format, "~/.alias/settings", doc).calls);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        allow(0o300).unwrap();
+        let released = run.on_files(|files, declared| files.released(declared).unwrap());
+        allow(0o700).unwrap();
+        let targets: Vec<_> = released.files.iter().map(|file| file.target.as_str()).collect();
+        assert_eq!((targets, released.unread.len()), (vec!["~/.app/Settings"], 0), "{format}");
+    }
+}
+
 #[test]
 fn a_key_kept_for_another_format_is_not_held() {
     let machine = Machine::new();

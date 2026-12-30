@@ -1,31 +1,35 @@
 name: Release
 
 on:
+  # A tag publishes. A merge only builds and tests what a tag would publish, on all six targets.
   push:
+    branches: [main]
     tags: ["v*", "argus-v*"]
+  # The full build takes 20 minutes and four macOS runners, so a pull request gets it only for what
+  # decides how a release is built.
   pull_request:
     paths:
       - ".github/workflows/release.yml"
       - "Cargo.*"
       - ".cargo/**"
-      - "crates/**"
-      - "internal/rigts/**"
-      - "examples/**"
-      - "skills/**"
-      - "scripts/**"
+      - "crates/*/Cargo.toml"
+      - "crates/*/build.rs"
       - "mise.toml"
-      - "docs/report.schema.json"
+      - "scripts/*release*"
+      - "scripts/build-*"
+      - "scripts/check-handoff.ts"
 
 permissions:
   contents: read
 
-# A push to a pull request ends the run of the push before it. Each tag has a group of its own.
+# A push to a pull request ends the run of the push before it. On main a run always ends by itself, and of
+# the merges since then only the newest waits, which has the others in it. Each tag has a group of its own.
 concurrency:
-  group: release-${{ github.event.pull_request.number || github.run_id }}
+  group: release-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.12.0' || github.ref_name }}
+  RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.12.0' }}
 
 jobs:
   prepare:
@@ -51,10 +55,10 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/check-rust-release-tag.ts "$RELEASE_TAG"
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
           fi
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             checked=""
             api_failed=0
             for attempt in {1..300}; do
@@ -145,7 +149,7 @@ jobs:
 
   rig:
     needs: [prepare, argus]
-    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'v')
+    if: ${{ !startsWith(github.ref, 'refs/tags/argus-') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -193,7 +197,7 @@ jobs:
 
   release:
     needs: [prepare, argus, rig]
-    if: always() && github.event_name == 'push' && needs.prepare.result == 'success' && needs.argus.result == 'success' && (startsWith(github.ref_name, 'argus-') || needs.rig.result == 'success')
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.argus.result == 'success' && (startsWith(github.ref_name, 'argus-') || needs.rig.result == 'success')
     permissions:
       contents: write
       packages: write

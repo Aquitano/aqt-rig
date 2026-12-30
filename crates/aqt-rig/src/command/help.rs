@@ -1,12 +1,9 @@
-//! The help of a command, laid out as the Go program does.
+//! The help of a command.
 
 use clap::Arg;
 
-use super::{HELP, Named, ROOT, flags_of, text_of};
+use super::{Entry, HELP, Named, ROOT, flags_of, text_of};
 use crate::session::Flags;
-
-/// The narrowest column of command names.
-const NAMES: usize = 11;
 
 pub fn of(named: &Named) -> String {
     let entry = named.entry();
@@ -21,13 +18,10 @@ pub fn of(named: &Named) -> String {
     if !entry.examples.is_empty() {
         text += &format!("\nExamples:\n{}\n", entry.examples);
     }
-    if !entry.children.is_empty() {
-        let listed = named.listed();
-        let width = listed.iter().map(|(name, _)| name.len()).max().unwrap_or_default().max(NAMES);
-        text += "\nAvailable Commands:\n";
-        for (name, about) in listed {
-            text += &format!("  {name:width$} {about}\n");
-        }
+    if is_root {
+        text += &sections(entry);
+    } else if !entry.children.is_empty() {
+        text += &format!("\nCommands:\n{}", commands(&named.listed()));
     }
     let mut own = vec![Flag::new(HELP, Some('h'), "", format!("help for {}", entry.name()))];
     let defined = (entry.define)(clap::Command::new(entry.name()));
@@ -46,6 +40,26 @@ pub fn of(named: &Named) -> String {
             &format!("\nUse \"{path} [command] --help\" for more information about a command.\n");
     }
     text
+}
+
+/// The commands under their headings, both in the order of the table.
+fn sections(root: &Entry) -> String {
+    let shown: Vec<_> = root.children.iter().filter(|child| !child.is_hidden).collect();
+    let width = shown.iter().map(|child| child.name().len()).max().unwrap_or_default();
+    let mut text = String::new();
+    for section in shown.chunk_by(|a, b| a.section == b.section) {
+        let heading = section.first().map_or("", |child| child.section);
+        text += &format!("\n{heading}:\n");
+        for child in section {
+            text += &format!("  {:width$}  {}\n", child.name(), child.about);
+        }
+    }
+    text
+}
+
+fn commands(listed: &[(&str, &str)]) -> String {
+    let width = listed.iter().map(|(name, _)| name.len()).max().unwrap_or_default();
+    listed.iter().map(|(name, about)| format!("  {name:width$}  {about}\n")).collect()
 }
 
 struct Flag {
@@ -77,4 +91,19 @@ fn table(mut flags: Vec<Flag>) -> String {
     flags.sort_by(|a, b| a.name.cmp(&b.name));
     let width = flags.iter().map(|flag| flag.spelled.len()).max().unwrap_or_default();
     flags.iter().map(|flag| format!("{:width$}   {}\n", flag.spelled, flag.help)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::ROOT;
+
+    #[test]
+    fn every_shown_command_is_under_one_heading() {
+        let shown: Vec<_> = ROOT.children.iter().filter(|child| !child.is_hidden).collect();
+        assert!(shown.iter().all(|child| !child.section.is_empty()));
+        let headings: BTreeSet<_> = shown.iter().map(|child| child.section).collect();
+        assert_eq!(shown.chunk_by(|a, b| a.section == b.section).count(), headings.len());
+    }
 }

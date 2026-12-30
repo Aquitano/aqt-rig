@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="489" viewBox="0 0 824 489" role="img" aria-labelledby="title description">
+  <title id="title">aqt-rig 0.12.0 in Rust against 0.11.1 in Go</title>
+  <desc id="description">Each full track is 0.11.1 in Go, and the orange part is 0.12.0 in Rust. Plan 32.8 to 4.7 ms; Diff 42.4 to 6.0 ms; Status 47.2 to 9.3 ms; Apply, 2 changes 48.9 to 17.8 ms; Apply, 500 keys 115.3 to 38.3 ms; Sync 95.6 to 43.7 ms; Apply, no change 54.2 to 26.4 ms; CLI memory 25.6 to 10.3 MiB; Worker memory 9.6 to 2.4 MiB; CLI size 28.1 to 14.1 MB. The apply with 500 keys finds them all in place.</desc>
+  <style>
+    svg { --back: #f8f6f0; --text: #111110; --muted: #514e47; --hatch: #a4a197; --line: #cdcac0; --rust: #c64515; --shade: #932f0a }
+    @media (prefers-color-scheme: dark) {
+      svg { --back: #111110; --text: #f8f6f0; --muted: #a6a59d; --hatch: #50504a; --line: #343432; --rust: #ff895f; --shade: #c9603c }
+    }
+    text { fill: var(--text) }
+    .back { fill: var(--back) }
+    .muted { fill: var(--muted) }
+    .rust { fill: var(--rust) }
+    .end { text-anchor: end }
+    .line { stroke: var(--line) }
+    .hatch { stroke: var(--hatch) }
+    .shade { stroke: var(--shade); stroke-width: .8 }
+  </style>
+  <defs>
+    <pattern id="go" width="7" height="7" patternUnits="userSpaceOnUse"><path class="hatch" d="M-1 1L1-1 M0 7L7 0 M6 8L8 6"/></pattern>
+    <pattern id="rust" width="3" height="3" patternUnits="userSpaceOnUse"><rect class="rust" width="3" height="3"/><path class="shade" d="M0 3L3 0"/></pattern>
+  </defs>
+  <rect class="back" width="824" height="489"/>
+  <g font-family="ui-monospace, 'SFMono-Regular', Consolas, 'DejaVu Sans Mono', monospace" font-size="17">
+    <g font-size="15"><text x="26" y="35" letter-spacing="2" font-weight="bold">AQT-RIG</text><text class="rust" x="218" y="35">Rust</text><text class="muted end" x="454" y="35">Go (100%)</text><text class="rust end" x="688" y="35">0.12.0</text><text class="muted end" x="797" y="35">0.11.1</text></g>
+    <text x="26" y="79">Plan</text><rect x="218" y="65" width="236" height="16" fill="url(#go)"/><rect x="218" y="65" width="34.0" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="79" font-weight="bold">6.9× faster</text><text class="end" x="688" y="79">4.7 ms</text><text class="muted end" x="797" y="79">32.8 ms</text>
+    <text x="26" y="119">Diff</text><rect x="218" y="105" width="236" height="16" fill="url(#go)"/><rect x="218" y="105" width="33.6" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="119" font-weight="bold">7.0× faster</text><text class="end" x="688" y="119">6.0 ms</text><text class="muted end" x="797" y="119">42.4 ms</text>
+    <text x="26" y="159">Status</text><rect x="218" y="145" width="236" height="16" fill="url(#go)"/><rect x="218" y="145" width="46.6" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="159" font-weight="bold">5.1× faster</text><text class="end" x="688" y="159">9.3 ms</text><text class="muted end" x="797" y="159">47.2 ms</text>
+    <text x="26" y="199">Apply, 2 changes</text><rect x="218" y="185" width="236" height="16" fill="url(#go)"/><rect x="218" y="185" width="85.8" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="199" font-weight="bold">2.8× faster</text><text class="end" x="688" y="199">17.8 ms</text><text class="muted end" x="797" y="199">48.9 ms</text>
+    <text x="26" y="239">Apply, 500 keys</text><rect x="218" y="225" width="236" height="16" fill="url(#go)"/><rect x="218" y="225" width="78.3" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="239" font-weight="bold">3.0× faster</text><text class="end" x="688" y="239">38.3 ms</text><text class="muted end" x="797" y="239">115.3 ms</text>
+    <text x="26" y="279">Sync</text><rect x="218" y="265" width="236" height="16" fill="url(#go)"/><rect x="218" y="265" width="107.8" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="279" font-weight="bold">2.2× faster</text><text class="end" x="688" y="279">43.7 ms</text><text class="muted end" x="797" y="279">95.6 ms</text>
+    <text x="26" y="319">Apply, no change</text><rect x="218" y="305" width="236" height="16" fill="url(#go)"/><rect x="218" y="305" width="114.9" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="319" font-weight="bold">2.1× faster</text><text class="end" x="688" y="319">26.4 ms</text><text class="muted end" x="797" y="319">54.2 ms</text>
+    <path class="line" d="M26 351H797"/>
+    <text x="26" y="383">CLI memory</text><rect x="218" y="369" width="236" height="16" fill="url(#go)"/><rect x="218" y="369" width="95.5" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="383" font-weight="bold">60% less</text><text class="end" x="688" y="383">10.3 MiB</text><text class="muted end" x="797" y="383">25.6 MiB</text>
+    <text x="26" y="423">Worker memory</text><rect x="218" y="409" width="236" height="16" fill="url(#go)"/><rect x="218" y="409" width="59.0" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="423" font-weight="bold">75% less</text><text class="end" x="688" y="423">2.4 MiB</text><text class="muted end" x="797" y="423">9.6 MiB</text>
+    <text x="26" y="463">CLI size</text><rect x="218" y="449" width="236" height="16" fill="url(#go)"/><rect x="218" y="449" width="118.1" height="16" fill="url(#rust)"/><text class="rust end" x="580" y="463" font-weight="bold">50% less</text><text class="end" x="688" y="463">14.1 MB</text><text class="muted end" x="797" y="463">28.1 MB</text>
+  </g>
+</svg>
