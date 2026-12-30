@@ -5,13 +5,13 @@ use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, CloneIn, TakeIn};
 use oxc::ast::ast::{
-    Argument, AssignmentOperator, AssignmentTarget, BindingIdentifier, CallExpression, Class,
-    ClassElement, ComputedMemberExpression, Declaration, ExportAllDeclaration,
-    ExportFromDeclaration, Expression, IdentifierName, IdentifierReference, ImportDeclaration,
-    ImportDeclarationSpecifier, ImportExpression, ImportOrExportKind, MethodDefinitionKind,
-    NewExpression, Program, Statement, StaticMemberExpression, StringLiteral, TSEnumDeclaration,
-    TSEnumMember, TSImportEqualsDeclaration, TSModuleReference, TaggedTemplateExpression,
-    TemplateElement, TemplateElementValue, VariableDeclaration,
+    Argument, AssignmentOperator, AssignmentTarget, BindingIdentifier, CallExpression,
+    ComputedMemberExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression,
+    IdentifierName, IdentifierReference, ImportDeclaration, ImportDeclarationSpecifier,
+    ImportExpression, ImportOrExportKind, NewExpression, Program, Statement,
+    StaticMemberExpression, StringLiteral, TSEnumDeclaration, TSEnumMember,
+    TSImportEqualsDeclaration, TSModuleReference, TaggedTemplateExpression, TemplateElement,
+    TemplateElementValue, VariableDeclaration,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -82,8 +82,6 @@ pub struct Script {
     pub imports: Vec<Import>,
     lines: Lines,
     map: Vec<Mapping>,
-    /// Where the source ends.
-    end: Position,
 }
 
 struct Mapping {
@@ -94,18 +92,11 @@ struct Mapping {
 impl Script {
     /// JavaScript that aqt-rig wrote, which no error points at.
     pub fn written(code: String) -> Self {
-        Self {
-            code,
-            imports: Vec::new(),
-            lines: Lines(Vec::new()),
-            map: Vec::new(),
-            end: Position { line: 0, column: 0 },
-        }
+        Self { code, imports: Vec::new(), lines: Lines(Vec::new()), map: Vec::new() }
     }
 
-    /// The place in the source of a line and a byte column of the code, both from 1. Code that nobody wrote
-    /// has none.
-    pub fn source_position(&self, line: u32, column: u32) -> Option<Position> {
+    /// The place in the source of a line and a byte column of the code, both from 1.
+    pub fn source_position(&self, line: u32, column: u32) -> Position {
         let start = self.lines.0.get(line.saturating_sub(1) as usize).copied().unwrap_or_default();
         let bytes = self.code.as_bytes().get(start..).unwrap_or_default();
         // A method that starts a line stands before its indentation.
@@ -115,14 +106,11 @@ impl Script {
         let place = (line.saturating_sub(1), before.encode_utf16().count() as u32);
         let after = self.map.partition_point(|mapping| mapping.generated <= place);
         let Some(mapping) = self.map.get(after.saturating_sub(1)) else {
-            return Some(Position { line, column });
+            return Position { line, column };
         };
-        if mapping.source == self.end {
-            return None;
-        }
         let (line, column) = mapping.generated;
         let inside = if line == place.0 { place.1.saturating_sub(column) } else { 0 };
-        Some(Position { column: mapping.source.column + inside, ..mapping.source })
+        Position { column: mapping.source.column + inside, ..mapping.source }
     }
 }
 
@@ -300,9 +288,7 @@ fn strip_here(
         }
     };
 
-    // The last character is the place of code that nobody wrote. See `Placer::construct`.
-    let ended = allocator.alloc_str(&format!("{source}\n"));
-    let parsed = Parser::new(&allocator, ended, language.source_type()).parse();
+    let parsed = Parser::new(&allocator, source, language.source_type()).parse();
     if parsed.fatal_error || parsed.diagnostics.has_errors() {
         return Err(unreadable(parsed.diagnostics.into_vec()));
     }
@@ -321,8 +307,7 @@ fn strip_here(
         let builder = AstBuilder::from_program(&allocator, &program);
         let names = Names::of(&program);
         holder = allocator.alloc_str(&names.free_holder());
-        Placer { allocator: &allocator, builder, source, lines: &lines, names, holder }
-            .visit_program(&mut program);
+        Placer { builder, source, lines: &lines, names, holder }.visit_program(&mut program);
     }
 
     let semantic =
@@ -383,7 +368,6 @@ fn strip_here(
         lines: Lines::of_code(&printed.code),
         code: printed.code + &holder,
         imports,
-        end: lines.position(source.len() as u32),
     })
 }
 
@@ -506,22 +490,11 @@ impl<'a> VisitMut<'a> for ImportReader<'a, '_> {
 /// them. `f(a, b.c)` becomes `f(a, (holder.held = b.c, holder.held))`, whose last name stands for the
 /// parenthesis of the call.
 struct Placer<'a, 's> {
-    allocator: &'a Allocator,
     builder: AstBuilder<'a>,
     source: &'s str,
     lines: &'s Lines,
     names: Names,
     holder: &'a str,
-}
-
-/// Moves everything to the end of the file.
-struct AtEnd(u32);
-
-impl VisitMut<'_> for AtEnd {
-    fn visit_span(&mut self, span: &mut Span) {
-        // The code generator notes no place for an empty one.
-        *span = Span::new(self.0, self.0 + 1);
-    }
 }
 
 #[derive(Default)]
@@ -652,21 +625,6 @@ impl<'a> Placer<'a, '_> {
         );
     }
 
-    /// QuickJS has a frame for a constructor that nobody wrote, so this writes one, at the end of the file,
-    /// where nothing else stands.
-    fn construct(&self, class: &mut Class<'a>) {
-        let text = if class.heritage.is_some() {
-            "class A extends A { constructor(...values) { super(...values); } }"
-        } else {
-            "class A { constructor() {} }"
-        };
-        let mut program = Parser::new(self.allocator, text, SourceType::mjs()).parse().program;
-        AtEnd(self.source.len() as u32).visit_program(&mut program);
-        if let Some(Statement::ClassDeclaration(written)) = program.body.first_mut() {
-            class.body.body.append(&mut written.body.body);
-        }
-    }
-
     fn hold_last(&self, arguments: &mut ArenaVec<'a, Argument<'a>>, at: u32) {
         let last = arguments.last_mut().and_then(|argument| {
             if let Argument::SpreadElement(spread) = argument {
@@ -789,16 +747,6 @@ impl<'a> VisitMut<'a> for Placer<'a, '_> {
             Untyped(&self.builder).visit_expression(value);
         }
         walk_mut::walk_ts_enum_member(self, member);
-    }
-
-    fn visit_class(&mut self, class: &mut Class<'a>) {
-        walk_mut::walk_class(self, class);
-        let written = class.body.body.iter().any(|element| {
-            matches!(element, ClassElement::MethodDefinition(method) if method.kind == MethodDefinitionKind::Constructor)
-        });
-        if !written && !class.declare {
-            self.construct(class);
-        }
     }
 
     fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {

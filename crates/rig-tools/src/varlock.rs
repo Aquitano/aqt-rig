@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -349,7 +349,9 @@ fn loaded(
             (!text.is_empty()).then(|| Secret::new(vec![name.clone()], text))
         })
         .collect();
+    let unclear = built_from_public(&read, errors);
     let items = read.into_iter().map(|(name, sensitive, value, _)| {
+        let sensitive = sensitive && !unclear.contains(&name);
         let problem = errors.get(&name).filter(|message| !message.is_empty()).map(|message| {
             let shown = !sensitive && !quotes_secret(message, &hidden);
             ItemProblem { cause: Cause::of(message), message: shown.then(|| message.clone()) }
@@ -373,6 +375,24 @@ fn loaded(
     });
     let items = items.collect();
     Ok(Loaded { items, hidden })
+}
+
+/// The names without a value here that are built from a public one, such as an address from a host that is
+/// not set yet. Varlock calls each of them sensitive until it can resolve it, whatever the schema says, so
+/// these wait like the value they need. One built from a sensitive value stays sensitive.
+fn built_from_public(
+    read: &[(String, bool, Option<doc::Value>, &str)],
+    errors: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let sensitive: BTreeMap<&str, bool> =
+        read.iter().map(|(name, sensitive, ..)| (name.as_str(), *sensitive)).collect();
+    let needed = |name: &str| errors.get(name).and_then(|message| dependency(message));
+    let is_public = |name: &String| {
+        let mut chain = std::iter::successors(needed(name), |name| needed(name)).take(read.len());
+        chain.any(|name| needed(name).is_none() && sensitive.get(name) == Some(&false))
+    };
+    let unset = read.iter().filter(|(_, _, value, _)| value.is_none());
+    unset.map(|(name, ..)| name).filter(|name| is_public(name)).cloned().collect()
 }
 
 /// Whether the message about a public value holds a secret one, such as that of a value made of it. A
@@ -424,16 +444,18 @@ impl Cause {
             || message.starts_with("error resolving value: ")
         {
             Self::Unresolved
-        } else if message
-            .strip_prefix("Dependency ")
-            .and_then(|rest| rest.strip_suffix(" is invalid"))
-            .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace))
-        {
+        } else if dependency(message).is_some() {
             Self::Dependency
         } else {
             Self::Broken
         }
     }
+}
+
+/// The value that the message says another one could not do without.
+fn dependency(message: &str) -> Option<&str> {
+    let name = message.strip_prefix("Dependency ")?.strip_suffix(" is invalid")?;
+    (!name.is_empty() && !name.contains(char::is_whitespace)).then_some(name)
 }
 
 fn after_function(message: &str) -> Option<(&str, &str)> {

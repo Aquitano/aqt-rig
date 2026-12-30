@@ -85,7 +85,7 @@ pub fn run(
         let unshared = place.repo.is_chosen().then(|| {
             let ignored =
                 threads.spawn(|| match checkout.departures(None, &inputs, &Contents::new()) {
-                    Err(_) if !in_work_tree(place) => Ok(Vec::new()),
+                    Err(_) if !matches!(in_work_tree(place), Ok(true)) => Ok(Vec::new()),
                     departed => departed.map_err(CheckError::Inputs),
                 });
             let unguarded = threads.spawn(|| find_unguarded(place));

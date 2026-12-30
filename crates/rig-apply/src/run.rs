@@ -574,17 +574,24 @@ impl Run<'_> {
         {
             let needed = list(&missing);
             // The answers have to stay out of the next commit.
-            if is_local_ignored(place).unwrap_or(false) {
+            let local = rig_tools::LOCAL;
+            let refused = match is_local_ignored(place) {
+                Ok(true) => None,
+                Ok(false) => Some(format!(
+                    "git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again"
+                )),
+                Err(error) => Some(format!(
+                    "apply keeps them only in a file that git ignores, and could not {error}"
+                )),
+            };
+            if let Some(why) = refused {
+                let text = format!("this machine needs {needed}, but {why}");
+                self.out.say(Level::Warn, "values", text);
+            } else {
                 self.out.say(Level::Info, "values", format!("this machine needs {needed}"));
                 let writers = &self.runner.writers;
                 writers.with(Stream::Stdout, |out| values.ask(&tools, &missing, *terminal, out))?;
                 values = Values::load(&tools, plan, facts)?;
-            } else {
-                let local = rig_tools::LOCAL;
-                let text = format!(
-                    "this machine needs {needed}, but git does not ignore {local}, where apply keeps them; add {local} to .gitignore, then apply again"
-                );
-                self.out.say(Level::Warn, "values", text);
             }
         }
         if values.unread.is_some() {

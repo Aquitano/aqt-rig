@@ -1,6 +1,7 @@
 //! A temporary checkout and home for history and recovery tests.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,7 +14,11 @@ impl Machine {
         let machine = Self { folder: tempfile::tempdir().unwrap() };
         fs::create_dir(machine.repo()).unwrap();
         machine.git(&["init", "-q", "-b", "main"]);
-        machine.git(&["config", "core.autocrlf", "false"]);
+        // Git on Windows takes long to start, so this needs no command and leaves out the upkeep.
+        let config = machine.repo().join(".git/config");
+        let config = fs::File::options().append(true).open(config).unwrap();
+        writeln!(&config, "[core]\nautocrlf = false\n[maintenance]\nauto = false\n[gc]\nauto = 0")
+            .unwrap();
         fs::write(machine.repo().join("rig.yaml"), "").unwrap();
         // As the repo that `aqt-rig new` makes has it.
         fs::write(machine.repo().join(".gitignore"), ".rig/\n").unwrap();
@@ -70,7 +75,19 @@ export default rig({{
         self.declare(calls);
         self.git(&["add", "-A"]);
         self.git(&["commit", "-qm", "change"]);
-        self.git(&["rev-parse", "HEAD"])
+        self.head()
+    }
+
+    /// The commit that is checked out, without a git to start.
+    pub fn head(&self) -> String {
+        let folder = self.repo().join(".git");
+        let head = fs::read_to_string(folder.join("HEAD")).unwrap();
+        let branch = head.strip_prefix("ref: ").map(|branch| folder.join(branch.trim()));
+        match branch.map(fs::read_to_string) {
+            None => head.trim().into(),
+            Some(Ok(commit)) => commit.trim().into(),
+            Some(Err(_)) => self.git(&["rev-parse", "HEAD"]),
+        }
     }
 
     pub fn rig(&self, args: &[&str]) -> Output {

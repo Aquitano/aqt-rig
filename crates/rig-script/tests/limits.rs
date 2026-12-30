@@ -49,6 +49,17 @@ fn memory_has_a_limit() {
 }
 
 #[test]
+fn a_class_without_a_constructor_builds_wherever_it_stands() {
+    for top in [
+        "class A extends Array {}",
+        "const one = 1; class A extends Array {}",
+        "class B extends Array {} class A extends B {}",
+    ] {
+        assert_eq!(text(top, "new A(1, 2).length"), "2", "{top}");
+    }
+}
+
+#[test]
 fn a_thrown_null_is_no_lack_of_memory() {
     let error = run("throw null;", "1", &Limits::default()).0.unwrap_err();
     assert_eq!(error.reason, Reason::Config, "{error}");

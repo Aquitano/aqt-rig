@@ -31,7 +31,10 @@ jobs:
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
       - if: runner.os == 'Windows'
         shell: bash
-        run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        # The git that comes first on the PATH only starts this one, and the tests start git thousands of times.
+        run: |
+          printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          cygpath -w "$(git --exec-path)/../../bin" >> "$GITHUB_PATH"
       - id: image
         shell: bash
         run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
@@ -66,7 +69,8 @@ jobs:
         env:
           AQT_RIG_TEST_BRIDGE: ${{ github.workspace }}/bridge/aqt-rig${{ runner.os == 'Windows' && '.exe' || '' }}
           AQT_RIG_TEST_RELEASE: ${{ github.workspace }}/release/aqt-rig${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: cargo test -p aqt-rig --test upgrade --locked -- --ignored --nocapture
+        # The whole workspace, since the features of one crate alone would build everything again.
+        run: cargo nextest run --locked --workspace --run-ignored only -E 'binary(upgrade)'
       - name: Leave only the dependencies
         if: github.event_name == 'push' && steps.dependencies.outputs.cache-hit != 'true'
         shell: bash
@@ -108,11 +112,11 @@ jobs:
         with:
           working_directory: hub
           install_args: node bun rust
-      - run: cargo build --release --locked -p argus-worker
+      - run: cargo build --locked -p argus-worker
       - run: bun install --frozen-lockfile --ignore-scripts && bun run check
         working-directory: hub
         env:
-          ARGUS_WORKER: ${{ github.workspace }}/target/release/argus-worker
+          ARGUS_WORKER: ${{ github.workspace }}/target/debug/argus-worker
       - run: mise run observer
       - run: docker build --target hub hub
       # Without a start period Docker runs the first health check after 30 seconds.

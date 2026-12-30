@@ -4,11 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { minute, sources as sourcesReply } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
-import { sources } from "../src/server/sources.ts";
+import { settings, sources } from "../src/server/sources.ts";
 import { observer, sessionKey } from "../src/server/observer.ts";
 import { routerHealth } from "../src/domain/traffic.ts";
 import { openStore } from "../src/server/store.ts";
@@ -87,6 +87,8 @@ await test("a hub without the proxy secret refuses an operator request that a pr
   assert.equal((await request("/api/submit/offers", { authorization: submitter, Via: "1.1 proxy" })).status, 200);
 });
 
+const skill = (name: string) => `common/agents/skills/${name}/SKILL.md`;
+
 await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
@@ -99,6 +101,7 @@ await test("config edits reject stale diffs and create a review branch without u
   const base = "a".repeat(40);
   const tree = "b".repeat(40);
   const blob = "c".repeat(40);
+  const [toFolder, toFile, toNothing] = ["1", "2", "3"].map((digit) => digit.repeat(40));
   const path = "common/agents/AGENTS.md";
   const revision = "d".repeat(40);
   const writes: Array<string> = [];
@@ -120,8 +123,28 @@ await test("config edits reject stale diffs and create a review branch without u
       case `/git/trees/${tree}`:
         return Response.json({
           truncated: false,
-          tree: [path, ".env"].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+          tree: [
+            ...[path, ".env", skill("one"), skill("one/example"), skill("group/two"), skill("group/two/example")].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+            // A folder of that name makes no skill of the group.
+            { path: skill("group"), type: "tree", mode: "040000", sha: blob },
+            // Neither does a link to a folder, but one to a file does.
+            { path: skill("linked"), type: "blob", mode: "120000", sha: toFolder },
+            { path: "common/agents/skills/linked/two", type: "tree", mode: "040000", sha: blob },
+            { path: skill("linked/two"), type: "blob", mode: "100644", sha: blob },
+            { path: skill("shared"), type: "blob", mode: "120000", sha: toFile },
+            { path: skill("shared/two"), type: "blob", mode: "100644", sha: blob },
+            // A slash after a file leads nowhere.
+            { path: skill("broken"), type: "blob", mode: "120000", sha: toNothing },
+            { path: skill("broken/two"), type: "blob", mode: "100644", sha: blob },
+            ...["common", "common/agents", "common/agents/skills", "common/agents/skills/one", "common/agents/skills/linked", "common/agents/skills/shared", "common/agents/skills/broken"].map((p) => ({ path: p, type: "tree", mode: "040000", sha: blob })),
+          ],
         });
+      case `/git/blobs/${toFolder}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("two").toString("base64") });
+      case `/git/blobs/${toFile}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("../one/SKILL.md").toString("base64") });
+      case `/git/blobs/${toNothing}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("../one/SKILL.md/").toString("base64") });
       case `/git/blobs/${blob}`:
         return Response.json({ encoding: "base64", content: Buffer.from("before").toString("base64") });
       case "/git/trees":
@@ -149,7 +172,10 @@ await test("config edits reject stale diffs and create a review branch without u
   });
   const repo = Effect.runSync(github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost"));
   const propose = (input: Parameters<typeof repo.propose>[0]) => Effect.runPromise(repo.propose(input));
-  assert.deepEqual((await Effect.runPromise(repo.catalog())).files, [{ path, sha: blob }]);
+  assert.deepEqual(
+    (await Effect.runPromise(repo.catalog())).files.map((file) => file.path),
+    [path, skill("one"), skill("group/two"), skill("linked/two"), skill("broken/two")],
+  );
   await assert.rejects(propose({ base: tree, path, text: "after" }), /config changed/);
   await assert.rejects(propose({ base, path: ".env", text: "after" }), /Unknown config/);
   assert.equal(writes.length, 0);
@@ -465,4 +491,56 @@ await test("the sources reply answers its own tag with 304 until a feed or the o
   const refreshed = await get({ "If-None-Match": failed });
   assert.equal(refreshed.status, 200);
   assert.equal((await readSources(refreshed)).router?.at, Date.now());
+});
+
+await test("header files go to the router and Turnstash beside their own tokens, and a replaced file counts at once", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const tmp = await mkdtemp(join(tmpdir(), "rig-headers-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const write = async (name: string, value: string) => {
+    const path = join(tmp, name);
+    await writeFile(path, value + "\n");
+    return path;
+  };
+  const id = await write("id", "fixture-id");
+  const routerSecret = await write("router-secret", "router-old");
+  const turnstashSecret = await write("turnstash-secret", "turnstash-old");
+  const keyFile = await write("key", "router-key");
+  const tokenFile = await write("token", "turnstash-key");
+  const seen = new Map<string, Headers>();
+  t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const { hostname, pathname } = new URL(input);
+    seen.set(hostname + pathname, new Headers(options.headers));
+    return pathname === "/v1/models" ? Response.json({ data: [] }) : new Response(null, { status: 503 });
+  });
+
+  const guarded = sources(store, {
+    router: { url: "https://router.example/v1", keyFile, headerFiles: { "X-Proxy-Id": id, "X-Proxy-Secret": routerSecret } },
+    turnstash: { url: "https://turnstash.example", tokenFile, headerFiles: { "X-Proxy-Secret": turnstashSecret } },
+  });
+  await Effect.runPromise(guarded.refresh);
+  for (const [path, token, proxyId, secret] of [
+    ["router.example/v1/models", "router-key", "fixture-id", "router-old"],
+    ["turnstash.example/api/conversations", "turnstash-key", null, "turnstash-old"],
+  ] as const) {
+    const headers = seen.get(path);
+    assert.equal(headers?.get("X-Proxy-Id"), proxyId);
+    assert.equal(headers?.get("X-Proxy-Secret"), secret);
+    assert.equal(headers?.get("Authorization"), `Bearer ${token}`);
+  }
+
+  await write("router-secret", "router-new");
+  await Effect.runPromise(guarded.refreshRouter);
+  assert.equal(seen.get("router.example/v1/models")?.get("X-Proxy-Secret"), "router-new");
+});
+
+await test("the settings refuse a header that is misspelled or would replace the service's own token", () => {
+  const decode = Schema.decodeUnknownOption(settings);
+  const url = "https://router.example";
+  const headerFiles = { "CF-Access-Client-Id": "/a", "CF-Access-Client-Secret": "/b" };
+  assert.equal(Option.isSome(decode({ router: { url, headerFiles } })), true);
+  for (const refused of [{ "X Proxy": "/a" }, { "X-Proxy:": "/a" }, { "": "/a" }, { Authorization: "/a" }, { "X-Proxy": "" }]) {
+    assert.equal(Option.isNone(decode({ router: { url, headerFiles: refused } })), true, JSON.stringify(refused));
+  }
 });

@@ -107,7 +107,8 @@ pub fn has_extension(repo: &Path) -> Result<bool> {
 /// extensions removes the install. The previous install stays as it is when there is no commit, when its
 /// `rig.yaml` is missing or wrong, and when this fails. Then the error says why, and nothing may run from
 /// it, since nobody compared it with the commit. Only [`ExtensionError::NotRemoved`] comes with an install
-/// that is the commit's.
+/// that is the commit's. A wrong `rig.yaml` is no error when the install already has the files of the
+/// commit, so an extension can still tell the owner that sync stopped.
 ///
 /// `helper` gives the text of `.rig/aqt-rig.ts` for a folder with extensions.
 pub fn install_extensions(
@@ -143,7 +144,10 @@ pub fn install_extensions(
     let data = data.ok_or_else(|| failed(CommitError::NoContent(RIG_FILE.into())))?;
     let (_, problems) = Rig::parse(&data);
     if !problems.is_empty() {
-        return Err(ExtensionError::Config { commit: head, problems });
+        return match whole {
+            Some(_) => Ok(()),
+            None => Err(ExtensionError::Config { commit: head, problems }),
+        };
     }
     if entries.is_empty() {
         return remove(folder);

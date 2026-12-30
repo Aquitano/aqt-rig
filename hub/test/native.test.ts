@@ -205,3 +205,63 @@ await test("a job submitted while the native worker holds its claim starts befor
     }
   }
 });
+
+await test("a native worker below its disk reserve claims nothing, and takes a queued job right after the heartbeat that ends it", { skip: !binary }, async (t) => {
+  assert.ok(binary);
+  const repo = await mkdtemp(join(tmpdir(), "argus-reserve-"));
+  const store = openStore(":memory:");
+  const app = createApp({ store, html: "" });
+  const requests: Array<string | undefined> = [];
+  const server = serve({
+    fetch: async (request) => {
+      const response = await app.fetch(request);
+      const path = new URL(request.url).pathname.split("/").at(-1);
+      requests.push(path === "heartbeat" ? `reserved:${(await response.clone().json()).reserved}` : path);
+      return response;
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  t.after(async () => {
+    server.close();
+    store.db.close();
+    await rm(repo, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const git = (...args: Array<string>) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  git("-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-q", "--allow-empty", "-m", "base");
+  const changes = await capture(repo, []);
+
+  const file = join(repo, "worker.json");
+  const projects = { demo: { repo, jobs: { check: { command: [process.execPath, "-e", "console.log('done')"] } } } };
+  const config = { url: `http://127.0.0.1:${address.port}`, onBattery: true, volume: join(repo, ".git"), tokenFile: "worker.token", projects };
+  await writeFile(join(repo, config.tokenFile), store.issue("worker", "build"));
+  store.approve("build", "demo", true);
+  await writeFile(file, JSON.stringify({ ...config, reserveGiB: 1_000_000 }));
+  const child = spawn(binary, ["--config", file, "run"], { cwd: repo });
+  const closed = once(child, "close");
+  let errors = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    errors += chunk;
+  });
+  try {
+    const wait = { interval: 20, timeout: 20_000 };
+    await t.waitFor(() => assert.equal(store.hosts()[0]?.info?.offers[0]?.head, changes.commit), wait);
+    const { id } = store.submit({ project: "demo", task: "check", ...changes });
+    await t.waitFor(() => assert.ok(requests.length >= 2), wait);
+    await writeFile(file, JSON.stringify({ ...config, reserveGiB: 0 }));
+    await t.waitFor(() => assert.notEqual(store.getJob(id).finished, null), wait);
+    const result = store.getJob(id);
+    assert.equal(result.state, "succeeded", result.error ?? result.log);
+    assert.match(requests.join(" "), /^(reserved:true ){2,}reserved:false claim /);
+  } finally {
+    child.kill();
+    await closed;
+    if (errors) {
+      t.diagnostic(errors);
+    }
+  }
+});

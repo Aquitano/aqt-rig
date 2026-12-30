@@ -1079,4 +1079,7 @@ fn git_is_asked_wherever_it_could_find_a_repository() {
         assert!(may_have_history(folder), "{}", folder.display());
     }
     assert!(!may_have_history(world.folder.path()));
+    // An unpacked folder can hold a file of that name.
+    std::fs::write(world.path("HEAD"), "notes").unwrap();
+    assert!(!may_have_history(world.folder.path()));
 }

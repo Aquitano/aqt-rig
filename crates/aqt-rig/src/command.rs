@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Arg, ArgAction, ArgMatches};
+use clap::{Arg, ArgAction, ArgMatches, ValueHint};
 use rig_apply::Level;
 use serde_json::json;
 
@@ -56,6 +56,8 @@ pub struct Entry {
     examples: &'static str,
     operands: Operands,
     wrong_flag: &'static str,
+    /// The heading that the help lists it under. Commands of one heading stand together in the table.
+    section: &'static str,
     is_hidden: bool,
     define: Define,
     /// `None` shows the help.
@@ -72,6 +74,7 @@ impl Entry {
             examples: C::EXAMPLES,
             operands: C::OPERANDS,
             wrong_flag: C::WRONG_FLAG,
+            section: "",
             is_hidden: false,
             define: C::augment_args,
             run: Some(|matches, operands, session| match C::from_arg_matches(matches) {
@@ -94,6 +97,7 @@ impl Entry {
             examples: "",
             operands: Operands::None,
             wrong_flag: "",
+            section: "",
             is_hidden: false,
             define: |command| command,
             run: None,
@@ -103,6 +107,10 @@ impl Entry {
 
     pub const fn hidden(self) -> Self {
         Self { is_hidden: true, ..self }
+    }
+
+    pub const fn under(self, section: &'static str) -> Self {
+        Self { section, ..self }
     }
 
     pub const fn with_example(self, examples: &'static str) -> Self {
@@ -130,6 +138,54 @@ impl Entry {
         }
         command.subcommands(self.children.iter().map(Self::define))
     }
+}
+
+impl Entry {
+    /// The command as a shell completes it, without what the help hides.
+    fn completed(&self) -> clap::Command {
+        let defined = (self.define)(clap::Command::new(self.name()));
+        let flags = defined.get_arguments().filter(|arg| !arg.is_hide_set()).cloned();
+        let flags = flags.map(|arg| match arg.get_long().map_or(&[][..], words_of) {
+            [] if arg.get_long().is_some_and(|flag| flag.ends_with("-file")) => {
+                arg.value_hint(ValueHint::FilePath)
+            }
+            [] if arg.get_action().takes_values() => arg.value_hint(ValueHint::Other),
+            [] => arg,
+            words => arg.value_parser(words.to_vec()),
+        });
+        let command = clap::Command::new(self.name()).about(self.about).args(flags);
+        let command = command.disable_help_subcommand(true);
+        let operand = Arg::new(OPERANDS);
+        let command = match self.operands {
+            Operands::None => command,
+            Operands::OneOf(words) => command.arg(operand.value_parser(words.to_vec())),
+            Operands::Exactly(_) | Operands::AtMost(_) | Operands::Between(..) | Operands::Any => {
+                let takes_paths = matches!(self.name(), "new" | "init" | "diff" | "why");
+                let hint = if takes_paths { ValueHint::AnyPath } else { ValueHint::Other };
+                command.arg(operand.num_args(0..).value_hint(hint))
+            }
+        };
+        let shown = self.children.iter().filter(|child| !child.is_hidden);
+        command.subcommands(shown.map(Self::completed))
+    }
+}
+
+/// What a flag takes, where that is one of a few words.
+fn words_of(flag: &str) -> &'static [&'static str] {
+    match flag {
+        "agents" => &crate::example::AGENTS,
+        "skill" => &["local", "global", "none"],
+        "upgrade" => &["none", "mise", "brew-formulae", "all"],
+        "install-tools" => &["ask", "auto", "never"],
+        _ => &[],
+    }
+}
+
+/// The whole command line for a script that completes it.
+pub fn completed() -> clap::Command {
+    let global = |arg: Arg| arg.global(true);
+    let version = Arg::new(VERSION).long(VERSION).short('v').action(ArgAction::SetTrue);
+    <Flags as clap::Args>::augment_args(ROOT.completed()).mut_args(global).arg(version)
 }
 
 const OPERANDS: &str = "operands";

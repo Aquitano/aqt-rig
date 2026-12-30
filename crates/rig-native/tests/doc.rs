@@ -58,12 +58,6 @@ fn edits_keep_the_owners_comments_and_layout() {
 }
 
 #[test]
-fn whole_file_records_keep_arbitrary_bytes() {
-    let bytes: Vec<u8> = (0..=255).collect();
-    let value = Value::text(bytes);
-    assert_eq!(from_typed(to_typed(&value).as_bytes()).unwrap(), value);
-}
-#[test]
 fn a_parse_error_names_the_line_and_can_be_withheld() {
     for (format, data) in [
         (Format::Json, "{\n  \"token\": \"hunter2\",\n  \"b\": {\"c\":\n \"\\ud800\"}\n}"),

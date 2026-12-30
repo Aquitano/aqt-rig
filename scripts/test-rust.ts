@@ -4,6 +4,7 @@
 //   node scripts/test-rust.ts --since HEAD^1     what differs from another commit
 //   node scripts/test-rust.ts --all              everything
 import { spawnSync } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 
 import { changedFiles, run } from "./changed.ts";
@@ -61,9 +62,13 @@ if (chosen.length === 0) {
   console.log("The change affects no Rust test.");
 } else {
   // cargo test runs one test program after the other, also while a test only waits for a deadline. nextest
-  // shares the cores between all of them, but runs no doctests.
+  // shares the cores between all of them, but runs no doctests. The suite profile counts four threads for a
+  // core, so tests that mostly wait can share one.
   const packages = ["--locked", "--no-fail-fast", ...chosen.flatMap((name) => ["-p", name])];
-  for (const args of [["nextest", "run", ...packages], ["test", "--doc", ...packages]]) {
+  const runs = [["nextest", "run", "--profile", "suite", "--test-threads", String(4 * availableParallelism()), ...packages]];
+  // The doctests only show what does not compile, which is the same on every system.
+  if (process.platform === "linux") runs.push(["test", "--doc", ...packages]);
+  for (const args of runs) {
     console.log(`cargo ${args.join(" ")}`);
     if (spawnSync("cargo", args, { stdio: "inherit" }).status !== 0) process.exitCode = 1;
   }

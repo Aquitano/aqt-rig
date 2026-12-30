@@ -232,11 +232,18 @@ impl Service<'_> {
             Manager::Launchd(uid) => self.bootstrap(uid, &path, is_changed),
             Manager::TaskScheduler => Err(ServiceError::OtherDefinition(path.clone())),
         };
-        if started.is_err() && found.is_none() {
-            // A definition left behind would start a worker at the next login. The first error is the
-            // one to report.
-            let _ = self.uninstall();
-            let _ = fs::remove_file(&path);
+        // The first error is the one to report.
+        match (&started, found) {
+            (Err(_), None) => {
+                // A definition left behind would start a worker at the next login.
+                let _ = self.uninstall();
+                let _ = fs::remove_file(&path);
+            }
+            (Err(_), Some(found)) if is_changed => {
+                // The next install has to find a change, or it leaves the worker on its old arguments.
+                let _ = write_private(&path, &found);
+            }
+            (Err(_), Some(_)) | (Ok(()), _) => {}
         }
         started
     }

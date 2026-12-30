@@ -1,4 +1,4 @@
-//! Fails a run at every point and checks that nobody's value is lost.
+//! Fails a run at every point and checks what it says and that nobody's value is lost.
 
 #![allow(clippy::unwrap_used)]
 

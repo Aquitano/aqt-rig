@@ -7,7 +7,6 @@ use rig_config::{
 };
 use rig_native::joined;
 use rig_native::links::clean;
-use rig_tools::Tool;
 use serde::Serialize;
 
 use crate::agent_skill::{Installed, global_folders, install_global, install_local};
@@ -18,9 +17,6 @@ use crate::example::{AGENTS, Building, Choices, SKILLS, SkillPlace, is_empty_fol
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
-
-const EDITOR_SETUP: &str =
-    "https://github.com/Aquitano/aqt-rig/blob/main/docs/typed-data.md#set-up-your-editor";
 
 #[derive(clap::Args)]
 pub struct New {
@@ -233,7 +229,7 @@ fn other_profile(remembered: &Remembered, config: &Config, os: Os) -> Option<Oth
 /// chose, so it works from any folder of this shell.
 enum NextSteps {
     /// The preview and the setup, each with what it does.
-    Copy { commands: [(String, String); 2], flags: String },
+    Copy { commands: [(String, String); 2], home: String },
     /// A path holds a line break, which a printed command would change.
     ByHand { and_home: &'static str },
 }
@@ -250,7 +246,7 @@ impl NextSteps {
             None => (
                 (
                     format!("aqt-rig apply --dry-run{flags}"),
-                    "shows what would change on this machine, and changes nothing".into(),
+                    "shows what would change, and changes nothing".into(),
                 ),
                 String::new(),
                 String::new(),
@@ -277,7 +273,7 @@ impl NextSteps {
             format!("aqt-rig init{flags}{profile}{no_timer}"),
             format!("sets this machine up{instead}{does}"),
         );
-        Self::Copy { commands: [preview, set_up], flags }
+        Self::Copy { commands: [preview, set_up], home }
     }
 
     fn lines(&self) -> Vec<String> {
@@ -301,20 +297,17 @@ impl NextSteps {
     }
 }
 
-/// What to paste into a coding agent that sets up or migrates the config. README.md shows it for
-/// `~/.dotfiles`.
-fn agent_prompt(repo: &Path, flags: &str) -> String {
-    let shell = if cfg!(windows) {
-        "Run aqt-rig commands in PowerShell, which these paths are written for.\n"
+/// What to paste into a coding agent that sets up or migrates the config, which the skill explains.
+/// README.md shows it for `~/.dotfiles`.
+fn agent_prompt(repo: &Path, home: &str) -> String {
+    let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+    let home = if home.is_empty() {
+        String::new()
     } else {
-        ""
+        format!(" Add{home} to every aqt-rig command.")
     };
     format!(
-        "Set up my config with aqt-rig in {}.
-If I have dotfiles already, migrate them. First read the aqt-rig skill
-(`aqt-rig skill print`) and run `aqt-rig{flags} module list`.
-{shell}Build the config from the modules and m.* calls aqt-rig ships instead of
-porting my old setup file by file, and give me a reason for each shell step.",
+        "Set up my config with aqt-rig in {}, and migrate the dotfiles I have. Run `aqt-rig skill print`{shell} first and follow it.{home}",
         repo.display()
     )
 }
@@ -334,25 +327,18 @@ impl Outcome for Started {
         let Self { repo, branch, skills, next, stop } = self;
         let shown = repo.display();
         screen.ok("new", format!("example config repository in {shown}, branch {branch}"));
-        skills.iter().for_each(|installed| tell_installed(screen, installed));
+        // The one in the repo is a part of the example.
+        let elsewhere = skills.iter().filter(|installed| !installed.shown.starts_with(SKILLS));
+        elsewhere.for_each(|installed| tell_installed(screen, installed));
         if stop.is_some() {
             return;
         }
         for (at, line) in next.lines().into_iter().enumerate() {
             screen.info(if at == 0 { "next" } else { "" }, line);
         }
-        let typescript = Tool::TypeScript.version();
-        screen.info("editor", format!("types that follow your files need TypeScript {typescript} with content mappers allowed; see {EDITOR_SETUP}"));
-        screen.info("agent", "aqt-rig skill print prints the skill that teaches a coding agent aqt-rig, and aqt-rig skill install --global installs it for every project");
-        match next {
-            NextSteps::Copy { flags, .. } => {
-                let prompt = agent_prompt(repo, flags);
-                screen.info(
-                    "",
-                    format!("to have an agent set up or migrate this config, paste:\n{prompt}"),
-                );
-            }
-            NextSteps::ByHand { .. } => {}
+        if let NextSteps::Copy { home, .. } = next {
+            let prompt = agent_prompt(repo, home);
+            screen.info("agent", format!("or paste this into a coding agent:\n{prompt}"));
         }
     }
 

@@ -174,6 +174,31 @@ fn a_checkout_that_cannot_be_read_keeps_the_install() {
     assert_ne!(installed(&folder), before);
 }
 
+#[test]
+fn a_wrong_rig_yaml_stops_only_extensions_that_changed() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"], b"");
+    let folder = StateFolder::of(&root.path().join("home"));
+    let install = |extension: &str, rig: &str| {
+        let commit = format!(
+            "commit refs/heads/main\ncommitter a <a@b.c> 1 +0000\ndata 1\nx\ndeleteall\nM 100644 inline extensions/a/index.ts\ndata {}\n{extension}\nM 100644 inline rig.yaml\ndata {}\n{rig}\n\n",
+            extension.len(),
+            rig.len()
+        );
+        git(&repo, &["fast-import", "--quiet", "--force"], commit.as_bytes());
+        install_extensions(&folder, &repo, &|_| Ok("// helper".into()))
+    };
+    install("one", "").unwrap();
+    let before = installed(&folder);
+    install("one", "wrongkey: 1").unwrap();
+    assert_eq!(installed(&folder), before);
+    let error = install("two", "wrongkey: 1").unwrap_err().to_string();
+    assert!(error.contains("wrongkey"), "{error}");
+    assert_eq!(installed(&folder), before);
+}
+
 /// A node that writes down how it was started.
 fn node(at: &Path) {
     let script = r#"#!/bin/sh

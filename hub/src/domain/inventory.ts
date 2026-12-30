@@ -3,7 +3,8 @@ import { agentsOf, folderLabel, type Device } from "./fleet.ts";
 
 export const instructions = "common/agents/AGENTS.md";
 export const skillFolder = "common/agents/skills/";
-export const skillName = (path: string) => path.slice(skillFolder.length).split("/")[0];
+/** The folder that holds SKILL.md, also in a group folder. Rig links a skill under this name. */
+export const skillName = (path: string) => path.split("/").at(-2) ?? path;
 export const group = (path: string) =>
   path.startsWith(skillFolder) ? "Skills" : path === instructions ? "Instructions" : "Configs";
 export type Category = ReturnType<typeof group>;

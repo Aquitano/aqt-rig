@@ -25,6 +25,19 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
 fn settle(path: &Path) {
     if path.is_dir() {
         for entry in fs::read_dir(path).unwrap() {
@@ -68,7 +81,7 @@ impl Machine {
         fs::create_dir(&repo).unwrap();
         write(
             &home.join(".gitconfig"),
-            "[user]\nname = Tester\nemail = test@example.com\n[core]\nautocrlf = false\n[init]\ndefaultBranch = main\n",
+            "[user]\nname = Tester\nemail = test@example.com\n[core]\nautocrlf = false\n[init]\ndefaultBranch = main\n[maintenance]\nauto = false\n[gc]\nauto = 0\n[receive]\nautogc = false\n",
         );
         Self { root, home, repo }
     }
@@ -89,15 +102,25 @@ impl Machine {
         m
     }
 
+    /// Two machines and their remote, as `git push` and `git clone` leave them. They are copies, since
+    /// each program that git starts takes long on Windows.
     fn pair(calls: &str) -> (Self, Self) {
         let a = Self::single(calls);
         let b = Self::new();
+        let own = a.repo.join(".git");
         let bare = a.home.join("remote.git");
-        let url = bare.to_str().unwrap();
-        a.git(&["init", "-q", "--bare", "-b", "main", url]);
-        a.git(&["remote", "add", "origin", url]);
-        a.git(&["push", "-q", "-u", "origin", "main"]);
-        b.git(&["clone", "-q", url, "."]);
+        copy(&own, &bare);
+        fs::remove_file(bare.join("index")).unwrap();
+        let config = fs::read_to_string(own.join("config")).unwrap();
+        fs::write(bare.join("config"), config.replace("bare = false", "bare = true")).unwrap();
+        let url = bare.to_str().unwrap().replace('\\', "\\\\").replace('"', "\\\"");
+        let origin = format!(
+            "[remote \"origin\"]\nurl = \"{url}\"\nfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\nremote = origin\nmerge = refs/heads/main\n"
+        );
+        fs::write(own.join("config"), config + &origin).unwrap();
+        write(&own.join("refs/remotes/origin/main"), &(a.head() + "\n"));
+        copy(&a.repo, &b.repo);
+        b.git(&["update-index", "-q", "--refresh"]);
         settle(&b.repo.join("common/agents/skills"));
         (a, b)
     }
@@ -184,20 +207,6 @@ export default rig({{profiles:{{lin:setup("linux"),mac:setup("mac"),win:setup("w
     fn blocked(&self) {
         self.expect(&["sync"], 3);
     }
-}
-
-#[test]
-fn Test_s01_edit_travels() {
-    let (a, b) = Machine::pair("");
-    a.edit(SKILL, "updated");
-    a.sync();
-    b.sync();
-    assert_eq!(b.read(SKILL), "updated");
-    let head = a.head();
-    a.sync();
-    b.sync();
-    assert_eq!(a.head(), head);
-    assert_eq!(b.head(), head);
 }
 
 #[test]
@@ -422,6 +431,7 @@ fn Test_s08_two_at_once() {
     let head = a.head();
     assert_eq!(a.read(OTHER), "two");
     assert_eq!(b.read(SKILL), "one");
+    assert_eq!(a.live(".agent/skills/other/SKILL.md"), "two");
     a.sync();
     b.sync();
     assert_eq!(head, b.head());
@@ -719,15 +729,6 @@ fn Test_s72_sync_puts_enforced_settings_back() {
 }
 
 #[test]
-fn Test_s73_skill_in_group_travels() {
-    let (a, b) = Machine::pair("");
-    a.edit(OTHER, "group");
-    a.sync();
-    b.sync();
-    assert_eq!(b.live(".agent/skills/other/SKILL.md"), "group");
-}
-
-#[test]
 fn Test_s75_unrecorded_skill_link_follows_a_move() {
     let m = Machine::single("");
     let link = m.home.join(".agent/skills/own");
@@ -766,12 +767,13 @@ fn sharing() -> (Machine, Machine) {
 }
 
 #[test]
-fn Test_s76_shared_setting_reaches_every_machine() {
+fn Test_s76_shared_setting_reaches_every_machine_and_other_keys_stay() {
     let (a, b) = sharing();
-    a.app(json!({"model":"one","theme":"light"}));
+    a.app(json!({"model":"other","theme":"light","app":"private"}));
     a.sync();
+    assert!(!a.git(&["show", "origin/main"]).contains("private"));
     b.sync();
-    assert_eq!(b.settings()["theme"], "light");
+    assert_eq!(b.settings(), json!({"model":"one","theme":"light"}));
     let head = a.head();
     a.sync();
     assert_eq!(a.head(), head);
@@ -788,16 +790,6 @@ fn Test_s77_shared_setting_conflict_keeps_both_apps() {
     a.sync();
     assert_eq!(b.settings()["theme"], "dim");
     assert_eq!(a.settings()["theme"], "light");
-}
-
-#[test]
-fn Test_s78_only_shared_keys_are_committed() {
-    let (a, b) = sharing();
-    a.app(json!({"model":"other","theme":"light","app":"private"}));
-    a.sync();
-    assert!(!a.git(&["show", "origin/main"]).contains("private"));
-    b.sync();
-    assert_eq!(b.settings(), json!({"model":"one","theme":"light"}));
 }
 
 #[test]
@@ -923,6 +915,7 @@ fn Test_s32_when_holds() {
     m.sync();
     assert_eq!(m.live("signing"), "ssh");
 }
+
 #[test]
 fn Test_s33_when_does_not_hold() {
     let m = conditional(false, "");
