@@ -1,6 +1,6 @@
 import type { Finding, Job } from "../../contract";
 import type { Device } from "../../domain/fleet";
-import { routerHealth } from "../../domain/traffic";
+import { observerWarning, routerHealth } from "../../domain/traffic";
 import { failures, overtakenBy, passedBefore, rerunOf, takers } from "../../domain/work";
 import { useHub, useDismissed, useSession, type Hub, type MachineFinding } from "../hub";
 import { Anvil, Bars, Clock, Network, type Icon } from "../ui/icons";
@@ -75,7 +75,7 @@ export function useIssues(): Array<Issue> {
   const { traffic } = sources;
   const services = [
     { name: "CLIProxyAPI", issue: routerIssue(sources, routerHealth(sources, now)), icon: Network, page: "Router", at: sources.router?.at },
-    { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router", at: traffic?.seen },
+    { name: "Observer", issue: observerWarning(traffic), icon: Network, page: "Router", at: traffic?.seen },
     { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens", at: sources.turnstash?.at },
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces", at: sources.traces?.at },
   ] as const;
