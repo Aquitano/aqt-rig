@@ -588,7 +588,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .link-row { gap: 8px; font-size: var(--fs-s) }
 }
 @media (max-width: 760px) {
-  /* A finger needs a 40px target. A button or link inside a sentence grows its target without moving the line. */
+  /* A button or link inside a sentence grows its target without moving the line. */
   :where(header, main, dialog) :where(button, select, input:not([type=radio], [type=checkbox]), a[href]) { min-height: 40px }
   :where(header, main, dialog) :where(a[href]) { display: inline-flex; align-items: center }
   :is(p, .notice) > :is(button, a[href]):not(.icon-btn, .action) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
@@ -668,9 +668,25 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .meter { display: none }
   .metrics { gap: 16px }
 }
+@media (pointer: coarse) {
+  :where(button, select, input:not([type=radio], [type=checkbox]), a[href]), .swatch, summary,
+  .issue, .link-row, .services button, .run, .queues a, :is(.sidebar nav, .settings > nav) :is(a, button) { min-height: 44px }
+  .icon-btn, .tabs button, .sort, .forge-states button { min-width: 44px }
+  .setting-text strong button { width: 100% }
+  button, .swatch { user-select: none }
+}
+@media (pointer: coarse) and (min-width: 1001px) {
+  /* Leave 44px for each link between the 8px insets, even with a 10px scrollbar. */
+  .app.collapsed { --side: 70px }
+  .bar { padding-left: max(52px, 50% - 690px) }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important }
 }
+}
+/* Keep even compact fields at 16px so focusing them does not zoom the page on iOS. */
+@media (pointer: coarse) {
+  input:not([type=radio], [type=checkbox]), select, textarea { font-size: 16px }
 }
 /* Outside the layer, so that no colour of a row's own hides it. */
 [data-marked] { --marked: var(--blue); background: var(--current) }

@@ -202,7 +202,7 @@ export function BadgeChooser({
           <div
             role="radiogroup"
             aria-labelledby={id + key}
-            className="tw:grid tw:grid-cols-5 tw:gap-1 tw:min-[440px]:grid-cols-10"
+            className="tw:grid tw:grid-cols-5 tw:gap-1 tw:min-[440px]:pointer-fine:grid-cols-10"
           >
             {names.map((name, index) => (
               <label key={name} className="swatch" title={name}>
