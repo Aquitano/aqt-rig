@@ -1,6 +1,6 @@
 # Launch film
 
-A 59 second animated film about aqt-rig. A round cat introduces three computers, and the corner of the room round the desktop turns until it is right. Then everything is drawn: a change leaves the laptop in a capsule and arrives on the desktop, and the server joins with one command.
+A 59-second animated film about aqt-rig. A round cat introduces three computers, and the corner of the room round the desktop turns until it is right. Then everything is drawn: a change leaves the laptop in a capsule and arrives on the desktop, and the server joins with one command.
 
 [NOTES.md](NOTES.md) has the running order and recording notes.
 
@@ -41,7 +41,7 @@ bash look/make8.sh master    # look/master.mp4, 1920×1080 at 30 fps
 
 The draft uses 640×360 room shots at 10 samples per pixel. The master draws the graphics at 1080p and scales up 1280×720 room shots with up to 48 samples per pixel. For native 1080p throughout, run `WID=1920 bash look/make8.sh master`.
 
-Blender renders only the 611 frames the cut uses. Run the same command to resume an interrupted render. Edits to the room, timing, grade or lip sync start a fresh cache under `render/`. Edits to the graphics or sound reuse the room. To build just the room, run `bash look/blob-all.sh` with the same `WID` and `SPP`. Set `PROCS=2` to run two Blender processes on a GPU with room for both.
+Blender renders only the 611 frames the cut uses. Run the same command to resume an interrupted render. Edits to the room, timing, grade or lip sync start a fresh cache under `render/`. Edits to the graphics or sound reuse the room. To build just the room for the master, run `WID=1280 SPP=48 bash look/blob-all.sh`. Set `PROCS=2` to run two Blender processes on a GPU with room for both.
 
 Check for stray frames after a build. The first lamp flickers on at 0.87 and 0.97 seconds.
 

@@ -5,8 +5,7 @@ if [[ $name == master ]]; then
     export WIDTH=${WIDTH:-1920} WID=${WID:-1280} SPP=${SPP:-48}
 fi
 
-plates=$(python look/cut2.py)
-if [[ ! -f "$plates-p/complete" ]]; then
+if ! python look/cut2.py --check 2>/dev/null; then
     bash look/blob-all.sh
 fi
 

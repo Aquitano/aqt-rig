@@ -26,7 +26,12 @@ def job(a):
     y = y+np.array((.010, .004, .0), np.float32)*(1-y)**6                                                                          # a little blue in the blacks
     r = np.random.default_rng(i); n = blur(r.standard_normal((H, W)).astype(np.float32), .62*W/1920+.25); y = y+(n/n.std()*.0105*(.35+.65*np.sqrt(np.clip(1-y.mean(2), 0, 1))))[..., None]
     t = i/60; y = y*min(1, t/.35)**1.5 if t < .35 and m["shot"] == "a" else y
-    cv2.imwrite(str(q/(p.stem+".png")), (np.clip(y, 0, 1)*255+.5).astype(np.uint8), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    dest = q / (p.stem + ".png")
+    tmp = dest.with_suffix(".part.png")
+    pixels = (np.clip(y, 0, 1)*255+.5).astype(np.uint8)
+    if not cv2.imwrite(str(tmp), pixels, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+        raise OSError(f"Could not write {dest}")
+    tmp.replace(dest)
 if __name__ == "__main__":
     a, b = Path(sys.argv[1]), Path(sys.argv[2]); b.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(10) as ex: list(ex.map(job, [(p, b, int(p.stem[2:])) for p in sorted(a.glob("f_*.exr")) if p.with_suffix(".json").exists()]))

@@ -64,6 +64,15 @@ def plan(film):
     z = e["GO"]+(6.3 if m else 7.6); return dict(say=say, ev=e, cut=dict(z=z, end=z+2.3), start=0)
 
 
+def room_frames():
+    cut = plan("tube")
+    begin = cut["ev"]["BEGIN"]
+    for i in range(round((cut["cut"]["end"] - begin) * 30)):
+        frame = plate_frame(begin + i / 30, cut["ev"], cut["cut"]["z"])
+        if frame is not None:
+            yield frame
+
+
 def plate_dir():
     """A new room render for changed artwork, timing, lip sync or quality."""
     import hashlib
@@ -82,4 +91,14 @@ def plate_dir():
 
 
 if __name__ == "__main__":
-    print(plate_dir())
+    import sys
+
+    plates = plate_dir()
+    if "--check" in sys.argv:
+        directory = plates.with_name(plates.name + "-p")
+        for frame in room_frames():
+            path = directory / f"f_{frame+600:05d}.png"
+            if not path.is_file() or not path.stat().st_size:
+                sys.exit(f"Missing room frame {path}")
+    else:
+        print(plates)

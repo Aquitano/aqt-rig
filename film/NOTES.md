@@ -1,6 +1,6 @@
 # Where the film stands
 
-The 59 second cut has a 1080p master with placeholder voices. The owner records the voice at the end.
+The 59-second cut has a 1080p master with placeholder voices. The owner records the voice at the end.
 
 ## The story
 
@@ -29,7 +29,7 @@ The 59 second cut has a 1080p master with placeholder voices. The owner records 
 
 ## Recording
 
-Replace the takes in `voice/` with mono, 16-bit PCM WAV files. The `say` entries in the `tube` cut in `look/cut2.py` give their names and start times. The film starts 0.8 seconds into that clock. Check the mix log for overlapping lines, adjust the timing if necessary and rebuild. The cat's mouth follows the six lines it speaks on camera.
+Replace the takes in `voice/` with mono, 16-bit PCM WAV files. The `say` entries in the `tube` cut in `look/cut2.py` give their names and start times. The film starts 0.8 seconds into that clock. Check the terminal output for overlapping lines. Adjust the timing if necessary and rebuild. The cat's mouth follows the six lines it speaks on camera.
 
 ## Checks that found real problems
 

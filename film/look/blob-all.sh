@@ -8,7 +8,7 @@ mkdir -p "$plates"
 echo "Rendering $plates"
 pids=()
 for ((p=0; p<workers; p++)); do
-    AT="" PART=$p/$workers blender -b --python-exit-code 1 -P look/blob.py -- \
+    AT="" LINEUP="" KIND=round PART=$p/$workers blender -b --python-exit-code 1 -P look/blob.py -- \
         "$plates" "${WID:-640}" "${SPP:-10}" film 0 2 >"log-blob-$p.txt" 2>&1 &
     pids+=("$!")
 done
@@ -18,4 +18,4 @@ for p in "${!pids[@]}"; do
 done
 if ((failed)); then exit 1; fi
 python look/grade.py "$plates" "$plates-p"
-touch "$plates-p/complete"
+python look/cut2.py --check

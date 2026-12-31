@@ -2,7 +2,7 @@
 t 0-12 is the opening, t 30-36 the desktop's corner turning round, t 20-27 the server's at the end."""
 import bpy, sys, os, json, math, random, bmesh; from pathlib import Path; from mathutils import Vector
 import numpy as np, wave
-ROOT = Path(__file__).resolve().parent.parent; sys.path[:0] = [str(ROOT/"look")]; from cut2 import plan, plate_frame
+ROOT = Path(__file__).resolve().parent.parent; sys.path[:0] = [str(ROOT/"look")]; from cut2 import plan, room_frames
 OUT, WID, SPP, T0, T1, STEP = sys.argv[sys.argv.index("--")+1:][:6]; OUT = Path(OUT); OUT.mkdir(parents=True, exist_ok=True); PL = plan("tube"); globals().update(PL["ev"]); SAY = PL["say"]
 sin, cos, pi, exp = math.sin, math.cos, math.pi, math.exp
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; col = sc.collection
@@ -261,14 +261,13 @@ MOVE = [*PIV, *[o for g in COSY for o in g], *CAT.all, cam, KEY, RIM, FILL]; bpy
 if os.environ.get("AT"):
     FR = [round(float(x)*60) for x in os.environ["AT"].split()]
 elif T0 == "film":
-    times = (BEGIN+i/30 for i in range(round((PL["cut"]["end"]-BEGIN)*30)))
-    FR = [f for t in times if (f := plate_frame(t, PL["ev"], PL["cut"]["z"])) is not None]
+    FR = room_frames()
 else:
     FR = range(round(float(T0)*60), round(float(T1)*60), int(STEP))
 PART, OF = (int(x) for x in os.environ.get("PART", "0/1").split("/"))
 for i_, f in enumerate(FR):
     dest = OUT/f"f_{f+600:05d}.exr"
-    if dest.exists() or i_ % OF != PART: continue
+    if i_ % OF != PART or (dest.exists() and dest.with_suffix(".json").exists()): continue
     for o in MOVE: o.animation_data_clear()
     g = f+1000
     for k in (-1, 1, 0):
