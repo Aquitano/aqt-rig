@@ -227,6 +227,11 @@ function Frame() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   const hasFeeds = !!(sources.router || sources.turnstash || sources.traces);
+  const refreshButton = (
+    <button type="button" aria-label="Refresh readings" title="Refresh readings" className="icon-btn" onClick={refresh}>
+      <Refresh key={revision} className={revision ? "turn" : ""} />
+    </button>
+  );
   return (
     <div className={`app${light ? " light" : ""}${collapsed ? " collapsed" : ""}`}>
       <a
@@ -241,18 +246,21 @@ function Frame() {
       </a>
       <Sidebar issues={issues} collapsed={collapsed} />
       <header className="tw:border-b tw:border-line tw:xl:hidden">
-        <div
-          className={`${shell} tw:flex tw:h-[69px] tw:items-center tw:gap-8 tw:max-lg:h-[58px] tw:max-md:h-auto tw:max-md:flex-wrap tw:max-md:justify-between tw:max-md:gap-0 tw:max-md:pt-2.5`}
-        >
-          <Link
-            to={paths.Overview}
-            aria-label="Argus home"
-            className="tw:flex tw:items-center tw:gap-[7px] tw:whitespace-nowrap tw:text-[20px] tw:font-semibold tw:tracking-[-.04em] tw:max-md:text-[19px]"
-          >
+        <div className={shell}>
+          <Link to={paths.Overview} aria-label="Argus home">
             <Mark />
             Argus
           </Link>
           <Navigation issues={issues} />
+          <div className="toolbar">
+            <button type="button" aria-label="Search" aria-haspopup="dialog" className="icon-btn" onClick={() => open("Search")}>
+              <Glass />
+            </button>
+            {refreshButton}
+            <button type="button" aria-label="Help" aria-haspopup="dialog" className="icon-btn" onClick={() => open("Shortcuts")}>
+              <CircleQuestionMark size={18} />
+            </button>
+          </div>
         </div>
       </header>
       <main id="content" tabIndex={-1} className="tw:min-w-0 tw:pb-14 tw:outline-none">
@@ -273,17 +281,7 @@ function Frame() {
             {state.label}
           </span>
           {about[page] && <p>{about[page]}</p>}
-          <div>
-            <button type="button" aria-label="Search" aria-haspopup="dialog" className="icon-btn tw:xl:hidden" onClick={() => open("Search")}>
-              <Glass />
-            </button>
-            <button type="button" aria-label="Refresh readings" title="Refresh readings" className="icon-btn" onClick={refresh}>
-              <Refresh key={revision} className={revision ? "turn" : ""} />
-            </button>
-            <button type="button" aria-label="Help" aria-haspopup="dialog" className="icon-btn tw:xl:hidden" onClick={() => open("Shortcuts")}>
-              <CircleQuestionMark size={18} />
-            </button>
-          </div>
+          {refreshButton}
         </div>
         <div className={`${shell} view`}>
         {stale && real && (

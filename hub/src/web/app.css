@@ -14,7 +14,6 @@
   --color-red: var(--red);
   /* One step above each max-width the app layer uses, so tw:max-md: means "760px and narrower". */
   --breakpoint-*: initial;
-  --breakpoint-2xs: 366px;
   --breakpoint-xs: 471px;
   --breakpoint-sm: 541px;
   --breakpoint-md: 761px;
@@ -149,11 +148,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .tabs { padding: 2px; border: 1px solid var(--line); gap: 1px; border-radius: 8px; width: max-content; max-width: 100%; overflow-x: auto; scrollbar-width: none }
 .tabs button { border-radius: 6px; color: var(--muted); font-size: var(--fs-s); line-height: 1.3; font-weight: 500; padding: 4px 10px; white-space: nowrap }
 .tabs button[aria-pressed=true] { color: var(--text); background: var(--current) }
-:is(.tabs button, .views a, .log pre, .bar .icon-btn, .sidebar nav *):focus-visible { outline-offset: -2px }
-.views { display: flex; gap: 26px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
-.views a { padding: 4px 0 11px; color: var(--muted); font-size: var(--fs); white-space: nowrap; transition: color .15s }
-.views a:not([aria-current=page]):hover { color: var(--blue) }
-.views a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
+:is(.tabs button, .log pre, .bar .icon-btn, .sidebar nav *):focus-visible { outline-offset: -2px }
 .legend { gap: 24px; color: var(--muted); margin: 17px 0 20px }
 .legend > span { gap: 7px; white-space: nowrap }
 .legend b { font-size: 16px; color: var(--text) }
@@ -453,7 +448,7 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 }
 .bar > span { display: flex; align-items: center; gap: 7px; font-size: var(--fs-s); transition: color .3s }
 .bar > p { margin: 0 0 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); color: var(--muted) }
-.bar > div { display: flex; gap: 2px; margin: 0 -6px 0 auto }
+.bar > button:last-child { margin: 0 -6px 0 auto }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
 .wordmark .mark { width: 22px; height: 22px }
 .find { display: flex; flex: none; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
@@ -466,10 +461,37 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 /* Above the footer of a panel. */
 body:has(dialog.sheet[open]) .toast { bottom: 84px }
 @media (min-width: 761px) and (max-width: 1000px) { body:has(dialog.sheet[open]) .toast { left: calc(100vw - 320px) } }
-/* The pages stay in reach on a phone. The row with the name scrolls away. */
-@media (max-width: 767px) {
-  .app > header { position: sticky; top: -50px; z-index: 3; background: var(--bg) }
+@media (max-width: 1000px) {
+  .app > header { position: sticky; top: 0; z-index: 3; background: var(--bg) }
+  .app > header > div { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 20px }
+  .app > header > div > a {
+    display: flex; align-items: center; gap: 7px; justify-self: start; min-width: 96px; min-height: 44px;
+    font-size: 20px; font-weight: 600; letter-spacing: -.04em;
+  }
+  .toolbar { display: flex; margin-right: -10px }
+  .toolbar .icon-btn { width: 44px; height: 44px }
+  .pages, .views, .settings > nav { overflow-x: auto; scrollbar-width: none }
+  .views, .settings > nav { display: flex; margin-bottom: 26px; border-bottom: 1px solid var(--line) }
+  .views { gap: 26px }
+  :is(.pages, .views, .settings > nav) a { display: flex; flex: none; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--muted); white-space: nowrap; transition: color .15s }
+  :is(.pages, .views, .settings > nav) a:focus-visible { outline-offset: -2px }
+  @media (hover: hover) and (pointer: fine) {
+    :is(.pages, .views, .settings > nav) a:not([aria-current=page]):hover { color: var(--blue) }
+  }
+  :is(.pages, .views, .settings > nav) a:active { background: var(--current) }
+  :is(.pages, .views, .settings > nav) a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
+  .pages { display: grid; grid-template-columns: repeat(5, minmax(max-content, 1fr)); min-height: 58px }
+  .pages a { position: relative; flex-direction: column; gap: 3px; font-size: var(--fs-s) }
+  .pages a[aria-current=page] svg { color: var(--blue) }
+  /* The Models link arrives with the service readings. Leave room so the other links stay put. */
+  .pages a:last-child { grid-column: 5 }
+  .pages a:last-child:nth-child(4)::before { content: ""; position: absolute; left: -50%; inset-block: 26%; border-left: 1px solid var(--track) }
+  .pages .count {
+    position: absolute; top: 3px; left: calc(50% + 6px); min-width: 16px; padding: 0 4px; text-align: center;
+    font-size: 11px; line-height: 16px; border-radius: 12px; background: color-mix(in srgb, currentColor 9%, var(--bg));
+  }
   .bar { position: static }
+  .bar .icon-btn { display: none }
 }
 /* Beside the page, in the empty part of the sidebar, a message covers nothing, with or without a panel. Next to the icons
    of a collapsed one it stands on the lower edge of the page. */
@@ -594,9 +616,13 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   :is(p, .notice) > :is(button, a[href]):not(.icon-btn, .action) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
   .icon-btn { min-width: 40px }
   .issue, .link-row, .services button, .run, .queues a { min-height: 40px }
-  .bar { flex-wrap: wrap; row-gap: 0; min-height: 52px; height: auto; padding-inline: 18px 8px }
-  .bar > p { order: 1; flex: 0 0 100%; margin: -2px 0 10px; white-space: normal }
-  .bar > div { margin-right: 0 }
+  /* The tools scroll away above the pages. Keep them in view when reached by keyboard. */
+  .app > header:not(:has(:focus-visible)) { top: -50px }
+  .app > header > div { grid-template-columns: 1fr auto; gap: 0; padding-top: 6px; reading-flow: grid-rows }
+  .app > header > div > a { font-size: 19px }
+  .pages { grid-area: 2 / 1 / 3 / -1; margin-inline: -8px; min-height: 54px }
+  .bar { flex-wrap: wrap; row-gap: 3px; min-height: 52px; height: auto; padding: 12px 18px }
+  .bar > p { flex: 0 0 100%; margin: 0; white-space: normal }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   h1 { font-size: 20px; letter-spacing: -.02em }
   h2 { font-size: 17px }
@@ -658,7 +684,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 @media (max-width: 470px) {
   .metrics { gap: 18px 22px }
   .metric { gap: 6px; justify-content: start }
-  .bar { padding-inline: 15px 5px }
+  .bar { padding-inline: 15px }
   .section-title { gap: 8px }
   .traffic .section-title small { display: none }
   .legend { gap: 10px }

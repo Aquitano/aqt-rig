@@ -6,10 +6,7 @@
 }
 @media (max-width: 1000px) {
   .settings { grid-template-columns: minmax(0, 720px); justify-content: center; padding-top: 0 }
-  .settings > nav { display: flex; gap: 22px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
-  .settings > nav a { padding: 4px 0 11px; color: var(--muted); white-space: nowrap }
-  .settings > nav a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--blue) }
-  .settings > nav a:focus-visible { outline-offset: -2px }
+  .settings > nav { gap: 22px }
   .settings > nav svg { display: none }
 }
 .settings-page > header { margin-bottom: 30px }
@@ -44,8 +41,7 @@
 .themes label:has(:checked) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue) }
 .themes label:has(:focus-visible) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue), 0 0 0 7px color-mix(in srgb, var(--blue) 35%, transparent) }
 @media (max-width: 540px) {
-  /* Runs to the edges of the screen, so a label that does not fit reads as more to scroll to. */
-  .settings > nav { gap: 20px; margin-inline: -15px; padding-inline: 15px }
+  .settings > nav { justify-content: space-between; gap: 6px; margin-inline: -5px }
   .settings > nav a { font-size: var(--fs-s) }
   .setting-row { gap: 12px }
   .setting-more { padding-left: 0 }
