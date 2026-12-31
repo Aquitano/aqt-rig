@@ -78,14 +78,20 @@
   .forge-worker:hover .badge { background-color: color-mix(in srgb, currentColor 34%, var(--badge-ink)) }
 }
 
-.forge-targets label { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); margin-inline: -10px; padding: 12px 10px; cursor: pointer }
+.forge-targets label { display: flex; align-items: center; gap: 9px; min-height: 44px; border-top: 1px solid var(--line); margin-inline: -10px; padding: 12px 10px; cursor: pointer; overflow-wrap: anywhere }
 .forge-targets label:has(input:checked) { color: var(--blue) }
 .forge-targets label:has(input:disabled) { color: var(--muted); cursor: default }
 .forge-targets label:has(input:disabled) :is(input, .sigil) { opacity: .4 }
 .forge-targets label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 6px }
 .forge-targets input { accent-color: var(--blue); margin: 0 }
 .forge-targets input:focus-visible { outline: 0 }
-.forge-targets small { margin-left: auto; text-align: right }
+.forge-targets small { margin-left: auto; text-align: right; flex: none }
+@media (max-width: 470px) {
+  .forge-targets label { display: grid; grid-template-columns: auto auto 1fr; gap: 1px 9px; padding-block: 5px }
+  .forge-targets label:first-of-type { grid-template-columns: auto 1fr }
+  .forge-targets :is(input, .sigil) { grid-row: span 2 }
+  .forge-targets small { grid-column: -2; margin-left: 0; text-align: left }
+}
 .forge-queue { margin-top: -12px; min-height: 148px }
 .jobs td, .jobs button { font-size: var(--fs) }
 .jobs td:last-child { color: var(--muted) }

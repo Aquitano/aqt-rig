@@ -47,6 +47,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
       <label className="field">
         Job
         <select
+          className="tw:text-ellipsis"
           data-autofocus
           value={task ? recipes.indexOf(task) : ""}
           onChange={(event) => {
@@ -104,15 +105,12 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
               );
             })}
           </fieldset>
-          {/* Always two lines high, so a choice never moves the rows above it. */}
-          <p className="tw:mt-3 tw:min-h-[3.2em]" role="status">
-            {waits ? (
-              <>
-                <span className="amber">{target || "No machine that offers it"} takes {target ? "no " : ""}jobs now.</span> This one waits until that changes, and is cancelled after a day.
-              </>
-            ) : (
-              `It starts as soon as ${target || "a matching machine"} has a free slot.`
-            )}
+          <p id="send-status" className="tw:mt-3" role="status">
+            <span className="tw:block tw:text-text">
+              {jobName(task)}
+              {target && <span className="tw:sr-only"> on {target}</span>}
+            </span>
+            {waits ? <span className="amber">Waits up to a day, then cancels.</span> : "Starts when a slot is free."}
           </p>
         </>
       )}
@@ -124,10 +122,11 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
         <button
           type="submit"
           className="action primary"
+          aria-describedby={task ? "send-status" : undefined}
           disabled={!task || sending.isPending}
         >
           <Send size={15} />
-          {sending.isPending ? "Submitting…" : target ? `Send to ${target}` : "Send job"}
+          {sending.isPending ? "Submitting…" : "Send job"}
           <kbd>{mac ? "⌘ Enter" : "Ctrl Enter"}</kbd>
         </button>
       </div>
