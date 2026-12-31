@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type PointerEvent, type ReactNode } from "react";
 import { io, rate, type Device } from "../../domain/fleet";
 import { useHub, usePreference } from "../hub";
 import { Tabs } from ".";
@@ -47,6 +47,17 @@ export function Chart({
   const [hover, setHover] = useState<number | null>(null);
   const end = samples.length - 1;
   const index = Math.min(end, hover ?? end);
+  // Touch keeps sending moves to the bar where the drag began.
+  function inspect(event: PointerEvent<HTMLDivElement>) {
+    if (event.isPrimary) {
+      if (event.type === "pointerdown" && event.pointerType !== "mouse") {
+        event.currentTarget.focus({ preventScroll: true });
+      }
+      const { left, width } = event.currentTarget.getBoundingClientRect();
+      const bar = Math.floor(((event.clientX - left) / width) * samples.length);
+      setHover(Math.max(0, Math.min(end, bar)));
+    }
+  }
   const step = roundStep(Math.max(1, ...samples.flat().map((n) => n ?? 0)), base);
   const top = 3 * step;
   const when = (dates && (index === end ? `${dates[index]} so far` : dates[index])) ?? (end === index ? "This minute" : `${end - index}m ago`);
@@ -89,15 +100,17 @@ export function Chart({
                   setHover(Math.max(0, Math.min(end, index + (event.key === "ArrowLeft" ? -1 : 1))));
                 }
               }}
-              onPointerLeave={() => setHover(null)}
+              onPointerDown={inspect}
+              onPointerMove={inspect}
+              onPointerCancel={() => setHover(null)}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") {
+                  setHover(null);
+                }
+              }}
             >
               {samples.map((pair, i) => (
-                <span
-                  key={i}
-                  className={hover === i ? "highlight" : ""}
-                  onPointerEnter={() => setHover(i)}
-                  onClick={() => setHover(i)}
-                >
+                <span key={i} className={hover === i ? "highlight" : ""}>
                   {pair.map((n, j) => (
                     <i key={j} style={n === null ? { visibility: "hidden" } : { height: `${(100 * n) / top}%` }} />
                   ))}
@@ -183,7 +196,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
           )}
           {choices.length > 2 && (
             <select
-              className="tw:max-w-72 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-(length:--fs-s)"
+              className="tw:max-w-72 tw:truncate tw:rounded-lg tw:border-line tw:py-[6px] tw:pr-1 tw:pl-2.5 tw:text-(length:--fs-s) tw:max-xs:max-w-full tw:max-xs:flex-auto"
               aria-label="Disk traffic by machine"
               value={machine.name}
               onChange={(e) => select(e.target.value)}

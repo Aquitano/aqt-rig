@@ -158,7 +158,7 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .legend > span { gap: 7px; white-space: nowrap }
 .legend b { font-size: 16px; color: var(--text) }
 .chart {
-  user-select: none; display: flex; height: 134px; border-block: 1px solid var(--line); cursor: crosshair;
+  user-select: none; touch-action: pan-y pinch-zoom; display: flex; height: 134px; border-block: 1px solid var(--line); cursor: crosshair;
   background: repeating-linear-gradient(to top, transparent 0 calc(100% / 3 - 1px), var(--line) calc(100% / 3 - 1px) calc(100% / 3));
 }
 .chart > span { display: flex; align-items: end; gap: 10%; padding-inline: .16%; width: calc(100% / 60) }
@@ -171,6 +171,8 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 /* The scale stands beside the bars, level with the lines it names. */
 .plot { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px }
 .plot > .axis { grid-column: 1 }
+.plot > .axis > span { white-space: nowrap }
+.plot > .axis > span:nth-child(2) { white-space: normal; text-align: center; text-wrap: balance }
 .scale { grid-area: 1 / 2; display: grid; grid-template-rows: repeat(3, 1fr); font-size: 11px; color: var(--muted); text-align: right }
 .scale span { margin-top: -.7em }
 .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-s); padding-top: 9px; gap: 6px }
@@ -663,6 +665,8 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .traffic .section-title small { display: none }
   .legend { gap: 10px }
   .legend > span { gap: 5px }
+  .legend:has(> span:nth-child(3)) { display: grid; grid-template-columns: repeat(2, 1fr); row-gap: 4px }
+  .legend:has(> span:nth-child(3)) > span:first-child { grid-column: 1 / -1 }
 }
 @media (max-width: 365px) {
   .meter { display: none }
