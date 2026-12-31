@@ -34,7 +34,7 @@ pub use report::{
     Code, Committed, Held, Report, Setting, SettingState, State, Stopped, Update, Waiting, Why,
     list, one_line,
 };
-pub use scope::{MANIFEST, Pending, SKILL_FILE, Scope, ScopeError};
+pub use scope::{MANIFEST, Pending, QUIET, SKILL_FILE, Scope, ScopeError};
 pub use source::{
     Advanced, Checkout, Combined, Distance, History, Incoming, LocalChange, PlansSync, Published,
     Revision, ShareCommit, SyncSource, TreeFile,

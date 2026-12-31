@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use rig_config::{Call, CallKind, Choice, Config, Os, Plan, Reference, Rig, facts, user};
@@ -8,7 +8,8 @@ use rig_native::links::{self, Action, own_paths};
 use rig_native::records::{StateError, StateFolder};
 use rig_native::{if_there, joined};
 use rig_state::{
-    AgentSkills, Hold, Moment, SkillPlan, SkillRecords, State, Verdict, load, skill_records,
+    AgentSkills, Hold, Moment, Replaced, SkillPlan, SkillRecords, State, Verdict, load,
+    skill_records,
 };
 use rig_sync::{Pending, Scope, Survey, SurveyError, Surveyed, Why, config_ahead, pending};
 use rig_tools::{LOCAL, LoadError, Place, Tools, Values, profile_header};
@@ -108,7 +109,15 @@ where
     }
     let newer = pin.newer().map(ToString::to_string);
     let scheduled = !problems.is_empty() || !managers.is_empty();
-    let Decided { choice, files, skills } = config;
+    let Decided { choice, files, skills, replaced } = config;
+    let mut apply = Apply::new(state.apply.as_ref(), repo, home);
+    // What is there now counts, and not what the last apply met.
+    let in_place = own_paths(&state.links);
+    apply.in_the_way.retain(|path| {
+        !in_place.contains(path) && !replaced.iter().any(|(replaced, _)| replaced == path)
+    });
+    let needs_a_person = replaced.into_iter().filter(|(_, needs_a_person)| *needs_a_person);
+    apply.in_the_way.extend(needs_a_person.map(|(path, _)| path));
     Ok(Facts {
         machine: Machine {
             name: request.hostname.into(),
@@ -133,7 +142,7 @@ where
             }),
             Err(error) => Some(Rollback::Unreadable { error: error.to_string() }),
         },
-        apply: Apply::new(state.apply.as_ref(), repo, home),
+        apply,
         files: Files(files),
         skills: Skills(skills),
         upgrade: Upgrade::new(state.upgrade.as_ref(), scheduled),
@@ -247,6 +256,9 @@ struct Decided {
     choice: Result<Option<Choice>, String>,
     files: Result<Vec<FileDifference>, String>,
     skills: Result<Vec<Agent>, String>,
+    /// The links that something real took the place of, and whether a person has to look: sync takes back
+    /// the others.
+    replaced: Vec<(PathBuf, bool)>,
 }
 
 impl Decided {
@@ -264,7 +276,21 @@ impl Decided {
                 )
             }
         };
-        Self { choice, files, skills }
+        let Place { home, repo, .. } = request.place;
+        let chosen = choice.as_ref().ok().and_then(Option::as_ref);
+        let plan = chosen.and_then(|choice| config.plan(&choice.profile, request.os).ok());
+        let links = state.replaced_links(&repo.path);
+        let scope = if links.is_empty() { None } else { scope(config, &repo.path).ok() };
+        let shares = plan.zip(scope);
+        let replaced = links.into_iter().map(|link| {
+            let is_file = matches!(link.how, Replaced::Same | Replaced::Newer);
+            let is_shared = shares
+                .as_ref()
+                .is_some_and(|(plan, scope)| link.is_shared(plan, scope, home, &repo.path));
+            (links::clean(&link.record.path), !(is_file && is_shared))
+        });
+        let replaced = replaced.collect();
+        Self { choice, files, skills, replaced }
     }
 }
 

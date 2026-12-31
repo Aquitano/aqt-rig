@@ -42,6 +42,8 @@ Before its first write into a file the owner already had, apply copies the file 
 
 When apply reports a path as in the way (a link into another folder, a real file or a real folder, or at a skill's path any link aqt-rig did not record, also one that points nowhere or into the repo, except one to the skill of its own name in the shared skills folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` or `aqt-rig init` asks at a terminal, or by running `aqt-rig init --replace-in-the-way`, which replaces without asking. Each moves real files and folders aside to a `.pre-aqt-rig` path. Without a terminal and without that flag, `init` keeps what is in the way, as apply does. For a generated file, the report says what a yes would do with the content the link points to.
 
+Many apps save by putting a new file in place of the old one, which replaces a link aqt-rig made. `status` then names the path as in the way. For a link with `sync: true`, sync takes the app's file into the repo by itself. When the repo's file may have changed too, it keeps both and says so: show the owner both files. Once the repo's file holds what the owner wants and the app's file holds the same, the next sync links it again.
+
 ## Steps and undo
 
 `m.step(name, { env, check, run, undo })` runs `run` when `check` fails. A step that installs something keeps it when its line goes, unless it has an `undo`:

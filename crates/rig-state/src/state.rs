@@ -58,6 +58,8 @@ pub struct State {
     pub unchanged: BTreeMap<String, String>,
     /// The steps with an undo that ran here, in the order they first ran.
     pub installed: Vec<InstalledStep>,
+    /// By the path of a link to a file, the hash of what it led to when it was last in place.
+    pub linked: BTreeMap<String, String>,
     /// The file as it was read. A part that still reads the same is saved from here.
     raw: Map<String, Value>,
 }
@@ -102,6 +104,7 @@ impl State {
             extensions: parts.read("extensions")?,
             unchanged: parts.read("unchanged")?.unwrap_or_default(),
             installed: parts.read("installed")?.unwrap_or_default(),
+            linked: parts.read("linked")?.unwrap_or_default(),
             raw: parts.raw,
         })
     }
@@ -117,6 +120,7 @@ impl State {
         parts.write("extensions", self.extensions)?;
         parts.write("unchanged", Some(self.unchanged).filter(|hashes| !hashes.is_empty()))?;
         parts.write("installed", Some(self.installed).filter(|steps| !steps.is_empty()))?;
+        parts.write("linked", Some(self.linked).filter(|hashes| !hashes.is_empty()))?;
         Ok(records::State { links: self.links, skill_links: self.skill_links, other: parts.raw })
     }
 }

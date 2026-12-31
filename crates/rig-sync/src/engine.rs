@@ -73,6 +73,11 @@ pub enum SharedChange {
 pub trait Host {
     /// Reads what the config says about skills and marks.
     fn scope(&mut self) -> Result<Scope, Stopped>;
+    /// Brings changes that apps saved beside a marked file into the repo, before sync looks for what
+    /// to commit. It comes after [`Host::scope`].
+    fn take_back(&mut self, _: &Scope) -> Result<(), Stopped> {
+        Ok(())
+    }
     /// Whether this release may use the repo at a revision with this `rig.yaml`.
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped>;
     /// Makes the machine match the checkout, which is now at `revision`, and returns the shared
@@ -120,6 +125,8 @@ impl<S: SyncSource> Files for S {
 
 /// What a run got done, in the order it happens. What stopped it is in its [`Report`].
 pub enum Step<'a> {
+    /// The commits of this run are made, or one of them failed or was interrupted.
+    PastCommits,
     /// These wait, by the skills and marks of the scope.
     Waits(&'a [Waiting], &'a Scope),
     /// These are ready, but the first revision of a repo is the owner's.
@@ -194,6 +201,10 @@ impl<H: Host, S: SyncSource> Host for Previewed<'_, H, S> {
         self.host.scope()
     }
 
+    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
+        self.host.take_back(scope)
+    }
+
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped> {
         self.host.accepts(rig_yaml)
     }
@@ -227,7 +238,10 @@ impl<S: SyncSource, H: Host> Run<'_, S, H> {
         };
         self.report.local_only = remote.is_none();
         let scope = self.steps.host(H::scope)?;
-        let head = self.commit(&scope, head)?;
+        self.steps.host(|host| host.take_back(&scope))?;
+        let committed = self.commit(&scope, head);
+        self.steps.tell(Step::PastCommits);
+        let head = committed?;
         if remote.is_none() {
             self.steps.tell(Step::StaysLocal);
         }

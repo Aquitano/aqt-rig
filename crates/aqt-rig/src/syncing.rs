@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 
-use rig_apply::{Extent, Report, Stopped as ApplyStopped, is_held_by_pin};
+use rig_apply::{
+    Extent, Report, SafeCopy, Stopped as ApplyStopped, TakeBack, TakenBack, is_held_by_pin,
+};
 use rig_config::{
     Config, ConfigError, Literal, Machine as Remembered, Pin, PinCheck, Preference, Release, Rig,
     preference_file,
 };
 use rig_files::{AppChanged, SettingsError};
 use rig_native::doc::Value;
-use rig_state::{Remembered as Saved, WantedRelease, load};
+use rig_state::{Remembered as Saved, State as Kept, WantedRelease, load, update};
 use rig_status::held_text;
 use rig_sync::{
     Checkout, Code, Git, Host, Outgoing, PlansSync, RepoPath, Revision, RevisionView, Scope,
@@ -33,6 +35,8 @@ pub struct Syncing<'s, 'm> {
     pub dry_run: bool,
     /// What `rig.ts` gave at the start, for a run that does not move the checkout.
     config: Option<Config>,
+    /// The files that apps saved in place of a link, until a commit has them or the run is over.
+    taken: Vec<(String, RepoPath, SafeCopy)>,
     /// A dry run planned a revision of its own.
     has_planned: bool,
     /// The release this checkout has to run, while this one is held back for it.
@@ -64,6 +68,7 @@ impl<'s, 'm> Syncing<'s, 'm> {
             git,
             dry_run,
             config: None,
+            taken: Vec::new(),
             has_planned: false,
             wanted: None,
             newer: None,
@@ -111,6 +116,37 @@ impl<'s, 'm> Syncing<'s, 'm> {
         };
         let pinned = self.git.read(&head, &rig_config::RIG_FILE.into()).ok().flatten();
         pinned.is_some_and(|data| Rig::parse(&data).0.pin == self.rig.pin)
+    }
+
+    /// Lets go of the copies whose content the last commit has. An update from the remote may replace
+    /// the repo's file, so the others stay.
+    fn settle_committed(&mut self) {
+        if self.taken.is_empty() {
+            return;
+        }
+        let head = self.git.head().ok().flatten();
+        for (target, source, copy) in std::mem::take(&mut self.taken) {
+            let stores = |head| self.git.stores(head, &source, copy.content()).unwrap_or(false);
+            if !head.as_ref().is_some_and(stores) {
+                self.taken.push((target, source, copy));
+            } else if let Err(error) = copy.remove() {
+                self.session.screen.warn("link", format!("{target}: {error}"));
+            }
+        }
+    }
+
+    /// Lets go of the other copies once the run is over, and names those that hold the only version.
+    pub fn settle_rest(&mut self) {
+        for (target, source, copy) in std::mem::take(&mut self.taken) {
+            let screen = &mut self.session.screen;
+            match copy.settle() {
+                Ok(None) => {}
+                Ok(Some(copy)) => {
+                    tell_taken(screen, &target, &source, &TakenBack::Copied(copy), false);
+                }
+                Err(error) => screen.warn("link", format!("{target}: {error}")),
+            }
+        }
     }
 
     /// Applies when something changed or the last apply left something open, and otherwise only puts
@@ -237,6 +273,52 @@ impl Host for Syncing<'_, '_> {
         Scope::read(self.repo(), shared.skill_folders, shared.marks).map_err(|error| failed(&error))
     }
 
+    fn take_back(&mut self, scope: &Scope) -> Result<(), Stopped> {
+        let folder = self.session.state();
+        if !self.dry_run {
+            update(&folder, Kept::note_linked).map_err(|error| failed(&error))?;
+        }
+        let state = load(&folder).map_err(|error| failed(&error))?;
+        // The records say what this machine links only while the last apply was of this commit.
+        let head = self.git.head().map_err(|error| failed(&error))?;
+        let last = state.apply.as_ref().and_then(Saved::read);
+        let is_current = last.is_some_and(|last| {
+            last.head == head && last.error.is_none() && last.held_back.is_empty()
+        });
+        if !is_current || state.replaced_links(&self.place.repo.path).is_empty() {
+            return Ok(());
+        }
+        let os = self.session.os();
+        let plan = self.config.as_ref().and_then(|config| {
+            let choice = config.choose_profile(&self.remembered, os).ok()??;
+            config.plan(&choice.profile, os).ok()
+        });
+        // The apply says why there is no plan.
+        let Some(plan) = plan else { return Ok(()) };
+        let changes = self.git.local_changes().map_err(|error| failed(&error))?;
+        let take = TakeBack {
+            place: &self.place,
+            plan: &plan,
+            scope,
+            is_draft: &|path| changes.iter().any(|change| change.path == *path),
+            is_hidden: &|path, content| match &head {
+                Some(head) => {
+                    self.git.hides(head, path, content).map_err(|error| error.to_string())
+                }
+                None => Ok(false),
+            },
+            now: self.session.now().time(),
+            is_preview: self.dry_run,
+        };
+        for (target, source, became) in take.run(&state) {
+            tell_taken(&mut self.session.screen, &target, &source, &became, self.dry_run);
+            if let TakenBack::Taken(Some(copy)) | TakenBack::LinkedAgain(Some(copy)) = became {
+                self.taken.push((target, source, copy));
+            }
+        }
+        Ok(())
+    }
+
     fn accepts(&mut self, rig_yaml: Option<&[u8]>) -> Result<(), Stopped> {
         // Apply reports the other problems, since the pinned release may know keys this one does not.
         let pin: Option<Pin> = rig_yaml.and_then(|data| Rig::parse(data).0.pin);
@@ -271,6 +353,9 @@ impl Host for Syncing<'_, '_> {
                 self.session.ensure_hook(&repo);
             }
             return;
+        }
+        if let Step::PastCommits = step {
+            return self.settle_committed();
         }
         self.has_planned |= self.dry_run && matches!(step, Step::Recorded(_));
         tell(&mut self.session.screen, step, self.dry_run);
@@ -318,6 +403,38 @@ fn commits(n: usize) -> String {
     if n == 1 { "1 commit".into() } else { format!("{n} commits") }
 }
 
+fn tell_taken(
+    screen: &mut Screen,
+    target: &str,
+    source: &RepoPath,
+    became: &TakenBack,
+    dry_run: bool,
+) {
+    let was = format!("{target}: an app replaced the link with a file of its own");
+    match became {
+        TakenBack::Taken(_) if dry_run => screen.ok("link", format!("{was}; would be copied to {source}, linked again and committed, which the rest of this preview leaves out")),
+        TakenBack::Taken(_) => {
+            screen.ok("link", format!("{was}; copied to {source} and linked again"));
+        }
+        TakenBack::LinkedAgain(_) => {
+            let linked = if dry_run { "would be linked again" } else { "linked again" };
+            screen.ok("link", format!("{was} that holds what {source} does; {linked}"));
+        }
+        TakenBack::Waits => {
+            let why = "it or the repo's file changed a moment ago, so a later sync takes it";
+            screen.info("link", format!("{was}; {why}"));
+        }
+        TakenBack::Diverged => screen.warn("link", format!("{was}, and {source} may have changed since; both are kept. To keep the app's, copy it over {source}, and the next sync links it again")),
+        TakenBack::Hidden => screen.warn("link", format!("{was}, and a filter of git hides what it changed in {source}, so no commit can share it; both are kept")),
+        TakenBack::NoFile => screen.warn("link", format!("{target}: something that is no single file replaced the link, and both are kept; merge it into {source}, move it away, and run aqt-rig apply")),
+        TakenBack::Copied(copy) => {
+            let copy = copy.display();
+            screen.warn("link", format!("{was}, and {source} changed before a commit had that; the app's version is in {copy}"));
+        }
+        TakenBack::Failed(why) => screen.warn("link", format!("{was}, which stays: {why}")),
+    }
+}
+
 fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {
     match step {
         Step::Waits(waiting, scope) => screen.info("waiting", counted(waiting, scope)),
@@ -340,7 +457,7 @@ fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {
             let did = if dry_run { "would" } else { "did a" };
             screen.ok("update", format!("{did} {how}, {} incoming", commits(incoming)));
         }
-        Step::Arrived => {}
+        Step::Arrived | Step::PastCommits => {}
         Step::Held(n, files) => screen.warn("held", format!("{} not pushed: they change files outside own skills ({}); push them yourself", commits(n), list(files))),
         Step::Published(outgoing) => {
             let did = if dry_run { "would push" } else { "pushed" };

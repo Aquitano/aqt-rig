@@ -675,6 +675,7 @@ impl Run<'_> {
             }
             if let Some(links) = links {
                 state.links = links;
+                state.note_linked();
                 self.steps.put(state);
             }
             self.skills.put(state);

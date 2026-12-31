@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use super::mode::Mode;
 use super::{Git, GitError, Result, With, fields, line, literal, os_name};
 use crate::path::RepoPath;
-use crate::source::Revision;
+use crate::source::{Revision, SyncSource};
 
 /// Whether `id` is the blob that holds these bytes as they are, without a filter.
 pub fn is_unfiltered_blob(bytes: &[u8], id: &str) -> bool {
@@ -330,6 +330,23 @@ impl<M: Mode> Git<M> {
         let with = With { input: Input::Bytes(bytes.into()), ..With::default() };
         let stored = self.run_with(["hash-object".into(), "--stdin".into(), named], &with)?;
         Ok(line(&stored) == blob.as_bytes())
+    }
+
+    /// Whether the file that a commit holds at `path` is what git would store for `bytes`.
+    pub fn stores(&self, at: &Revision, path: &RepoPath, bytes: &[u8]) -> Result<bool> {
+        let blob = self.committed(at.as_str(), std::slice::from_ref(path))?.remove(path).flatten();
+        blob.map_or(Ok(false), |blob| self.is_blob(path, bytes, &blob))
+    }
+
+    /// Whether `bytes` differ from the file of a commit in a way that a filter keeps from git. No commit
+    /// can hold them then, and an update replaces them.
+    pub fn hides(&self, at: &Revision, path: &RepoPath, bytes: &[u8]) -> Result<bool> {
+        if !self.stores(at, path, bytes)? || self.read(at, path)?.is_some_and(|raw| raw == bytes) {
+            return Ok(false);
+        }
+        let object = os_name(&[at.as_str().as_bytes(), b":", path.as_bytes()].concat());
+        let written = self.run([OsString::from("cat-file"), "--filters".into(), object])?;
+        Ok(written != bytes)
     }
 
     /// The blobs git would make of files on disk, filters included.
