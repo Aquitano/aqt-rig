@@ -3,6 +3,7 @@
 #![allow(non_snake_case, reason = "Keep the original Test_sNN scenario names")]
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -1366,38 +1367,43 @@ fn Test_s87_skipped_file_of_a_skill() {
     assert_eq!(m.read(SKILL), "only here");
 }
 
-/// The fake Bun and scheduler come first on the tool path, and the fake CLI is where its download goes.
+/// Stands in for the executable of a TurnStash release, and is where its download goes.
 #[test]
 fn Test_s93_turnstash_module() {
     let m = Machine::single("");
-    let script = |name: &str, text: &str| {
-        let path = m.home.join(".local/bin").join(name);
-        write(&path, &format!("#!/bin/sh\n{text}\n"));
+    let (file, config) = if cfg!(windows) {
+        ("turnstash.exe", "AppData/Roaming/aqt-turnstash")
+    } else {
+        ("turnstash", ".config/aqt-turnstash")
+    };
+    let folder = m.home.join(".local/share/turnstash");
+    let scheduled = m.home.join("scheduled");
+    let release = |version: &str| {
+        let program = format!(
+            r#"#!/bin/sh
+# {version}
+[ -f "$HOME/{config}/config.json" ] || {{ echo 'run turnstash connect' >&2; exit 1; }}
+case "$*" in
+"schedule status") [ -f "$HOME/scheduled" ] ;;
+"schedule install --every 15m") echo > "$HOME/scheduled" ;;
+"schedule uninstall") rm "$HOME/scheduled" ;;
+*) exit 9 ;;
+esac
+"#
+        );
+        let path = folder.join(version).join(file);
+        write(&path, &program);
         #[cfg(unix)]
         fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    };
-    let connection =
-        if cfg!(windows) { "AppData/Roaming/aqt-turnstash" } else { ".config/aqt-turnstash" };
-    script(
-        "bun",
-        &format!(
-            r#"case "$*" in
-"-p process.execPath") echo "$HOME/.local/bin/bun" ;;
-*"turnstash.js schedule install --every 15m") echo "$1" > "$HOME/{connection}/config.json.schedule.js"; echo > "$HOME/scheduled" ;;
-*"turnstash.js schedule uninstall") rm "$HOME/scheduled" "$HOME/{connection}/config.json.schedule.js" ;;
-*) exit 9 ;;
-esac"#
-        ),
-    );
-    for name in ["systemctl", "launchctl", "schtasks"] {
-        script(name, r#"[ -f "$HOME/scheduled" ] && echo "<Enabled>true</Enabled>""#);
-    }
-    let folder = m.home.join(".local/share/turnstash");
-    let scheduled = || m.home.join("scheduled").exists();
-    let release = |version: &str| {
-        write(&folder.join(version).join("turnstash.js"), "");
-        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        m.put("lib/turnstash/release.ts", &format!(r#"export const release = {{ version: "{version}", url: "https://example.org/turnstash.js", sha256: "{empty}" }};"#));
+        let digest = rig_native::hex(&Sha256::digest(&program));
+        m.put(
+            "lib/turnstash/release.ts",
+            &format!(
+                r#"const sha256 = {{}};
+for (const os of ["linux", "darwin", "windows"]) for (const cpu of ["x64", "arm64"]) sha256[`${{os}}-${{cpu}}`] = "{digest}";
+export const release = {{ version: "{version}", sha256 }};"#
+            ),
+        );
         m.commit();
     };
     m.expect(&["module", "add", "turnstash"], 0);
@@ -1408,32 +1414,31 @@ esac"#
 
     let out = m.run(&["apply"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("turnstash connect"), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("run turnstash connect"), "{out:?}");
     let status: Value = serde_json::from_str(&m.expect(&["status", "--json"], 0)).unwrap();
     assert_eq!(status["apply"]["failed"], json!(["turnstash-sync"]));
-    assert_eq!(m.live(".config/aqt-turnstash/read-token"), "read");
+    assert_eq!(m.live(&format!("{config}/read-token")), "read");
     assert!(m.home.join(".claude/skills/turnstash/SKILL.md").is_file());
 
     // The owner ran turnstash connect, and the timer does the rest.
-    write(&m.home.join(connection).join("config.json"), "{}");
+    write(&m.home.join(config).join("config.json"), "{}");
     m.sync();
-    assert!(scheduled());
-    fs::remove_file(m.home.join("scheduled")).unwrap();
+    assert!(scheduled.exists());
+    fs::remove_file(&scheduled).unwrap();
     m.apply();
-    assert!(scheduled());
+    assert!(scheduled.exists());
 
     release("1.1.0");
     m.sync();
-    assert!(m.live(&format!("{connection}/config.json.schedule.js")).contains("1.1.0"));
+    assert!(m.live(&format!(".local/bin/{file}")).contains("# 1.1.0"));
     assert!(!folder.join("1.0.0").exists());
 
     m.declare("");
     m.commit();
     m.apply();
-    assert!(!scheduled());
-    for gone in [".local/bin/turnstash", ".local/share/turnstash/1.1.0", ".claude/skills/turnstash"]
-    {
+    assert!(!scheduled.exists() && !folder.exists());
+    for gone in [&format!(".local/bin/{file}"), ".claude/skills/turnstash"] {
         assert!(!m.home.join(gone).exists(), "{gone}");
     }
-    assert_eq!(m.live(&format!("{connection}/config.json")), "{}");
+    assert_eq!(m.live(&format!("{config}/config.json")), "{}");
 }

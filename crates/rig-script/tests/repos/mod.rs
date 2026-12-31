@@ -42,6 +42,20 @@ pub fn module_repo(root: &Path) {
         format!("export const release = {{\n  {},\n}} as const;\n", assets.join(",\n  ")),
     )
     .unwrap();
+    let digests: Vec<_> = ["linux", "darwin", "windows"]
+        .iter()
+        .flat_map(|os| {
+            ["x64", "arm64"].map(|cpu| format!("\"{os}-{cpu}\": \"{}\"", "aB".repeat(32)))
+        })
+        .collect();
+    std::fs::write(
+        root.join("lib/turnstash/release.ts"),
+        format!(
+            "export const release = {{ version: \"1.0.0\", sha256: {{ {} }} }} as const;\n",
+            digests.join(", ")
+        ),
+    )
+    .unwrap();
     std::fs::write(
         root.join("rig.ts"),
         r#"import { env, fmt, local, profile, rig, sync, type Machine } from "aqt-rig";
