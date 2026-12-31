@@ -306,8 +306,9 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 /* Hairlines between the figures come from the gap, so any number of columns gets them. */
 .facts, .vitals { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--line) }
 .facts { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-.facts.job-facts { grid-template-columns: minmax(0, 1.9fr) repeat(3, minmax(0, 1fr)) }
+.facts.job-facts { grid-template-columns: minmax(0, 1.9fr) repeat(3, 1fr) }
 .facts > div { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; background: var(--surface); font-size: var(--fs-s); color: var(--muted) }
+.job-facts > div { display: grid; grid-row: span 3; grid-template-rows: subgrid }
 .facts strong { display: flex; align-items: center; min-height: 26px; font-size: 16px; overflow-wrap: anywhere }
 .facts strong:is([class=""], [class=muted]) { color: var(--text) }
 .facts + .detail { border-top: 0; margin-top: 6px }
@@ -632,7 +633,7 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .sheet-body .detail { grid-template-columns: 96px minmax(0, 1fr); gap: 12px }
   .sheet > footer { padding: 10px 16px }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .facts.job-facts { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .facts.job-facts { grid-template-columns: 1fr 1.3fr 1.3fr }
   .job-facts > :first-child { grid-column: 1 / -1 }
   .facts.job-facts > div { padding-inline: 12px 6px }
   .vitals > div { padding: 12px }

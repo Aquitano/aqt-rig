@@ -304,7 +304,7 @@ function Queue({
         </p>
       )}
       <div className="forge-find">
-        <Search label="Filter jobs" placeholder="Filter by job, commit, machine or state" value={match} onChange={setMatch} />
+        <Search label="Filter jobs" placeholder="Job, commit, machine or state" value={match} onChange={setMatch} />
         {(sorted || match) && hasNextPage && <small role="status">{deeper ? "Reading older jobs…" : `Covers the newest ${loaded.length} jobs`}</small>}
       </div>
       <Jobs
