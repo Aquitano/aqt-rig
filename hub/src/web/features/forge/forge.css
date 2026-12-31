@@ -12,7 +12,7 @@
 @media (min-width: 761px) { .jobs { table-layout: fixed } }
 .forge-states { margin-left: -9px; scrollbar-width: none }
 .forge-states button { font-size: var(--fs); line-height: 18px; padding: 5px 9px; border-radius: 6px; color: var(--muted); font-weight: 500 }
-.forge-states button:hover { background: var(--hover); color: var(--text) }
+@media (hover: hover) and (pointer: fine) { .forge-states button:hover { background: var(--hover); color: var(--text) } }
 .forge-states button[aria-pressed=true] { background: var(--current); color: var(--text) }
 .forge-states small { font-size: var(--fs-s); color: inherit; margin-left: 3px }
 .forge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px }

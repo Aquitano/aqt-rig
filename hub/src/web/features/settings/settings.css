@@ -29,7 +29,7 @@
 .setting-text { flex: 1; min-width: 0 }
 .setting-text strong { display: block; margin: 0; font-size: var(--fs); font-weight: 550; overflow-wrap: anywhere }
 .setting-text strong button { font-weight: inherit }
-.setting-text strong button:hover { text-decoration: underline; text-underline-offset: 3px }
+@media (hover: hover) and (pointer: fine) { .setting-text strong button:hover { text-decoration: underline; text-underline-offset: 3px } }
 .setting-text p { margin-top: 1px; font-size: var(--fs-s) }
 .setting-text .dot { width: 6px; height: 6px; margin-right: 3px; vertical-align: 1px }
 .setting-more { margin: 10px 0 4px; padding-left: 34px }
@@ -40,7 +40,7 @@
 .themes label { display: grid; gap: 9px; cursor: pointer; color: var(--muted); font-weight: 500; text-align: center }
 .themes label:has(:checked) { color: var(--text) }
 .themes svg { display: block; width: 100%; height: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--track); transition: box-shadow .14s ease }
-.themes label:hover svg { box-shadow: 0 0 0 1px var(--muted) }
+@media (hover: hover) and (pointer: fine) { .themes label:hover svg { box-shadow: 0 0 0 1px var(--muted) } }
 .themes label:has(:checked) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue) }
 .themes label:has(:focus-visible) svg { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue), 0 0 0 7px color-mix(in srgb, var(--blue) 35%, transparent) }
 @media (max-width: 540px) {

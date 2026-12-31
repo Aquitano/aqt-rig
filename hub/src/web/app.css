@@ -116,13 +116,16 @@ code, pre { font: var(--fs-s)/1.55 var(--mono); overflow-wrap: anywhere; white-s
 .inline { gap: 7px }
 .section-title { justify-content: space-between; gap: 16px }
 .icon-btn { display: grid; place-items: center; color: var(--muted); width: 28px; height: 28px; border-radius: 6px }
-.icon-btn:hover { background: var(--current); color: var(--text) }
 /* A press answers at once and releases quickly. Colours ease so a hover does not flash. */
 .action, .icon-btn, .tabs button {
-  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease, filter 140ms ease;
+  transition: transform 100ms var(--ease-out), background-color 140ms ease, color 140ms ease, filter 140ms ease;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.action, .icon-btn, .tabs button):not(:disabled):active { transform: scale(.97) }
+  :is(.action, .icon-btn, .tabs button):not(:disabled, [aria-disabled=true], :focus-visible):active { transform: scale(.97); transition-duration: 160ms }
+}
+@media (pointer: coarse) {
+  :is(.action, .icon-btn, .tabs button, .chip):not(:disabled, [aria-disabled=true]):active { opacity: .8 }
+  :is(.link-row, .services button, .issue, .fleet-cards button, .row, .queues a, .run):active { background: var(--hover) }
 }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .mark { flex-shrink: 0; color: var(--blue) }
@@ -139,7 +142,6 @@ nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .readout b { font-size: 28px; font-weight: 600; letter-spacing: -.035em }
 .readout b:not([class]) { color: var(--text) }
 button.metric:focus-visible { border-radius: 6px; outline-offset: 5px }
-button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .meter { display: flex; gap: 3px; height: 22px; margin-left: auto; align-self: center }
 .meter i { width: 6px; background: var(--meter); border-radius: 1px }
 .meter i.filled { background: var(--bar-green) }
@@ -195,7 +197,6 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .section-title > a.blue { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; font-size: var(--fs) }
 .fleet-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr)); gap: 12px }
 .fleet-cards button { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; transition: background-color .12s ease, border-color .12s ease }
-.fleet-cards button:hover { border-color: var(--track) }
 .card-title { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px }
 .card-title .badge { grid-row: span 2; align-self: start; margin-top: 3px; width: 45px; height: 31px }
 .card-title .badge svg:last-child { width: 21px }
@@ -232,7 +233,13 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .all-clear { display: flex; align-items: center; gap: 9px; margin: 0; padding: 6px 0; font-size: var(--fs) }
 .link-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding-block: 8px; font-size: var(--fs) }
 .link-row > svg:last-child { color: var(--muted); margin-left: auto }
-.link-row:hover, .services button:hover, .issue:hover, .fleet-cards button:hover, .row:hover, .queues a:hover, .run:hover { background: var(--hover) }
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:not(:disabled, [aria-disabled=true]):hover { background: var(--current); color: var(--text) }
+  button.metric:hover :is(.metric-name, b) { color: var(--blue) }
+  .fleet-cards button:hover { border-color: var(--track) }
+  .link-row:hover, .services button:hover, .issue:hover, .fleet-cards button:hover, .row:hover, .queues a:hover, .run:hover, .chip:hover { background: var(--hover) }
+  .row:hover { box-shadow: -8px 0 0 var(--hover), 8px 0 0 var(--hover) }
+}
 progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--meter); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: none }
 progress::-webkit-progress-value { background: var(--fill, var(--bar-blue)); border-radius: inherit }
@@ -377,14 +384,17 @@ dialog.sheet.wide { width: min(900px, 100vw) }
 .detail > strong { text-align: right; font-weight: 400 }
 .action { border-radius: 6px; background: var(--current); font-weight: 550; font-size: var(--fs); line-height: 18px; padding: 5px 11px; display: inline-flex; gap: 7px; align-items: center; justify-content: center; border: 1px solid var(--track); white-space: nowrap }
 .action.primary { background: var(--blue); border-color: var(--blue); color: var(--bg) }
-.action.primary:not(:disabled):hover { filter: brightness(1.09); color: var(--bg) }
-.action:not(.primary, .danger, :disabled):hover { background: var(--track) }
 /* For an action every row of a list repeats, so the names stay the loudest thing in it. */
 .action.plain { background: none; border-color: transparent; color: var(--muted) }
-.action.plain:hover { color: var(--text) }
 .action.danger { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: color-mix(in srgb, var(--red) 34%, transparent); color: var(--red) }
 .light .action.danger { background: color-mix(in srgb, var(--red) 6%, transparent) }
-.action.danger:not(:disabled):hover { background: color-mix(in srgb, var(--red) 22%, transparent) }
+@media (hover: hover) and (pointer: fine) {
+  .action.primary:not(:disabled, [aria-disabled=true]):hover { filter: brightness(1.09); color: var(--bg) }
+  .action:not(.primary, .danger, :disabled, [aria-disabled=true]):hover { background: var(--track) }
+  .action.plain:not(:disabled, [aria-disabled=true]):hover { color: var(--text) }
+  .action.danger:not(:disabled, [aria-disabled=true]):hover { background: color-mix(in srgb, var(--red) 22%, transparent) }
+  .action.action[data-asked]:not(:disabled, [aria-disabled=true]):hover { background: color-mix(in srgb, var(--amber) 30%, var(--surface)); color: var(--text) }
+}
 input[type=radio]:not(.tw\:sr-only) { appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--muted); border-radius: 50% }
 input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
 @media (pointer: coarse) { .action kbd { display: none } }
@@ -392,7 +402,6 @@ input[type=radio]:not(.tw\:sr-only):checked { border: 5px solid var(--blue) }
 .modal-body form > .actions { position: sticky; bottom: 0; margin: 8px calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 12px var(--pad); background: var(--surface); border-top: 1px solid var(--line) }
 /* The confirmation of a button that asks. The mouse still lies on it, so it must read well there. */
 .action.action[data-asked]:not(:disabled) { filter: none; background: color-mix(in srgb, var(--amber) 22%, var(--surface)); border-color: var(--amber); color: var(--text) }
-.action.action[data-asked]:not(:disabled):hover { background: color-mix(in srgb, var(--amber) 30%, var(--surface)); color: var(--text) }
 .actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px }
 .badge, .sigil { display: inline-grid; place-items: center; flex-shrink: 0 }
 .sigil { width: 20px; height: 20px }
@@ -414,7 +423,6 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 /* The entry whose panel is open. A row has its text at the edge, so there the mark lies beside it. */
 [data-opens]:not(tr) { box-shadow: inset 3px 0 0 var(--marked, transparent) }
 tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transparent) }
-.row:hover { box-shadow: -8px 0 0 var(--hover), 8px 0 0 var(--hover) }
 /* The ring goes round the whole row, as on Overview, because the whole row is one link. */
 .row:has(td:first-child button:focus-visible) { outline: 2px solid var(--blue); outline-offset: 5px; border-radius: 4px }
 :is(.grid-scroll, .records-scroll) { margin-inline: -8px; padding: 0 8px 6px }
@@ -457,7 +465,6 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em }
 .wordmark .mark { width: 22px; height: 22px }
 .find { display: flex; flex: none; align-items: center; gap: 9px; height: 30px; padding: 0 7px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: var(--fs) }
-.find:hover { background: var(--current) }
 .toast { position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0; padding: 9px 14px; border: 1px solid var(--track); width: max-content; max-width: 90vw; border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs); box-shadow: 0 8px 24px #0004 }
 .toast div { display: flex; align-items: center }
 .toast div + div { margin-top: 6px }
@@ -497,16 +504,18 @@ body:has(dialog.sheet[open]) .toast { bottom: 84px }
 .shortcuts > div { display: flex; align-items: center; min-height: 34px; border-top: 1px solid var(--line); font-size: var(--fs) }
 .shortcuts dd { display: flex; gap: 4px; margin: 0 0 0 auto }
 .sort { text-align: inherit; vertical-align: middle; display: inline-flex; align-items: center; gap: 4px }
-[aria-sort] .sort { color: var(--text) }
+[aria-sort] .sort, .sort:focus-visible { color: var(--text) }
 /* In place of the column heads where a table is a list. */
 @media (min-width: 761px) { .sort-by { display: none } }
 th:not([aria-sort]) .sort svg { opacity: .6; transition: opacity .12s ease }
-.sort:is(:hover, :focus-visible) { color: var(--text) }
-.sort:is(:hover, :focus-visible) svg { opacity: 1 !important }
+.sort:focus-visible svg { opacity: 1 !important }
+@media (hover: hover) and (pointer: fine) {
+  .sort:hover { color: var(--text) }
+  .sort:hover svg { opacity: 1 !important }
+}
 /* The arrow stands on the inner side, so the labels keep the line of their column. */
 :is(.numeric, th:last-child, .machines table:not([data-mode="Resources"]) th:not(:first-child)) .sort { flex-direction: row-reverse }
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: var(--fs-s); white-space: nowrap }
-.chip:hover { background: var(--hover) }
 .chip[aria-pressed=true] { background: color-mix(in srgb, var(--blue) 16%, transparent); border-color: color-mix(in srgb, var(--blue) 50%, transparent); color: var(--blue) }
 .chip[aria-pressed=true] small { color: inherit }
 .primary kbd { margin-left: 4px; color: inherit; border-color: color-mix(in srgb, currentColor 40%, transparent) }
@@ -518,7 +527,11 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
 @media (min-width: 1001px) {
   :is(.sidebar nav, .settings > nav) :is(a, button) { display: flex; align-items: center; gap: 9px; min-height: 29px; padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: var(--fs); font-weight: 500 }
   :is(.sidebar nav, .settings > nav) :is(a, button) svg { width: 15px; height: 15px; opacity: .8 }
-  :is(.sidebar nav, .settings > nav) :is(a, button):hover { background: var(--hover); color: var(--text) }
+  @media (hover: hover) and (pointer: fine) {
+    .find:hover { background: var(--current) }
+    :is(.sidebar nav, .settings > nav) :is(a, button):hover { background: var(--hover); color: var(--text) }
+    .collapsed .sidebar [data-name]:hover::after { content: attr(data-name) / "" }
+  }
   :is(.sidebar nav, .settings > nav) a[aria-current=page] { background: var(--current); color: var(--text) }
   .app.collapsed { --side: 52px }
   .collapsed .sidebar { padding-inline: 8px }
@@ -530,9 +543,10 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
   .collapsed .sidebar h2 + a::before { content: ""; position: absolute; inset: -8px 6px auto; border-top: 1px solid var(--line) }
   .collapsed .sidebar .count { position: absolute; top: 0; right: -6px; min-width: 17px; margin: 0; font-size: 10px; line-height: 12px }
   /* The name beside the icon. It is fixed, so a sidebar that scrolls in a low window does not cut it. */
-  .collapsed .sidebar [data-name]:is(:hover, :focus-visible) { anchor-name: --icon; anchor-scope: --icon }
-  .collapsed .sidebar [data-name]:is(:hover, :focus-visible)::after {
-    content: attr(data-name) / ""; position: fixed; position-anchor: --icon; top: anchor(top); left: calc(var(--side) + 2px); z-index: 1; padding: 4px 9px; border: 1px solid var(--track);
+  .collapsed .sidebar [data-name] { anchor-name: --icon; anchor-scope: --icon }
+  .collapsed .sidebar [data-name]:focus-visible::after { content: attr(data-name) / "" }
+  .collapsed .sidebar [data-name]::after {
+    position: fixed; position-anchor: --icon; top: anchor(top); left: calc(var(--side) + 2px); z-index: 1; padding: 4px 9px; border: 1px solid var(--track);
     border-radius: 6px; background: var(--surface); color: var(--text); font-size: var(--fs-s); white-space: nowrap; pointer-events: none;
   }
 }

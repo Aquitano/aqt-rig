@@ -4,7 +4,7 @@
 .agent-legend > span { display: flex; align-items: center; gap: 7px }
 .baseline code { color: var(--text); font-weight: 550 }
 .baseline > button { color: var(--blue); font-weight: 400 }
-.baseline > button:hover { color: var(--text) }
+@media (hover: hover) and (pointer: fine) { .baseline > button:hover { color: var(--text) } }
 .rollout summary { overflow-wrap: anywhere }
 .rollout summary b { color: var(--text) }
 .rollout summary > span:last-child { float: right; margin-left: 16px }
