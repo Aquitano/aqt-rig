@@ -1,0 +1,5 @@
+render/
+out/
+*.mp4
+__pycache__/
+log-*.txt
