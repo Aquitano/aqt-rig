@@ -93,7 +93,11 @@ export function Traces() {
             ),
           },
           { label: "Agent", by: (s) => s.provider, cell: (s) => s.provider },
-          { label: "Machine", by: machines, cell: machines },
+          {
+            label: "Machine",
+            by: machines,
+            cell: (s) => <span className="tw:block tw:truncate" title={machines(s)}>{machines(s)}</span>,
+          },
           { label: "Duration", numeric: true, by: (s) => Date.parse(s.endedAt) - Date.parse(s.startedAt), className: narrowHidden, cell: duration },
           { label: "Requests", numeric: true, by: (s) => s.requestCount, className: narrowHidden, cell: (s) => s.requestCount },
           ...(traffic
@@ -131,7 +135,7 @@ export function Traces() {
       )}
       {selected && (
         <Sheet key={selected.id} shows={selected.id} wide title={selected.projectKey || "Session trace"} about="A session of a coding agent, recorded by Turnstash" close={() => setTraceId(null)}>
-          <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-[760px]:grid-cols-1 tw:max-[760px]:gap-4.5">
+          <div className="session-columns tw:grid tw:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] tw:gap-8 tw:max-md:grid-cols-1 tw:max-md:gap-4.5">
             <section>
               <h3>Session</h3>
               <Detail name="Agent">{selected.provider}</Detail>

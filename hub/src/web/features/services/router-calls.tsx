@@ -4,7 +4,7 @@ import type { Call, Traffic } from "../../../contract";
 import { count } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Detail, Sheet, Tabs } from "../../ui";
-import { Records } from "../records";
+import { narrowHidden, Records } from "../records";
 import { ago, useChoice } from "../shared";
 import { stamp } from "../time";
 import { ms, success, successTone } from "./format";
@@ -122,7 +122,7 @@ export function RouterCalls({ data }: { data: Traffic }) {
           { label: "Provider", by: (call) => call.provider, cell: (call) => call.provider },
           { label: "Result", by: result, className: (call) => (call.failed ? "amber" : "green"), cell: result },
           { label: "Latency", numeric: true, by: (call) => call.ms, cell: (call) => ms(call.ms) },
-          { label: "First token", numeric: true, by: (call) => call.first ?? null, className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
+          { label: "First token", numeric: true, by: (call) => call.first ?? null, className: narrowHidden, cell: (call) => ms(call.first ?? null) },
           {
             label: "Received",
             by: (call) => call.at,
