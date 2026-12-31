@@ -1,13 +1,13 @@
 import type { Machine } from "aqt-rig";
+import { turnstash } from "../lib/turnstash/index.ts";
 import { worker } from "./argus.ts";
 import { gateway } from "./gateway.ts";
-import { turnstash } from "./turnstash.ts";
 
 export { worker };
 
 export function enrolled(m: Machine) {
   worker(m);
-  turnstash(m, { everyMinutes: 15 });
+  turnstash(m);
 }
 
 export function pilot(m: Machine) {

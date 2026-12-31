@@ -51,13 +51,11 @@ To remove the worker, remove the profile call and run `aqt-rig --repo . apply` o
 
 ## Other services
 
-[The sample profiles](rig.ts) use [fleet.ts](modules/fleet.ts) to combine the worker with [Turnstash](modules/turnstash.ts) and an optional [gateway](modules/gateway.ts). Copy only the modules you call and their imports.
+[The sample profiles](rig.ts) use [fleet.ts](modules/fleet.ts) to combine the worker with the [`turnstash` module](../../docs/modules/turnstash.md) and an optional [gateway](modules/gateway.ts). Copy only the modules you call and their imports.
 
 ### Connect Turnstash
 
-Install Turnstash on each machine whose coding sessions you want to collect. Review which providers and transcript directories the collector will read before scheduling sync. For a new enrollment, create a machine in Turnstash Settings and use its generated `turnstash connect` command locally. Existing installations keep their current connection. Check `turnstash status` before enabling `turnstash(m, { everyMinutes: 15 })`.
-
-The module checks the runner, timer and interval. If the check fails, it requires a connected CLI before calling `turnstash schedule install`. Opting in lets the module replace a different schedule. Removing the step lets Rig undo a schedule it installed. The connection and archive stay in place. If you move Bun or change provider paths, reinstall the schedule with Turnstash to refresh its saved environment.
+Run `aqt-rig --repo . module add turnstash` and call `turnstash(m)` in the profiles whose coding sessions you want to collect. [Its page](../../docs/modules/turnstash.md) shows how to connect a machine. Review which providers and transcript directories the collector will read before you do.
 
 On the server, supply a separate Turnstash API token with **read** scope in `turnstash.tokenFile`. Copy the machine UUID from **Models › Tokens**, grouped by **Machines**, into that worker's `turnstashId`. A public per-machine variable declared in your config schema can supply the ID to `argus`. The worker never reads the Turnstash credential file. The hub uses the explicit ID to show last contact and match the machine to its collector version.
 

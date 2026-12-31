@@ -36,6 +36,12 @@ The owner signs in on that machine, in `~/.local/share/cliproxyapi`, with `./cli
 
 `aqt-rig module add t3code` copies `t3code(m, { agents, limits })` into `lib/t3code/`. It sets which of Claude, Codex and OpenCode T3 Code offers, and connects a CLIProxyAPI's usage limits. The owner installs T3 Code.
 
+## TurnStash
+
+`aqt-rig module add turnstash` copies `turnstash(m, { readToken })` into `lib/turnstash/`. It installs the TurnStash CLI and sends the machine's coding sessions to the owner's server every 15 minutes. `readToken` also links the skill that lets agents search them.
+
+When `apply.failed` lists `turnstash-sync`, run `aqt-rig apply` and read what the step says. If the machine is not connected, ask the owner to open Settings > Machines > Enrol machine in TurnStash, run `turnstash connect` at a terminal and paste the command it shows. That command holds a token, so never ask for it or run it for them.
+
 ## Library modules
 
 A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.
