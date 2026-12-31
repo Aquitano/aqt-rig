@@ -38,7 +38,7 @@ export function useMachines(pool?: ReadonlyArray<Device>) {
     none: only && !wanting.length && <p className="empty">No machine needs attention.</p>,
     toggle: (
       <button type="button" className="chip" aria-pressed={only} onClick={() => setShow(only ? "all" : "attention")}>
-        Machines that need attention <small>{only ? `${wanting.length} of ${devices.length}` : wanting.length}</small>
+        Needs attention <small>{only ? `${wanting.length} of ${devices.length}` : wanting.length}</small>
         {only && <X size={13} />}
       </button>
     ),

@@ -103,7 +103,7 @@ strong, b { font-weight: 550 }
 small { font-size: var(--fs-s); color: var(--muted) }
 code, pre { font: var(--fs-s)/1.55 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap }
 :is(th, td).numeric { text-align: right }
-.numeric + :is(th, td):not(.numeric) { padding-left: 32px }
+@media (min-width: 761px) { .numeric + :is(th, td):not(.numeric) { padding-left: 32px } }
 .lucide { stroke-width: 1.7 }
 .lucide, .pixel { flex: none; vertical-align: middle }
 .green { color: var(--green) }
