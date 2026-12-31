@@ -253,7 +253,7 @@ Do not commit, push, sync or apply changes.
 ## Learn more
 
 - [Spec](docs/spec.md) says what aqt-rig promises: what it never overwrites, what it gives back, when sync stops, and what other programs may rely on.
-- Each library module has a page: [agents](docs/modules/agents.md), [argus](hub/rig/README.md), [cliproxy](docs/modules/cliproxy.md), [git](docs/modules/git.md) and [t3code](docs/modules/t3code.md).
+- Each library module has a page: [agents](docs/modules/agents.md), [argus](hub/rig/README.md), [cliproxy](docs/modules/cliproxy.md), [git](docs/modules/git.md), [t3code](docs/modules/t3code.md) and [turnstash](docs/modules/turnstash.md).
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
 - [Argus](hub) is an optional dashboard. [Run the Hub with Docker Compose](hub/README.md#docker-behind-your-existing-access-proxy) on one server using the image from a release. The [Rig module](hub/rig) installs a separate worker on the profiles you choose. It downloads the pinned Rust worker and supports managed activation. Rig can also send reports on its own.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
