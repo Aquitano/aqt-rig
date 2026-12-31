@@ -201,11 +201,11 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .card-title .badge svg:last-child { width: 21px }
 .card-title strong { font-size: 14px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere }
 .card-title small { display: flex; align-items: center; gap: 6px; font-size: var(--fs-s) }
-.readings { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 10px 14px; font-size: var(--fs-s); color: var(--muted) }
+.readings { display: grid; grid-template-columns: auto minmax(0, 1fr) 5.5ch; align-items: center; gap: 10px 14px; font-size: var(--fs-s); color: var(--muted) }
 .readings b { font-weight: 550; font-size: var(--fs); text-align: right; white-space: nowrap }
 .readings b:is(:not([class]), [class=""]) { color: var(--text) }
 .readings.reported { grid-template-columns: auto minmax(0, 1fr) }
-.readings .disk-use { grid-column: span 2; grid-template-columns: minmax(0, 1fr) 4ch }
+.readings .disk-use { grid-column: span 2; grid-template-columns: subgrid }
 .disk-use { display: grid; grid-template-columns: minmax(28px, 1fr) 4ch; align-items: center; gap: 14px }
 .disk-use b { font-weight: 550; font-size: var(--fs); text-align: right }
 .disk-use.amber { --fill: var(--amber) }
