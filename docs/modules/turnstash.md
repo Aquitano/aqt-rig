@@ -11,7 +11,7 @@ aqt-rig env add TURNSTASH_READ_TOKEN
 turnstash(m, { readToken: env.TURNSTASH_READ_TOKEN });
 ```
 
-It downloads the pinned TurnStash executable and puts it at `~/.local/bin/turnstash`, in place of one you installed there by hand. That folder must be on your `PATH`.
+It downloads the pinned TurnStash executable and puts it at `~/.local/bin/turnstash`. That folder must be on your `PATH`. If you put a `turnstash` there yourself, the apply stops and asks you to move it away. The module uses TurnStash's default config folder, so with `TURNSTASH_CONFIG_DIR`, `XDG_CONFIG_HOME` or a moved `APPDATA` the CLI does not find the read token, and says where it looked.
 
 ## Connect a machine
 
@@ -29,7 +29,7 @@ The skill uses the CLI, since the tools of an MCP server cost tokens in every se
 
 ## When the schedule stops
 
-Every apply runs `turnstash schedule status`, and installs the schedule again when it is off. A sync applies only when something changed, so `aqt-rig status` does not show a schedule that you turned off since the last apply. TurnStash shows when it last heard from each machine.
+Every apply runs `turnstash schedule status`, and installs the schedule again when it is off or has another interval. A sync applies only when something changed, so `aqt-rig status` does not show a schedule that you turned off since the last apply. TurnStash shows when it last heard from each machine.
 
 On a Linux server nobody is logged in to, run `loginctl enable-linger`.
 

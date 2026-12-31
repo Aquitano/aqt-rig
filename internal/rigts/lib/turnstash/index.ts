@@ -39,20 +39,35 @@ export function turnstash(m: Machine, { readToken }: TurnstashOptions = {}): voi
   m.match(m.arch, { amd64: () => fetch("x64"), arm64: () => fetch("arm64") });
 
   const cli = `"$HOME/.local/bin/${file}"`;
+  const installed = `cmp -s "$HOME/.local/share/turnstash/${version}/${file}" ${cli}`;
   m.step("turnstash-install", {
-    check: shell`cmp -s "$HOME/.local/share/turnstash/${version}/${file}" ${cli}`,
+    check: shell`${installed}`,
     // Windows renames a program that runs, but does not replace or delete it.
     run: shell`set -eu
 mkdir -p "$HOME/.local/bin"
 cd "$HOME/.local/share/turnstash"
-[ ! -e ${cli} ] || mv ${cli} old-$$.exe
+if [ -e ${cli} ] || [ -L ${cli} ]; then
+  ours=
+  for own in */${file}; do ! cmp -s "$own" ${cli} || ours=1; done
+  [ "$ours" ] || { echo 'This module did not install ~/.local/bin/${file}. Move that file away, then run aqt-rig apply.' >&2; exit 1; }
+  mv ${cli} old-$$.exe
+fi
 ln ${version}/${file} ${cli}
-for old in *; do [ "$old" = ${version} ] || rm -rf "$old" || :; done`,
-    undo: shell`rm -rf ${cli} "$HOME/.local/share/turnstash"`,
+rm -f old-*.exe || :
+for own in */${file}; do [ "$own" = ${version}/${file} ] || rm -rf "\${own%/*}" || :; done`,
+    // Something else may be at either path by now.
+    undo: shell`cd "$HOME/.local/share/turnstash" || exit 0
+for own in */${file}; do
+  ! cmp -s "$own" ${cli} || rm -f ${cli}
+  rm -rf "\${own%/*}"
+done
+rm -f old-*.exe
+rmdir ../turnstash 2>/dev/null || :`,
   });
   m.step("turnstash-sync", {
-    check: shell`${cli} schedule status`,
-    run: shell`${cli} schedule install --every 15m`,
-    undo: shell`${cli} schedule uninstall`,
+    check: shell`${installed} && ${cli} schedule status --every 15m`,
+    run: shell`${installed} || { echo 'turnstash-install has to succeed first.' >&2; exit 1; }
+${cli} schedule install --every 15m`,
+    undo: shell`cd "$HOME/.local/share/turnstash" && set -- */${file} && "./$1" schedule uninstall`,
   });
 }

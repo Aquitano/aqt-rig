@@ -1384,7 +1384,7 @@ fn Test_s93_turnstash_module() {
 # {version}
 [ -f "$HOME/{config}/config.json" ] || {{ echo 'run turnstash connect' >&2; exit 1; }}
 case "$*" in
-"schedule status") [ -f "$HOME/scheduled" ] ;;
+"schedule status --every 15m") [ -f "$HOME/scheduled" ] ;;
 "schedule install --every 15m") echo > "$HOME/scheduled" ;;
 "schedule uninstall") rm "$HOME/scheduled" ;;
 *) exit 9 ;;
@@ -1412,9 +1412,17 @@ export const release = {{ version: "{version}", sha256 }};"#
     m.put("rig.ts", &(import.to_owned() + &m.read("rig.ts")));
     release("1.0.0");
 
-    let out = m.run(&["apply"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("run turnstash connect"), "{out:?}");
+    let fails_with = |why: &str| {
+        let out = m.run(&["apply"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(why), "{out:?}");
+    };
+    let program = m.home.join(".local/bin").join(file);
+    write(&program, "the owner's");
+    fails_with("Move that file away");
+    assert_eq!(fs::read_to_string(&program).unwrap(), "the owner's");
+    fs::remove_file(&program).unwrap();
+    fails_with("run turnstash connect");
     let status: Value = serde_json::from_str(&m.expect(&["status", "--json"], 0)).unwrap();
     assert_eq!(status["apply"]["failed"], json!(["turnstash-sync"]));
     assert_eq!(m.live(&format!("{config}/read-token")), "read");
@@ -1430,15 +1438,15 @@ export const release = {{ version: "{version}", sha256 }};"#
 
     release("1.1.0");
     m.sync();
-    assert!(m.live(&format!(".local/bin/{file}")).contains("# 1.1.0"));
+    assert!(fs::read_to_string(&program).unwrap().contains("# 1.1.0"));
     assert!(!folder.join("1.0.0").exists());
 
+    write(&folder.join("notes"), "the owner's");
     m.declare("");
     m.commit();
     m.apply();
-    assert!(!scheduled.exists() && !folder.exists());
-    for gone in [&format!(".local/bin/{file}"), ".claude/skills/turnstash"] {
-        assert!(!m.home.join(gone).exists(), "{gone}");
-    }
+    assert!(!scheduled.exists() && !program.exists() && !folder.join("1.1.0").exists());
+    assert!(!m.home.join(".claude/skills/turnstash").exists());
+    assert!(folder.join("notes").exists());
     assert_eq!(m.live(&format!("{config}/config.json")), "{}");
 }
