@@ -100,6 +100,8 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 6. Runs `apply` when the commit changed, or the last apply failed, held back or waits for values. Otherwise it only puts enforced keys back.
 7. Shares what apps changed at keys that `sync()` wraps, in one commit that it pushes before the checkout moves to it.
 
+Before sync commits a skill or a marked file, it looks for tokens and private keys of known shapes. One that the last commit does not have in the same file holds the whole skill or file back, and `status` names the file and line, never the text. To let it through, commit the file yourself. A secret of another shape, such as a password, is not found.
+
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
 Rig keeps up to 30 whole-checkout runs in local history. `rollback <run-id>` applies an exact earlier revision on this machine with today's values. Links into the checkout show the restored branch's contents. Rollback names links whose contents differ.

@@ -201,8 +201,20 @@ pub struct WaitCounts {
     pub own_skills_ready: Vec<String>,
     #[serde(serialize_with = "list_or_null")]
     pub files: Vec<WaitingFile>,
+    /// The files sync would commit, but for what looks like a secret in them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<SecretFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SecretFile {
+    #[serde(serialize_with = "path_text::one")]
+    pub path: PathBuf,
+    pub line: usize,
+    /// Such as `a GitHub token`, for people.
+    pub kind: &'static str,
 }
 
 #[derive(Debug, Serialize)]

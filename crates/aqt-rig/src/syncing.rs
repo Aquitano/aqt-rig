@@ -14,8 +14,8 @@ use rig_state::{Remembered as Saved, WantedRelease, load};
 use rig_status::held_text;
 use rig_sync::{
     Checkout, Code, Git, Host, Outgoing, PlansSync, RepoPath, Revision, RevisionView, Scope,
-    Setting, SettingState, SharedChange, State, Step, Stopped, SyncSource, Update, Waiting, Why,
-    list, one_line,
+    Secret, Setting, SettingState, SharedChange, State, Step, Stopped, SyncSource, Update, Waiting,
+    Why, list, one_line,
 };
 use rig_tools::{Interrupt, Place};
 
@@ -321,6 +321,11 @@ fn commits(n: usize) -> String {
 fn tell(screen: &mut Screen, step: Step<'_>, dry_run: bool) {
     match step {
         Step::Waits(waiting, scope) => screen.info("waiting", counted(waiting, scope)),
+        Step::HoldsSecrets(secrets) => {
+            for Secret { path, line, kind } in secrets {
+                screen.warn("secret", format!("{path}:{line} looks like {kind}, so sync does not commit it; take it out, or commit the file yourself if it may be in the repo"));
+            }
+        }
         Step::LeftToOwner(names) => {
             let names = list(names);
             let text = format!("{names}: not committed before the first commit, which is yours");

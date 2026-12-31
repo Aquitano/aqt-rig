@@ -742,7 +742,7 @@ impl<M: Mode> SyncSource for Git<M> {
             return Ok(Vec::new());
         }
         let args = ["ls-tree", "-z", "-r", "--full-tree", "--end-of-options", at.as_str(), "--"];
-        let folders = folders.iter().map(|folder| os_name(folder.as_bytes()));
+        let folders = folders.iter().map(literal);
         let output = self.run(args.iter().map(OsString::from).chain(folders))?;
         Ok(fields(&output)
             .filter_map(|entry| {

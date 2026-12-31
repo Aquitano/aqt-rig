@@ -15,6 +15,7 @@ mod login;
 mod path;
 mod report;
 mod scope;
+mod secrets;
 mod source;
 mod steps;
 mod survey;
@@ -35,6 +36,7 @@ pub use report::{
     list, one_line,
 };
 pub use scope::{MANIFEST, Pending, SKILL_FILE, Scope, ScopeError};
+pub use secrets::Secret;
 pub use source::{
     Advanced, Checkout, Combined, Distance, History, Incoming, LocalChange, PlansSync, Published,
     Revision, ShareCommit, SyncSource, TreeFile,

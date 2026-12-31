@@ -1216,6 +1216,12 @@
         },
         "own_skills_staged": {
           "type": "integer"
+        },
+        "secrets": {
+          "items": {
+            "$ref": "#/$defs/SecretFile"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -1229,6 +1235,25 @@
         "marked_files_nested_repo",
         "own_skills_ready",
         "files"
+      ],
+      "type": "object"
+    },
+    "SecretFile": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "kind"
       ],
       "type": "object"
     },
