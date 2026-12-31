@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ClientRef } from "../../../contract";
 import { offline, reportsOnly } from "../../../domain/fleet";
 import { hideNotice, message, paths, queryClient, requests, useHub, useTheme, type Page, type Theme } from "../../hub";
+import { sourcesQuery } from "../../hub/state";
 import { Badge, Code, download, Modal } from "../../ui";
 import { Bars, Bot, Branch, Download, Network, pageIcons, Plus, Prompt, type Icon } from "../../ui/icons";
 import { ago, standing } from "../shared";
@@ -265,7 +266,7 @@ type Service = {
   example: object;
   reads: string;
   shows: ReadonlyArray<Page>;
-  state: { linked: false } | { linked: true; at?: number; error?: string };
+  state: { linked: null; label: string } | { linked: false } | { linked: true; at?: number; error?: string };
 };
 
 const feed = (source: { at: number; error?: string } | null): Service["state"] =>
@@ -275,13 +276,13 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
   const { now } = useHub();
   const [unfolded, unfold] = useState(false);
   const status = !state.linked
-    ? { tone: "muted", label: "Not linked" }
+    ? { tone: "muted", label: state.linked === null ? state.label : "Not linked" }
     : state.error
       ? { tone: "amber", label: "Could not refresh" }
       : { tone: "green", label: state.at === undefined ? "Linked" : `Linked · read ${ago(now, state.at)}` };
   return (
     <Setting
-      wide={shows.length > 1}
+      wide
       lead={<Icon />}
       title={name}
       about={
@@ -293,7 +294,7 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
       }
       more={
         unfolded &&
-        !state.linked && (
+        state.linked === false && (
           <>
             <p>Add this section to the JSON file that <code>HUB_SETTINGS</code> names on the hub’s host, then restart the hub.</p>
             <Code>{JSON.stringify(example, null, 2)}</Code>
@@ -301,14 +302,14 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
         )
       }
     >
-      {state.linked ? (
-        shows.map((page) => (
-          <Link key={page} className="action" to={paths[page]}>
-            Open {page}
-          </Link>
-        ))
-      ) : (
-        <button type="button" className="action" aria-label={`Set up ${name}`} aria-expanded={unfolded} onClick={() => unfold(!unfolded)}>
+      {/* Reserve the links' width so the description keeps its line breaks when Set up appears. */}
+      {shows.map((page) => (
+        <Link key={page} className={state.linked ? "action" : "action tw:invisible"} to={paths[page]}>
+          Open {page}
+        </Link>
+      ))}
+      {state.linked === false && (
+        <button type="button" className="action tw:absolute" aria-label={`Set up ${name}`} aria-expanded={unfolded} onClick={() => unfold(!unfolded)}>
           {unfolded ? "Hide setup" : "Set up"}
         </button>
       )}
@@ -317,7 +318,10 @@ function Integration({ name, icon: Icon, example, reads, shows, state }: Service
 }
 
 export function Integrations() {
-  const { sources, real } = useHub();
+  const { real } = useHub();
+  // The hub already polls this query. Here we also need to know if it has answered yet.
+  const { data: sources, isPending } = useQuery({ ...sourcesQuery, enabled: false });
+  const unknown = { linked: null, label: isPending ? "Checking…" : "Unavailable" } as const;
   const services: ReadonlyArray<Service> = [
     {
       name: "CLIProxyAPI",
@@ -325,7 +329,7 @@ export function Integrations() {
       example: { router: { url: "https://proxy.example", keyFile: "/run/hub/router.token" } },
       reads: "A proxy that sends your tools’ AI calls to the AI companies. Argus lists its models. With the Argus plugin it shows the calls too.",
       shows: ["Router"],
-      state: sources.router ? feed(sources.router) : sources.traffic ? { linked: true } : { linked: false },
+      state: !sources ? unknown : sources.traffic && !sources.router ? { linked: true } : feed(sources.router),
     },
     {
       name: "Turnstash",
@@ -333,7 +337,7 @@ export function Integrations() {
       example: { turnstash: { url: "https://turnstash.example", tokenFile: "/run/hub/turnstash.token" } },
       reads: "An archive of your coding agents’ sessions. Argus reads their token usage and timing, never titles or messages.",
       shows: ["Tokens", "Traces"],
-      state: feed(sources.turnstash),
+      state: sources ? feed(sources.turnstash) : unknown,
     },
     {
       name: "GitHub config repository",
