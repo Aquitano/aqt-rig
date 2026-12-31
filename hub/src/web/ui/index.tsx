@@ -160,7 +160,9 @@ export function Dialog({
         close();
       }}
       onPointerDown={(e) => {
-        pressedBackdrop.current = e.target === e.currentTarget;
+        // The safe area inside the dialog is padding, not the backdrop.
+        const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();
+        pressedBackdrop.current = e.target === e.currentTarget && (e.clientX < left || e.clientX >= right || e.clientY < top || e.clientY >= bottom);
       }}
       onClick={(e) => {
         // A drag that starts inside, such as selecting text, must not close the dialog when it ends outside.

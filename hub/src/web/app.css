@@ -40,9 +40,13 @@ body { margin: 0; background: #0a0a0b; font: var(--fs)/1.45 Plex, sans-serif; fo
 body:has(.app) { background: #0a0a0b }
 body:has(.app.light) { background: #f3f3f3 }
 /* Keeps a control reached by keyboard clear of the sticky header and the frame. */
-html:has(.app) { scroll-padding: 68px 0 20px }
+html:has(.app) { scroll-padding: calc(68px + env(safe-area-inset-top)) 0 calc(20px + env(safe-area-inset-bottom)) }
 body:has(dialog[open]) { overflow: hidden }
 .app {
+  --safe-x: max(env(safe-area-inset-left), env(safe-area-inset-right));
+  --safe-top: env(safe-area-inset-top);
+  --safe-bottom: env(safe-area-inset-bottom);
+  padding: 0 var(--safe-x) var(--safe-bottom);
   /* The page around the panel that holds the view, and the panel itself. */
   --chrome: #0a0a0b;
   --bg: #121213;
@@ -70,6 +74,14 @@ body:has(dialog[open]) { overflow: hidden }
   min-height: 100dvh;
   -webkit-font-smoothing: antialiased;
 }
+.app > header { padding-top: var(--safe-top) }
+.app > header::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--safe-top); background: var(--bg); z-index: 1 }
+.skip {
+  position: fixed; top: calc(8px + var(--safe-top)); left: calc(8px + var(--safe-x)); z-index: 10;
+  border-radius: 5px; background: var(--surface); padding: 8px 12px;
+}
+.skip:not(:focus-visible) { clip-path: inset(50%) }
+.app .toast { margin-bottom: var(--safe-bottom) }
 .app.light {
   color-scheme: light;
   --chrome: #f3f3f3;
@@ -244,12 +256,14 @@ progress::-moz-progress-bar { background: var(--fill, var(--bar-blue)); border-r
 .services strong { width: 110px }
 .services .dot { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px }
 .services span:last-of-type { margin-left: auto; color: var(--muted) }
-dialog { background: var(--surface); color: var(--text); width: min(520px, 94vw); max-width: none; border: 1px solid var(--track); border-radius: 12px; padding: 0; max-height: 89dvh; box-shadow: 0 24px 96px #0005 }
+dialog { background: var(--surface); color: var(--text); width: min(520px, 94vw); max-width: calc(100vw - 2 * var(--safe-x)); border: 1px solid var(--track); border-radius: 12px; padding: 0; max-height: 89dvh; overscroll-behavior: contain; box-shadow: 0 24px 96px #0005 }
+dialog.palette[open] { margin-top: max(12dvh, var(--safe-top)) }
 dialog.wide { width: min(880px, 94vw) }
 dialog::backdrop { background: rgb(0 0 0 / 52%) }
 dialog h2:focus { outline: 0 }
 dialog.sheet {
   margin: 0 0 0 auto; width: min(640px, 100vw); height: 100dvh; max-height: none;
+  max-width: none; padding: var(--safe-top) var(--safe-x) var(--safe-bottom);
   border-width: 0 0 0 1px; border-radius: 0; background: var(--bg); box-shadow: -24px 0 80px #0006;
 }
 dialog.sheet[open] { display: flex; flex-direction: column }
@@ -426,15 +440,16 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 
 .sidebar, .sidebar-toggle { display: none }
 @media (min-width: 1001px) {
-  .app { --side: 224px; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); align-items: start }
+  .app { --side: 224px; padding-top: var(--safe-top); display: grid; grid-template-columns: var(--side) minmax(0, 1fr); align-items: start }
   .sidebar {
-    position: sticky; top: 0; z-index: 4; height: 100dvh; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin;
+    position: sticky; top: var(--safe-top); z-index: 4; height: calc(100dvh - var(--safe-top) - var(--safe-bottom)); display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin;
     padding: 14px 10px 12px; background: var(--chrome);
   }
   /* The view sits in a raised panel. This frame stays in place and covers what scrolls past its edges, so the page
      itself scrolls and the browser restores its position. */
   .app::before {
-    content: ""; position: fixed; z-index: 3; inset: 8px 8px 8px var(--side); pointer-events: none;
+    content: ""; position: fixed; z-index: 3; pointer-events: none;
+    inset: calc(8px + var(--safe-top)) calc(8px + var(--safe-x)) calc(8px + var(--safe-bottom)) calc(var(--side) + var(--safe-x));
     border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 0 0 16px var(--chrome);
   }
   main { margin-right: 8px }
@@ -447,7 +462,7 @@ tr[data-opens] { box-shadow: -5px 0 0 var(--bg), -8px 0 0 var(--marked, transpar
 .view { padding-top: 18px }
 @media (min-width: 1001px) and (max-width: 1160px) { .app { --side: 196px } }
 @media (min-width: 1001px) {
-  .bar { top: 9px; margin-top: 9px }
+  .bar { top: calc(9px + var(--safe-top)); margin-top: 9px }
   /* In the margin, so the title keeps the line of the view under it. */
   .sidebar-toggle { display: grid; position: absolute; left: 4px }
 }
@@ -623,7 +638,10 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
   .vitals > div:not(.vital-disk) small { display: none }
   dialog.sheet, dialog.sheet.wide { width: 100vw; border: 0 }
   /* A window stands on the lower edge and takes the whole width, so nothing of the page shows below it. */
-  dialog:not(.sheet, .palette) { width: 100vw; margin: auto 0 0; max-height: 96dvh; border-width: 1px 0 0; border-radius: 14px 14px 0 0 }
+  dialog:not(.sheet, .palette) {
+    width: 100vw; max-width: none; margin: auto 0 0; max-height: min(96dvh, 100dvh - var(--safe-top));
+    padding: 0 var(--safe-x) var(--safe-bottom); border-width: 1px 0 0; border-radius: 14px 14px 0 0;
+  }
   .sheet > header { padding: 14px 10px 14px 16px; gap: 10px }
   .sheet > header .badge { width: 45px; height: 31px }
   .sheet > header .badge svg:last-child { width: 21px }

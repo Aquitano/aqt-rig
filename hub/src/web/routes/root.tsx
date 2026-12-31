@@ -229,9 +229,10 @@ function Frame() {
   const hasFeeds = !!(sources.router || sources.turnstash || sources.traces);
   return (
     <div className={`app${light ? " light" : ""}${collapsed ? " collapsed" : ""}`}>
+      <meta name="theme-color" content={light ? "#fdfdfd" : "#121213"} />
       <a
         href="#content"
-        className="tw:sr-only tw:focus-visible:not-sr-only tw:focus-visible:fixed tw:focus-visible:top-2 tw:focus-visible:left-2 tw:focus-visible:z-10 tw:focus-visible:rounded-[5px] tw:focus-visible:bg-surface tw:focus-visible:px-3 tw:focus-visible:py-2"
+        className="skip"
         onClick={(event) => {
           event.preventDefault();
           document.getElementById("content")?.focus();
