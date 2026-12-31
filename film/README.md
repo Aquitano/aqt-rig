@@ -1,8 +1,8 @@
 # Launch film
 
-A 61 second animated film about aqt-rig. A round cat introduces three computers, and the corner of the room round the desktop turns until it is right. Then everything is drawn: a change leaves the laptop in a capsule and arrives on the desktop, and the server joins with one command.
+A 59 second animated film about aqt-rig. A round cat introduces three computers, and the corner of the room round the desktop turns until it is right. Then everything is drawn: a change leaves the laptop in a capsule and arrives on the desktop, and the server joins with one command.
 
-[NOTES.md](NOTES.md) says what is decided, what is open and what comes next.
+[NOTES.md](NOTES.md) has the running order and recording notes.
 
 | File | What it makes |
 | --- | --- |
@@ -32,21 +32,28 @@ python look/say2.py kokoro-v1.0.onnx voices-v1.0.bin d_too     # the names of th
 
 ## Build
 
-Run these in this folder.
+Run either command from this folder. Each builds the room shots, graphics and sound.
 
 ```sh
-bash look/blob-all.sh        # the Blender scenes, 756 pictures at about 1.3 s each on a GTX 1050 Ti
-bash look/make8.sh draft     # drawing and sound, about a minute, writes look/draft.mp4
-python look/stray.py look/draft.mp4   # finds single frames that do not belong
+bash look/make8.sh draft     # look/draft.mp4, 1280×720 at 30 fps
+bash look/make8.sh master    # look/master.mp4, 1920×1080 at 30 fps
 ```
 
-The two flashes it reports at 0.87 and 0.97 s are the first lamp flickering on.
+The draft uses 640×360 room shots at 10 samples per pixel. The master draws the graphics at 1080p and scales up 1280×720 room shots with up to 48 samples per pixel. For native 1080p throughout, run `WID=1920 bash look/make8.sh master`.
+
+Blender renders only the 611 frames the cut uses. Run the same command to resume an interrupted render. Edits to the room, timing, grade or lip sync start a fresh cache under `render/`. Edits to the graphics or sound reuse the room. To build just the room, run `bash look/blob-all.sh` with the same `WID` and `SPP`. Set `PROCS=2` to run two Blender processes on a GPU with room for both.
+
+Check for stray frames after a build. The first lamp flickers on at 0.87 and 0.97 seconds.
+
+```sh
+python look/stray.py look/master.mp4
+```
 
 A few pictures instead of the whole film:
 
 ```sh
 AT="3 31.3 25" blender -b -P look/blob.py -- render/test 640 10 0 0 2 && python look/grade.py render/test render/test-p
-python look/board7.py tube render/test.png 30 36.9 41.0 45.5
+python look/board7.py tube render/test.png 30 36.9 39.5 45.5
 ```
 
-`blob.py` has its own clock: 0 to 12.7 is the opening, 30 to 35.7 the desktop's corner turning, 20 to 27.5 the end. `board7.py` uses the film's clock from `cut2.py`. The finished film starts at `BEGIN`, 0.8 s into that clock.
+`blob.py` has its own clock: 0.8 to 10.95 is the opening, 30 to 34.1 the desktop's corner turning, 20 to 26.1 the end. `board7.py` uses the film's clock from `cut2.py`. The finished film starts at `BEGIN`, 0.8 s into that clock.

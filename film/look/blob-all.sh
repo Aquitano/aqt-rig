@@ -1,4 +1,21 @@
-# blob-all.sh: every scene in the room. WID and SPP set width and samples, PROCS how many Blenders run side by side: two fit in 4 GB, three were slower
-D=render/s-blob3; N=${PROCS:-2}; rm -rf $D $D-p; mkdir -p $D
-for p in $(seq 0 $((N-1))); do (for r in "0.7 12.7" "30 35.7" "20 27.5"; do set -- $r; PART=$p/$N blender -b --python-exit-code 1 -P look/blob.py -- $D ${WID:-640} ${SPP:-10} $1 $2 2 >> log-blob-$p.txt 2>&1 || grep -a -A9 Traceback log-blob-$p.txt; done) & done; wait
-python look/grade.py $D $D-p 2>&1 | tail -1; ls $D-p | wc -l
+#!/usr/bin/env bash
+# Render the room shots for the current cut. Each worker keeps its scene loaded.
+set -euo pipefail
+workers=${PROCS:-1}
+[[ "$workers" =~ ^[1-9][0-9]*$ ]] || { echo "PROCS must be a positive integer" >&2; exit 1; }
+plates=$(python look/cut2.py)
+mkdir -p "$plates"
+echo "Rendering $plates"
+pids=()
+for ((p=0; p<workers; p++)); do
+    AT="" PART=$p/$workers blender -b --python-exit-code 1 -P look/blob.py -- \
+        "$plates" "${WID:-640}" "${SPP:-10}" film 0 2 >"log-blob-$p.txt" 2>&1 &
+    pids+=("$!")
+done
+failed=0
+for p in "${!pids[@]}"; do
+    wait "${pids[p]}" || { tail -30 "log-blob-$p.txt" >&2; failed=1; }
+done
+if ((failed)); then exit 1; fi
+python look/grade.py "$plates" "$plates-p"
+touch "$plates-p/complete"

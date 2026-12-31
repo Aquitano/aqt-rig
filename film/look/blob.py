@@ -2,7 +2,7 @@
 t 0-12 is the opening, t 30-36 the desktop's corner turning round, t 20-27 the server's at the end."""
 import bpy, sys, os, json, math, random, bmesh; from pathlib import Path; from mathutils import Vector
 import numpy as np, wave
-ROOT = Path(__file__).resolve().parent.parent; sys.path[:0] = [str(ROOT/"look")]; from cut2 import plan
+ROOT = Path(__file__).resolve().parent.parent; sys.path[:0] = [str(ROOT/"look")]; from cut2 import plan, plate_frame
 OUT, WID, SPP, T0, T1, STEP = sys.argv[sys.argv.index("--")+1:][:6]; OUT = Path(OUT); OUT.mkdir(parents=True, exist_ok=True); PL = plan("tube"); globals().update(PL["ev"]); SAY = PL["say"]
 sin, cos, pi, exp = math.sin, math.cos, math.pi, math.exp
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; col = sc.collection
@@ -143,22 +143,24 @@ def rack(p):
     return screen(p, 1.10, 1.02, (.07, 1.30, 1.62), 0, False)
 S2 = rack(station(2)); p = station(2, True); S2b = rack(p); sunpic(p, (1.50, 1.18, 3.05), .72).rotation_euler = (0, .07, 0); plant(p, (-1.35, 1.9, 4.0), .62)
 SCREENS = [S0, S1, S2, S1b, S2b]
-# what makes a corner the cat's: a rug, a small table, a mug
-TH = 1.10
-def cosy(): g = [lathe([(1.55, 0), (1.53, .03), (0, .035)], RED, (0, 0, 0), None, 60), empty("tb"), empty("mug")]; lathe([(0, TH-.07), (.44, TH-.07), (.46, TH-.03), (.44, TH), (0, TH)], WOOD, (0, 0, 0), g[1], 40); lathe([(.26, 0), (.24, .05), (.05, .09), (.045, TH-.07)], WOOD, (0, 0, 0), g[1], 24); m = lathe([(0, .0), (.145, 0), (.16, .03), (.165, .33), (.145, .33), (.14, .05), (0, .04)], CREAMM, (0, 0, 0), g[2], 30); h = lathe([(.085, -.02), (.105, 0), (.085, .02), (.068, 0), (.085, -.02)], CREAMM, (0, -.02, .17), g[2], 20); h.location = (.17, 0, .17); h.rotation_euler = (pi/2, 0, 0); return g
-COSY = [cosy() for _ in range(3)]; SH = [box((.13, .025, .15), CREAMM, (0, 0, -9), None, .008) for _ in range(9)]; rs = random.Random(8); SV = [(rs.uniform(-2.6, 1.6), rs.uniform(-2.0, 1.0), rs.uniform(1.0, 3.4), rs.uniform(-14, 14), rs.uniform(-14, 14)) for _ in SH]
-TX = -1.75                                                   # the table, from where the cat stands
-def cosy_at(i, x, up=(0, 0, 0)): [setattr(o, "location", (x+TX+(1.45 if k == 0 else 0), -1.35+(.35 if k == 0 else 0), u+(TH if k == 2 else 0))) for k, (o, u) in enumerate(zip(COSY[i], up))]; COSY[i][2].rotation_euler = (0, 0, 2.6)
-NUDGE = (0, .55, 1.10); DROP_ = 1.32; CRASH = DROP_+.335
-def push(i, x, k):
-    """Two small nudges, a pause, and over the edge. k counts from the first nudge; returns how far the arm goes."""
-    m = COSY[i][2]; off = .10-.12*ss(k, 0, .16)-.14*ss(k, NUDGE[1], .16)-.30*ss(k, NUDGE[2], .22); f = max(0, k-DROP_); z = TH-10.5*f*f; hit = k > CRASH
-    m.location = (x+TX+off-.9*f, -1.35, z if not hit else -9); m.rotation_euler = (0, -7*f, 2.6)
-    for o, (vx, vy, vz, ra, rb) in zip(SH, SV):
-        q = k-CRASH; tl = 2*vz/19
-        if q < 0: o.location = (0, 0, -9); continue
-        u = min(q, tl)+.10*(1-exp(-6*max(0, q-tl))); o.location = (x+TX-.80+vx*u*.62, -1.35+vy*u*.62, max(.03, .05+vz*q-9.5*q*q) if q < tl else .02); o.rotation_euler = (ra*min(q, tl)+1.5*(q >= tl), rb*min(q, tl), ra)
-    return ss(k, -.45, .35)-ss(k, DROP_+.15, .35), sum(ss(k, a, .14)-ss(k, a+.16, .2) for a in NUDGE[:2])+1.6*(ss(k, NUDGE[2], .2)-ss(k, DROP_+.05, .3))
+# The same rug and little plant arrive in each room.
+def cosy():
+    rug = lathe([(1.55, 0), (1.53, .03), (0, .035)], RED, n=60)
+    table = empty("table")
+    lathe([(0, 1.03), (.44, 1.03), (.46, 1.07), (.44, 1.10), (0, 1.10)], WOOD, p=table)
+    lathe([(.26, 0), (.24, .05), (.05, .09), (.045, 1.03)], WOOD, p=table, n=24)
+    plant(table, (0, 0, 1.10), .41)
+    return rug, table
+
+
+COSY = [cosy() for _ in range(3)]
+
+def cosy_at(i, x, rug_height=0, table_height=0):
+    rug, table = COSY[i]
+    rug.location = (x-.30, -1, rug_height)
+    table.location = (x-1.75, -1.35, table_height)
+
+
 def turn(k, D=1.30):
     """One and a half times round, and it locks."""
     if k <= 0: return 0
@@ -187,24 +189,35 @@ def waddle(t, a, b, x0, x1, n):
     u = (t-a)/(b-a)*n; i = int(u); f = u-i; h = sin(pi*f); s = 1 if i % 2 else -1; return lerp(x0, x1, (i+f*f*(3-2*f))/n), .17*h, .10*(1-h)-.07*h, ((h, 0) if s < 0 else (0, h)), .12*s*h
 CX = (XS[0]-.95, XS[1]-.95, XS[2]-1.65); SPIN, LANDS = .62, .62+1.30
 def pose(t):
-    q = CAT; mode = "open" if t < 15 else "end" if t < 28 else "spin"; k = t-(20 if mode == "end" else 30); arm = [[.05, .42], [.05, .42]]; tail_ = 0
-    for i in range(3): cosy_at(i, CX[i], (0, 0, 0) if i == 0 else (30, 30, 30))
-    PIV[0].rotation_euler.z = turn(k-SPIN) if mode == "spin" else 3*pi if mode == "end" else 0; PIV[1].rotation_euler.z = turn(k-SPIN2) if mode == "end" else 0; [setattr(o, "location", (0, 0, -9)) for o in SH]
+    q = CAT; mode = "open" if t < 15 else "end" if t < 28 else "spin"; k = t-(20 if mode == "end" else 30); arm = [[.05, .42], [.05, .42]]
+    for i in range(3): cosy_at(i, CX[i], 0 if i == 0 else 30, 0 if i == 0 else 30)
+    PIV[0].rotation_euler.z = turn(k-SPIN) if mode == "spin" else 3*pi if mode == "end" else 0; PIV[1].rotation_euler.z = turn(k-SPIN2) if mode == "end" else 0
     def on(a, i): return 0 if t < a else (1 if t > a+.26 else (.9 if int((t-a)*30) % 3 else .15))
-    def lean_(k_, lo, sh): arm[0][1] = .42+lo*.98+sh*.10; return -.075*lo-.05*sh, -.10*sh
     if mode == "open":
-        x, hop, sq, feet, sw = waddle(t, W1, W1+.95, CX[0], CX[1], 5) if t < W2-.2 else waddle(t, W2, W2+.95, CX[1], CX[2], 5); mv = hold(t, W1-.05, W1+.95, .12)+hold(t, W2-.05, W2+.95, .12); ro, dx = lean_(0, *push(0, CX[0], t-MUG))
-        look = hold(t, L1+.35, L1+1.00, .16)+hold(t, MUG+CRASH+.12, W1-.2, .10)*.9+hold(t, L2+.45, L2+1.0, .14)+hold(t, L3+.1, OUTL-.35, .16); yaw = .62*look+.75*mv; nod = -.16*look*(1-mv)+.05*sin(t*2)*.3; roll = sw+ro+.13*hold(t, L2+1.05, W2-.15, .22)
-        lid = max(bump(t, .9, .05), bump(t, L1+.30, .05), .40*hold(t, MUG-.5, MUG+CRASH+.05, .15), bump(t, L2+1.0, .06), .42*hold(t, L2+1.05, W2-.1, .15), bump(t, L3+.12, .05), bump(t, OUTL+.45, .05), bump(t, OUTL+.62, .05), .40*ss(t, FACE+.45, .3)); arm[0][1] += .35*mv; arm[1][1] += .35*mv; set_cat(q, t, x+dx, -1.35, hop, sq, 0, yaw, nod, roll, lid, arm, mouth(t), feet)
+        x, hop, sq, feet, sw = waddle(t, W1, W1+.95, CX[0], CX[1], 5) if t < W2-.2 else waddle(t, W2, W2+.95, CX[1], CX[2], 5); mv = hold(t, W1-.05, W1+.95, .12)+hold(t, W2-.05, W2+.95, .12)
+        look = hold(t, L1+.35, L1+1.00, .16)+hold(t, L2+.45, L2+1.0, .14)+hold(t, L3+.1, OUTL-.35, .16); yaw = .62*look+.75*mv; nod = -.16*look*(1-mv)+.05*sin(t*2)*.3; roll = sw+.13*hold(t, L2+1.05, W2-.15, .22)
+        lid = max(bump(t, .9, .05), bump(t, L1+.30, .05), bump(t, W1-.18, .06), bump(t, L2+1.0, .06), .42*hold(t, L2+1.05, W2-.1, .15), bump(t, L3+.12, .05), bump(t, OUTL+.45, .05), bump(t, OUTL+.62, .05), .40*ss(t, FACE+.45, .3)); arm[0][1] += .35*mv; arm[1][1] += .35*mv; set_cat(q, t, x, -1.35, hop, sq, 0, yaw, nod, roll, lid, arm, mouth(t), feet)
         v = [on(L1, 0), on(L2, 1), on(L3, 2)]; v[0] *= t < OUTL+.42; v[1] *= t < OUTL+.21; v[2] *= t < OUTL; cur = "_" if (t*2.2) % 1 < .55 else ""
-        TXT = ["every\ntime." if t > MUG+CRASH+.30 else "welcome\nback." if t > L1+.30 else cur, "who is\nthis?" if t > L2+.62 else cur, cur, "", ""]; PW = [v[0]*(t > L1+.05), v[1]*(t > L2+.37), 0, 0, 0]
+        TXT = ["welcome\nback." if t > L1+.30 else cur, "who is\nthis?" if t > L2+.62 else cur, cur, "", ""]; PW = [v[0]*(t > L1+.05), v[1]*(t > L2+.37), 0, 0, 0]
     elif mode == "spin":
-        cosy_at(1, CX[1], [fall(k, LANDS+d) for d in (.16, .30, .46)]); [setattr(COSY[0][2], "location", (0, 0, -9))]; ro, dx = lean_(0, *push(1, CX[1], k-MUG2)) if k > MUG2-.5 else (0, 0); st = bump(k, SPIN-.10, .05); wind = hold(k, SPIN+.12, LANDS-.15, .16); sq = .12*bump(k, SPIN-.02, .06)+.10*bump(k, LANDS+.03, .06)
-        look = hold(k, -1, .28, .12)+hold(k, LANDS+.10, LANDS+.95, .14)+hold(k, MUG2+CRASH+.12, 9, .10)*.9; set_cat(q, t, CX[1]+dx-.10*wind, -1.35, .16*st, sq, 0, .62*look, -.14*look, ro+.16*wind, max(bump(k, .30, .05), .85*wind, .42*hold(k, MUG2-.55, MUG2+CRASH+.05, .15)), [[.05, arm[0][1]+.5*wind], [.05, .42+.5*wind]], mouth(t))
-        v = [1, 1 if not SPIN+.05 < k < LANDS else .75, 0]; g_ = k > LANDS+.12; TXT = ["every\ntime.", "who is\nthis?", "", "every\ntime." if k > MUG2+CRASH+.30 else "welcome\nback.", ""]; PW = [1, k < SPIN+.5, 0, g_, 0]
+        cosy_at(1, CX[1], fall(k, LANDS+.16), fall(k, LANDS+.30))
+        st = bump(k, SPIN-.10, .05)
+        wind = hold(k, SPIN+.12, LANDS-.15, .16)
+        sq = .12*bump(k, SPIN-.02, .06)+.10*bump(k, LANDS+.03, .06)
+        look = hold(k, -1, .28, .12)+hold(k, LANDS+.10, LANDS+.95, .14)
+        lid = max(bump(k, .30, .05), .85*wind, bump(k, LANDS+1.04, .07))
+        set_cat(q, t, CX[1]-.10*wind, -1.35, .16*st, sq, 0, .62*look, -.14*look,
+                .16*wind, lid, [[.05, .42+.5*wind]]*2, mouth(t))
+        v = [1, 1 if not SPIN+.05 < k < LANDS else .75, 0]
+        TXT = ["welcome\nback.", "who is\nthis?", "", "welcome\nback.", ""]
+        PW = [1, k < SPIN+.5, 0, k > LANDS+.12, 0]
     else:
-        cosy_at(1, CX[1]); COSY[0][2].location = COSY[1][2].location = (0, 0, -9); lx = CX[2]-.10; cosy_at(2, lx, [fall(k, SPIN2+1.30+d) for d in (.16, .30, .46)]); ro, dx = lean_(0, *push(2, lx, k-MUG3)) if k > MUG3-.5 else (0, 0); wind = hold(k, SPIN2+.12, SPIN2+1.15, .16); st = bump(k, SPIN2-.10, .05)
-        look = hold(t, 19.0, 20+LOOK, .2); set_cat(q, t, lx+dx-.10*wind, -1.35, .16*st, .12*bump(k, SPIN2-.02, .06)+.10*bump(k, SPIN2+1.33, .06), 0, .66*look, -.10*look+.02*sin(t*2), ro+.16*wind, max(.85*wind, .42*ss(k, LOOK, .2), bump(k, LOOK, .06)), [[.05, arm[0][1]+.5*wind], [.05, .42+.5*wind]], mouth(t))
+        cosy_at(1, CX[1])
+        lx = CX[2]-.10
+        cosy_at(2, lx, fall(k, SPIN2+1.46), fall(k, SPIN2+1.60))
+        wind = hold(k, SPIN2+.12, SPIN2+1.15, .16)
+        st = bump(k, SPIN2-.10, .05)
+        look = hold(t, 19.0, 20+LOOK, .2); set_cat(q, t, lx-.10*wind, -1.35, .16*st, .12*bump(k, SPIN2-.02, .06)+.10*bump(k, SPIN2+1.33, .06), 0, .66*look, -.10*look+.02*sin(t*2)+.09*bump(k, LOOK+.55, .13), .16*wind, max(.85*wind, .42*ss(k, LOOK, .2), bump(k, LOOK, .06)), [[.05, arm[0][1]+.5*wind], [.05, .42+.5*wind]], mouth(t))
         v = [1, 1, 1 if not SPIN2+.05 < k < SPIN2+1.30 else .8]; TXT = ["welcome\nback.", "", "", "welcome\nback.", "nice to\nmeet you,\nyour\nmajesty."[:max(0, int((k-TYPES)*24))] or ("_" if (t*2.2) % 1 < .55 else "")]; PW = [1, 0, 0, 1, k > SPIN2+1.45]; S2b[2].data.size = .205
     end = mode == "end"
     for (m, d), a in zip(LAMPS, v): emit(m, 28*a); d.energy = 1500*a
@@ -214,9 +227,14 @@ def pose(t):
     FILL.data.energy = {"open": 480, "spin": 700, "end": 700}[mode] if max(v) else (260*ss(t, 0, .5) if t < L1 else 7*(1-face)+3*face); emit(GLOWEYE, 0 if max(v) else 9*(OUTL+.25 < t)*(1-face)); FILL.location.x = cam.location.x
 def shoot(t):
     if t < 15:
-        xc = tr(t, (0, XS[0]-.1), (W1+.05, XS[0]+.15, "l"), (W1+1.05, XS[1]-.05), (W2+.05, XS[1]+.12, "l"), (W2+1.05, XS[2]-.55), (OUTL+.6, XS[2]-.70, "l"), (FACE, XS[2]-1.55), (12, XS[2]-1.65)); d = tr(t, (0, -13.6), (W1, -11.7), (W1+1, -11.4), (W2, -10.9), (W2+1, -10.6), (OUTL+.5, -9.6), (FACE, -7.4), (12, -6.5)); z = tr(t, (0, 1.25), (OUTL, 1.75), (FACE, 1.65)); az = tr(t, (0, 2.45), (OUTL+.3, 2.25), (FACE, 1.38)); aim((xc, d, z), (xc, 0, az)); foc = -d-1.9
+        xc = tr(t, (0, XS[0]-.1), (W1+.05, XS[0]+.15, "l"), (W1+1.05, XS[1]-.05), (W2+.05, XS[1]+.12, "l"), (W2+1.05, XS[2]-.55), (OUTL+.6, XS[2]-.70, "l"), (FACE, XS[2]-1.55), (TITLE, XS[2]-1.65)); d = tr(t, (0, -13.6), (W1, -11.7), (W1+1, -11.4), (W2, -10.9), (W2+1, -10.6), (OUTL+.5, -9.6), (FACE, -7.4), (TITLE, -6.5)); z = tr(t, (0, 1.25), (OUTL, 1.75), (FACE, 1.65)); az = tr(t, (0, 2.45), (OUTL+.3, 2.25), (FACE, 1.38)); aim((xc, d, z), (xc, 0, az)); foc = -d-1.9
     elif t > 28:
-        k = t-30; sh = .10*exp(-9*(k-LANDS))*sin(60*(k-LANDS)) if k > LANDS else .012*sin(k*70)*hold(k, SPIN+.1, LANDS, .2); xc = tr(k, (0, XS[1]-.35), (MUG2-.4, XS[1]-.20, "l"), (MUG2+.5, XS[1]-.75)); d = tr(k, (0, -12.6), (MUG2-.4, -11.6, "l"), (MUG2+.6, -10.2), (9, -9.6, "l")); aim((xc, d, 1.7+sh), (xc, 0, tr(k, (0, 2.55), (MUG2-.4, 2.40), (MUG2+.6, 2.05))+sh)); foc = -d-1.8
+        k = t-30; sh = .10*exp(-9*(k-LANDS))*sin(60*(k-LANDS)) if k > LANDS else .012*sin(k*70)*hold(k, SPIN+.1, LANDS, .2)
+        settle = ss(k, LANDS, TYPO-TAG-LANDS)
+        xc = XS[1]-.35+.15*ss(k, 0, LANDS)-.25*settle
+        d = -12.6+ss(k, 0, LANDS)+1.1*settle
+        aim((xc, d, 1.7+sh), (xc, 0, 2.55-.33*settle+sh))
+        foc = -d-1.8
     else:
         k = t-20; L_ = SPIN2+1.30; sh = .10*exp(-9*(k-L_))*sin(60*(k-L_)) if k > L_ else 0; xc = tr(k, (0, XS[1]+1.9), (L_+.1, XS[1]+2.3, "l"), (L_+1.15, XS[2]-.85), (ROOMLEN, XS[2]-1.15, "l")); d = tr(k, (0, -15.6), (L_+.1, -14.6, "l"), (L_+1.15, -9.0), (ROOMLEN, -8.5, "l")); aim((xc, d, 1.8+sh), (xc, 0, tr(k, (L_, 2.35), (L_+1.15, 1.95))+sh)); foc = -d-1.6
     cd.lens = 36; cd.dof.focus_distance = foc; cd.dof.aperture_fstop = 1.8 if t < 15 else 2.5
@@ -237,10 +255,17 @@ for kind_ in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):            # the first
     pr.get_devices()
     if any(d.type == kind_ for d in pr.devices): GPU = kind_; [setattr(d, "use", d.type == kind_) for d in pr.devices]; break
 print("RENDERS ON", GPU or "CPU")
-cy = sc.cycles; cy.device = "GPU" if GPU else "CPU"; cy.samples = int(SPP); cy.use_adaptive_sampling = False; cy.use_denoising = True; cy.denoiser = "OPTIX" if GPU == "OPTIX" else "OPENIMAGEDENOISE"; cy.max_bounces = 4; cy.diffuse_bounces = 2; cy.glossy_bounces = 2; cy.sample_clamp_indirect = 1.2; cy.caustics_reflective = cy.caustics_refractive = False; cy.use_light_tree = True
+cy = sc.cycles; cy.device = "GPU" if GPU else "CPU"; cy.samples = int(SPP); cy.use_adaptive_sampling = int(SPP) >= 32; cy.adaptive_threshold = .12; cy.adaptive_min_samples = 4; cy.use_denoising = True; cy.denoiser = "OPTIX" if GPU == "OPTIX" else "OPENIMAGEDENOISE"; cy.max_bounces = 4; cy.diffuse_bounces = 2; cy.glossy_bounces = 2; cy.sample_clamp_indirect = 1.2; cy.caustics_reflective = cy.caustics_refractive = False; cy.use_light_tree = True
 r = sc.render; r.resolution_x = int(WID); r.resolution_y = int(WID)*9//16; r.use_persistent_data = True; r.use_motion_blur = True; r.motion_blur_shutter = 1.0; r.image_settings.file_format = "OPEN_EXR"; r.image_settings.color_depth = "16"; r.image_settings.exr_codec = "DWAA"; sc.view_settings.view_transform = "Standard"
-MOVE = [*PIV, *[o for g in COSY for o in g], *SH, *CAT.all, cam, KEY, RIM, FILL]; bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
-FR = [round(float(x)*60) for x in os.environ["AT"].split()] if os.environ.get("AT") else range(round(float(T0)*60), round(float(T1)*60), int(STEP)); PART, OF = (int(x) for x in os.environ.get("PART", "0/1").split("/"))
+MOVE = [*PIV, *[o for g in COSY for o in g], *CAT.all, cam, KEY, RIM, FILL]; bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
+if os.environ.get("AT"):
+    FR = [round(float(x)*60) for x in os.environ["AT"].split()]
+elif T0 == "film":
+    times = (BEGIN+i/30 for i in range(round((PL["cut"]["end"]-BEGIN)*30)))
+    FR = [f for t in times if (f := plate_frame(t, PL["ev"], PL["cut"]["z"])) is not None]
+else:
+    FR = range(round(float(T0)*60), round(float(T1)*60), int(STEP))
+PART, OF = (int(x) for x in os.environ.get("PART", "0/1").split("/"))
 for i_, f in enumerate(FR):
     dest = OUT/f"f_{f+600:05d}.exr"
     if dest.exists() or i_ % OF != PART: continue
@@ -249,4 +274,7 @@ for i_, f in enumerate(FR):
     for k in (-1, 1, 0):
         shoot((f+k)/60); pose((f+k)/60)
         for o in MOVE: [o.keyframe_insert(p_, frame=g+k) for p_ in ("location", "rotation_euler", "scale")]
-    sc.frame_set(g); dest.with_suffix(".json").write_text(json.dumps(dict(shot="z", sun=None))); r.filepath = str(dest); bpy.ops.render.render(write_still=True)
+    sc.frame_set(g); dest.with_suffix(".json").write_text(json.dumps(dict(shot="z", sun=None))); tmp = dest.with_suffix(".part.exr")
+    r.filepath = str(tmp)
+    bpy.ops.render.render(write_still=True)
+    tmp.replace(dest)
