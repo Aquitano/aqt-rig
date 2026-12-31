@@ -443,7 +443,7 @@ export function Palette({ close }: { close: () => void }) {
           aria-label="Search views, machines, projects, jobs and actions"
           autoComplete="off"
           spellCheck={false}
-          placeholder="Search machines, jobs, projects, views…"
+          placeholder="Search Argus…"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);

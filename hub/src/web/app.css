@@ -538,17 +538,21 @@ kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border
 }
 .count { margin-left: auto; padding: 0 2px; font-size: 12px; font-weight: 550 }
 
+dialog.palette, dialog.palette::backdrop { transition: none }
 dialog.palette { width: min(600px, 94vw); margin-top: 12vh; overflow: hidden }
 dialog.palette[open] { display: flex; flex-direction: column; max-height: min(520px, 76dvh) }
-.palette .search { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line) }
+.palette .search { display: flex; flex: none; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line) }
 .palette .search svg { position: static; transform: none }
 .palette .search input { flex: 1; min-width: 0; padding: 14px 0; border: 0; background: none; font-size: 15px; outline: 0 }
 .palette ul { flex: 1; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; list-style: none; overscroll-behavior: contain }
+.palette ul:empty { padding: 0 }
 .palette li { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 10px; border-radius: 6px; font-size: var(--fs); cursor: pointer }
 /* The heading of a group hangs above its first entry. It is not read out as part of that entry. */
 .palette li[data-group] { position: relative; margin-top: 30px }
 .palette li[data-group]::before { content: attr(data-group) / ""; position: absolute; left: 10px; bottom: 100%; padding-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: default }
-.palette li:hover { background: var(--hover) }
+@media (hover: hover) and (pointer: fine) {
+  .palette li:hover { background: var(--hover) }
+}
 .palette li[aria-selected=true] { background: var(--current) }
 .palette li > svg { width: 20px; color: var(--muted) }
 .palette li > span:not(.sigil) { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -559,15 +563,18 @@ dialog.palette[open] { display: flex; flex-direction: column; max-height: min(52
 .palette li:is([data-asked], [data-long]) > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
 .palette .search .icon-btn { display: none }
 @media (pointer: coarse) {
+  .palette .search { padding-right: 6px }
+  .palette .search input { font-size: 16px }
   .palette .search kbd { display: none }
-  .palette .search .icon-btn { display: grid }
-  .palette li { flex-wrap: wrap; gap: 0 12px; padding-block: 8px }
+  .palette .search .icon-btn { display: grid; width: 44px; height: 44px }
+  .palette li { flex-wrap: wrap; gap: 0 12px; padding-block: 8px; min-height: 44px; overflow-wrap: anywhere }
   .palette li > span:not(.sigil) { flex: 1; max-width: none; white-space: normal }
   .palette li > small { flex: 1 0 calc(100% - 32px); margin-left: 32px; white-space: normal }
 }
 .palette li > small .dot { width: 6px; height: 6px; margin-right: 6px }
 .palette p.more { min-height: 0; padding-block: 10px; border-top: 1px solid var(--line) }
 .palette p { margin: 0; padding: 22px 16px; font-size: var(--fs); color: var(--muted) }
+.palette p[role=status] { overflow-y: auto; overscroll-behavior: contain }
 @media (max-width: 1160px) {
   .issue { grid-template-columns: 84px minmax(0, 152px) minmax(0, 1fr) 74px 14px; column-gap: 11px }
   .metric-note { font-size: 12px }
