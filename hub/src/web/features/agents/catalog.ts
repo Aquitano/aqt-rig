@@ -8,14 +8,14 @@ const agentsKey = ["agents"] as const;
 /** Each machine's inventory and skill folders by machine. A worker scans once a minute, so this asks as often. */
 export function useAgentHosts() {
   const client = useQueryClient();
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: agentsKey,
     // The held reply goes with the request, so an unchanged one comes back as a 304 without a body.
     queryFn: ({ signal }) => requests.agents(client.getQueryData<Tagged<AgentHosts>>(agentsKey), signal),
     staleTime: minute,
     refetchInterval: minute,
   });
-  return new Map(data?.data.hosts.map((host) => [host.id, host]));
+  return { hosts: data && new Map(data.data.hosts.map((host) => [host.id, host])), error };
 }
 
 export function useCatalog() {

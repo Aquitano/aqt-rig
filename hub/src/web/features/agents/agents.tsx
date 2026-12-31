@@ -20,8 +20,9 @@ export function Agents() {
   const { catalog, error, connected, refreshing, refresh } = useCatalog();
   const [editing, edit] = useState<Category | null>(null);
   const [inventory, showInventory] = useState(false);
-  const held = useAgentHosts();
-  const rows = devices.map((m) => inspect(m, held.get(m.name), catalog));
+  const { hosts, error: inventoryError } = useAgentHosts();
+  const rows = devices.map((m) => inspect(m, hosts?.get(m.name), catalog));
+  const comparison = !connected ? "off" : catalog && hosts ? "ready" : error || inventoryError ? "unavailable" : "loading";
   return (
     <>
       {!connected && devices.length > 0 && (
@@ -34,7 +35,7 @@ export function Agents() {
           . Until then nothing is compared.
         </p>
       )}
-      {devices.length ? <Inventory rows={rows} compared={!!catalog} /> : <Onboarding />}
+      {devices.length ? <Inventory rows={rows} comparison={comparison} /> : <Onboarding />}
       {error && (
         <div className="notice" role="alert">
           {message(error)} {catalog && "Showing the last baseline."}{" "}

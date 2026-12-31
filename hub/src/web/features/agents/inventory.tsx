@@ -99,14 +99,16 @@ function Legend() {
 const profileOf = (r: Inspection, name: string) => r.profiles.find((p) => agentsIn(p.agent).includes(name));
 const observed = ({ machine: { host }, scanned }: Inspection) => (scanned ? host.observed : host.lastReport?.at) ?? null;
 
-export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
+export function Inventory({ rows, comparison }: { rows: Array<Inspection>; comparison: "off" | "loading" | "ready" | "unavailable" }) {
+  const loading = comparison === "loading";
+  const compared = comparison === "ready";
   const { now } = useHub();
   const listed = useMachines();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
   const profiles = rows.flatMap((r) => r.profiles);
-  const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
+  const aligned = (key: "files" | "skills") => `${loading ? "…" : profiles.filter((p) => p[key]).length} / ${profiles.length}`;
   return (
     <section>
       <Records
@@ -115,7 +117,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
           <>
             {listed.toggle}
             <small className="tw:ml-auto tw:self-center">
-              {compared
+              {compared || loading
                 ? `Instructions aligned ${aligned("files")} · Skills aligned ${aligned("skills")}`
                 : ""}
             </small>
@@ -132,8 +134,8 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
             className: (r) => r.tone,
             cell: (r) => (
               <>
-                {compared || r.machine.host.info?.inventoryError ? r.label : "Not compared"}
-                {r.gap && <small className="tw:block tw:text-muted">{r.gap}</small>}
+                {compared || r.machine.host.info?.inventoryError ? r.label : loading ? "Comparing…" : "Not compared"}
+                {r.gap && (compared || comparison === "off" || !r.profiles.length) && <small className="tw:block tw:text-muted">{r.gap}</small>}
               </>
             ),
           },
