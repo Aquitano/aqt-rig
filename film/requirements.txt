@@ -1,0 +1,7 @@
+numpy==2.6.0
+scipy==1.18.1
+opencv-python-headless==5.1.0.95
+OpenEXR==3.5.5
+skia-python==144.1
+soundfile==0.14.0
+kokoro-onnx==0.7.0

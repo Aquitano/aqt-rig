@@ -230,8 +230,14 @@ if os.environ.get("LINEUP"):                                    # the candidates
         else: aim((XS[1]-.08, -12.6, 1.7), (XS[1]-.08, 0, 1.45)); cd.dof.focus_distance = 11.2
         cd.lens = 36; cd.dof.aperture_fstop = 3
 # ---- render
-sc.render.engine = "CYCLES"; pr = bpy.context.preferences.addons["cycles"].preferences; pr.compute_device_type = "OPTIX"; pr.get_devices(); [setattr(d, "use", d.type == "OPTIX") for d in pr.devices]
-cy = sc.cycles; cy.device = "GPU"; cy.samples = int(SPP); cy.use_adaptive_sampling = False; cy.use_denoising = True; cy.denoiser = "OPTIX"; cy.max_bounces = 4; cy.diffuse_bounces = 2; cy.glossy_bounces = 2; cy.sample_clamp_indirect = 1.2; cy.caustics_reflective = cy.caustics_refractive = False; cy.use_light_tree = True
+sc.render.engine = "CYCLES"; pr = bpy.context.preferences.addons["cycles"].preferences; GPU = None
+for kind_ in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):            # the first kind of graphics card that is there, or the processor
+    try: pr.compute_device_type = kind_
+    except TypeError: continue
+    pr.get_devices()
+    if any(d.type == kind_ for d in pr.devices): GPU = kind_; [setattr(d, "use", d.type == kind_) for d in pr.devices]; break
+print("RENDERS ON", GPU or "CPU")
+cy = sc.cycles; cy.device = "GPU" if GPU else "CPU"; cy.samples = int(SPP); cy.use_adaptive_sampling = False; cy.use_denoising = True; cy.denoiser = "OPTIX" if GPU == "OPTIX" else "OPENIMAGEDENOISE"; cy.max_bounces = 4; cy.diffuse_bounces = 2; cy.glossy_bounces = 2; cy.sample_clamp_indirect = 1.2; cy.caustics_reflective = cy.caustics_refractive = False; cy.use_light_tree = True
 r = sc.render; r.resolution_x = int(WID); r.resolution_y = int(WID)*9//16; r.use_persistent_data = True; r.use_motion_blur = True; r.motion_blur_shutter = 1.0; r.image_settings.file_format = "OPEN_EXR"; r.image_settings.color_depth = "16"; r.image_settings.exr_codec = "DWAA"; sc.view_settings.view_transform = "Standard"
 MOVE = [*PIV, *[o for g in COSY for o in g], *SH, *CAT.all, cam, KEY, RIM, FILL]; bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
 FR = [round(float(x)*60) for x in os.environ["AT"].split()] if os.environ.get("AT") else range(round(float(T0)*60), round(float(T1)*60), int(STEP)); PART, OF = (int(x) for x in os.environ.get("PART", "0/1").split("/"))
