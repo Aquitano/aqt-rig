@@ -4,6 +4,7 @@ C, D, P = ("am_michael", 1.08), ("am_onyx", 1.05), ("am_puck", 1.12)
 L = dict(w_once=(C, "So I wrote down how I like things. Once."), w_typo=(C, "My editor catches my typos."), w_home=(C, "So they stay home."),
  m_teach=(C, "Then I taught my laptop some manners."), m_pass=(D, "Tests passed, Your Majesty."), m_hour=(C, "An hour later, my desktop had manners."), m_broke=(P, "Your Majesty. The build is broken."),
  w_never=(C, "I never touched it. And it's not even the same agent."), w_dark=(C, "Same with settings. I went dark on one, the other followed."), w_already=(C, "My server was already dark."), w_cmd=(C, "That one needs one command."), m_yours=(P, "Your Majesty."), m_carry=(C, "Carry on."),
+ d_too=(C, "Now my desktop knows me, too."),
  m_meet=(("am_puck", 1.05), "Nice to meet you, Your Majesty."),
  b_name=(("am_michael", .92), "A Q T rig."), b_tag=(C, "It keeps all my computers the same."), c_only=(C, "I only changed my laptop."), c_rest=(C, "A Q T rig does the rest. By itself."), c_serv=(C, "And my server?"),
  b_lap=(C, "My laptop knows me."), b_desk=(C, "My desktop... kind of."), b_serv=(C, "My server has never met me."), b_made=(C, "So I made..."),

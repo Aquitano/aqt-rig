@@ -1,13 +1,13 @@
 """Timing of the two rough films. film: majesty, short"""
 def plan(film):
     if film == "tube":                                          # one take with the round cat, then only graphics, then the same room again
-        T, Y, K, S = 11.65, 15.85, 29.4, 39.3; R = S+8.3
-        e = dict(BEGIN=.8, L1=1.55, W1=4.05, L2=4.75, W2=7.0, L3=7.75, OUTL=9.75, FACE=10.6, TITLE=T, TAG=T+1.95, ROOM=R, LOOK=3.95, ROOMLEN=5.9)
+        T = 12.55; G = T+1.85; Y = G+5.55; K = Y+13.55; S = K+9.9; R = S+8.0
+        e = dict(BEGIN=.8, L1=1.55, MUG=3.05, W1=5.25, L2=5.95, W2=8.0, L3=8.7, OUTL=10.7, FACE=11.5, TITLE=T, TAG=G, MUG2=3.45, ROOM=R, SPIN2=.60, TYPES=3.0, LOOK=5.05, MUG3=5.75, ROOMLEN=7.4)
         e |= dict(TYPO=Y, HITW=Y+2.3, SWAP=Y+3.25, DOCK=Y+4.25, TEACH=Y+6.0, POUR=Y+7.4, CARD=Y+10.1, IN=Y+12.0)                          # the wrong name, its file goes out, then one agent and its two rules
         e |= dict(LOAD=K, SHOOT=K+1.0, HUB=K+1.75, DROP=K+2.0, LAND=K+2.40, ASK2=K+2.7, YES2=K+3.5, WIDE2=K+5.0, CLK=K+6.5, DARK2=K+7.65, STREAM=K+8.35)      # a copy travels, then a setting, then the rest
         e |= dict(SRVQ=S, CMDT=S+1.75, TYPED=S+3.05, ENTER=S+3.75, BUILD=S+4.25, FILLS=S+4.95, SYNCED=S+6.55, MANY=1e3)                      # the server joins
-        say = dict(b_lap=2.05, b_desk=5.45, b_serv=8.0, b_made=10.72, b_name=T+.02, b_tag=T+2.05, z_file=Y+2.5, z_rules=Y+9.55, m_yes=Y+12.35, c_only=K+.5, m_yes2=K+3.5, c_rest=K+5.15, c_serv=S+.15, z_cmd=S+1.35, m_meet=R+2.15, m_carry=R+4.35)
-        return dict(say=say, ev=e, cut=dict(z=R+5.8, end=R+8.2), start=0)
+        say = dict(b_lap=2.05, b_desk=6.6, b_serv=8.95, b_made=11.62, b_name=T+.02, d_too=G+2.45, z_file=Y+2.5, z_rules=Y+9.55, m_yes=Y+12.35, c_only=K+.5, m_yes2=K+3.5, c_rest=K+5.15, c_serv=S+.15, z_cmd=S+1.35, m_meet=R+3.15, m_carry=R+5.15)
+        return dict(say=say, ev=e, cut=dict(z=R+7.3, end=R+10.5), start=0)
     if film == "slim":                                          # 11 pictures; TALK is the new scene in the two rooms, 8.2 s long
         T, k = 10.9, 24.9; g = k+10.6; e = dict(K1=.95, K2=3.2, K3=7.0, OUTL=7.1, TITLE=8.45, TYPO=T, HITW=T+2.3, SWAP=T+3.25, DOCK=T+4.25, TEACH=T+5, POUR=T+6.4, CARD=T+9.25, IN=T+11.4, TALK=k, YES2=k+3.0, CMD=k+8.2, TYPE=k+8.8, GO=g, BOW=g+2.35, COURT=g+9.2)
         say = dict(o_lap=.15, o_desk=2.45, t_serv=5.3, z_made=8.75, z_file=T+2.5, z_rules=T+8.7, m_yes=T+11.75, m_yes2=k+3.05, z_told=k+4.75, z_talk=k+6.75, z_cmd=k+8.4, m_yours=g+2.4, m_carry=g+4.9)

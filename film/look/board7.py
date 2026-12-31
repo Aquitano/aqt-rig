@@ -54,10 +54,10 @@ def shock(c, x, y, t, at, r1=420, w=16):
     u = (t-at)/.45
     if 0 < u < 1: c.drawCircle(x, y, r1*out3(u), P(HOT, .55*(1-u)**2, w*(1-u)+1))
 # ---------------------------------------------------------------- the mark, assembled from what the title threw off
-CELL = 15; cells = sorted(MARK, key=lambda p: (LAYER[p], p[0]+p[1])); RND = np.random.default_rng(3).random((len(cells), 4)); FLY = TYPO-.95
+CELL = 15; cells = sorted(MARK, key=lambda p: (LAYER[p], p[0]+p[1])); RND = np.random.default_rng(3).random((len(cells), 4)); FLY = TYPO-.02
 def mark(c, t, pulse=0.):
     for i, p in enumerate(cells):
-        x, y = SX+(p[0]-7.5)*CELL, SY+(p[1]-7.5)*CELL; a = FLY+.0042*i; u = seg(t, a, .5)
+        x, y = SX+(p[0]-7.5)*CELL, SY+(p[1]-7.5)*CELL; a = FLY+.0030*i; u = seg(t, a, .5)
         if u <= 0: continue
         k = io3(u); x0, y0 = SX+(RND[i, 0]-.5)*1900, SY+900+RND[i, 1]*300; lay = max(0, 1-abs((pulse*3.4-.4)-LAYER[p])*1.3) if 0 < pulse < 1 else 0
         square(c, lerp(x0, x, k)+120*math.sin(math.pi*k)*(RND[i, 2]-.5), lerp(y0, y, k), CELL*(.95+.20*lay)*(1 if u >= 1 else .8), mix(OR, (255, 240, 214), cl(max(lay, 1-seg(t, a+.5, .3)))), min(1, u*5), (1-k)*(RND[i, 3]-.5)*500)
@@ -174,7 +174,8 @@ def lesson(c, t):
         f2 = seg(t, STREAM-.12, .15)*(1-seg(t, SYNCED-.02, .1)); rows(c, LAPX, t, [0]+[STREAM+.20*i-.06 for i in range(3)], f2); rows(c, DESX, t, [0]+[STREAM+.20*i+FL+.41 for i in range(3)], f2)
     if WIDE2 < t < FILLS:                                          # nobody has told the server anything
         bl = .12 if any(abs(t-b) < .06 for b in (SRVQ+.95, SRVQ+1.22, WIDE2+1.4)) else 1; ey = 1-seg(t, ENTER, .1)
-        for s_ in (-1, 1): square(c, SRVX+s_*34, MY-40-60*sm(t, CMDT-.3, .3), 17, (255, 240, 215), ey, sy=bl)
+        sq_ = 1-.62*seg(t, WIDE2+.85, .12)*(1-seg(t, DARK2+.25, .25)); lk = sm(t, CMDT-.1, .2)*(1-sm(t, TYPED+.15, .2)); n0 = (t-CMDT)*41/(TYPED-CMDT); row = n0 > 14; ex_ = lk*lerp(-26, 26, cl((n0-14)/27 if row else n0/14)); big = 1+.45*sm(t, TYPED+.35, .12)*(t < ENTER+.2)
+        for s_ in (-1, 1): square(c, SRVX+s_*34*(1+.12*(big-1))+ex_, MY-40-60*sm(t, CMDT-.3, .3)+lk*(10+7*row), 17*big, (255, 240, 215), ey, sy=bl*sq_)
         if t > CMDT: s1, s2 = "$ aqt-rig init", "git@github.com:you/dotfiles"; n = (t-CMDT)*(len(s1)+len(s2))/(TYPED-CMDT); typed(c, s1, SRVX-245, MY+20, 33, n, CREAM, ey, "monob"); typed(c, s2, SRVX-245, MY+70, 29, n-len(s1), HOT, ey, "monob"); rect(c, SRVX-245, MY+92, 20, 34, HOT, ey*(t > TYPED and (t-TYPED) % .34 < .2))
     if t > FILLS+.3: rows(c, SRVX, t, [FILLS+.17*(i+1)+.45 for i in range(4)], seg(t, FILLS+.3, .15)*(1-seg(t, SYNCED-.02, .1)))
     for i, x_ in enumerate((LAPX, DESX, SRVX)): stamp(c, x_, t, SYNCED+.0*i)
@@ -196,14 +197,11 @@ B_ = [g.getBounds() for g, _ in GLYPHS]; GX0 = GLYPHS[0][1]+B_[0].left(); GX1 = 
 def title(c, t):
     s = 1330/(GX1-GX0); x0, y0 = 960-(GX0+GX1)/2*s, 690-GB*s; hit = TITLE+.13; q = in3(seg(t, TITLE, .13)); o = seg(t, TAG-.22, .2); h = math.exp(-max(0, t-hit)*3.5)*(t > hit); z = lerp(1.9, 1, q)*(1+.018*(t-hit)*(t > hit))
     c.save(); c.translate(960, 540); c.scale(z, z); c.translate(-960, -540); glyphs(c, x0, y0, s, OR, lambda i: dict(dy=2.2*ring(t-hit-.012*i, 34, 7), a=q*(1-o), col=mix(OR, (255, 236, 205), .85*h))); [sparks(c, 330+210*k, 690, t, hit, 14, 900, k, OR, 420) for k in range(7)]; c.restore()
-def tagline(c, t):
-    o = seg(t, TYPO-.35, .25)
-    for i, (l_, at) in enumerate((("KEEPS ALL", .22), ("YOUR COMPUTERS", .62), ("THE SAME.", 1.42))): k = seg(t, TAG+at, .10); h = math.exp(-max(0, t-TAG-at)*4)*(t > TAG+at); label(c, l_, 520-60*in3(o), 420+142*i, 128, mix((44, 22, 16), mix(OR if i < 2 else (255, 190, 130), (255, 244, 224), h), k), (1-o)*seg(t, TAG, .12), "slab")
 def endcard(c, t):
-    u = t-Z; [square(c, 560+(p[0]-7.5)*24, 520+(p[1]-7.5)*24, 23*back(seg(u, .0025*i, .2), 2.5) if u > .0025*i else 0, OR) for i, p in enumerate(cells)]; glyphs(c, 800, 425, 1.72, CREAM, lambda i: dict(dy=(1-out3(seg(u, .12+.03*i, .3)))*14, a=seg(u, .12+.03*i, .15))); label(c, "github.com/Aquitano/aqt-rig", 806, 725, 36, OR, seg(u, .5, .2), "mono")
+    u = t-Z-.62; [square(c, 560+(p[0]-7.5)*24, 520+(p[1]-7.5)*24, 23*back(seg(u, .0025*i, .2), 2.5) if u > .0025*i else 0, OR) for i, p in enumerate(cells)]; glyphs(c, 800, 425, 1.72, CREAM, lambda i: dict(dy=(1-out3(seg(u, .12+.03*i, .3)))*14, a=seg(u, .12+.03*i, .15))); label(c, "github.com/Aquitano/aqt-rig", 806, 725, 36, OR, seg(u, .5, .2), "mono")
 # ---------------------------------------------------------------- frames
 def plate(t):
-    f = round((t if t < 15 else t-ROOM+20)*30)*2+600; p = ROOT/f"render/s-blob2-p/f_{f:05d}.png"; im = cv2.imread(str(p)) if p.exists() else None
+    f = round((t if t < TITLE else t-TAG+30 if t < TYPO else t-ROOM+20)*30)*2+600; p = ROOT/f"render/s-blob3-p/f_{f:05d}.png"; im = cv2.imread(str(p)) if p.exists() else None
     return np.zeros((H2, W2, 3), np.float32) if im is None else cv2.resize(im, (W2, H2), interpolation=cv2.INTER_CUBIC).astype(np.float32)
 def layer(fn, t):
     a = np.zeros((H2, W2, 4), np.uint8); sf = skia.Surface.MakeRasterDirect(skia.ImageInfo.Make(W2, H2, skia.kBGRA_8888_ColorType, skia.kPremul_AlphaType), a, W2*4); c = sf.getCanvas(); c.scale(W2/W, H2/H); fn(c, t); return a.astype(np.float32)
@@ -215,9 +213,10 @@ def water(rgb, t):
     return np.where((YY > hz_)[..., None], r*(.62-.40*w)[..., None], rgb)
 def frame(t):
     if t < TITLE: base = plate(t)
+    elif TAG <= t < TYPO: base = plate(t)+90*math.exp(-(t-TAG)*14)
     elif ROOM <= t < Z: base = plate(t); base = base+90*math.exp(-(t-ROOM)*14)
     else:
-        fn = title if t < TAG else tagline if t < FLY else (lambda c, q: (tagline(c, q), board(c, q))) if t < TYPO else board if t < ROOM else endcard; n = (9 if any(a < t < b for a, b in ((DOCK, TEACH+.8), (POUR+.5, POUR+2.2), (SHOOT-.05, LAND+.3), (SRVQ, SRVQ+.9), (ENTER, ENTER+.6), (WIDE2, WIDE2+.8), (SYNCED-.3, SYNCED+.4))) else 4) if (DOCK < t < ROOM or t < TITLE+.3) else 1; rgb = sum(layer(fn, t+(k/n-.5)*.62/FPS*(n > 1))[..., :3] for k in range(n))/n
+        fn = title if t < TAG else board if t < ROOM else endcard; n = (9 if any(a < t < b for a, b in ((DOCK, TEACH+.8), (POUR+.5, POUR+2.2), (SHOOT-.05, LAND+.3), (SRVQ, SRVQ+.9), (ENTER, ENTER+.6), (WIDE2, WIDE2+.8), (SYNCED-.3, SYNCED+.4))) else 4) if (DOCK < t < ROOM or t < TITLE+.3) else 1; rgb = sum(layer(fn, t+(k/n-.5)*.62/FPS*(n > 1))[..., :3] for k in range(n))/n
         if t < TAG: rgb = water(rgb, t)
         hot = np.maximum(0, rgb-26); s = cv2.resize(hot, (W2//4, H2//4), interpolation=cv2.INTER_AREA); g = .20*cv2.GaussianBlur(hot, (0, 0), 4)+cv2.resize(.26*cv2.GaussianBlur(s, (0, 0), 7)+.34*cv2.GaussianBlur(s, (0, 0), 26), (W2, H2), interpolation=cv2.INTER_LINEAR); base = np.maximum(rgb, np.array(BGD[::-1], np.float32)*(t > TAG or t < TAG))+g; base = base*VIG
     base += np.random.default_rng(int(t*1000)).normal(0, 1.7, (H2, W2, 1)); return np.clip(base, 0, 255).astype(np.uint8)
