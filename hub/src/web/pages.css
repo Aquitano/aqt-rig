@@ -130,6 +130,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .metrics.costs > :nth-child(3) { grid-column: 1 / -1 }
   .metrics.costs > :nth-child(4) { order: 1 }
 }
+@media (max-width: 365px) { .costs .metric-name { font-size: var(--fs-s) } }
 @media (min-width: 761px) { .metrics.compact .readout b { font-size: clamp(19px, 1.8vw, 26px) } }
 .last-hour .key, .heat-index, .heat > span:last-child { font: var(--fs-s) Plex, sans-serif }
 .last-hour .key { margin-top: 14px; color: var(--muted) }
