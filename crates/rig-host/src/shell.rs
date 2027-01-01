@@ -1,7 +1,8 @@
 //! How a program runs on the machine: as root or as its user, with an environment of its own.
 
 use std::cell::OnceCell;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ const SHOWN: usize = 15;
 pub struct Shell {
     path: OsString,
     user: String,
+    /// Held for as long as a change is at work, also when the run that started it is gone.
+    lock: PathBuf,
     /// The ids of the user, once the account is there.
     ids: OnceCell<(String, String)>,
 }
@@ -44,8 +47,8 @@ pub struct Ran {
 
 impl Shell {
     /// `path` is where programs are, and `user` the name of the machine's user.
-    pub fn new(path: OsString, user: String) -> Self {
-        Self { path, user, ids: OnceCell::new() }
+    pub fn new(path: OsString, user: String, lock: PathBuf) -> Self {
+        Self { path, user, lock, ids: OnceCell::new() }
     }
 
     /// Runs a question, which changes nothing.
@@ -57,7 +60,8 @@ impl Shell {
     ) -> Result<Ran, ShellError> {
         let terminal = Terminal::Detached(Containment::EndsWithProgram);
         let limits = Limits { deadline: Some(CHECK), terminal, output: OUTPUT };
-        self.run(as_user, script, args, Streams::default(), limits)
+        let command = self.script(as_user, script, args)?;
+        run(command, Streams::default(), limits)
     }
 
     /// Runs a change, which has to succeed.
@@ -72,36 +76,23 @@ impl Shell {
         let terminal = Terminal::Detached(Containment::MayOutlive);
         let limits = Limits { deadline: Some(WORK), terminal, output: OUTPUT };
         let streams = Streams { input: Input::Bytes(input), output: Sink::Merged, watch: None };
-        let ran = self.run(as_user, script, args, streams, limits)?;
+        let inner = self.script(as_user, script, args)?;
+        // What the script leaves running does not get the lock.
+        let mut command = self.command("bash");
+        let held = r#"exec 9>"$1"; flock 9; shift; "$@" 9>&-"#;
+        command.args(["-c", held, "aqt-rig"]).arg(&self.lock).arg(inner.get_program());
+        command.args(inner.get_args());
+        let set =
+            |(name, value): (&OsStr, Option<&OsStr>)| Some((name.to_owned(), value?.to_owned()));
+        command.envs(inner.get_envs().filter_map(set));
+        let ran = run(command, streams, limits)?;
         if ran.code == 0 { Ok(()) } else { Err(ran.failed()) }
     }
 
-    fn run(
-        &self,
-        as_user: bool,
-        script: &str,
-        args: &[&str],
-        streams: Streams,
-        limits: Limits,
-    ) -> Result<Ran, ShellError> {
+    fn script(&self, as_user: bool, script: &str, args: &[&str]) -> Result<Command, ShellError> {
         let mut command = if as_user { self.as_user()? } else { self.command("bash") };
         command.args(["-euc", script, "aqt-rig"]).args(args);
-        let ended = start(command, limits, streams).and_then(rig_native::process::Running::wait);
-        let (code, output) = match ended {
-            Ok(output) => (0, output),
-            // The program itself is done. What it left running may hold its output for as long as it likes.
-            Err(RunError { failure: Failure::OutputHeld, output, .. }) => (0, *output),
-            Err(error) => match error.code() {
-                Some(code) => (code, *error.output),
-                None => return Err(ShellError::Failed(error.failure.to_string())),
-            },
-        };
-        let said = [&output.stdout.kept[..], &output.stderr.kept[..]].concat();
-        Ok(Ran {
-            code,
-            stdout: output.stdout.kept,
-            said: last_lines(&String::from_utf8_lossy(&said)),
-        })
+        Ok(command)
     }
 
     fn command(&self, program: &str) -> Command {
@@ -156,6 +147,21 @@ impl Shell {
             .env("XDG_RUNTIME_DIR", runtime);
         Ok(command)
     }
+}
+
+fn run(command: Command, streams: Streams, limits: Limits) -> Result<Ran, ShellError> {
+    let ended = start(command, limits, streams).and_then(rig_native::process::Running::wait);
+    let (code, output) = match ended {
+        Ok(output) => (0, output),
+        // The program itself is done. What it left running may hold its output for as long as it likes.
+        Err(RunError { failure: Failure::OutputHeld, output, .. }) => (0, *output),
+        Err(error) => match error.code() {
+            Some(code) => (code, *error.output),
+            None => return Err(ShellError::Failed(error.failure.to_string())),
+        },
+    };
+    let said = [&output.stdout.kept[..], &output.stderr.kept[..]].concat();
+    Ok(Ran { code, stdout: output.stdout.kept, said: last_lines(&String::from_utf8_lossy(&said)) })
 }
 
 impl Ran {

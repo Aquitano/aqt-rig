@@ -87,7 +87,18 @@ impl Source<'_> {
             && self.ask(&["fsck", "--connectivity-only", "--no-dangling", "--no-progress"]).is_err()
     }
 
+    /// The lock of the run keeps every other git away, so only one that was killed leaves these.
+    fn clear_locks(&self) -> Result<(), SourceError> {
+        for name in ["index", "HEAD", "config", "packed-refs", "shallow", "refs/aqt-rig/tip"] {
+            let path = self.checkout.join(".git").join(format!("{name}.lock"));
+            if_there(fs::remove_file(&path))
+                .map_err(|source| SourceError::File { path, source })?;
+        }
+        Ok(())
+    }
+
     fn fetch_into(&self) -> Result<(), SourceError> {
+        self.clear_locks()?;
         let Origin { url, branch } = self.origin;
         let fail = |source| SourceError::File { path: self.checkout.clone(), source };
         if !self.checkout.join(".git/HEAD").exists() {
@@ -150,10 +161,7 @@ impl Source<'_> {
     }
 
     fn files_of(&self, commit: &str) -> Result<(), SourceError> {
-        // The lock of the run keeps every other git away, so only a run that was cut off leaves one.
-        let lock = self.checkout.join(".git/index.lock");
-        if_there(fs::remove_file(&lock))
-            .map_err(|source| SourceError::File { path: lock, source })?;
+        self.clear_locks()?;
         let quiet = ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"];
         self.ask(&[&quiet[..], &["checkout", "-q", "--force", "--detach", commit]].concat())?;
         self.ask(&["clean", "-ffdxq"])?;

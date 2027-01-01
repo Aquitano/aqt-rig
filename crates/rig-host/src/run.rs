@@ -33,8 +33,8 @@ pub enum RunError {
     NoModule { name: String, all: String },
     #[error("interrupted; the next run goes on from here")]
     Interrupted,
-    #[error("an earlier run was cut off while apt was at work, and dpkg cannot finish: {0}")]
-    Dpkg(#[source] ShellError),
+    #[error("a change of an earlier run is still at work: {0}")]
+    Busy(#[source] ShellError),
 }
 
 /// Something a run says while it is at work.
@@ -121,12 +121,13 @@ impl Run<'_> {
             self.store.state.is_adopted = true;
             self.store.save()?;
         }
-        if self.store.state.is_installing && !matches!(self.how, How::Plan) {
-            self.shell.work(false, CONFIGURE, &[], Vec::new()).map_err(RunError::Dpkg)?;
-            self.store.state.is_installing = false;
-            self.store.save()?;
-        }
         let mut done = Done::default();
+        if !matches!(self.how, How::Plan) {
+            self.follow_choices(host)?;
+            // Waits for a change that a run left at work when it was killed.
+            self.shell.work(false, "true", &[], Vec::new()).map_err(RunError::Busy)?;
+            self.finish_dpkg(&mut done)?;
+        }
         for module in &host.modules {
             if self.is_asked(&module.name) {
                 let resources = module.resources.iter();
@@ -135,6 +136,33 @@ impl Run<'_> {
         }
         self.take_back(host, &mut done)?;
         Ok(done)
+    }
+
+    /// A module that goes later is taken back as it last chose, whichever of its resources changed since.
+    fn follow_choices(&mut self, host: &Host) -> Result<(), RunError> {
+        let mut is_changed = false;
+        for record in &mut self.store.state.records {
+            let declared = host.modules.iter().find(|module| module.name == record.module);
+            if let Some(module) = declared.filter(|module| module.changes != record.changes) {
+                record.changes = module.changes;
+                is_changed = true;
+            }
+        }
+        if is_changed { Ok(self.store.save()?) } else { Ok(()) }
+    }
+
+    fn finish_dpkg(&mut self, done: &mut Done) -> Result<(), RunError> {
+        if !self.store.state.is_installing {
+            return Ok(());
+        }
+        if let Err(error) = self.shell.work(false, CONFIGURE, &[], Vec::new()) {
+            let why = format!("finish what an earlier run was installing: {error}");
+            (self.say)(Event::Failed { module: "dpkg", why: &why });
+            done.failed.push(Failed { module: "dpkg".into(), why });
+            return Ok(());
+        }
+        self.store.state.is_installing = false;
+        Ok(self.store.save()?)
     }
 
     fn check_names(&self, host: &Host) -> Result<(), RunError> {
@@ -370,11 +398,9 @@ impl Run<'_> {
                 self.store.state.is_installing = true;
                 self.store.save()?;
                 let missing: Vec<_> = missing.iter().map(String::as_str).collect();
-                let installed = self.shell.work(false, INSTALL, &missing, Vec::new());
-                // apt ended on its own, so dpkg was not cut off.
+                self.shell.work(false, INSTALL, &missing, Vec::new())?;
                 self.store.state.is_installing = false;
                 self.store.save()?;
-                installed?;
                 let missing = self.missing(wanted)?;
                 if !missing.is_empty() {
                     let missing = missing.join(" ");
@@ -596,10 +622,11 @@ const READ: &str = r#"
 p=$1; case $p in "~/"*) p=$HOME/${p#"~/"} ;; esac
 if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then echo "$p is no plain file" >&2; exit 4; fi
 if [ "$(id -u)" = 0 ] && [ "$p" = "$1" ]; then
-  # Someone who can write to a folder on the way could swap the file under root.
+  # Someone who can write to a folder on the way could swap the file under root. An access list shows
+  # in the bits of the group.
   d=$(readlink -m -- "$(dirname -- "$p")")
   while :; do
-    if [ -e "$d" ] && [ -n "$(find "$d" -maxdepth 0 \( ! -user root -o -perm -2 ! -perm -1000 \))" ]; then
+    if [ -e "$d" ] && [ -n "$(find "$d" -maxdepth 0 \( ! -user root -o -perm /22 ! -perm -1000 \))" ]; then
       echo "others than root can write to $d, so root writes nothing there; a path from ~/ is written as the user" >&2
       exit 4
     fi

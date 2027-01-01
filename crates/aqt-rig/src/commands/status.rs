@@ -63,12 +63,13 @@ pub fn status_of(
     let scheduler = schedule.as_ref().map(|schedule| schedule as &(dyn Scheduler + Sync));
     let sources = Sources { checkout: &checkout, scheduler };
     let read = || read_config(&session.machine.streams.err, &repo.path, &session.home, until);
-    let mut facts = collect(&request, &sources, read)
+    let facts = collect(&request, &sources, read)
         .map_err(|error| Failure::new(format!("read the state: {error}")))?;
     #[cfg(target_os = "linux")]
-    if session.is_own_home() {
-        facts.host = super::host::status_json();
-    }
+    let facts = rig_status::Facts {
+        host: if session.is_own_home() { super::host::status_json() } else { None },
+        ..facts
+    };
     Ok(rig_status::Status::new(facts, now))
 }
 

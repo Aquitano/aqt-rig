@@ -459,7 +459,7 @@ fn bring(
     how: How,
     is_told: bool,
 ) -> Result<Done, Failure> {
-    let shell = Shell::new(PATH.into(), host.user.clone());
+    let shell = Shell::new(PATH.into(), host.user.clone(), Path::new(STATE).join("work.lock"));
     let is_plan = matches!(how, How::Plan);
     let interrupt = session.machine.interrupt.clone();
     let screen = &mut session.screen;
@@ -478,7 +478,7 @@ fn bring(
         Run { shell: &shell, store, how, say: &mut say, is_stopped: &|| interrupt.is_raised() };
     run.go(host).map_err(|error| match error {
         RunError::NoModule { .. } => Failure::usage(error),
-        RunError::Interrupted | RunError::Store(_) | RunError::Dpkg(_) => Failure::new(error),
+        RunError::Interrupted | RunError::Store(_) | RunError::Busy(_) => Failure::new(error),
     })
 }
 

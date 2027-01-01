@@ -63,7 +63,7 @@ impl Machine {
         is_stopped: &dyn Fn() -> bool,
     ) -> Result<(Done, Vec<String>), RunError> {
         let path = format!("{}:/usr/bin:/bin:/usr/sbin", self.at("bin").display());
-        let shell = Shell::new(path.into(), "dev".into());
+        let shell = Shell::new(path.into(), "dev".into(), self.at("state/work.lock"));
         let mut said = Vec::new();
         let mut say = |event: Event<'_>| said.push(format!("{event:?}"));
         let mut store = self.store();
@@ -201,6 +201,39 @@ fn a_module_on_hold_waits_for_someone() {
 }
 
 #[test]
+fn a_module_that_goes_is_taken_back_as_it_last_chose() {
+    let machine = Machine::new();
+    let auto = TWO.replace("VALUE", "1").replace("hold(", "auto(");
+    machine.run(&machine.declare(&auto), How::ByHand);
+    // The change of the file waits, and with it nothing but the choice is new.
+    assert_eq!(
+        machine.run(&machine.declare(&TWO.replace("VALUE", "2")), How::Unattended).changed,
+        1
+    );
+    let done = machine.run(&machine.declare(""), How::Unattended);
+    assert_eq!(done.waiting[0].module, "ssh");
+    assert!(machine.at("etc/ssh").exists());
+}
+
+/// A change goes on when its run is killed, so the next run waits for it.
+#[test]
+fn a_run_waits_for_what_a_killed_one_left_at_work() {
+    let machine = Machine::new();
+    let lock = machine.at("state/work.lock");
+    fs::write(&lock, "").unwrap();
+    let mut left = Command::new("bash")
+        .args(["-c", r#"exec 9>"$1"; flock 9; echo; sleep 0.5; touch "$2""#, "x"])
+        .args([&lock, &machine.at("left")])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Read::read(left.stdout.as_mut().unwrap(), &mut [0]).unwrap();
+    machine.run(&machine.declare(FILE), How::ByHand);
+    assert!(machine.at("left").exists());
+    left.wait().unwrap();
+}
+
+#[test]
 fn the_config_repo_can_override_what_a_module_chose() {
     let machine = Machine::new();
     let modules = TWO.replace("VALUE", "1").replace("hold(\"ssh\"", "auto(hold(\"ssh\"") + ")";
@@ -249,10 +282,11 @@ for item; do name=${item%%=*}; version=${item#"$name"}; echo "${version#=}" >"RO
     assert_eq!(machine.run(&newer, How::Unattended).changed, 1);
     assert_eq!(machine.read("installed-zip"), "3.0\n");
 
-    // As a run leaves it that is killed while apt is at work.
-    let mut store = machine.store();
-    store.state.is_installing = true;
-    store.save().unwrap();
+    // Cut off while apt is at work.
+    fs::write(machine.at("broken"), "").unwrap();
+    let more = machine.declare(r#"auto("tools", (s) => s.packages("jq", "htop"))"#);
+    assert_eq!(machine.run(&more, How::Unattended).failed.len(), 1);
+    fs::remove_file(machine.at("broken")).unwrap();
     machine.run(&newer, How::Unattended);
     assert!(machine.read("log").ends_with("dpkg --configure -a\n"));
     assert!(!machine.store().state.is_installing);
@@ -426,6 +460,8 @@ fn a_damaged_checkout_is_fetched_afresh() {
         remote.folder.path().join("checkout/.git/objects").join(&first[..2]).join(&first[2..]);
     fs::remove_file(&object).unwrap();
     fs::write(&object, "").unwrap();
+    // And as a killed git leaves the ref it was about to move.
+    fs::write(remote.folder.path().join("checkout/.git/refs/aqt-rig/tip.lock"), "").unwrap();
     let second = remote.commit("hosts.ts", Some("trusted"));
     assert_eq!(remote.choose(Some(&first)).unwrap(), Some(second));
 }

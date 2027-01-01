@@ -54,6 +54,8 @@ sudo aqt-rig host plan
 sudo aqt-rig host apply
 ```
 
+The first command runs your own aqt-rig as root. On a machine whose account is not an administrator, download the release as root instead, since that account could have replaced its copy.
+
 `setup` installs aqt-rig as `/usr/local/bin/aqt-rig` and turns on an hourly check, `aqt-rig-host.timer`. It changes nothing else, and neither does the check until you ran `host apply` once.
 
 | Command | What it does |
@@ -121,8 +123,8 @@ Everyone who reads the repo reads `hosts.ts`, and a plan prints the files it dec
 
 ## What it keeps to
 
-- **Signed commits only.** The machine takes in a commit when a key in its own `/etc/aqt-rig/allowed_signers` signed it with SSH and it descends from the commit the machine follows. That commit vouches for all it holds, unsigned changes below it included. The signature of GitHub on a merge does not count.
-- **A config that does not build changes nothing.** The machine stays on the commit it follows and says why.
+- **Signed commits only.** The machine takes in a commit when a key in its own `/etc/aqt-rig/allowed_signers` signed it with SSH and it descends from the commit the machine follows. That commit vouches for all it holds, unsigned changes below it included. The signature of GitHub on a merge does not count. A signature names no branch: a signed commit that someone merges from another branch counts too, so sign only what every machine may run.
+- **A config that does not build changes nothing.** The machine stays on the commit it follows and says why. When a single file fails its `check`, the old one stays, the rest of its module waits, and the other modules of that commit apply.
 - **An interrupted run is made up for.** The next run compares everything again. Before a file changes, aqt-rig notes that its `then` is due, so a restart that an interruption swallowed still happens.
 - **A line you remove is taken back:** a service stops, a file goes or gets its earlier content back, and a step runs its `undo`. A file that someone changed since stays. Packages, accounts and a step without `undo` stay too.
 - **Root runs no program a user can replace.** `host setup` copies aqt-rig to `/usr/local/bin`. An upgrade of your own copy leaves that one alone, and when the pin in `rig.yaml` asks for a newer one, the machine holds still until you run `host setup` with the new release again.

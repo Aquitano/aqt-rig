@@ -53,10 +53,10 @@ export const ssh: HostModule = hold("ssh", (s) => {
   s.packages("openssh-server");
   s.step("find a key that can log in", {
     check: shell`for keys in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
-  if [ -s "$keys" ]; then exit 0; fi
+  if ssh-keygen -l -f "$keys" >/dev/null 2>&1; then exit 0; fi
 done
 exit 1`,
-    run: shell`echo "no account has an authorized_keys file, so nobody could log in without a password" >&2; exit 1`,
+    run: shell`echo "no account has a valid key in authorized_keys, so nobody could log in without a password" >&2; exit 1`,
   });
   // The first value sshd reads wins, and cloud images bring a 50-cloud-init.conf.
   s.file("/etc/ssh/sshd_config.d/10-key-only.conf", {
@@ -132,7 +132,7 @@ export function aptRepository(s: System, name: string, o: { url: string; compone
 ${isPinned}`,
     run: shell`folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-curl -fsSL --proto '=https' -o "$folder/key" ${o.key.url}
+curl -fsSL --proto '=https' -o "$folder/key" '${o.key.url}'
 if grep -q 'BEGIN PGP' "$folder/key"; then gpg --dearmor <"$folder/key" >"$folder/key.gpg"; else mv "$folder/key" "$folder/key.gpg"; fi
 key=$folder/key.gpg
 if ! { ${isPinned}; }; then echo "the key at ${o.key.url} is not ${o.key.fingerprint}" >&2; exit 1; fi
@@ -203,6 +203,7 @@ export const docker = (o: {
   s.step("install the Docker of the user", {
     check: shell`systemctl --user cat docker.service`,
     run: shell`dockerd-rootless-setuptool.sh install`,
+    undo: shell`if systemctl --user cat docker.service >/dev/null 2>&1; then dockerd-rootless-setuptool.sh uninstall; fi`,
     user: true,
   });
   s.service("docker.service", { user: true });
