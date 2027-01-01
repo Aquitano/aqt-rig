@@ -107,6 +107,7 @@ impl Outcome for Listed {
 }
 
 /// What a command of the machine itself needs.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only Linux runs them"))]
 enum Task {
     Setup { url: Option<String>, branch: Option<String>, signers: Option<std::path::PathBuf> },
     Plan,
