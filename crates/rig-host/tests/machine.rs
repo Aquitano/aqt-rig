@@ -1,0 +1,431 @@
+//! Runs the engine on a folder as the user of the test, with programs of its own in place of apt and
+//! systemd, and real bash, git and ssh-keygen.
+#![cfg(target_os = "linux")]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rig_host::{Done, Event, Host, Hosts, How, Origin, Run, RunError, Shell, Source, Store};
+use rig_script::Limits;
+
+struct Machine {
+    folder: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["etc", "bin", "repo", "state"] {
+            fs::create_dir(folder.path().join(name)).unwrap();
+        }
+        Self { folder }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.folder.path().join(path)
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.at(path)).unwrap_or_default()
+    }
+
+    fn program(&self, name: &str, script: &str) {
+        let path = self.at("bin").join(name);
+        let script = script.replace("ROOT", self.folder.path().to_str().unwrap());
+        fs::write(&path, format!("#!/bin/bash\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Reads hosts.ts with this body of modules, where ROOT is the folder of the machine.
+    fn declare(&self, modules: &str) -> Host {
+        let text = format!(
+            "import {{ auto, hold, host, hosts, shell }} from \"aqt-rig\";\nexport default hosts({{ lab: host({{ user: \"dev\" }}, {modules}) }});\n"
+        );
+        // The plan may not name the folder of its own repo, so the files of the machine go by another path.
+        let text = text.replace("ROOT", self.folder.path().to_str().unwrap());
+        fs::write(self.at("repo/hosts.ts"), text).unwrap();
+        let hosts = Hosts::read(&self.at("repo"), &Limits::default(), &mut |_| {}).unwrap();
+        hosts.machines.into_values().next().unwrap()
+    }
+
+    fn store(&self) -> Store {
+        Store::open(&self.at("state")).unwrap()
+    }
+
+    fn run_until(
+        &self,
+        host: &Host,
+        how: How,
+        is_stopped: &dyn Fn() -> bool,
+    ) -> Result<(Done, Vec<String>), RunError> {
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin", self.at("bin").display());
+        let shell = Shell::new(path.into(), "dev".into());
+        let mut said = Vec::new();
+        let mut say = |event: Event<'_>| said.push(format!("{event:?}"));
+        let mut store = self.store();
+        let done =
+            Run { shell: &shell, store: &mut store, how, say: &mut say, is_stopped }.go(host)?;
+        Ok((done, said))
+    }
+
+    fn run(&self, host: &Host, how: How) -> Done {
+        let (done, said) = self.run_until(host, how, &|| false).unwrap();
+        // Shown when the test fails.
+        println!("{}", said.join("\n"));
+        done
+    }
+}
+
+fn clean(done: &Done) -> bool {
+    done.changed == 0 && done.waiting.is_empty() && done.failed.is_empty()
+}
+
+const FILE: &str = r#"auto("app", (s) => s.file("ROOT/etc/app.conf", { text: "a = 1\n", mode: "640", then: "echo restarted >>ROOT/log" }))"#;
+
+#[test]
+fn a_file_is_written_once_repaired_and_taken_back() {
+    let machine = Machine::new();
+    let host = machine.declare(FILE);
+    assert_eq!(machine.run(&host, How::Plan).waiting.len(), 1);
+    assert!(!machine.at("etc/app.conf").exists());
+
+    assert_eq!(machine.run(&host, How::ByHand).changed, 1);
+    assert_eq!(machine.read("etc/app.conf"), "a = 1\n");
+    let mode = fs::metadata(machine.at("etc/app.conf")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert!(clean(&machine.run(&host, How::Unattended)));
+    assert_eq!(machine.read("log"), "restarted\n");
+
+    fs::write(machine.at("etc/app.conf"), "a = 2\n").unwrap();
+    assert_eq!(machine.run(&host, How::Unattended).changed, 1);
+    assert_eq!(machine.read("etc/app.conf"), "a = 1\n");
+    assert_eq!(machine.read("log"), "restarted\n".repeat(2));
+
+    let empty = machine.declare("");
+    assert_eq!(machine.run(&empty, How::Unattended).changed, 1);
+    assert!(!machine.at("etc/app.conf").exists());
+    assert!(clean(&machine.run(&empty, How::Unattended)));
+}
+
+#[test]
+fn a_file_that_was_there_comes_back_and_one_that_someone_changed_stays() {
+    let machine = Machine::new();
+    fs::write(machine.at("etc/app.conf"), "mine\n").unwrap();
+    let host = machine.declare(FILE);
+    machine.run(&host, How::ByHand);
+    let empty = machine.declare("");
+    machine.run(&empty, How::ByHand);
+    assert_eq!(machine.read("etc/app.conf"), "mine\n");
+
+    machine.run(&host, How::ByHand);
+    fs::write(machine.at("etc/app.conf"), "edited\n").unwrap();
+    machine.run(&empty, How::ByHand);
+    assert_eq!(machine.read("etc/app.conf"), "edited\n");
+}
+
+/// The record of a write comes before the write, so a power cut in between leaves the older content.
+#[test]
+fn what_an_interrupted_write_left_still_counts_as_its_own() {
+    let machine = Machine::new();
+    machine.run(&machine.declare(FILE), How::ByHand);
+    let failing = FILE.replace("a = 1", "a = 2").replace("mode: \"640\"", "check: \"false %s\"");
+    assert_eq!(machine.run(&machine.declare(&failing), How::ByHand).failed.len(), 1);
+    assert_eq!(machine.read("etc/app.conf"), "a = 1\n");
+    machine.run(&machine.declare(""), How::ByHand);
+    assert!(!machine.at("etc/app.conf").exists());
+}
+
+/// The command after a change is what an interrupted run would lose: the next run finds the file as it
+/// should be.
+#[test]
+fn a_run_cut_off_before_the_restart_makes_up_for_it() {
+    let machine = Machine::new();
+    let host = machine.declare(
+        r#"auto("app", (s) => s.file("ROOT/etc/app.conf", { text: "a = 1\n", then: "if [ -e ROOT/broken ]; then kill -9 $$; fi; echo restarted >>ROOT/log" }))"#,
+    );
+    fs::write(machine.at("broken"), "").unwrap();
+    assert_eq!(machine.run(&host, How::ByHand).failed.len(), 1);
+    assert_eq!(machine.read("etc/app.conf"), "a = 1\n");
+    fs::remove_file(machine.at("broken")).unwrap();
+    assert_eq!(machine.run(&host, How::Unattended).changed, 1);
+    assert_eq!(machine.read("log"), "restarted\n");
+    assert!(clean(&machine.run(&host, How::Unattended)));
+}
+
+#[test]
+fn a_file_that_fails_its_check_never_replaces_the_old_one() {
+    let machine = Machine::new();
+    fs::write(machine.at("etc/app.conf"), "good\n").unwrap();
+    let host = machine.declare(
+        r#"auto("app", (s) => { s.file("ROOT/etc/app.conf", { text: "bad\n", check: "grep -q good %s" }); s.file("ROOT/etc/after", { text: "x" }); }), auto("other", (s) => s.file("ROOT/etc/other", { text: "x" }))"#,
+    );
+    let done = machine.run(&host, How::ByHand);
+    assert_eq!(done.failed.len(), 1);
+    assert_eq!(machine.read("etc/app.conf"), "good\n");
+    // What follows in the module may need the file. Another module does not.
+    assert!(!machine.at("etc/after").exists());
+    assert_eq!(machine.read("etc/other"), "x");
+}
+
+const TWO: &str = r#"auto("app", (s) => s.file("ROOT/etc/app", { text: "VALUE" })), hold("ssh", (s) => s.file("ROOT/etc/ssh", { text: "VALUE" }))"#;
+
+#[test]
+fn a_module_on_hold_waits_for_someone() {
+    let machine = Machine::new();
+    let first = machine.declare(&TWO.replace("VALUE", "1"));
+    // Nobody looked at this machine yet, so nothing at all happens.
+    assert_eq!(machine.run(&first, How::Unattended).waiting.len(), 2);
+    assert!(!machine.at("etc/app").exists());
+    machine.run(&first, How::ByHand);
+
+    let second = machine.declare(&TWO.replace("VALUE", "2"));
+    let done = machine.run(&second, How::Unattended);
+    assert_eq!((done.changed, done.waiting[0].module.as_str()), (1, "ssh"));
+    assert_eq!((machine.read("etc/app"), machine.read("etc/ssh")), ("2".into(), "1".into()));
+    assert!(matches!(
+        machine.run_until(&second, How::Only(["nope".into()].into()), &|| false),
+        Err(RunError::NoModule { .. })
+    ));
+    assert_eq!(machine.run(&second, How::Only(["ssh".into()].into())).changed, 1);
+    assert_eq!(machine.read("etc/ssh"), "2");
+
+    // A module that goes keeps its choice.
+    let gone = machine.declare("");
+    let done = machine.run(&gone, How::Unattended);
+    assert_eq!((done.changed, done.waiting[0].module.as_str()), (1, "ssh"));
+    assert!(!machine.at("etc/app").exists() && machine.at("etc/ssh").exists());
+}
+
+#[test]
+fn the_config_repo_can_override_what_a_module_chose() {
+    let machine = Machine::new();
+    let modules = TWO.replace("VALUE", "1").replace("hold(\"ssh\"", "auto(hold(\"ssh\"") + ")";
+    machine.run(&machine.declare(&modules), How::ByHand);
+    let second = machine.declare(&modules.replace("\"1\"", "\"2\""));
+    assert_eq!(machine.run(&second, How::Unattended).changed, 2);
+}
+
+#[test]
+fn a_step_runs_while_its_check_fails_and_only_its_own_work_is_undone() {
+    let machine = Machine::new();
+    let host = machine.declare(
+        r#"auto("app", (s) => ["a", "b"].forEach((name) => s.step(name, { check: shell`test -e ROOT/${name}`, run: shell`touch ROOT/${name}`, undo: shell`rm ROOT/${name}` })), )"#,
+    );
+    fs::write(machine.at("a"), "").unwrap();
+    assert_eq!(machine.run(&host, How::ByHand).changed, 1);
+    assert!(clean(&machine.run(&host, How::Unattended)));
+    machine.run(&machine.declare(""), How::ByHand);
+    assert!(machine.at("a").exists() && !machine.at("b").exists());
+
+    let wrong = machine
+        .declare(r#"auto("app", (s) => s.step("c", { check: shell`false`, run: shell`true` }))"#);
+    assert!(machine.run(&wrong, How::ByHand).failed[0].why.contains("its check still fails"));
+}
+
+#[test]
+fn packages_are_installed_once_and_dpkg_is_finished_after_an_interruption() {
+    let machine = Machine::new();
+    machine.program(
+        "dpkg-query",
+        r#"code=0; shift 3; for name; do if [ -e "ROOT/installed-$name" ]; then echo "installed $name $(cat "ROOT/installed-$name")"; else code=1; fi; done; exit $code"#,
+    );
+    machine.program(
+        "apt-get",
+        r#"[ "$2" != update ] || exit 0
+echo "$*" >>ROOT/log; if [ -e ROOT/broken ]; then kill -9 $PPID; exit 1; fi
+while [ "$1" != -- ]; do shift; done; shift
+for item; do name=${item%%=*}; version=${item#"$name"}; echo "${version#=}" >"ROOT/installed-$name"; done"#,
+    );
+    machine.program("dpkg", r#"echo "dpkg $*" >>ROOT/log"#);
+    let host = machine.declare(r#"auto("tools", (s) => s.packages("jq", { zip: "2.0" }))"#);
+    assert_eq!(machine.run(&host, How::ByHand).changed, 1);
+    assert!(clean(&machine.run(&host, How::Unattended)));
+    assert!(machine.read("log").contains("-- jq zip=2.0"));
+    let newer = machine.declare(r#"auto("tools", (s) => s.packages("jq", { zip: "3.0" }))"#);
+    assert_eq!(machine.run(&newer, How::Unattended).changed, 1);
+    assert_eq!(machine.read("installed-zip"), "3.0\n");
+
+    // As a run leaves it that is killed while apt is at work.
+    let mut store = machine.store();
+    store.state.is_installing = true;
+    store.save().unwrap();
+    machine.run(&newer, How::Unattended);
+    assert!(machine.read("log").ends_with("dpkg --configure -a\n"));
+    assert!(!machine.store().state.is_installing);
+}
+
+#[test]
+fn a_run_that_is_told_to_stop_ends_between_two_changes() {
+    let machine = Machine::new();
+    let host = machine.declare(
+        r#"auto("app", (s) => ["a", "b"].forEach((name) => s.file(`ROOT/etc/${name}`, { text: "x" })))"#,
+    );
+    let asked = Cell::new(0);
+    let stop = || asked.replace(asked.get() + 1) == 1;
+    assert!(matches!(machine.run_until(&host, How::ByHand, &stop), Err(RunError::Interrupted)));
+    assert!(machine.at("etc/a").exists() && !machine.at("etc/b").exists());
+    assert_eq!(machine.run(&host, How::Unattended).changed, 1);
+}
+
+#[test]
+fn root_writes_only_plain_files() {
+    let machine = Machine::new();
+    fs::write(machine.at("secret"), "secret").unwrap();
+    std::os::unix::fs::symlink(machine.at("secret"), machine.at("etc/app.conf")).unwrap();
+    let done = machine.run(&machine.declare(FILE), How::ByHand);
+    assert!(done.failed[0].why.contains("is no plain file"));
+    assert_eq!(machine.read("secret"), "secret");
+}
+
+/// A mistake in hosts.ts, with what the message has to say.
+#[test]
+fn a_mistake_in_hosts_ts_names_itself() {
+    for (modules, says) in [
+        (r#"(s) => s.packages("jq")"#, "takes modules, which auto() and hold() make"),
+        (r#"auto("a", () => {}), auto("a", () => {})"#, "two modules named a"),
+        (r#"auto("a", (s) => s.file("etc/a", { text: "" }))"#, "takes a whole path from / or ~/"),
+        (
+            r#"auto("a", (s) => s.file("/etc/../a", { text: "" }))"#,
+            "takes a whole path from / or ~/",
+        ),
+        (r#"auto("a", (s) => s.file("/etc/a", { from: "../a" }))"#, "names a file inside the repo"),
+        (
+            r#"auto("a", (s) => s.file("/etc/a", { from: "a", values: {} }))"#,
+            "holds {{name}}, which values does not give",
+        ),
+        (
+            r#"auto("a", (s) => s.file("/etc/a", { from: "a", values: { name: 1, other: 2 } }))"#,
+            "holds no {{other}}",
+        ),
+        (r#"auto("a", (s) => s.packages("--option"))"#, "takes names of packages"),
+        (r#"auto("a", (s) => s.service("a b.service"))"#, "takes a plain name"),
+        (
+            r#"auto("a", (s) => s.file("/etc/a", { text: "" })), auto("b", (s) => s.file("/etc/a", { text: "" }))"#,
+            "as module a does",
+        ),
+    ] {
+        let repo = tempfile::tempdir().unwrap();
+        fs::write(repo.path().join("a"), "{{name}} {{.Names}}").unwrap();
+        fs::write(
+            repo.path().join("hosts.ts"),
+            format!("import {{ auto, host, hosts }} from \"aqt-rig\";\nexport default hosts({{ lab: host({{ user: \"dev\" }}, {modules}) }});\n"),
+        )
+        .unwrap();
+        let error = Hosts::read(repo.path(), &Limits::default(), &mut |_| {}).unwrap_err();
+        assert!(error.to_string().contains(says), "{modules}: {error}");
+    }
+}
+
+fn run_in(folder: &Path, program: &str, args: &[&str]) -> String {
+    let output = Command::new(program)
+        .current_dir(folder)
+        .args(args)
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_SYSTEM", "/dev/null")])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A remote, and a machine that follows it and trusts the key `trusted`.
+struct Remote {
+    folder: tempfile::TempDir,
+}
+
+impl Remote {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        for key in ["trusted", "other"] {
+            run_in(folder.path(), "ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", key]);
+        }
+        let key = fs::read_to_string(folder.path().join("trusted.pub")).unwrap();
+        fs::write(folder.path().join("signers"), format!("me@example.com {key}")).unwrap();
+        run_in(folder.path(), "git", &["init", "-q", "-b", "main", "remote"]);
+        Self { folder }
+    }
+
+    fn commit(&self, file: &str, key: Option<&str>) -> String {
+        let repo = self.folder.path().join("remote");
+        fs::write(repo.join(file), format!("{key:?} {}", fs::read_dir(&repo).unwrap().count()))
+            .unwrap();
+        run_in(&repo, "git", &["add", "-A"]);
+        let signing =
+            key.map(|key| format!("user.signingKey={}", self.folder.path().join(key).display()));
+        let mut args = vec!["-c", "user.name=me", "-c", "user.email=me@example.com"];
+        if let Some(signing) = &signing {
+            args.extend(["-c", "gpg.format=ssh", "-c", signing]);
+        }
+        args.extend(["commit", "-q", "--allow-empty", "-m", file]);
+        args.push(if key.is_some() { "-S" } else { "--no-gpg-sign" });
+        run_in(&repo, "git", &args);
+        run_in(&repo, "git", &["rev-parse", "HEAD"])
+    }
+
+    fn choose(&self, followed: Option<&str>) -> Result<Option<String>, rig_host::SourceError> {
+        let url = self.folder.path().join("remote").display().to_string();
+        let origin = Origin { url, branch: "main".into() };
+        let signers = self.folder.path().join("signers");
+        let checkout = self.folder.path().join("checkout");
+        let source = Source { checkout, origin: &origin, signers: &signers };
+        source.fetch()?;
+        let chosen = source.choose(followed)?.commit;
+        if let Some(commit) = &chosen {
+            source.check_out(commit)?;
+            let unsigned = source.unsigned(commit, &["hosts.ts".to_owned()].into())?;
+            let tip =
+                run_in(&self.folder.path().join("remote"), "git", &["log", "-1", "--format=%s"]);
+            assert_eq!(unsigned.is_some(), tip == "hosts.ts" && *commit != self.head());
+        }
+        Ok(chosen)
+    }
+
+    fn head(&self) -> String {
+        run_in(&self.folder.path().join("remote"), "git", &["rev-parse", "HEAD"])
+    }
+}
+
+#[test]
+fn a_machine_follows_only_commits_its_own_signers_signed() {
+    let remote = Remote::new();
+    remote.commit("hosts.ts", None);
+    assert_eq!(remote.choose(None).unwrap(), None);
+    let first = remote.commit("hosts.ts", Some("trusted"));
+    assert_eq!(remote.choose(None).unwrap(), Some(first.clone()));
+    // Unsigned, and signed by a key the machine does not know.
+    remote.commit("hosts.ts", None);
+    remote.commit("hosts.ts", Some("other"));
+    assert_eq!(remote.choose(Some(&first)).unwrap(), Some(first.clone()));
+    let second = remote.commit("empty", Some("trusted"));
+    remote.commit("notes", None);
+    assert_eq!(remote.choose(Some(&first)).unwrap(), Some(second.clone()));
+    assert_eq!(remote.choose(Some(&second)).unwrap(), Some(second));
+}
+
+#[test]
+fn a_machine_never_goes_back_to_an_older_signed_commit() {
+    let remote = Remote::new();
+    let first = remote.commit("hosts.ts", Some("trusted"));
+    let second = remote.commit("hosts.ts", Some("trusted"));
+    remote.choose(None).unwrap();
+    run_in(&remote.folder.path().join("remote"), "git", &["reset", "-q", "--hard", &first]);
+    let error = remote.choose(Some(&second)).unwrap_err();
+    assert!(error.to_string().contains("no longer holds"), "{error}");
+}
+
+/// As a power cut leaves an object that git wrote and did not flush.
+#[test]
+fn a_damaged_checkout_is_fetched_afresh() {
+    let remote = Remote::new();
+    let first = remote.commit("hosts.ts", Some("trusted"));
+    remote.choose(None).unwrap();
+    let object =
+        remote.folder.path().join("checkout/.git/objects").join(&first[..2]).join(&first[2..]);
+    fs::remove_file(&object).unwrap();
+    fs::write(&object, "").unwrap();
+    let second = remote.commit("hosts.ts", Some("trusted"));
+    assert_eq!(remote.choose(Some(&first)).unwrap(), Some(second));
+}

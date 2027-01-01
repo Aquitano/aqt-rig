@@ -41,6 +41,7 @@ crates/rig-state   state.json, rollback hold, the journal of runs, the plan each
 crates/rig-tools   Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-apply   the apply run that the commands and sync share
 crates/rig-status  collecting and rendering the status, and the problems of a config
+crates/rig-host    whole Linux machines: what hosts.ts declares, the run that compares and changes, and the signed commit it follows
 crates/rig-system  the timer, the pre-push hook, extensions, the report and upgrades
 crates/aqt-rig     the program, its commands, flags and output
 scripts/test-rust.ts  picks the crates a change affects for local tests
@@ -60,7 +61,7 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - Remove what a change replaces in the same pull request, so there is one way to do each thing. When repos outside this one still call the old name, keep it as a deprecated alias and say in which release it goes.
 - A change that reverses an earlier one names that pull request and says what was learned since.
 - When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
-- Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
+- Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, `docs/hosts.md` for the system modules or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios, so one can be run by its number.
 - Errors are values. Use a variant that names the operation that failed. No panics outside tests.
 - Represent closed sets of states as enums. Clippy refuses a `_` arm over an enum.

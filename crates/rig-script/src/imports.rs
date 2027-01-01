@@ -7,11 +7,10 @@ use crate::location::{self, absent, file_path, file_url, folder_url, quoted, rea
 use crate::typescript::{self, Import, Language, Purpose, Script};
 use crate::{BuildError, Problem, data};
 
-pub const ENTRY: &str = "rig.ts";
 pub const HELPER: &str = ".rig/aqt-rig.ts";
 const HELPER_NAME: &str = "aqt-rig";
 const MODULES_FOLDER: &str = "lib";
-const LIBRARY: [&str; 5] = ["agents", "argus", "cliproxy", "git", "t3code"];
+const LIBRARY: [&str; 6] = ["agents", "argus", "cliproxy", "git", "system", "t3code"];
 
 /// The modules of one run, by their slash path in the repo.
 #[derive(Default)]

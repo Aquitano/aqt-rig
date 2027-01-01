@@ -2,7 +2,7 @@
 
 This file holds the rules a reader cannot get from the code: what aqt-rig never does to your files, what it gives back, when it stops, and what other programs may rely on. A test or the code shows everything else. The [README](../README.md) lists the commands, and the [agent skill](../skills/aqt-rig/SKILL.md) explains how to use them.
 
-aqt-rig sets up a machine from a profile in a config repo, keeps your own agent skills in step across machines, and upgrades mise tools and Homebrew formulae when the repo asks for it. It deploys no servers, has no package list format of its own, and does not separate secrets between groups of machines.
+aqt-rig sets up a machine from a profile in a config repo, keeps your own agent skills in step across machines, and upgrades mise tools and Homebrew formulae when the repo asks for it. With `hosts.ts` it also sets up [whole Linux machines](hosts.md). It does not separate secrets between groups of machines.
 
 ## Which repo a command works on
 
@@ -157,6 +157,18 @@ signers: ~/.config/aqt-rig/allowed_signers
 
 To turn it on, sign your commits with an SSH key (`git config --global gpg.format ssh`, `user.signingkey` and `commit.gpgsign true`), write one line per trusted key into the file, such as `me@example.com ssh-ed25519 AAAA...`, and copy it to each machine outside the repo.
 
+## Whole machines
+
+`aqt-rig host` makes a Linux machine match its entry in `hosts.ts`, as root. [hosts.md](hosts.md) explains it. Nothing else reads `hosts.ts` except `validate` and the pre-push hook, so a repo may hold machines that never run it.
+
+- The machine takes in only a commit that a key in `/etc/aqt-rig/allowed_signers` signed with SSH and that descends from the one it follows. Nothing in the repo can change that file, and `host setup` refuses to start without one.
+- An unattended run changes nothing until someone ran `host apply` once. After that it applies the modules made with `auto`. Those made with `hold` wait for `host apply`.
+- A commit whose `hosts.ts` does not build, does not declare the machine, or needs another release changes nothing. The machine goes on with the commit it follows.
+- Before aqt-rig changes a file it records that, with what was there before. A run that is cut off anywhere is finished by the next one, the restart after a changed file included.
+- It takes back only what it made: a file that still holds what it wrote, a service, a step with an `undo`. It never removes a package or an account.
+- Files under `~/` and steps with `user: true` are handled with the rights of the user alone. Root writes no file in a folder that others can write to.
+- `/var/lib/aqt-rig/host.json`, which everyone on the machine can read and `status --json` shows as `host`, names changes and holds no content of a file. `host.problems[].code` is an open set.
+
 ## Values
 
 [Varlock](https://varlock.dev) reads every value. `.env.schema` in the repo declares them, and `.env.local`, which git ignores, holds this machine's own. Where shared secrets come from is up to the schema: a Varlock plugin, or a command that `exec()` runs.
@@ -245,7 +257,7 @@ The skill's [status.md](../skills/aqt-rig/status.md) describes the results and [
 
 The Argus module owns `~/.config/argus/rig-worker.json` as a whole. A successful replacement drops jobs omitted from the declaration. Before replacing or removing a managed policy, Rig suspends new jobs. Only a managed worker can activate it. A standalone worker refuses a policy with an activation marker, even a damaged one.
 
-Each module of the library has a page of its own: [agents](modules/agents.md), [argus](../hub/rig/README.md), [cliproxy](modules/cliproxy.md), [git](modules/git.md) and [t3code](modules/t3code.md).
+Each module of the library has a page of its own: [agents](modules/agents.md), [argus](../hub/rig/README.md), [cliproxy](modules/cliproxy.md), [git](modules/git.md), [system](hosts.md) and [t3code](modules/t3code.md).
 
 ## Releases
 

@@ -27,6 +27,7 @@ rig-apply = { path = "../rig-apply" }
 rig-config = { path = "../rig-config" }
 rig-domain = { path = "../rig-domain" }
 rig-files = { path = "../rig-files" }
+rig-host = { path = "../rig-host" }
 rig-native = { path = "../rig-native" }
 rig-script = { path = "../rig-script" }
 rig-state = { path = "../rig-state" }

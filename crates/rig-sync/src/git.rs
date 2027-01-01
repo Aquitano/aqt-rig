@@ -219,6 +219,12 @@ impl Git {
         let input = if input.is_empty() { Input::Nothing } else { Input::Bytes(input) };
         self.run_with(args, &With { env: variables.to_vec(), input, ..With::default() })
     }
+
+    /// The commits that `revisions` name, each before its parents, with whether a key in the signers
+    /// file signed it.
+    pub fn signatures(&self, revisions: &[&str], signers: &Path) -> Result<History> {
+        self.signed(revisions, signers)
+    }
 }
 
 impl<M: Mode> Git<M> {

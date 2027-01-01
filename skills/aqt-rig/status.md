@@ -12,6 +12,7 @@ It never fetches and changes nothing, and exits 0 whenever it can read the state
 - `files.differ`: the generated files that differ from what the profile wants, each with `difference`.
 - `skills.agents`: per agent folder, how many skills are linked and `not_linked`, each with `why`.
 - `timer.state`, and on Linux `timer.linger`.
+- `host` is there only when the whole machine follows `hosts.ts`. See `hosts.md`.
 - `upgrade.state`.
 - `self_upgrade` is there only when the timer's sync could not install the aqt-rig release the pin asks for: its `release`, `at` and `error`.
 - `machine.profile`, `machine.aqt_rig_version`, `machine.aqt_rig_pin` and `machine.aqt_rig_pin_verdict`.

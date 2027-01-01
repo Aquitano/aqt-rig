@@ -439,6 +439,93 @@
       ],
       "type": "object"
     },
+    "Host": {
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "machine": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "checked_at": {
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "items": {
+            "properties": {
+              "module": {
+                "type": "string"
+              },
+              "changes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "module",
+              "changes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "failed": {
+          "items": {
+            "properties": {
+              "module": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "module",
+              "why"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "machine",
+        "commit",
+        "subject",
+        "checked_at",
+        "problems",
+        "waiting",
+        "failed"
+      ],
+      "type": "object"
+    },
     "Logs": {
       "properties": {
         "sync": {
@@ -838,6 +925,9 @@
         },
         "health": {
           "$ref": "#/$defs/Health"
+        },
+        "host": {
+          "$ref": "#/$defs/Host"
         },
         "logs": {
           "$ref": "#/$defs/Logs"

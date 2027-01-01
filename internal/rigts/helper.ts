@@ -879,6 +879,212 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   return Object.freeze({ [RIG]: describe }) as unknown as DeclaredRig<P>;
 }
 
+const HOST_MODULE = Symbol.for("aqt-rig.host-module");
+const HOST = Symbol.for("aqt-rig.host");
+
+/** The content of a file: text, or a file of the repo in which {{name}} stands for the value `name`. */
+export type Content =
+  | { readonly text: string }
+  | { readonly from: RepoPath; readonly values?: { readonly [name: string]: string | number } };
+
+/** What a module of hosts.ts can do to a machine. A path under ~/ and `user: true` mean the user of the machine, and everything else is root's. */
+export interface System {
+  readonly user: string;
+  /** The home folder of that user, /home/<user>. */
+  readonly home: string;
+  /** Installs packages with apt, { name: version } at exactly that version. They stay when the line goes. */
+  packages(...names: (string | { readonly [name: string]: string })[]): void;
+  /** Writes a whole file. `check` tests the new file, whose path is %s, before it replaces the old one. `then` runs after each change, also when an earlier run stopped before it got there, and after the file went with its line. */
+  file(path: `/${string}` | HomePath, file: Content & { readonly mode?: string; readonly check?: string; readonly then?: string }): void;
+  /** Keeps a systemd unit enabled and running, and restarts it when its content changes. Without content it is a unit the machine already has. With start: false it only installs the unit, as for a service that a timer starts. */
+  service(unit: string, service?: (Content | { readonly text?: undefined; readonly from?: undefined }) & { readonly user?: boolean; readonly start?: boolean }): void;
+  /** Adds settings to a unit that something else installs. They hold once that unit starts again, or at once with restart: true. */
+  dropIn(unit: string, name: string, dropIn: Content & { readonly user?: boolean; readonly restart?: boolean }): void;
+  /** Writes kernel settings and loads them. */
+  sysctl(name: string, settings: { readonly [name: string]: string | number }): void;
+  /** Anything else: runs `run` while `check` fails. `undo` runs once the step is no longer declared. */
+  step(name: string, step: { readonly check: Inline<"sh">; readonly run: Inline<"sh">; readonly undo?: Inline<"sh">; readonly user?: boolean }): void;
+}
+
+declare const hostModule: unique symbol;
+/** A part of a machine. auto() and hold() make one. */
+export interface HostModule {
+  readonly [hostModule]: true;
+}
+/** A module, or a list of them, so that one function can give several. */
+export type HostModules = HostModule | readonly HostModules[];
+declare const hostBrand: unique symbol;
+export interface Host {
+  readonly [hostBrand]: true;
+}
+
+type Changes = "auto" | "hold";
+interface MadeHostModule { readonly name: string; readonly changes: Changes; readonly body: (s: System) => void }
+
+function hostModules(value: unknown, where: string): MadeHostModule[] {
+  if (Array.isArray(value)) return value.flatMap((item) => hostModules(item, where));
+  const made = (value as { [HOST_MODULE]?: MadeHostModule } | null | undefined)?.[HOST_MODULE];
+  if (!made) fail(`${where} takes modules, which auto() and hold() make${typeof value === "function" ? "; call the function, or wrap it as auto(\"name\", (s) => { ... })" : ""}`);
+  return [made];
+}
+
+function changing(changes: Changes) {
+  return (first: unknown, body?: unknown): never => {
+    const where = `${changes}()`;
+    const made = (of: MadeHostModule) => Object.freeze({ [HOST_MODULE]: of });
+    if (typeof first !== "string") {
+      const all = hostModules(first, where).map((module) => made({ ...module, changes }));
+      return (all.length === 1 ? all[0] : all) as never;
+    }
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(first)) fail(`${where} takes a name of lowercase letters, digits and dashes, not ${JSON.stringify(first)}`);
+    if (typeof body !== "function") fail(`${where} takes a function after the name ${first}`);
+    return made({ name: first, changes, body: body as MadeHostModule["body"] }) as never;
+  };
+}
+
+interface Changing {
+  /** A module of this name. */
+  (name: string, body: (s: System) => void): HostModule;
+  /** These modules, whatever they chose themselves. */
+  <M extends HostModules>(modules: M): M;
+}
+
+/** The machine applies changes of this module by itself. */
+export const auto: Changing = changing("auto");
+/** Changes of this module wait until someone runs `sudo aqt-rig host apply` on the machine. For what can lock you out or stops running programs. */
+export const hold: Changing = changing("hold");
+
+/** A Linux machine. aqt-rig applies its modules in order. */
+export function host(options: { readonly user: string }, ...modules: HostModules[]): Host {
+  const user = options?.user;
+  if (typeof user !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(user) || user === "root") fail("host() takes the name of an account other than root first, as in host({ user: \"dev\" }, ...)");
+  return Object.freeze({ [HOST]: { user, modules: hostModules(modules, "host()") } }) as unknown as Host;
+}
+
+/** Declares the machines of hosts.ts by their hostname. */
+export function hosts(spec: { readonly [hostname: string]: Host }): object {
+  const describe = () => {
+    const machines: EncodedObject = Object.create(null);
+    for (const [name, declared] of Object.entries(spec)) {
+      const made = (declared as { [HOST]?: { user: string; modules: MadeHostModule[] } } | null)?.[HOST];
+      if (!made) fail(`machine ${name} is not a host({ user }, ...)`);
+      const seen = new Set<string>();
+      const modules = made.modules.map(({ name: module, changes, body }) => {
+        if (seen.has(module)) fail(`machine ${name} has two modules named ${module}`);
+        seen.add(module);
+        const calls: EncodedObject[] = [];
+        notAsync(body(system(made.user, calls)), `module ${module}`);
+        return { name: module, changes, calls };
+      });
+      machines[name] = { user: made.user, modules };
+    }
+    return () => machines;
+  };
+  return Object.freeze({ [RIG]: describe });
+}
+
+function system(user: string, calls: EncodedObject[]): System {
+  const home = `/home/${user}`;
+  const options = (value: unknown, allowed: readonly string[], where: string) => {
+    if (typeof value !== "object" || value === null) fail(`${where} takes an object`);
+    for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${where} takes ${allowed.join(", ")}, not ${key}`);
+  };
+  const content = (value: { text?: unknown; from?: unknown; values?: unknown }, where: string): EncodedObject => {
+    if ((value.text === undefined) === (value.from === undefined)) fail(`${where} takes either text or from`);
+    if (value.text !== undefined) {
+      if (typeof value.text !== "string") fail(`${where}: text is a string`);
+      return { text: knownText(value.text, where) };
+    }
+    return { from: text(value.from, `${where}: from`), values: encode(value.values ?? {}, `${where}: values`) };
+  };
+  const inline = (value: unknown, where: string): string => {
+    const command = typeof value === "object" && value !== null ? (value as { [CHECK]?: EncodedObject })[CHECK]?.shell : undefined;
+    if (typeof command !== "string") fail(`${where} takes shell\`...\``);
+    return command;
+  };
+  const plain = (value: unknown, where: string): string => {
+    const name = text(value, where);
+    if (!/^[A-Za-z0-9][A-Za-z0-9@._:-]*$/.test(name)) fail(`${where} takes a plain name, not ${JSON.stringify(name)}`);
+    return name;
+  };
+  const unitName = (value: unknown, where: string): string => {
+    const name = plain(value, where);
+    if (!/\.(service|timer|path|socket|slice|mount)$/.test(name)) fail(`${where} takes a whole unit name, such as ${name}.service`);
+    return name;
+  };
+  const folder = (own: unknown) => own ? "~/.config/systemd/user" : "/etc/systemd/system";
+  const control = (own: unknown) => own ? "systemctl --user" : "systemctl";
+  // A unit that is not running takes the change when it starts.
+  const restarted = (ctl: string, unit: string) => `${ctl} daemon-reload\nif ${ctl} is-active -q ${unit}; then ${ctl} restart ${unit}; fi`;
+  const step = (name: string, own: unknown, check: string, run: string, undo?: string) =>
+    calls.push({ kind: "step", name, user: !!own, check, run, ...(undo !== undefined && { undo }) });
+  const file = (path: string, source: EncodedObject, more: { mode?: string; check?: string; then?: string }) =>
+    calls.push({ kind: "file", path, mode: "644", ...source, ...encode(more, path) as EncodedObject });
+  return Object.freeze<System>({
+    user,
+    home,
+    packages(...names) {
+      const wanted: EncodedObject = Object.create(null);
+      for (const item of names) {
+        const pairs: [string, string | null][] = typeof item === "string" ? [[item, null]] : Object.entries(item);
+        for (const [name, version] of pairs) {
+          if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.packages() takes names of packages, not ${JSON.stringify(name)}`);
+          if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.packages(): ${version} is not a version of ${name}`);
+          wanted[name] = version;
+        }
+      }
+      if (Object.keys(wanted).length > 0) calls.push({ kind: "packages", packages: wanted });
+    },
+    file(path, value) {
+      const where = `s.file(${JSON.stringify(path)})`;
+      options(value, ["text", "from", "values", "mode", "check", "then"], where);
+      if (!/^(~\/|\/)/.test(text(path, "s.file()")) || /\/(\.{0,2}\/|\.{0,2}$)/.test(path)) fail(`${where} takes a whole path from / or ~/`);
+      const { mode, check, then } = value;
+      if (mode !== undefined && !/^[0-7]{3}$/.test(mode)) fail(`${where}: mode is three digits, such as "755"`);
+      if (check !== undefined && !text(check, `${where}: check`).includes("%s")) fail(`${where}: check names the new file as %s`);
+      file(path, content(value, where), { mode, check, then });
+    },
+    service(unit, value = {}) {
+      const where = `s.service(${JSON.stringify(unit)})`;
+      options(value, ["text", "from", "values", "user", "start"], where);
+      const name = unitName(unit, where);
+      const { user: own, start = true, ...source } = value as { user?: boolean; start?: boolean; text?: string; from?: string };
+      const ctl = control(own);
+      const has = source.text !== undefined || source.from !== undefined;
+      if (!has && !start) fail(`${where} has neither content nor anything to start`);
+      if (has) file(`${folder(own)}/${name}`, content(source, where), { then: start ? restarted(ctl, name) : `${ctl} daemon-reload` });
+      if (start) {
+        step(`run ${name}`, own, `${ctl} is-enabled -q ${name} && ${ctl} is-active -q ${name}`,
+          `${ctl} reset-failed ${name} 2>/dev/null || true\n${ctl} enable --now ${name}`,
+          // A unit the machine had before stays as it is.
+          has ? `${ctl} disable --now ${name}` : undefined);
+      }
+    },
+    dropIn(unit, name, value) {
+      const where = `s.dropIn(${JSON.stringify(unit)})`;
+      options(value, ["text", "from", "values", "user", "restart"], where);
+      const ctl = control(value.user);
+      const target = unitName(unit, where);
+      file(`${folder(value.user)}/${target}.d/${plain(name, where)}.conf`, content(value, where),
+        { then: value.restart ? restarted(ctl, target) : `${ctl} daemon-reload` });
+    },
+    sysctl(name, settings) {
+      const path = `/etc/sysctl.d/60-${plain(name, "s.sysctl()")}.conf`;
+      const lines = Object.entries(settings).map(([key, value]) => {
+        if (!/^[a-z0-9_./-]+$/.test(key) || !/^[^\n]+$/.test(String(value))) fail(`s.sysctl() takes the names and values of kernel settings, not ${key}`);
+        return `${key} = ${value}\n`;
+      });
+      file(path, { text: lines.join("") }, { then: `if [ -e ${path} ]; then sysctl -q -p ${path}; fi` });
+    },
+    step(name, value) {
+      const where = `s.step(${JSON.stringify(name)})`;
+      options(value, ["check", "run", "undo", "user"], where);
+      step(text(name, "s.step()"), value.user, inline(value.check, `${where}: check`), inline(value.run, `${where}: run`),
+        value.undo === undefined ? undefined : inline(value.undo, `${where}: undo`));
+    },
+  });
+}
+
 /** The command whose run an extension follows. */
 export type Event = "sync" | "apply" | "upgrade";
 

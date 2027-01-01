@@ -8,6 +8,7 @@ mod diff;
 mod env;
 mod history;
 mod hook;
+pub mod host;
 mod init;
 mod module;
 mod new;
@@ -34,6 +35,7 @@ pub const ROOT: Entry =
 const DAILY: &str = "Everyday";
 const START: &str = "Set up";
 const WRITE: &str = "Write the config";
+const MACHINE: &str = "Whole machines";
 const BACK: &str = "Look back and undo";
 const UPGRADE: &str = "Upgrade";
 
@@ -74,6 +76,19 @@ const COMMANDS: &[Entry] = &[
         &[Entry::of::<env::Add>()],
     )
     .under(WRITE),
+    Entry::group(
+        "host",
+        "Set up and run a whole Linux machine from hosts.ts",
+        &[
+            Entry::of::<host::List>(),
+            Entry::of::<host::Setup>(),
+            Entry::of::<host::Plan>(),
+            Entry::of::<host::Apply>(),
+            Entry::of::<host::Sync>(),
+            Entry::of::<host::Status>(),
+        ],
+    )
+    .under(MACHINE),
     Entry::of::<history::History>().under(BACK),
     Entry::of::<rollback::Rollback>().under(BACK),
     Entry::of::<resume::Resume>().under(BACK),

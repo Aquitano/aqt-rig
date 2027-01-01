@@ -531,6 +531,211 @@ export function rig(spec) {
 	};
 	return Object.freeze({ [RIG]: describe });
 }
+const HOST_MODULE = Symbol.for("aqt-rig.host-module");
+const HOST = Symbol.for("aqt-rig.host");
+function hostModules(value, where) {
+	if (Array.isArray(value)) return value.flatMap((item) => hostModules(item, where));
+	const made = value?.[HOST_MODULE];
+	if (!made) fail(`${where} takes modules, which auto() and hold() make${typeof value === "function" ? "; call the function, or wrap it as auto(\"name\", (s) => { ... })" : ""}`);
+	return [made];
+}
+function changing(changes) {
+	return (first, body) => {
+		const where = `${changes}()`;
+		const made = (of) => Object.freeze({ [HOST_MODULE]: of });
+		if (typeof first !== "string") {
+			const all = hostModules(first, where).map((module) => made({
+				...module,
+				changes
+			}));
+			return all.length === 1 ? all[0] : all;
+		}
+		if (!/^[a-z0-9][a-z0-9-]*$/.test(first)) fail(`${where} takes a name of lowercase letters, digits and dashes, not ${JSON.stringify(first)}`);
+		if (typeof body !== "function") fail(`${where} takes a function after the name ${first}`);
+		return made({
+			name: first,
+			changes,
+			body
+		});
+	};
+}
+export const auto = changing("auto");
+export const hold = changing("hold");
+export function host(options, ...modules) {
+	const user = options?.user;
+	if (typeof user !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(user) || user === "root") fail("host() takes the name of an account other than root first, as in host({ user: \"dev\" }, ...)");
+	return Object.freeze({ [HOST]: {
+		user,
+		modules: hostModules(modules, "host()")
+	} });
+}
+export function hosts(spec) {
+	const describe = () => {
+		const machines = Object.create(null);
+		for (const [name, declared] of Object.entries(spec)) {
+			const made = declared?.[HOST];
+			if (!made) fail(`machine ${name} is not a host({ user }, ...)`);
+			const seen = new Set();
+			const modules = made.modules.map(({ name: module, changes, body }) => {
+				if (seen.has(module)) fail(`machine ${name} has two modules named ${module}`);
+				seen.add(module);
+				const calls = [];
+				notAsync(body(system(made.user, calls)), `module ${module}`);
+				return {
+					name: module,
+					changes,
+					calls
+				};
+			});
+			machines[name] = {
+				user: made.user,
+				modules
+			};
+		}
+		return () => machines;
+	};
+	return Object.freeze({ [RIG]: describe });
+}
+function system(user, calls) {
+	const home = `/home/${user}`;
+	const options = (value, allowed, where) => {
+		if (typeof value !== "object" || value === null) fail(`${where} takes an object`);
+		for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${where} takes ${allowed.join(", ")}, not ${key}`);
+	};
+	const content = (value, where) => {
+		if (value.text === undefined === (value.from === undefined)) fail(`${where} takes either text or from`);
+		if (value.text !== undefined) {
+			if (typeof value.text !== "string") fail(`${where}: text is a string`);
+			return { text: knownText(value.text, where) };
+		}
+		return {
+			from: text(value.from, `${where}: from`),
+			values: encode(value.values ?? {}, `${where}: values`)
+		};
+	};
+	const inline = (value, where) => {
+		const command = typeof value === "object" && value !== null ? value[CHECK]?.shell : undefined;
+		if (typeof command !== "string") fail(`${where} takes shell\`...\``);
+		return command;
+	};
+	const plain = (value, where) => {
+		const name = text(value, where);
+		if (!/^[A-Za-z0-9][A-Za-z0-9@._:-]*$/.test(name)) fail(`${where} takes a plain name, not ${JSON.stringify(name)}`);
+		return name;
+	};
+	const unitName = (value, where) => {
+		const name = plain(value, where);
+		if (!/\.(service|timer|path|socket|slice|mount)$/.test(name)) fail(`${where} takes a whole unit name, such as ${name}.service`);
+		return name;
+	};
+	const folder = (own) => own ? "~/.config/systemd/user" : "/etc/systemd/system";
+	const control = (own) => own ? "systemctl --user" : "systemctl";
+	const restarted = (ctl, unit) => `${ctl} daemon-reload\nif ${ctl} is-active -q ${unit}; then ${ctl} restart ${unit}; fi`;
+	const step = (name, own, check, run, undo) => calls.push({
+		kind: "step",
+		name,
+		user: !!own,
+		check,
+		run,
+		...undo !== undefined && { undo }
+	});
+	const file = (path, source, more) => calls.push({
+		kind: "file",
+		path,
+		mode: "644",
+		...source,
+		...encode(more, path)
+	});
+	return Object.freeze({
+		user,
+		home,
+		packages(...names) {
+			const wanted = Object.create(null);
+			for (const item of names) {
+				const pairs = typeof item === "string" ? [[item, null]] : Object.entries(item);
+				for (const [name, version] of pairs) {
+					if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.packages() takes names of packages, not ${JSON.stringify(name)}`);
+					if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.packages(): ${version} is not a version of ${name}`);
+					wanted[name] = version;
+				}
+			}
+			if (Object.keys(wanted).length > 0) calls.push({
+				kind: "packages",
+				packages: wanted
+			});
+		},
+		file(path, value) {
+			const where = `s.file(${JSON.stringify(path)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"mode",
+				"check",
+				"then"
+			], where);
+			if (!/^(~\/|\/)/.test(text(path, "s.file()")) || /\/(\.{0,2}\/|\.{0,2}$)/.test(path)) fail(`${where} takes a whole path from / or ~/`);
+			const { mode, check, then } = value;
+			if (mode !== undefined && !/^[0-7]{3}$/.test(mode)) fail(`${where}: mode is three digits, such as "755"`);
+			if (check !== undefined && !text(check, `${where}: check`).includes("%s")) fail(`${where}: check names the new file as %s`);
+			file(path, content(value, where), {
+				mode,
+				check,
+				then
+			});
+		},
+		service(unit, value = {}) {
+			const where = `s.service(${JSON.stringify(unit)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"user",
+				"start"
+			], where);
+			const name = unitName(unit, where);
+			const { user: own, start = true, ...source } = value;
+			const ctl = control(own);
+			const has = source.text !== undefined || source.from !== undefined;
+			if (!has && !start) fail(`${where} has neither content nor anything to start`);
+			if (has) file(`${folder(own)}/${name}`, content(source, where), { then: start ? restarted(ctl, name) : `${ctl} daemon-reload` });
+			if (start) {
+				step(`run ${name}`, own, `${ctl} is-enabled -q ${name} && ${ctl} is-active -q ${name}`, `${ctl} reset-failed ${name} 2>/dev/null || true\n${ctl} enable --now ${name}`, has ? `${ctl} disable --now ${name}` : undefined);
+			}
+		},
+		dropIn(unit, name, value) {
+			const where = `s.dropIn(${JSON.stringify(unit)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"user",
+				"restart"
+			], where);
+			const ctl = control(value.user);
+			const target = unitName(unit, where);
+			file(`${folder(value.user)}/${target}.d/${plain(name, where)}.conf`, content(value, where), { then: value.restart ? restarted(ctl, target) : `${ctl} daemon-reload` });
+		},
+		sysctl(name, settings) {
+			const path = `/etc/sysctl.d/60-${plain(name, "s.sysctl()")}.conf`;
+			const lines = Object.entries(settings).map(([key, value]) => {
+				if (!/^[a-z0-9_./-]+$/.test(key) || !/^[^\n]+$/.test(String(value))) fail(`s.sysctl() takes the names and values of kernel settings, not ${key}`);
+				return `${key} = ${value}\n`;
+			});
+			file(path, { text: lines.join("") }, { then: `if [ -e ${path} ]; then sysctl -q -p ${path}; fi` });
+		},
+		step(name, value) {
+			const where = `s.step(${JSON.stringify(name)})`;
+			options(value, [
+				"check",
+				"run",
+				"undo",
+				"user"
+			], where);
+			step(text(name, "s.step()"), value.user, inline(value.check, `${where}: check`), inline(value.run, `${where}: run`), value.undo === undefined ? undefined : inline(value.undo, `${where}: undo`));
+		}
+	});
+}
 export async function readEvent() {
 	const event = process.env.AQT_RIG_EVENT;
 	if (event !== "sync" && event !== "apply" && event !== "upgrade") {
