@@ -17,11 +17,11 @@ use crate::store::{Made, Record, Store, StoreError, hash};
 pub enum How {
     /// Changes nothing.
     Plan,
-    /// Nobody is there: modules on hold wait, and so does everything until someone applied it once.
+    /// Nobody is there: what needs a person waits, and so does everything until the first `ByHand`.
     Unattended,
-    /// Someone asked for everything.
+    /// Someone lets the machine apply what needs no person, now and from now on.
     ByHand,
-    /// Someone asked for these modules.
+    /// Someone asked for these modules, also for what waits in them.
     Only(BTreeSet<String>),
 }
 
@@ -129,6 +129,9 @@ impl Run<'_> {
             self.finish_dpkg(&mut done)?;
         }
         for module in &host.modules {
+            if self.is_over(&done) {
+                return Ok(done);
+            }
             if self.is_asked(&module.name) {
                 let resources = module.resources.iter();
                 self.module(module, module.changes, resources.map(Work::Bring), &mut done)?;
@@ -136,6 +139,11 @@ impl Run<'_> {
         }
         self.take_back(host, &mut done)?;
         Ok(done)
+    }
+
+    /// What comes after a failure may build on what failed. A plan only looks, so it goes on.
+    fn is_over(&self, done: &Done) -> bool {
+        !done.failed.is_empty() && !matches!(self.how, How::Plan)
     }
 
     /// A module that goes later is taken back as it last chose, whichever of its resources changed since.
@@ -190,12 +198,22 @@ impl Run<'_> {
     fn may(&self, changes: Changes) -> bool {
         match self.how {
             How::Plan => false,
-            How::Unattended => changes == Changes::Auto && self.store.state.is_adopted,
-            How::ByHand | How::Only(_) => true,
+            How::Unattended | How::ByHand => {
+                changes == Changes::Auto && self.store.state.is_adopted
+            }
+            How::Only(_) => true,
         }
     }
 
-    /// Works through a module until something fails, since what follows may need it.
+    /// Whether this replaces a file that was there before aqt-rig, which only a person allows.
+    fn takes_over(&self, work: &Work<'_>, action: Option<&Action>) -> bool {
+        let Work::Bring(resource) = work else { return false };
+        matches!(action, Some(Action::Write(Some(_))))
+            && !matches!(self.how, How::Only(_))
+            && resource.id().is_some_and(|id| self.store.record(&id).is_none())
+    }
+
+    /// Works through a module until something fails or waits, since what follows may need it.
     fn module<'w>(
         &mut self,
         module: &Module,
@@ -209,7 +227,7 @@ impl Run<'_> {
             if (self.is_stopped)() {
                 return Err(RunError::Interrupted);
             }
-            let result = self.one(name, changes, &each);
+            let result = self.one(name, changes, waiting.is_empty(), &each);
             match result {
                 Ok(Outcome::Same) => {}
                 Ok(Outcome::Changed) => done.changed += 1,
@@ -233,7 +251,14 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn one(&mut self, module: &str, changes: Changes, work: &Work<'_>) -> Result<Outcome, Stop> {
+    /// `is_next` is false when something before it in the module waits.
+    fn one(
+        &mut self,
+        module: &str,
+        changes: Changes,
+        is_next: bool,
+        work: &Work<'_>,
+    ) -> Result<Outcome, Stop> {
         let (what, detail, action) = match work {
             Work::Bring(resource) => match self.compare(resource)? {
                 Some(Change { what, detail, action }) => (what, detail, Some(action)),
@@ -244,7 +269,7 @@ impl Run<'_> {
             },
             Work::TakeBack(record) => (format!("take back {}", record.id), String::new(), None),
         };
-        if !self.may(changes) {
+        if !is_next || !self.may(changes) || self.takes_over(work, action.as_ref()) {
             (self.say)(Event::Waits { module, change: &what, detail: &detail });
             return Ok(Outcome::Waits(what));
         }
@@ -484,6 +509,9 @@ impl Run<'_> {
             }
         }
         for (name, changes, records) in modules {
+            if self.is_over(done) {
+                break;
+            }
             let module = Module { name, changes, resources: Vec::new() };
             self.module(&module, changes, records.iter().map(Work::TakeBack), done)?;
         }

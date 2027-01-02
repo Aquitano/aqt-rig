@@ -141,7 +141,7 @@ pub struct Setup {
     #[arg(
         long,
         value_name = "file",
-        help = "the SSH keys whose commits this machine follows, as an allowed signers file; it is copied to /etc/aqt-rig/allowed_signers"
+        help = "take in only commits that an SSH key in this allowed signers file signed; it is copied to /etc/aqt-rig/allowed_signers"
     )]
     signers: Option<std::path::PathBuf>,
     #[arg(long, value_name = "name", help = "the branch to follow (default: main)")]
@@ -151,9 +151,8 @@ pub struct Setup {
 impl Command for Setup {
     const USAGE: &'static str = "setup [<url>]";
     const ABOUT: &'static str = "Have this Linux machine follow its entry in hosts.ts";
-    const DETAILS: &'static str = "Installs this aqt-rig as /usr/local/bin/aqt-rig, takes in the newest commit that a key in the signers file signed, and turns on an hourly check. Nothing else of the machine changes until you run aqt-rig host apply. Run it again without a URL to install a newer aqt-rig.";
-    const EXAMPLES: &'static str =
-        "sudo aqt-rig host setup https://github.com/you/dotfiles --signers allowed_signers";
+    const DETAILS: &'static str = "Installs this aqt-rig as /usr/local/bin/aqt-rig, takes in the newest commit of the branch, and turns on an hourly check. Nothing else of the machine changes until you run aqt-rig host apply. Run it again without a URL to install a newer aqt-rig.";
+    const EXAMPLES: &'static str = "sudo aqt-rig host setup https://github.com/you/dotfiles";
     const OPERANDS: Operands = Operands::AtMost(1);
 
     fn run(self, operands: Vec<OsString>, session: &mut Session<'_>) -> Answer {
@@ -180,7 +179,7 @@ pub struct Sync {}
 impl Command for Sync {
     const USAGE: &'static str = "sync";
     const ABOUT: &'static str =
-        "Take in the newest signed commit and apply what need not wait, as the hourly check does";
+        "Take in the newest commit and apply what need not wait, as the hourly check does";
 
     fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         on_machine(session, Task::Sync)
@@ -193,8 +192,8 @@ pub struct Apply {}
 impl Command for Apply {
     const USAGE: &'static str = "apply [<module>...]";
     const ABOUT: &'static str =
-        "Apply everything to this machine, also what waits, or only some modules";
-    const DETAILS: &'static str = "Applies the commit this machine follows already. Run aqt-rig host sync first to take in a newer one.";
+        "Apply what need not wait to this machine, or the modules you name with what waits in them";
+    const DETAILS: &'static str = "Without a module, it applies what the hourly check may apply, and from the first time on that check does so by itself. What waits is applied only when you name its module. It works on the commit this machine follows already; run aqt-rig host sync first to take in a newer one.";
     const EXAMPLES: &'static str = "sudo aqt-rig host apply docker";
     const OPERANDS: Operands = Operands::Any;
 

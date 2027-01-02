@@ -441,19 +441,31 @@
     },
     "Host": {
       "properties": {
-        "schema_version": {
-          "const": 1
-        },
-        "machine": {
+        "checked_at": {
           "type": "string"
         },
         "commit": {
           "type": "string"
         },
-        "subject": {
-          "type": "string"
+        "failed": {
+          "items": {
+            "properties": {
+              "module": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "module",
+              "why"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
-        "checked_at": {
+        "machine": {
           "type": "string"
         },
         "problems": {
@@ -473,6 +485,16 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "remedy": {
+          "description": "The command that applies what waits, or nothing.",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "subject": {
+          "type": "string"
         },
         "waiting": {
           "items": {
@@ -494,24 +516,6 @@
             "type": "object"
           },
           "type": "array"
-        },
-        "failed": {
-          "items": {
-            "properties": {
-              "module": {
-                "type": "string"
-              },
-              "why": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "module",
-              "why"
-            ],
-            "type": "object"
-          },
-          "type": "array"
         }
       },
       "required": [
@@ -522,7 +526,8 @@
         "checked_at",
         "problems",
         "waiting",
-        "failed"
+        "failed",
+        "remedy"
       ],
       "type": "object"
     },

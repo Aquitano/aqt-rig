@@ -1,5 +1,5 @@
-//! Takes the config from a Git repository. Who can push there does not matter: the machine follows only
-//! commits that a key in its own signers file signed.
+//! Takes the config from a Git repository. The machine follows its branch or, with a signers file of its
+//! own, only the commits that a key in there signed.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -42,19 +42,11 @@ pub struct Unsigned {
     pub files: Vec<String>,
 }
 
-/// The commit to follow.
-#[derive(Clone, Debug)]
-pub struct Chosen {
-    pub commit: Option<String>,
-    /// Whether the machine does not follow it yet.
-    pub is_new: bool,
-}
-
 pub struct Source<'a> {
     pub checkout: PathBuf,
     pub origin: &'a Origin,
-    /// SSH keys, as ssh-keygen reads them.
-    pub signers: &'a Path,
+    /// SSH keys, as ssh-keygen reads them. Without them every commit of the branch counts.
+    pub signers: Option<&'a Path>,
 }
 
 impl Source<'_> {
@@ -122,9 +114,12 @@ impl Source<'_> {
         })
     }
 
-    /// The newest commit of the branch that a trusted key signed and that descends from `followed`, or
-    /// `followed` itself. A signature vouches for everything its commit holds.
-    pub fn choose(&self, followed: Option<&str>) -> Result<Chosen, SourceError> {
+    /// What the branch holds now. With signers, its newest commit that a trusted key signed and that
+    /// descends from `followed`, or `followed` itself. A signature vouches for everything its commit holds.
+    pub fn choose(&self, followed: Option<&str>) -> Result<Option<String>, SourceError> {
+        let Some(signers) = self.signers else {
+            return Ok(Some(self.ask(&["rev-parse", "--verify", TIP])?.trim_end().into()));
+        };
         if let Some(followed) = followed {
             let is_there = self.git().question(
                 &["merge-base", "--is-ancestor", followed, TIP].map(AsRef::as_ref),
@@ -141,15 +136,11 @@ impl Source<'_> {
         }
         let without = followed.map(|followed| format!("^{followed}"));
         let revisions: Vec<_> = std::iter::once(TIP).chain(without.as_deref()).collect();
-        let incoming = match self.git().signatures(&revisions, self.signers)? {
+        let incoming = match self.git().signatures(&revisions, signers)? {
             History::Checked(incoming) => incoming,
             History::CannotCheck(why) => return Err(SourceError::CannotCheck(why)),
         };
-        let newest = newest_trusted(&incoming, followed);
-        Ok(Chosen {
-            is_new: newest.is_some(),
-            commit: newest.or_else(|| followed.map(str::to_owned)),
-        })
+        Ok(newest_trusted(&incoming, followed).or_else(|| followed.map(str::to_owned)))
     }
 
     /// Puts the files of a commit into the checkout. One that cannot give them goes, so the next run

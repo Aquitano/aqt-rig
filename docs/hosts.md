@@ -1,6 +1,6 @@
 # Whole machines
 
-`hosts.ts` in the config repo declares what a Linux machine has below the home folder: packages, files of the system, services, accounts. The machine follows that file itself. Every hour it takes in the newest commit you signed, compares everything and changes what differs. It needs Ubuntu or Debian with systemd. The shipped modules are tested on Ubuntu 26.04.
+`hosts.ts` in the config repo declares what a Linux machine has below the home folder: packages, files of the system, services, accounts. The machine follows that file itself. Every hour it takes in the newest commit, compares everything and changes what differs. It needs Ubuntu or Debian with systemd. The shipped modules are tested on Ubuntu 26.04.
 
 `rig.ts` still sets up home folders. The two do not read each other, and a machine can use either one alone.
 
@@ -33,42 +33,47 @@ export default hosts({
 
 `aqt-rig host list` shows what that declares, on any OS and without touching a machine. `validate` and the pre-push hook build `hosts.ts` too. Add it to `include` in `tsconfig.json` for types.
 
-Modules run in order, so an account with zsh comes after the package zsh. When something fails, the rest of its module waits for the next run and the other modules go on.
+Modules run in order, so an account with zsh comes after the package zsh. When something fails, nothing after it changes, in later modules either, until a next run gets past it.
 
 ## Set a machine up
-
-Create an SSH key whose only use is to release changes to machines, and keep it where something asks you before each use, such as a password manager or a hardware key. Write its line, such as `me@example.com ssh-ed25519 AAAA...`, into a file `allowed_signers`. Do not make it the key git signs everything with: `aqt-rig sync` and your coding agents sign with that one, also on top of changes you never saw.
-
-A release is an empty commit signed with that key, on top of what the machines shall take in:
-
-```sh
-git config --global alias.release '!git -c gpg.format=ssh -c user.signingKey=~/.ssh/machines.pub commit --allow-empty -S -m "chore: release to the machines"'
-git release && git push
-```
 
 On the machine, root needs git access to the repo, such as a read-only deploy key. Then:
 
 ```sh
-sudo "$(which aqt-rig)" host setup git@github.com:me/dotfiles.git --signers allowed_signers
+sudo "$(which aqt-rig)" host setup git@github.com:me/dotfiles.git
 sudo aqt-rig host plan
 sudo aqt-rig host apply
+sudo aqt-rig host apply ssh firewall docker # what the line before left waiting
 ```
 
 The first command runs your own aqt-rig as root. On a machine whose account is not an administrator, download the release as root instead, since that account could have replaced its copy.
 
-`setup` installs aqt-rig as `/usr/local/bin/aqt-rig` and turns on an hourly check, `aqt-rig-host.timer`. It changes nothing else, and neither does the check until you ran `host apply` once.
+`setup` installs aqt-rig as `/usr/local/bin/aqt-rig` and turns on an hourly check, `aqt-rig-host.timer`. On a new machine it changes nothing else, and neither does the check until you ran `host apply` once.
 
 | Command | What it does |
 |---|---|
 | `aqt-rig host list` | Shows the machines of `hosts.ts` and which changes wait |
 | `aqt-rig host status` | Shows the commit the machine follows, what waits and what failed. `aqt-rig status` shows it too |
 | `sudo aqt-rig host plan` | Compares and shows each difference, and changes nothing |
-| `sudo aqt-rig host apply [<module>...]` | Applies everything, or only these modules, also what waits |
+| `sudo aqt-rig host apply` | Applies what need not wait, names what does and then exits with 3 |
+| `sudo aqt-rig host apply <module>...` | Applies these modules, with what waits in them |
 | `sudo aqt-rig host sync` | Does now what the hourly check does |
+
+### Take in only signed commits
+
+Everyone who can push to the repo can change these machines as root. Where that is too much, such as with coding agents that push, name the keys you trust:
+
+```sh
+sudo aqt-rig host setup --signers allowed_signers
+```
+
+The file is the same as for [`signers` in `machine.yaml`](spec.md#signed-config), which does this for the home folder. It is copied to `/etc/aqt-rig/allowed_signers`, and deleting that copy turns the check off. The machine then takes in a commit when one of these keys signed it, along with everything below it. `git commit --allow-empty -S` on top releases what is unsigned. When `aqt-rig sync` or your agents sign with your usual key, trust another one that only you can use.
 
 ## What applies by itself
 
-Every module is made with `auto` or `hold`. The machine applies changes of an `auto` module by itself. A change of a `hold` module waits, `status` names it, and `sudo aqt-rig host apply` applies it. Use `hold` for what can lock you out, stop running programs or hand out rights. There is no default, so a module always says which one it is.
+Every module is made with `auto` or `hold`. The machine applies changes of an `auto` module by itself. A change of a `hold` module waits, `status` names it, and `sudo aqt-rig host apply <module>` applies it. Use `hold` for what can lock you out, stop running programs or hand out rights. There is no default, so a module always says which one it is.
+
+A file that was on the machine before aqt-rig is never replaced unasked. In an `auto` module too, its change and the rest of that module wait for `host apply <module>`. `host plan` shows the difference, and aqt-rig keeps the old content.
 
 In `hosts.ts` you can decide otherwise for one machine:
 
@@ -123,8 +128,8 @@ Everyone who reads the repo reads `hosts.ts`, and a plan prints the files it dec
 
 ## What it keeps to
 
-- **Signed commits only.** The machine takes in a commit when a key in its own `/etc/aqt-rig/allowed_signers` signed it with SSH and it descends from the commit the machine follows. That commit vouches for all it holds, unsigned changes below it included. The signature of GitHub on a merge does not count. A signature names no branch: a signed commit that someone merges from another branch counts too, so sign only what every machine may run.
-- **A config that does not build changes nothing.** The machine stays on the commit it follows and says why. When a single file fails its `check`, the old one stays, the rest of its module waits, and the other modules of that commit apply.
+- **With `--signers`, signed commits only.** They must descend from the commit the machine follows. The signature of GitHub on a merge does not count. A signature names no branch: a signed commit that someone merges from another branch counts too, so sign only what every machine may run.
+- **A config that does not build changes nothing.** The machine stays on the commit it follows and says why. When a single file fails its `check`, the old one stays, and so does everything after it. What came before it in that commit is applied.
 - **An interrupted run is made up for.** The next run compares everything again. Before a file changes, aqt-rig notes that its `then` is due, so a restart that an interruption swallowed still happens.
 - **A line you remove is taken back:** a service stops, a file goes or gets its earlier content back, and a step runs its `undo`. A file that someone changed since stays. Packages, accounts and a step without `undo` stay too.
 - **Root runs no program a user can replace.** `host setup` copies aqt-rig to `/usr/local/bin`. An upgrade of your own copy leaves that one alone, and when the pin in `rig.yaml` asks for a newer one, the machine holds still until you run `host setup` with the new release again.

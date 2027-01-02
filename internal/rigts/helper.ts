@@ -951,7 +951,7 @@ interface Changing {
 
 /** The machine applies changes of this module by itself. */
 export const auto: Changing = changing("auto");
-/** Changes of this module wait until someone runs `sudo aqt-rig host apply` on the machine. For what can lock you out or stops running programs. */
+/** Changes of this module wait until someone runs `sudo aqt-rig host apply <module>` on the machine. For what can lock you out or stops running programs. */
 export const hold: Changing = changing("hold");
 
 /** A Linux machine. aqt-rig applies its modules in order. */

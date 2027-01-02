@@ -20,6 +20,6 @@ pub use run::{Done, Event, Failed, How, Run, RunError, Waiting};
 #[cfg(target_os = "linux")]
 pub use shell::{Shell, ShellError};
 #[cfg(target_os = "linux")]
-pub use source::{Chosen, Source, SourceError, Unsigned};
+pub use source::{Source, SourceError, Unsigned};
 #[cfg(target_os = "linux")]
 pub use store::{Origin, Store, StoreError};

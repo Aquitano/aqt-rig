@@ -80,6 +80,10 @@ impl Machine {
     }
 }
 
+fn only(modules: &[&str]) -> How {
+    How::Only(modules.iter().map(|&module| module.into()).collect())
+}
+
 fn clean(done: &Done) -> bool {
     done.changed == 0 && done.waiting.is_empty() && done.failed.is_empty()
 }
@@ -116,15 +120,37 @@ fn a_file_that_was_there_comes_back_and_one_that_someone_changed_stays() {
     let machine = Machine::new();
     fs::write(machine.at("etc/app.conf"), "mine\n").unwrap();
     let host = machine.declare(FILE);
-    machine.run(&host, How::ByHand);
+    machine.run(&host, only(&["app"]));
     let empty = machine.declare("");
     machine.run(&empty, How::ByHand);
     assert_eq!(machine.read("etc/app.conf"), "mine\n");
 
-    machine.run(&host, How::ByHand);
+    machine.run(&host, only(&["app"]));
     fs::write(machine.at("etc/app.conf"), "edited\n").unwrap();
     machine.run(&empty, How::ByHand);
     assert_eq!(machine.read("etc/app.conf"), "edited\n");
+}
+
+#[test]
+fn a_file_that_was_there_is_replaced_only_when_someone_names_its_module() {
+    let machine = Machine::new();
+    fs::write(machine.at("etc/old"), "mine\n").unwrap();
+    let host = machine.declare(
+        r#"auto("app", (s) => ["first", "old", "last"].forEach((name) => s.file(`ROOT/etc/${name}`, { text: "x" }))), auto("other", (s) => s.file("ROOT/etc/other", { text: "x" }))"#,
+    );
+    for how in [How::ByHand, How::Unattended] {
+        let done = machine.run(&host, how);
+        // What follows in the module may need the file, such as the service that reads it.
+        assert_eq!(done.waiting.len(), 1);
+        assert_eq!(done.waiting[0].changes.len(), 2);
+    }
+    assert_eq!((machine.read("etc/old"), machine.read("etc/first")), ("mine\n".into(), "x".into()));
+    assert!(!machine.at("etc/last").exists() && machine.at("etc/other").exists());
+
+    assert_eq!(machine.run(&host, only(&["app"])).changed, 2);
+    fs::write(machine.at("etc/old"), "edited\n").unwrap();
+    assert_eq!(machine.run(&host, How::Unattended).changed, 1);
+    assert_eq!(machine.read("etc/old"), "x");
 }
 
 /// The record of a write comes before the write, so a power cut in between leaves the older content.
@@ -163,12 +189,11 @@ fn a_file_that_fails_its_check_never_replaces_the_old_one() {
     let host = machine.declare(
         r#"auto("app", (s) => { s.file("ROOT/etc/app.conf", { text: "bad\n", check: "grep -q good %s" }); s.file("ROOT/etc/after", { text: "x" }); }), auto("other", (s) => s.file("ROOT/etc/other", { text: "x" }))"#,
     );
-    let done = machine.run(&host, How::ByHand);
+    let done = machine.run(&host, only(&["app", "other"]));
     assert_eq!(done.failed.len(), 1);
     assert_eq!(machine.read("etc/app.conf"), "good\n");
-    // What follows in the module may need the file. Another module does not.
-    assert!(!machine.at("etc/after").exists());
-    assert_eq!(machine.read("etc/other"), "x");
+    // What follows may need the file, in another module too.
+    assert!(!machine.at("etc/after").exists() && !machine.at("etc/other").exists());
 }
 
 const TWO: &str = r#"auto("app", (s) => s.file("ROOT/etc/app", { text: "VALUE" })), hold("ssh", (s) => s.file("ROOT/etc/ssh", { text: "VALUE" }))"#;
@@ -180,17 +205,20 @@ fn a_module_on_hold_waits_for_someone() {
     // Nobody looked at this machine yet, so nothing at all happens.
     assert_eq!(machine.run(&first, How::Unattended).waiting.len(), 2);
     assert!(!machine.at("etc/app").exists());
-    machine.run(&first, How::ByHand);
+    // Nobody named ssh.
+    let done = machine.run(&first, How::ByHand);
+    assert_eq!((done.changed, done.waiting[0].module.as_str()), (1, "ssh"));
+    machine.run(&first, only(&["ssh"]));
 
     let second = machine.declare(&TWO.replace("VALUE", "2"));
     let done = machine.run(&second, How::Unattended);
     assert_eq!((done.changed, done.waiting[0].module.as_str()), (1, "ssh"));
     assert_eq!((machine.read("etc/app"), machine.read("etc/ssh")), ("2".into(), "1".into()));
     assert!(matches!(
-        machine.run_until(&second, How::Only(["nope".into()].into()), &|| false),
+        machine.run_until(&second, only(&["nope"]), &|| false),
         Err(RunError::NoModule { .. })
     ));
-    assert_eq!(machine.run(&second, How::Only(["ssh".into()].into())).changed, 1);
+    assert_eq!(machine.run(&second, only(&["ssh"])).changed, 1);
     assert_eq!(machine.read("etc/ssh"), "2");
 
     // A module that goes keeps its choice.
@@ -400,13 +428,20 @@ impl Remote {
     }
 
     fn choose(&self, followed: Option<&str>) -> Result<Option<String>, rig_host::SourceError> {
+        self.choose_with(Some(&self.folder.path().join("signers")), followed)
+    }
+
+    fn choose_with(
+        &self,
+        signers: Option<&Path>,
+        followed: Option<&str>,
+    ) -> Result<Option<String>, rig_host::SourceError> {
         let url = self.folder.path().join("remote").display().to_string();
         let origin = Origin { url, branch: "main".into() };
-        let signers = self.folder.path().join("signers");
         let checkout = self.folder.path().join("checkout");
-        let source = Source { checkout, origin: &origin, signers: &signers };
+        let source = Source { checkout, origin: &origin, signers };
         source.fetch()?;
-        let chosen = source.choose(followed)?.commit;
+        let chosen = source.choose(followed)?;
         if let Some(commit) = &chosen {
             source.check_out(commit)?;
             let unsigned = source.unsigned(commit, &["hosts.ts".to_owned()].into())?;
@@ -437,6 +472,17 @@ fn a_machine_follows_only_commits_its_own_signers_signed() {
     remote.commit("notes", None);
     assert_eq!(remote.choose(Some(&first)).unwrap(), Some(second.clone()));
     assert_eq!(remote.choose(Some(&second)).unwrap(), Some(second));
+}
+
+#[test]
+fn a_machine_without_signers_follows_the_branch() {
+    let remote = Remote::new();
+    let first = remote.commit("hosts.ts", None);
+    assert_eq!(remote.choose_with(None, None).unwrap(), Some(first.clone()));
+    let second = remote.commit("hosts.ts", Some("other"));
+    assert_eq!(remote.choose_with(None, Some(&first)).unwrap(), Some(second.clone()));
+    run_in(&remote.folder.path().join("remote"), "git", &["reset", "-q", "--hard", &first]);
+    assert_eq!(remote.choose_with(None, Some(&second)).unwrap(), Some(first));
 }
 
 #[test]

@@ -29,7 +29,7 @@ const STATE: &str = "/var/lib/aqt-rig/host";
 const STATUS: &str = "/var/lib/aqt-rig/host.json";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const UNITS: &str = "/etc/systemd/system";
-const REMEDY: &str = "sudo aqt-rig host apply applies what waits";
+const STOPPED: &str = "nothing after it changes until it works; the next check tries again";
 const TIMER: &str = "aqt-rig-host.timer";
 
 /// Exit code 3 says that something waits for a person. A stop lets the change at work end.
@@ -69,6 +69,8 @@ pub struct Standing {
     problems: Vec<Trouble>,
     waiting: Vec<WaitingModule>,
     failed: Vec<FailedModule>,
+    /// The command that applies what waits, or nothing.
+    remedy: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,7 +133,7 @@ impl Standing {
     }
 
     fn lines(&self) -> Vec<String> {
-        let Self { commit, subject, checked_at, problems, waiting, failed, .. } = self;
+        let Self { commit, subject, checked_at, problems, waiting, failed, remedy, .. } = self;
         let mut lines = vec![format!("{} {subject:?}, checked {checked_at}", short(commit))];
         lines.extend(problems.iter().map(|Trouble { message, .. }| message.clone()));
         lines.extend(
@@ -140,8 +142,11 @@ impl Standing {
         for WaitingModule { module, changes } in waiting {
             lines.push(format!("{module} waits: {}", changes.join(", ")));
         }
-        if !waiting.is_empty() {
-            lines.push(REMEDY.into());
+        if !failed.is_empty() {
+            lines.push(STOPPED.into());
+        }
+        if !remedy.is_empty() {
+            lines.push(format!("{remedy} applies what waits"));
         }
         lines
     }
@@ -214,6 +219,13 @@ fn check_root(session: &Session<'_>) -> Result<(), Failure> {
     }
 }
 
+/// Whether the machine takes in only signed commits. A file that is there and cannot be read still counts.
+fn has_signers() -> Result<bool, Failure> {
+    if_there(fs::symlink_metadata(SIGNERS))
+        .map(|found| found.is_some())
+        .map_err(|error| Failure::new(format!("{SIGNERS}: {error}")))
+}
+
 fn make_public_folder(path: &str) -> Result<(), Failure> {
     fs::create_dir_all(path)
         .and_then(|()| fs::set_permissions(path, fs::Permissions::from_mode(0o755)))
@@ -242,12 +254,10 @@ fn setup(
     branch: Option<String>,
     signers: Option<&Path>,
 ) -> Result<Exit, Failure> {
-    for program in
-        ["/usr/bin/apt-get", "/usr/bin/git", "/usr/bin/ssh-keygen", "/run/systemd/system"]
-    {
+    for program in ["/usr/bin/apt-get", "/usr/bin/git", "/run/systemd/system"] {
         if !Path::new(program).exists() {
             return Err(Failure::new(format!(
-                "{program} is missing; a machine needs Ubuntu or Debian with systemd, git and openssh-client"
+                "{program} is missing; a machine needs Ubuntu or Debian with systemd and git"
             )));
         }
     }
@@ -262,18 +272,10 @@ fn setup(
         (None, None) => return Err(Failure::operands("the first setup takes the URL of the repo")),
     };
     make_public_folder("/etc/aqt-rig")?;
-    match signers {
-        Some(signers) => {
-            let keys = fs::read(signers)
-                .map_err(|error| Failure::new(format!("{}: {error}", signers.display())))?;
-            install(SIGNERS, &keys, 0o644)?;
-        }
-        None if Path::new(SIGNERS).exists() => {}
-        None => {
-            return Err(Failure::usage(
-                "--signers names the keys whose commits this machine follows; without it, everyone who can push to the repo would be root here",
-            ));
-        }
+    if let Some(signers) = signers {
+        let keys = fs::read(signers)
+            .map_err(|error| Failure::new(format!("{}: {error}", signers.display())))?;
+        install(SIGNERS, &keys, 0o644)?;
     }
     store.state.origin = Some(origin);
     store.save().map_err(Failure::new)?;
@@ -292,7 +294,8 @@ fn setup(
     }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--now", TIMER])?;
-    session.screen.ok("host", format!("{TIMER} checks every hour"));
+    let what = if has_signers()? { "signed commits" } else { "every commit" };
+    session.screen.ok("host", format!("{TIMER} checks every hour and takes in {what}"));
     if !store.state.is_adopted {
         session.screen.info("host", "sudo aqt-rig host plan shows the differences, and sudo aqt-rig host apply makes the first change");
     }
@@ -339,8 +342,8 @@ fn follow(session: &mut Session<'_>, store: &mut Store, how: How) -> Result<Exit
     let Some(origin) = store.state.origin.clone() else {
         return Err(Failure::new("this machine follows no config; aqt-rig host setup starts that"));
     };
-    let source =
-        Source { checkout: store.checkout(), origin: &origin, signers: Path::new(SIGNERS) };
+    let signers = has_signers()?.then_some(Path::new(SIGNERS));
+    let source = Source { checkout: store.checkout(), origin: &origin, signers };
     let is_plan = matches!(how, How::Plan);
     let mut standing = Standing {
         schema_version: 1,
@@ -389,6 +392,7 @@ fn follow(session: &mut Session<'_>, store: &mut Store, how: How) -> Result<Exit
     };
     standing.waiting = waiting.into_iter().map(Into::into).collect();
     standing.failed = failed.into_iter().map(Into::into).collect();
+    standing.remedy = remedy(&standing.waiting, store.state.is_adopted);
     if is_plan {
         let differences: usize = standing.waiting.iter().map(|waiting| waiting.changes.len()).sum();
         for problem in &standing.problems {
@@ -418,7 +422,7 @@ fn choose(
 ) -> Result<Option<Config>, Failure> {
     let followed = store.state.commit.clone();
     let newest = match source.choose(followed.as_deref()) {
-        Ok(chosen) => chosen.commit,
+        Ok(newest) => newest,
         Err(error) => {
             standing.trouble("update-refused", error);
             followed.clone()
@@ -482,6 +486,15 @@ fn bring(
     })
 }
 
+/// The first `host apply` names no module, since that is what turns the machine loose.
+fn remedy(waiting: &[WaitingModule], is_adopted: bool) -> String {
+    let names = waiting.iter().filter(|_| is_adopted).map(|waiting| waiting.module.as_str());
+    match waiting {
+        [] => String::new(),
+        _ => ["sudo aqt-rig host apply"].into_iter().chain(names).collect::<Vec<_>>().join(" "),
+    }
+}
+
 /// Says what needs a person and writes the status.
 fn report(
     session: &mut Session<'_>,
@@ -491,8 +504,11 @@ fn report(
     for problem in &standing.problems {
         session.screen.warn("host", &problem.message);
     }
-    if !standing.waiting.is_empty() {
-        session.screen.info("host", REMEDY);
+    if !standing.failed.is_empty() && !is_plan {
+        session.screen.info("host", STOPPED);
+    }
+    if !standing.remedy.is_empty() {
+        session.screen.info("host", format!("{} applies what waits", standing.remedy));
     }
     if is_plan {
         return Ok(());

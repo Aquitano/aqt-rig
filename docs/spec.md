@@ -161,8 +161,9 @@ To turn it on, sign your commits with an SSH key (`git config --global gpg.forma
 
 `aqt-rig host` makes a Linux machine match its entry in `hosts.ts`, as root. [hosts.md](hosts.md) explains it. Nothing else reads `hosts.ts` except `validate` and the pre-push hook, so a repo may hold machines that never run it.
 
-- The machine takes in only a commit that a key in `/etc/aqt-rig/allowed_signers` signed with SSH and that descends from the one it follows. Nothing in the repo can change that file, and `host setup` refuses to start without one.
-- An unattended run changes nothing until someone ran `host apply` once. After that it applies the modules made with `auto`. Those made with `hold` wait for `host apply`.
+- The machine takes in the newest commit of its branch, so everyone who can push there is root on it. Once `/etc/aqt-rig/allowed_signers` exists, which `host setup --signers` writes, it takes in only a commit that a key in there signed with SSH and that descends from the one it follows. A file that cannot be read stops it.
+- An unattended run changes nothing until someone ran `host apply` once. After that it applies the modules made with `auto`. Modules made with `hold` wait for `host apply <module>`, and so does a file that would replace one aqt-rig did not write, with the rest of its module. `host apply` without a module applies neither.
+- After a failure, a run changes nothing more.
 - A commit whose `hosts.ts` does not build, does not declare the machine, or needs another release changes nothing. The machine goes on with the commit it follows.
 - Before aqt-rig changes a file it records that, with what was there before. A run that is cut off anywhere is finished by the next one, the restart after a changed file included.
 - It takes back only what it made: a file that still holds what it wrote, a service, a step with an `undo`. It never removes a package or an account.

@@ -33,6 +33,8 @@ export interface Status {
     readonly problems: readonly { readonly code: string; readonly message: string }[];
     readonly waiting: readonly { readonly module: string; readonly changes: readonly string[] }[];
     readonly failed: readonly { readonly module: string; readonly why: string }[];
+    /** The command that applies what waits, or nothing. */
+    readonly remedy: string;
   };
   readonly rollback?:
     | {
