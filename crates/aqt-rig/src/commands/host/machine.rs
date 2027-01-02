@@ -29,6 +29,7 @@ const STATE: &str = "/var/lib/aqt-rig/host";
 const STATUS: &str = "/var/lib/aqt-rig/host.json";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const UNITS: &str = "/etc/systemd/system";
+const APPLY: &str = "sudo aqt-rig host apply";
 const STOPPED: &str = "nothing after it changes until it works; the next check tries again";
 const TIMER: &str = "aqt-rig-host.timer";
 
@@ -132,6 +133,15 @@ impl Standing {
         }
     }
 
+    fn advice(&self) -> String {
+        let does = if self.remedy == APPLY {
+            "makes the first change and names what still waits"
+        } else {
+            "applies what waits"
+        };
+        format!("{} {does}", self.remedy)
+    }
+
     fn lines(&self) -> Vec<String> {
         let Self { commit, subject, checked_at, problems, waiting, failed, remedy, .. } = self;
         let mut lines = vec![format!("{} {subject:?}, checked {checked_at}", short(commit))];
@@ -146,7 +156,7 @@ impl Standing {
             lines.push(STOPPED.into());
         }
         if !remedy.is_empty() {
-            lines.push(format!("{remedy} applies what waits"));
+            lines.push(self.advice());
         }
         lines
     }
@@ -491,7 +501,7 @@ fn remedy(waiting: &[WaitingModule], is_adopted: bool) -> String {
     let names = waiting.iter().filter(|_| is_adopted).map(|waiting| waiting.module.as_str());
     match waiting {
         [] => String::new(),
-        _ => ["sudo aqt-rig host apply"].into_iter().chain(names).collect::<Vec<_>>().join(" "),
+        _ => [APPLY].into_iter().chain(names).collect::<Vec<_>>().join(" "),
     }
 }
 
@@ -508,7 +518,7 @@ fn report(
         session.screen.info("host", STOPPED);
     }
     if !standing.remedy.is_empty() {
-        session.screen.info("host", format!("{} applies what waits", standing.remedy));
+        session.screen.info("host", standing.advice());
     }
     if is_plan {
         return Ok(());

@@ -129,10 +129,7 @@ impl Run<'_> {
             self.finish_dpkg(&mut done)?;
         }
         for module in &host.modules {
-            if self.is_over(&done) {
-                return Ok(done);
-            }
-            if self.is_asked(&module.name) {
+            if self.is_asked(&module.name) && !self.is_over(module.changes, &done) {
                 let resources = module.resources.iter();
                 self.module(module, module.changes, resources.map(Work::Bring), &mut done)?;
             }
@@ -141,9 +138,10 @@ impl Run<'_> {
         Ok(done)
     }
 
-    /// What comes after a failure may build on what failed. A plan only looks, so it goes on.
-    fn is_over(&self, done: &Done) -> bool {
-        !done.failed.is_empty() && !matches!(self.how, How::Plan)
+    /// What comes after a failure may build on what failed. A module that waits anyway is still looked at,
+    /// so that the status names it.
+    fn is_over(&self, changes: Changes, done: &Done) -> bool {
+        !done.failed.is_empty() && self.may(changes)
     }
 
     /// A module that goes later is taken back as it last chose, whichever of its resources changed since.
@@ -208,9 +206,17 @@ impl Run<'_> {
     /// Whether this replaces a file that was there before aqt-rig, which only a person allows.
     fn takes_over(&self, work: &Work<'_>, action: Option<&Action>) -> bool {
         let Work::Bring(resource) = work else { return false };
-        matches!(action, Some(Action::Write(Some(_))))
-            && !matches!(self.how, How::Only(_))
-            && resource.id().is_some_and(|id| self.store.record(&id).is_none())
+        let Some(Action::Write(Some(found))) = action else { return false };
+        !matches!(self.how, How::Only(_))
+            && resource.id().is_some_and(|id| self.owned(&id, found).is_none())
+    }
+
+    /// The record of a file, unless its first write never landed and what is there came from elsewhere.
+    fn owned(&self, id: &str, found: &Found) -> Option<&Made> {
+        let made = &self.store.record(id)?.made;
+        let is_first =
+            matches!(made, Made::File { settled: false, before: None, earlier: None, .. });
+        (!is_first || made.wrote(&found.body)).then_some(made)
     }
 
     /// Works through a module until something fails or waits, since what follows may need it.
@@ -222,12 +228,14 @@ impl Run<'_> {
         done: &mut Done,
     ) -> Result<(), RunError> {
         let name = &module.name;
+        // What is no longer declared stays while what replaces it may still wait.
+        let is_held = done.waiting.iter().any(|other| other.module == *name);
         let mut waiting = Vec::new();
         for each in work {
             if (self.is_stopped)() {
                 return Err(RunError::Interrupted);
             }
-            let result = self.one(name, changes, waiting.is_empty(), &each);
+            let result = self.one(name, changes, !is_held && waiting.is_empty(), &each);
             match result {
                 Ok(Outcome::Same) => {}
                 Ok(Outcome::Changed) => done.changed += 1,
@@ -439,8 +447,11 @@ impl Run<'_> {
                     Action::Write(found) => (found, false),
                     Action::Install(_) | Action::Step => (None, false),
                 };
-                let (before, earlier) = match (self.store.record(&id).map(|old| &old.made), &found)
-                {
+                let old = match &found {
+                    Some(found) => self.owned(&id, found),
+                    None => self.store.record(&id).map(|old| &old.made),
+                };
+                let (before, earlier) = match (old, &found) {
                     (Some(old @ Made::File { before, .. }), found) => {
                         let own = found.as_ref().filter(|found| old.wrote(&found.body));
                         (before.clone(), own.map(|found| hash(&found.body)))
@@ -509,8 +520,8 @@ impl Run<'_> {
             }
         }
         for (name, changes, records) in modules {
-            if self.is_over(done) {
-                break;
+            if self.is_over(changes, done) {
+                continue;
             }
             let module = Module { name, changes, resources: Vec::new() };
             self.module(&module, changes, records.iter().map(Work::TakeBack), done)?;

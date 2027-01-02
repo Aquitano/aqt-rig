@@ -73,7 +73,7 @@ The file is the same as for [`signers` in `machine.yaml`](spec.md#signed-config)
 
 Every module is made with `auto` or `hold`. The machine applies changes of an `auto` module by itself. A change of a `hold` module waits, `status` names it, and `sudo aqt-rig host apply <module>` applies it. Use `hold` for what can lock you out, stop running programs or hand out rights. There is no default, so a module always says which one it is.
 
-A file that was on the machine before aqt-rig is never replaced unasked. In an `auto` module too, its change and the rest of that module wait for `host apply <module>`. `host plan` shows the difference, and aqt-rig keeps the old content.
+A file that was on the machine before aqt-rig is never replaced unasked. In an `auto` module too, its change and the rest of that module wait for `host apply <module>`. `host plan` shows the difference, and aqt-rig keeps the old content. A file that already holds what you declare counts as agreed, so later changes to it follow the module.
 
 In `hosts.ts` you can decide otherwise for one machine:
 

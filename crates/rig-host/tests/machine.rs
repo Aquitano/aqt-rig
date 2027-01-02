@@ -153,6 +153,43 @@ fn a_file_that_was_there_is_replaced_only_when_someone_names_its_module() {
     assert_eq!(machine.read("etc/old"), "x");
 }
 
+#[test]
+fn a_file_that_someone_else_wrote_after_a_failed_first_write_is_theirs() {
+    let machine = Machine::new();
+    let failing = FILE.replace("mode: \"640\"", "check: \"false %s\"");
+    assert_eq!(machine.run(&machine.declare(&failing), How::ByHand).failed.len(), 1);
+    fs::write(machine.at("etc/app.conf"), "theirs\n").unwrap();
+    let host = machine.declare(FILE);
+    assert_eq!(machine.run(&host, How::Unattended).waiting.len(), 1);
+    assert_eq!(machine.read("etc/app.conf"), "theirs\n");
+    machine.run(&host, only(&["app"]));
+    machine.run(&machine.declare(""), How::Unattended);
+    assert_eq!(machine.read("etc/app.conf"), "theirs\n");
+}
+
+#[test]
+fn an_old_file_stays_while_the_one_that_replaces_it_waits() {
+    let machine = Machine::new();
+    machine.run(&machine.declare(FILE), How::ByHand);
+    fs::write(machine.at("etc/new.conf"), "mine\n").unwrap();
+    let moved = machine.declare(&FILE.replace("app.conf", "new.conf"));
+    assert_eq!(machine.run(&moved, How::Unattended).waiting[0].changes.len(), 2);
+    assert!(machine.at("etc/app.conf").exists());
+    machine.run(&moved, only(&["app"]));
+    assert!(!machine.at("etc/app.conf").exists());
+}
+
+#[test]
+fn what_waits_is_still_named_after_a_failure() {
+    let machine = Machine::new();
+    let broken =
+        r#"auto("broken", (s) => s.step("a", { check: shell`false`, run: shell`true` })), "#;
+    let host = machine.declare(&(broken.to_owned() + &TWO.replace("VALUE", "1")));
+    let done = machine.run(&host, How::ByHand);
+    assert_eq!((done.changed, done.failed.len(), done.waiting.len()), (0, 1, 1));
+    assert_eq!(done.waiting[0].module, "ssh");
+}
+
 /// The record of a write comes before the write, so a power cut in between leaves the older content.
 #[test]
 fn what_an_interrupted_write_left_still_counts_as_its_own() {
