@@ -30,6 +30,9 @@ pub struct State {
     pub origin: Option<Origin>,
     /// The commit the machine follows. Only one that descends from it comes next.
     pub commit: Option<String>,
+    /// The account that the `~/` and the user steps of the records mean.
+    #[serde(default)]
+    pub user: Option<String>,
     /// Someone ran `host apply` once. Until then every change waits.
     #[serde(default)]
     pub is_adopted: bool,

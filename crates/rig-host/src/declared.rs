@@ -104,6 +104,7 @@ pub enum HostsError {
 #[derive(Deserialize)]
 struct RawRig {
     hosts: BTreeMap<String, RawHost>,
+    systems: BTreeMap<String, Vec<RawModule>>,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +112,6 @@ struct RawHost {
     user: String,
     distro: String,
     profile: Option<String>,
-    modules: Vec<RawModule>,
 }
 
 #[derive(Deserialize)]
@@ -146,10 +146,11 @@ struct RawFile {
 impl Hosts {
     /// Takes the hosts from what `rig.ts` built, and reads the files they name.
     pub fn read(repo: &Path, built: Built) -> Result<Self, HostsError> {
-        let raw: RawRig = serde_json::from_str(built.plan.get()).map_err(HostsError::NotRig)?;
+        let mut raw: RawRig = serde_json::from_str(built.plan.get()).map_err(HostsError::NotRig)?;
         let mut files: BTreeSet<_> = built.files.into_keys().collect();
         let mut machines = BTreeMap::new();
-        for (host, RawHost { user, distro, profile, modules }) in raw.hosts {
+        for (host, RawHost { user, distro, profile }) in raw.hosts {
+            let modules = raw.systems.remove(&host).unwrap_or_default();
             let mut read = Vec::new();
             for RawModule { name, changes, calls } in modules {
                 let wrong =

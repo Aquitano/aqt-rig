@@ -29,7 +29,7 @@ pub struct Init {
         value_name = "string",
         num_args = 0..=1,
         default_missing_value = NO_NAME,
-        help = "the profile this machine uses (default: the one it remembers, else the one for its OS)"
+        help = "the profile this machine uses (default: the one machines.yaml assigns, else the one it remembers, else that of its hostname under hosts, else the one for its OS)"
     )]
     profile: Option<String>,
     #[arg(long, help = "leave the timer as it is")]

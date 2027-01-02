@@ -40,6 +40,8 @@ pub enum ShellError {
 
 /// What a script that ran to its end gave.
 pub struct Ran {
+    /// Some of `stdout` is missing.
+    is_cut: bool,
     pub code: i32,
     pub stdout: Vec<u8>,
     said: String,
@@ -61,7 +63,13 @@ impl Shell {
         let terminal = Terminal::Detached(Containment::EndsWithProgram);
         let limits = Limits { deadline: Some(CHECK), terminal, output: OUTPUT };
         let command = self.script(as_user, script, args)?;
-        run(command, Streams::default(), limits)
+        match run(command, Streams::default(), limits)? {
+            Ran { is_cut: true, .. } => Err(ShellError::Failed(format!(
+                "it gave more than {} MiB, which aqt-rig does not take in",
+                OUTPUT >> 20
+            ))),
+            ran => Ok(ran),
+        }
     }
 
     /// Runs a change, which has to succeed.
@@ -161,7 +169,12 @@ fn run(command: Command, streams: Streams, limits: Limits) -> Result<Ran, ShellE
         },
     };
     let said = [&output.stdout.kept[..], &output.stderr.kept[..]].concat();
-    Ok(Ran { code, stdout: output.stdout.kept, said: last_lines(&String::from_utf8_lossy(&said)) })
+    Ok(Ran {
+        code,
+        is_cut: output.stdout.dropped > 0,
+        stdout: output.stdout.kept,
+        said: last_lines(&String::from_utf8_lossy(&said)),
+    })
 }
 
 impl Ran {

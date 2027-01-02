@@ -22,4 +22,4 @@ pub use shell::{Shell, ShellError};
 #[cfg(target_os = "linux")]
 pub use source::{Source, SourceError, Unsigned};
 #[cfg(target_os = "linux")]
-pub use store::{Origin, Store, StoreError};
+pub use store::{Made, Origin, Store, StoreError};

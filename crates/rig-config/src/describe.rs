@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 
 use crate::call::{Call, CallKind, Condition, FileFormat, Os, Site, Step, listed_path};
-use crate::config::{Profile, RawPlan, RawProfile};
+use crate::config::{Profile, RawPlan, RawProfile, RawSystemModule};
 use crate::skills::RawSkills;
 use crate::text::{escape_html, quote};
 use crate::value::{Data, Reference};
@@ -118,12 +118,14 @@ pub enum CompareError {
     Call { profile: String, problem: String },
 }
 
-/// Compares what two builds of `rig.ts` ask for, profile by profile. Where a call is made in the
+/// Compares what two builds of `rig.ts` ask for, profile by profile, and the system of each host. Where a call is made in the
 /// TypeScript is no part of it.
 pub fn compare_plans(
     before: &RawValue,
     after: &RawValue,
 ) -> Result<Vec<ProfileChanges>, CompareError> {
+    let (before, after) = (read_plan(before)?, read_plan(after)?);
+    let systems = compare_systems(&before, &after);
     let (before, after) = (describe_all(before)?, describe_all(after)?);
     let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
     let none = Vec::new();
@@ -134,12 +136,48 @@ pub fn compare_plans(
         let calls = compare_calls(&calls(&before), &calls(&after));
         ProfileChanges { profile: profile.clone(), calls }
     });
-    Ok(changes.filter(|changes| !changes.calls.is_empty()).collect())
+    Ok(changes.chain(systems).filter(|changes| !changes.calls.is_empty()).collect())
 }
 
-fn describe_all(plan: &RawValue) -> Result<BTreeMap<String, Vec<PlannedCall>>, CompareError> {
-    let raw: RawPlan =
-        serde_json::from_str(plan.get()).map_err(|error| CompareError::Plan(error.to_string()))?;
+fn read_plan(plan: &RawValue) -> Result<RawPlan, CompareError> {
+    serde_json::from_str(plan.get()).map_err(|error| CompareError::Plan(error.to_string()))
+}
+
+/// What changes for root on each host, one entry for each file, step and package list.
+fn compare_systems(before: &RawPlan, after: &RawPlan) -> Vec<ProfileChanges> {
+    let hosts: BTreeSet<_> = before.systems.keys().chain(after.systems.keys()).collect();
+    let compare = |host: &String| {
+        let (old, new) = (system_calls(before, host), system_calls(after, host));
+        let keys: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+        let calls = keys.into_iter().filter_map(|key| match (old.get(key), new.get(key)) {
+            (None, Some(call)) => Some(CallChange::Added { call: call.clone() }),
+            (Some(call), None) => Some(CallChange::Removed { call: call.clone() }),
+            (Some(was), Some(call)) if was != call => {
+                Some(CallChange::Changed { call: call.clone(), was: was.clone() })
+            }
+            (Some(_), Some(_)) | (None, None) => None,
+        });
+        ProfileChanges { profile: format!("system of {host}"), calls: calls.collect() }
+    };
+    hosts.into_iter().map(compare).collect()
+}
+
+/// The calls of the system modules of a host as text, by what tells each from the others.
+fn system_calls(plan: &RawPlan, host: &str) -> BTreeMap<String, String> {
+    let mut calls = BTreeMap::new();
+    for (place, module) in plan.systems.get(host).into_iter().flatten().enumerate() {
+        let RawSystemModule { name, changes, calls: made } = module;
+        calls.insert(format!("{name} {place}"), format!("{changes} {name}"));
+        for (at, call) in made.iter().enumerate() {
+            let own = ["path", "name"].into_iter().find_map(|key| call.get(key)?.as_str());
+            let key = own.map_or_else(|| at.to_string(), str::to_owned);
+            calls.insert(format!("{name} {place} {key}"), format!("{name}: {call}"));
+        }
+    }
+    calls
+}
+
+fn describe_all(raw: RawPlan) -> Result<BTreeMap<String, Vec<PlannedCall>>, CompareError> {
     let describe = |(name, raw): (String, RawProfile)| {
         let calls = raw.calls.into_iter().map(|call| {
             call.read().map_err(|problem| CompareError::Call { profile: name.clone(), problem })

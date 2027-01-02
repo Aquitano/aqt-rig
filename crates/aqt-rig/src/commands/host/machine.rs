@@ -228,9 +228,11 @@ fn check_root(session: &Session<'_>) -> Result<(), Failure> {
     }
 }
 
-/// Whether the machine takes in only signed commits. A file that is there and cannot be read still counts.
+/// Whether the machine takes in only signed commits. A file that is there and cannot be read stops the
+/// run, as does a link that leads nowhere.
 fn has_signers() -> Result<bool, Failure> {
     if_there(fs::symlink_metadata(SIGNERS))
+        .and_then(|found| found.map(|_| fs::read(SIGNERS)).transpose())
         .map(|found| found.is_some())
         .map_err(|error| Failure::new(format!("{SIGNERS}: {error}")))
 }
@@ -395,7 +397,10 @@ fn follow(session: &mut Session<'_>, store: &mut Store, how: How) -> Result<Exit
     let done = bring(session, store, &host, how, true)?;
     let Done { changed, waiting, failed } = if is_partial {
         // The rest of the machine may still wait, which the status would forget otherwise.
-        Done { failed: done.failed, ..bring(session, store, &host, How::Plan, false)? }
+        let mut rest = bring(session, store, &host, How::Plan, false)?;
+        rest.failed.retain(|other| done.failed.iter().all(|own| own.module != other.module));
+        rest.failed.splice(..0, done.failed);
+        rest
     } else {
         done
     };
@@ -491,7 +496,10 @@ fn bring(
         Run { shell: &shell, store, how, say: &mut say, is_stopped: &|| interrupt.is_raised() };
     run.go(host).map_err(|error| match error {
         RunError::NoModule { .. } => Failure::usage(error),
-        RunError::Interrupted | RunError::Store(_) | RunError::Busy(_) => Failure::new(error),
+        RunError::Interrupted
+        | RunError::Store(_)
+        | RunError::Busy(_)
+        | RunError::OtherUser { .. } => Failure::new(error),
     })
 }
 

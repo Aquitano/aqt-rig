@@ -105,7 +105,8 @@ export const securityUpdates: SystemModule = auto("security-updates", (s) => {
 export const swap = (size: Size): SystemModule => auto("swap", (s) => {
   s.step("create /swapfile", {
     check: shell`[ "$(blkid -p -s TYPE -o value /swapfile)" = swap ]`,
-    run: shell`rm -f /swapfile.new
+    run: shell`if [ -e /swapfile ] && [ -s /swapfile ]; then echo "/swapfile is there and is no swap file" >&2; exit 1; fi
+rm -f /swapfile.new
 fallocate -l ${mib(size)}M /swapfile.new
 chmod 600 /swapfile.new
 mkswap /swapfile.new

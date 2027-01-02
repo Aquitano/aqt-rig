@@ -433,6 +433,10 @@ export function systems() {
   profile("debian", nvidia("580-server"));
   // @ts-expect-error not on one machine either
   host(debian, { user: "me" }, nvidia("580-server"));
+  // @ts-expect-error without a profile there is no home folder to add to
+  host("debian", { user: "me" }, (m: Linux) => m.clean("~"));
+  // @ts-expect-error the driver comes from Ubuntu, here too
+  host("debian", { user: "me" }, nvidia("580-server"));
   // @ts-expect-error the system of a Mac is not set up
   host(profile("mac", all), { user: "me" });
   // @ts-expect-error a module for PowerShell

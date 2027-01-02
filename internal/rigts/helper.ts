@@ -916,11 +916,16 @@ export interface Host {
   readonly [hostBrand]: true;
 }
 
+/** A system module, or a list of them. */
+type SystemPart<P extends Distro> = SystemModule<P> | readonly SystemPart<P>[];
+/** What host() takes on top of B: without a profile there is no home folder to add to. */
+type PartOf<B> = B extends Distro ? SystemPart<B> : B extends Profile<infer P extends Distro> ? Part<P> : never;
+
 /** One machine, whose system aqt-rig sets up as root: all of a profile, and more parts for this machine alone. A system module replaces the one of the same name in the profile, and apt() adds to it. Name a distribution in place of the profile for a machine whose home folder aqt-rig leaves alone. */
-export function host<P extends Distro>(base: Profile<P> | P, options: {
+export function host<B extends Profile<Distro> | Distro>(base: B, options: {
   /** The account that `~/` and `user: true` of its system modules mean. */
   readonly user: string;
-}, ...parts: Part<NoInfer<P>>[]): Host {
+}, ...parts: PartOf<NoInfer<B>>[]): Host {
   const platform = isDistro(base) ? base : madeProfile(base)?.platform;
   if (!isDistro(platform)) fail(`host() takes a profile for ${distros.join(" or ")} first, or one of these names`);
   const user = options?.user;
@@ -962,17 +967,19 @@ export function rig<const P extends { readonly [name: string]: Profile }>(spec: 
   // promises the profiles queued have run.
   const describe = () => {
     const profiles: EncodedObject = Object.create(null);
-    const names = new Map<MadeProfile, string>();
+    const names = new Map<MadeProfile, string[]>();
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
       const made = madeProfile(declared);
       if (!made) fail(`profile ${name} is not a profile(platform, (m) => { ... })`);
-      names.set(made, name);
+      names.set(made, [...names.get(made) ?? [], name]);
       const system = made.system.map((module) => module.name);
       profiles[name] = { ...homePlan(made, made.home, `profile ${name}`), ...(system.length > 0 && { system: [...new Set(system)] }) };
     }
     const hosts: EncodedObject = Object.create(null);
-    for (const [name, declared] of Object.entries(spec.hosts ?? {})) hosts[name] = hostPlan(name, declared, names);
-    const result: EncodedObject = { at, profiles, hosts, default: defaults };
+    // On its own, since a system module may name a home folder by its whole path and nothing else may.
+    const systems: EncodedObject = Object.create(null);
+    for (const [name, declared] of Object.entries(spec.hosts ?? {})) [hosts[name], systems[name]] = hostPlan(name, declared, names);
+    const result: EncodedObject = { at, profiles, hosts, systems, default: defaults };
     if (oldSkillsBlock) result.skills = true;
     return () => {
       if (late) fail(late);
@@ -982,15 +989,16 @@ export function rig<const P extends { readonly [name: string]: Profile }>(spec: 
   return Object.freeze({ [RIG]: describe }) as unknown as DeclaredRig<P>;
 }
 
-function hostPlan(name: string, declared: unknown, names: ReadonlyMap<MadeProfile, string>): EncodedObject {
+function hostPlan(name: string, declared: unknown, names: ReadonlyMap<MadeProfile, readonly string[]>): [EncodedObject, EncodedObject[]] {
   const made = (declared as { [HOST]?: MadeHost } | null)?.[HOST];
   if (!made) fail(`host ${name} is not a host(profile, { user }, ...)`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) fail(`host ${name} is no hostname: write it in lowercase and without the domain, as hostname -s prints it`);
   const { base, user, at, home, system: own } = made;
   const from = madeProfile(base);
   const distro = (from?.platform ?? base) as Distro;
-  const profile = from && names.get(from);
+  const [profile, second] = from && names.get(from) || [];
   if (from && profile === undefined) fail(`host ${name} builds on a profile that is not under profiles of rig()`);
+  if (second !== undefined) fail(`host ${name} builds on a profile with two names, ${profile} and ${second}`);
   if (!from && home.length > 0) fail(`host ${name} has modules for the home folder, so it takes a profile in place of ${distro}`);
   const seen = new Map<string, { readonly module: string; readonly value: unknown }>();
   const modules = combined(from?.system ?? [], own).map(({ name: module, changes, body }) => {
@@ -1014,11 +1022,15 @@ function hostPlan(name: string, declared: unknown, names: ReadonlyMap<MadeProfil
     }
     return { name: module, changes, calls };
   });
-  return {
-    at, user, distro, modules,
+  // The first module that installs a package installs the version another one wants.
+  for (const { packages } of modules.flatMap(({ calls }) => calls)) {
+    for (const item of Object.keys(packages ?? {})) (packages as EncodedObject)[item] = (seen.get(`package ${item}`)?.value ?? null) as Encoded;
+  }
+  return [{
+    at, user, distro,
     ...(profile !== undefined && { profile }),
     ...(from && home.length > 0 && { home: homePlan(from, [...from.home, ...home], `host ${name}`) }),
-  };
+  }, modules];
 }
 
 /** The content of a file: text, or a file of the repo in which {{name}} stands for the value `name`. */
@@ -1130,7 +1142,8 @@ function system(user: string, distro: Distro, calls: EncodedObject[]): System {
         for (const [name, version] of pairs) {
           if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.apt() takes names of packages, not ${JSON.stringify(name)}`);
           if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.apt(): ${version} is not a version of ${name}`);
-          wanted[name] = version;
+          if (wanted[name] && version && wanted[name] !== version) fail(`s.apt() wants ${name} at ${wanted[name]} and at ${version}`);
+          wanted[name] ??= version;
         }
       }
       if (Object.keys(wanted).length > 0) calls.push({ kind: "packages", packages: wanted });

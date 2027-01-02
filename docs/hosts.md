@@ -49,7 +49,7 @@ The module of the host takes the place of the one of the same name in the profil
 ```ts
 // As server, but this machine has a web server too, and the firewall applies changes by itself.
 web: host(server, { user: "me" }, auto(firewall({ allow: ["22/tcp", "443/tcp"] }))),
-// No profile: aqt-rig leaves its home folder alone.
+// Without a profile it says nothing about the home folder.
 bare: host("debian", { user: "me" }, ssh, securityUpdates),
 ```
 
@@ -93,7 +93,7 @@ Everyone who can push to the repo can change these machines as root. Where that 
 sudo aqt-rig host setup --signers allowed_signers
 ```
 
-The file is the same as for [`signers` in `machine.yaml`](spec.md#signed-config), which does this for the home folder. It is copied to `/etc/aqt-rig/allowed_signers`, and deleting that copy turns the check off. The machine then takes in a commit when one of these keys signed it, along with everything below it. `git commit --allow-empty -S` on top releases what is unsigned. When `aqt-rig sync` or your agents sign with your usual key, trust another one that only you can use.
+The file is the same as for [`signers` in `machine.yaml`](spec.md#signed-config), which does this for the home folder. It is copied to `/etc/aqt-rig/allowed_signers`, and deleting that copy turns the check off. The commit the machine follows at that moment stays, and the check counts for every later one. The machine then takes in a commit when one of these keys signed it, along with everything below it. `git commit --allow-empty -S` on top releases what is unsigned. When `aqt-rig sync` or your agents sign with your usual key, trust another one that only you can use.
 
 ## What applies by itself
 

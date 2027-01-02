@@ -364,6 +364,23 @@ for item; do name=${item%%=*}; version=${item#"$name"}; echo "${version#=}" >"RO
 }
 
 #[test]
+fn another_user_gets_nothing_that_was_made_for_the_first() {
+    let machine = Machine::new();
+    let host = machine.declare(r#"auto("a", (s) => s.step("b", { check: shell`test -e ROOT/b`, run: shell`touch ROOT/b`, undo: shell`rm ROOT/b` }))"#);
+    machine.run(&host, How::ByHand);
+    let other = |host: &Host| Host { user: "other".into(), ..host.clone() };
+    assert!(clean(&machine.run(&other(&host), How::Unattended)));
+    // As a file or a service of the user leaves it.
+    let mut store = machine.store();
+    if let rig_host::Made::Step { user, .. } = &mut store.state.records[0].made {
+        *user = true;
+    }
+    store.save().unwrap();
+    let error = machine.run_until(&host, How::Unattended, &|| false).unwrap_err();
+    assert!(matches!(error, RunError::OtherUser { was } if was == "other"));
+}
+
+#[test]
 fn a_run_that_is_told_to_stop_ends_between_two_changes() {
     let machine = Machine::new();
     let host = machine.declare(
@@ -398,6 +415,10 @@ fn a_mistake_in_a_system_module_names_itself() {
         (
             r#"auto("apt", (s) => s.apt({ jq: "1" })), auto("b", (s) => s.apt({ jq: "2" }))"#,
             "wants jq at 2, and module apt at 1",
+        ),
+        (
+            r#"auto("apt", (s) => s.apt({ jq: "1" }, { jq: "2" }))"#,
+            "s.apt() wants jq at 1 and at 2",
         ),
         (r#"auto("a", () => {}), auto("a", () => {})"#, "two system modules named a"),
         (r#"auto("a", (s) => s.file("etc/a", { text: "" }))"#, "takes a whole path from / or ~/"),
@@ -453,7 +474,7 @@ const apt = (...names) => auto("apt", (s) => s.apt(...names));
 const server = profile("debian", () => {}, [apt("git"), [file("ssh", "profile")]], file("last", ""));
 export default rig({ profiles: { server }, hosts: {
   plain: host(server, { user: "dev" }),
-  own: host(server, { user: "dev" }, apt("jq"), auto(file("ssh", "host")), file("more", "")),
+  own: host(server, { user: "dev" }, apt("jq", { git: "2" }, "git"), auto(file("ssh", "host")), file("more", "")),
 } });
 "#;
     fs::write(repo.path().join("rig.ts"), text).unwrap();
@@ -464,7 +485,10 @@ export default rig({ profiles: { server }, hosts: {
         let shown = host.modules.iter().map(|module| {
             let text = match &module.resources[0] {
                 rig_host::Resource::File(file) => file.body.clone(),
-                rig_host::Resource::Packages(packages) => packages.keys().cloned().collect(),
+                rig_host::Resource::Packages(packages) => packages
+                    .iter()
+                    .map(|(name, version)| name.clone() + version.as_deref().unwrap_or_default())
+                    .collect(),
                 rig_host::Resource::Step(_) => String::new(),
             };
             format!("{:?} {} {text}", module.changes, module.name).trim_end().to_owned()
@@ -474,8 +498,28 @@ export default rig({ profiles: { server }, hosts: {
     assert_eq!(modules("plain"), ["Auto apt git", "Hold ssh profile", "Hold last"]);
     assert_eq!(
         modules("own"),
-        ["Auto apt git", "Auto ssh host", "Hold last", "Auto apt jq", "Hold more"]
+        // git is pinned before the first module installs it.
+        ["Auto apt git2", "Auto ssh host", "Hold last", "Auto apt git2jq", "Hold more"]
     );
+}
+
+/// On the machine itself the whole path of a home folder is that of whoever runs aqt-rig.
+#[test]
+fn a_system_module_may_name_the_home_folder_it_runs_in() {
+    let repo = tempfile::tempdir().unwrap();
+    let build = |home_part: &str| {
+        let text = format!(
+            r#"import {{ auto, host, profile, rig }} from "aqt-rig";
+const server = profile("ubuntu", (m) => m.text("~/.x", "{home_part}"), auto("x", (s) => s.file("/etc/x", {{ text: s.home }})));
+export default rig({{ profiles: {{ server }}, hosts: {{ lab: host(server, {{ user: "dev" }}) }} }});
+"#
+        );
+        fs::write(repo.path().join("rig.ts"), text).unwrap();
+        evaluate(repo.path(), Some(Path::new("/home/dev")), &Limits::default(), &mut |_| {})
+    };
+    let hosts = Hosts::read(repo.path(), build("fine").unwrap()).unwrap();
+    assert_eq!(hosts.machines["lab"].modules.len(), 1);
+    assert!(build("/home/dev/x").unwrap_err().to_string().contains("a path of this machine"));
 }
 
 /// A remote, and a machine that follows it and trusts the key `trusted`.

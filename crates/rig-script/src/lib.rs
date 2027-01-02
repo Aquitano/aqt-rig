@@ -12,6 +12,7 @@ mod nesting;
 mod specifiers;
 mod typescript;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -155,7 +156,7 @@ pub fn evaluate(
     let evaluated = on_own_thread(&machine.repo, limits, &mut |line| print(&machine.shorten(line)))
         .map_err(|error| machine.explain(error))?;
     let Evaluated { plan, graph } = evaluated;
-    if let Some(leak) = machine.path_in(&plan) {
+    if let Some(leak) = machine.path_in(&without_systems(&plan)) {
         return Err(BuildError::new(
             Reason::MachinePath,
             format!(
@@ -183,6 +184,16 @@ pub fn evaluate(
     files.extend(graph.files.iter().map(|(file, ran)| (file.clone(), Some(ran.clone()))));
     let plan = RawValue::from_string(plan).map_err(BuildError::engine)?;
     Ok(Built { plan, files })
+}
+
+/// The plan without what its system modules declare. They run as root, which writes whole paths, and
+/// `/home/me` may be the home folder here.
+fn without_systems(plan: &str) -> Cow<'_, str> {
+    let parts: BTreeMap<String, &RawValue> = serde_json::from_str(plan).unwrap_or_default();
+    match parts.get("systems") {
+        Some(systems) => plan.replacen(systems.get(), "{}", 1).into(),
+        None => plan.into(),
+    }
 }
 
 fn changed(file: &str) -> BuildError {

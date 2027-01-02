@@ -31,6 +31,10 @@ pub enum RunError {
     Store(#[from] StoreError),
     #[error("this machine has no module {name}; it has {all}")]
     NoModule { name: String, all: String },
+    #[error(
+        "the user of this machine was {was}, and its home folder still holds what aqt-rig made there; take the modules with files and services of the user out for {was} first"
+    )]
+    OtherUser { was: String },
     #[error("interrupted; the next run goes on from here")]
     Interrupted,
     #[error("a change of an earlier run is still at work: {0}")]
@@ -117,6 +121,7 @@ pub struct Run<'a> {
 impl Run<'_> {
     pub fn go(mut self, host: &Host) -> Result<Done, RunError> {
         self.check_names(host)?;
+        self.check_user(host)?;
         if matches!(self.how, How::ByHand) && !self.store.state.is_adopted {
             self.store.state.is_adopted = true;
             self.store.save()?;
@@ -169,6 +174,27 @@ impl Run<'_> {
         }
         self.store.state.is_installing = false;
         Ok(self.store.save()?)
+    }
+
+    /// What was made for one user is neither another's nor to be taken back from them.
+    fn check_user(&mut self, host: &Host) -> Result<(), RunError> {
+        let state = &mut self.store.state;
+        let is_users = |record: &Record| match &record.made {
+            Made::File { path, .. } => path.starts_with("~/"),
+            Made::Step { user, .. } => *user,
+        };
+        match &state.user {
+            Some(was) if *was == host.user => return Ok(()),
+            Some(was) if state.records.iter().any(is_users) => {
+                return Err(RunError::OtherUser { was: was.clone() });
+            }
+            Some(_) | None => {}
+        }
+        if !matches!(self.how, How::Plan) {
+            state.user = Some(host.user.clone());
+            self.store.save()?;
+        }
+        Ok(())
     }
 
     fn check_names(&self, host: &Host) -> Result<(), RunError> {

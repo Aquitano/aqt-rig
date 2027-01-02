@@ -572,7 +572,7 @@ export function rig(spec) {
 		for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
 			const made = madeProfile(declared);
 			if (!made) fail(`profile ${name} is not a profile(platform, (m) => { ... })`);
-			names.set(made, name);
+			names.set(made, [...names.get(made) ?? [], name]);
 			const system = made.system.map((module) => module.name);
 			profiles[name] = {
 				...homePlan(made, made.home, `profile ${name}`),
@@ -580,11 +580,13 @@ export function rig(spec) {
 			};
 		}
 		const hosts = Object.create(null);
-		for (const [name, declared] of Object.entries(spec.hosts ?? {})) hosts[name] = hostPlan(name, declared, names);
+		const systems = Object.create(null);
+		for (const [name, declared] of Object.entries(spec.hosts ?? {})) [hosts[name], systems[name]] = hostPlan(name, declared, names);
 		const result = {
 			at,
 			profiles,
 			hosts,
+			systems,
 			default: defaults
 		};
 		if (oldSkillsBlock) result.skills = true;
@@ -602,8 +604,9 @@ function hostPlan(name, declared, names) {
 	const { base, user, at, home, system: own } = made;
 	const from = madeProfile(base);
 	const distro = from?.platform ?? base;
-	const profile = from && names.get(from);
+	const [profile, second] = from && names.get(from) || [];
 	if (from && profile === undefined) fail(`host ${name} builds on a profile that is not under profiles of rig()`);
+	if (second !== undefined) fail(`host ${name} builds on a profile with two names, ${profile} and ${second}`);
 	if (!from && home.length > 0) fail(`host ${name} has modules for the home folder, so it takes a profile in place of ${distro}`);
 	const seen = new Map();
 	const modules = combined(from?.system ?? [], own).map(({ name: module, changes, body }) => {
@@ -637,14 +640,16 @@ function hostPlan(name, declared, names) {
 			calls
 		};
 	});
-	return {
+	for (const { packages } of modules.flatMap(({ calls }) => calls)) {
+		for (const item of Object.keys(packages ?? {})) packages[item] = seen.get(`package ${item}`)?.value ?? null;
+	}
+	return [{
 		at,
 		user,
 		distro,
-		modules,
 		...profile !== undefined && { profile },
 		...from && home.length > 0 && { home: homePlan(from, [...from.home, ...home], `host ${name}`) }
-	};
+	}, modules];
 }
 function changing(changes) {
 	const again = (part) => {
@@ -737,7 +742,8 @@ function system(user, distro, calls) {
 				for (const [name, version] of pairs) {
 					if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.apt() takes names of packages, not ${JSON.stringify(name)}`);
 					if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.apt(): ${version} is not a version of ${name}`);
-					wanted[name] = version;
+					if (wanted[name] && version && wanted[name] !== version) fail(`s.apt() wants ${name} at ${wanted[name]} and at ${version}`);
+					wanted[name] ??= version;
 				}
 			}
 			if (Object.keys(wanted).length > 0) calls.push({

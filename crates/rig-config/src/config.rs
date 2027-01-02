@@ -166,9 +166,18 @@ pub(crate) struct RawPlan {
     at: Site,
     pub profiles: BTreeMap<String, RawProfile>,
     hosts: BTreeMap<String, RawHost>,
+    pub systems: BTreeMap<String, Vec<RawSystemModule>>,
     default: Option<Box<RawValue>>,
     /// Folders of skills, which an earlier release took here.
     skills: Option<Box<RawValue>>,
+}
+
+/// A system module of a host, as far as a comparison needs it.
+#[derive(Deserialize)]
+pub(crate) struct RawSystemModule {
+    pub name: String,
+    pub changes: String,
+    pub calls: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -360,7 +369,9 @@ impl Config {
     /// Each profile by name with the OS it is for, when nothing stops every command.
     pub fn profiles(&self) -> Result<impl Iterator<Item = (&str, Os)>, ConfigError> {
         self.problems().or(())?;
-        self.declared()?;
+        if !self.has_hosts {
+            self.declared()?;
+        }
         Ok(self.profiles.iter().map(|(name, profile)| (name.as_str(), profile.os)))
     }
 
