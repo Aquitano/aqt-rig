@@ -54,7 +54,7 @@ pub struct Facts {
     #[serde(serialize_with = "report")]
     pub report: Option<ReportResult>,
     pub extensions: Extensions,
-    /// How the machine stands to hosts.ts, as its last run wrote it, if it follows one.
+    /// How the whole machine stands to rig.ts, as its last run wrote it, if it follows one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<serde_json::Value>,
     pub logs: Logs,

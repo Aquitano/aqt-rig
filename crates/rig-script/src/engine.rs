@@ -17,7 +17,7 @@ use rquickjs::{
     Persistent, Promise, Runtime, Value,
 };
 
-use crate::imports::{Graph, HELPER};
+use crate::imports::{ENTRY, Graph, HELPER};
 use crate::location::quoted;
 use crate::typescript::{self, IMPORT_LINE, Position};
 use crate::{BuildError, CALLS, Limits, PRINTED, RESULT, Reason, date};
@@ -71,7 +71,6 @@ pub struct Evaluated {
 /// what it gives, before the engine frees its memory.
 pub fn run(
     repo: &Path,
-    entry: &'static str,
     limits: &Limits,
     deadline: Instant,
     print: impl Fn(String) + 'static,
@@ -88,7 +87,7 @@ pub fn run(
         Err(error) => return answer(Err(BuildError::engine(error))),
     };
     let plan = context.with(|ctx| {
-        let run = Run { ctx: ctx.clone(), shared: shared.clone(), entry };
+        let run = Run { ctx: ctx.clone(), shared: shared.clone() };
         let plan = run.plan(print).map_err(|error| run.explain(error, limits));
         shared.0.refusals.borrow_mut().clear();
         shared.0.stack_of.borrow_mut().take();
@@ -251,8 +250,6 @@ fn frames(graph: &Graph, stack: &str) -> Vec<Frame> {
 struct Run<'js> {
     ctx: Ctx<'js>,
     shared: Shared,
-    /// The file that runs.
-    entry: &'static str,
 }
 
 enum Stop<'js> {
@@ -291,12 +288,8 @@ impl<'js> Run<'js> {
         let stack_of: Function = self.caught(self.script(&OWN_PRELUDE)?.call((host, print)))?;
         self.shared.0.stack_of.replace(Some(Persistent::save(&self.ctx, stack_of)));
 
-        let entry = self.caught(self.shared.clone().resolve(
-            &self.ctx,
-            "",
-            &format!("./{}", self.entry),
-            None,
-        ))?;
+        let entry =
+            self.caught(self.shared.clone().resolve(&self.ctx, "", &format!("./{ENTRY}"), None))?;
         let entry = self.caught(self.shared.clone().load(&self.ctx, &entry, None))?;
         let (entry, done) = self.caught(entry.eval())?;
         self.jobs()?;
@@ -319,8 +312,7 @@ impl<'js> Run<'js> {
         match promise.state() {
             PromiseState::Resolved => Ok(()),
             PromiseState::Pending => Err(Stop::Explained(BuildError::config(format!(
-                "{} waits for something that never happens",
-                self.entry
+                "{ENTRY} waits for something that never happens"
             )))),
             PromiseState::Rejected => {
                 self.caught(promise.result::<Value>().unwrap_or(Err(Error::Unknown))).map(|_| ())

@@ -41,7 +41,7 @@ crates/rig-state   state.json, rollback hold, the journal of runs, the plan each
 crates/rig-tools   Varlock, the pinned downloads, HTTP, and install steps
 crates/rig-apply   the apply run that the commands and sync share
 crates/rig-status  collecting and rendering the status, and the problems of a config
-crates/rig-host    whole Linux machines: what hosts.ts declares, the run that compares and changes, and the signed commit it follows
+crates/rig-host    whole Linux machines: what the hosts of rig.ts declare, the run that compares and changes, and the signed commit it follows
 crates/rig-system  the timer, the pre-push hook, extensions, the report and upgrades
 crates/aqt-rig     the program, its commands, flags and output
 scripts/test-rust.ts  picks the crates a change affects for local tests

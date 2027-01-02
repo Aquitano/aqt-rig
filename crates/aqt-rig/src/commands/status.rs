@@ -77,7 +77,7 @@ struct Shown {
     status: rig_status::Status,
     home: PathBuf,
     user: String,
-    /// How the whole machine stands to hosts.ts, for a person.
+    /// How the whole machine stands to rig.ts, for a person.
     host: Option<String>,
     timer_advice: String,
     now: Moment,

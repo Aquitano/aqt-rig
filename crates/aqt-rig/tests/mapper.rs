@@ -267,29 +267,10 @@ export default rig({ profiles: { lin: profile("linux", () => {}) } });
             cmd.arg("--repo").arg(repo.path());
             cmd
         };
-        for module in ["agents", "argus", "cliproxy", "git", "system", "t3code"] {
+        for module in ["agents", "argus", "cliproxy", "git", "linux", "t3code"] {
             let out = rig().args(["module", "add", module]).output().unwrap();
             assert!(out.status.success(), "{out:?}");
         }
-        // The modules of a machine, which rig.ts never loads.
-        let machines = r#"import { auto, host, hosts } from "aqt-rig";
-import * as system from "./lib/system/index.ts";
-export default hosts({
-  lab: host({ user: "dev" },
-    system.account({ uid: 1001, groups: ["audio"] }), [system.packages("jq"), system.swap("1G")], system.ssh,
-    system.firewall({ allow: ["22/tcp"] }), auto(system.docker({ rootless: true, versions: { "docker-ce": "5:29.0" } })),
-    system.nvidia("580-server"), system.browsers, system.rustCache({ size: "2G", memory: "512M" }), system.securityUpdates,
-    system.passwordlessSudo, auto("own", (s) => s.service("x.service", { user: true, text: "" })),
-  ),
-});
-"#;
-        repo.write("hosts.ts", machines);
-        let listed = rig().args(["host", "list"]).output().unwrap();
-        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
-        assert!(
-            listed.contains("  auto  docker\n") && listed.contains("  hold  ssh\n"),
-            "{listed}"
-        );
         let mut validate = rig();
         if fixture == "loose" {
             validate.env("PATH", repo.path());

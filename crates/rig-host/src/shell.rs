@@ -34,7 +34,7 @@ pub enum ShellError {
     Failed(String),
     #[error("the account {0} is not there yet")]
     NoUser(String),
-    #[error("the account {user} has the home folder {home}, and hosts.ts needs /home/{user}")]
+    #[error("the account {user} has the home folder {home}, and rig.ts needs /home/{user}")]
     OtherHome { user: String, home: String },
 }
 

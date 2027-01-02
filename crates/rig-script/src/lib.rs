@@ -29,11 +29,6 @@ use location::{absent, canonical, folder_url, real_path};
 pub use specifiers::{Specifier, specifiers};
 pub use typescript::importing_line;
 
-/// The file of a repo that declares its profiles.
-const RIG: &str = "rig.ts";
-/// The file of a repo that declares its machines.
-pub const HOSTS: &str = "hosts.ts";
-
 /// How long past its time a run may take to stop. The engine cannot stop inside one of its own
 /// functions, such as an indexOf over a length rig.ts made up.
 const GRACE: Duration = Duration::from_secs(1);
@@ -156,29 +151,9 @@ pub fn evaluate(
     limits: &Limits,
     print: &mut dyn FnMut(&str),
 ) -> Result<Built, BuildError> {
-    run(repo, RIG, home, limits, print)
-}
-
-/// Runs the `hosts.ts` of the folder `repo` by the same rules. Its plan holds every machine.
-pub fn evaluate_hosts(
-    repo: &Path,
-    limits: &Limits,
-    print: &mut dyn FnMut(&str),
-) -> Result<Built, BuildError> {
-    run(repo, HOSTS, None, limits, print)
-}
-
-fn run(
-    repo: &Path,
-    entry: &'static str,
-    home: Option<&Path>,
-    limits: &Limits,
-    print: &mut dyn FnMut(&str),
-) -> Result<Built, BuildError> {
     let machine = Machine::new(repo, home)?;
-    let show = &mut |line: &str| print(&machine.shorten(line));
-    let evaluated = on_own_thread(&machine.repo, entry, limits, show)
-        .map_err(|error| machine.explain(error, entry))?;
+    let evaluated = on_own_thread(&machine.repo, limits, &mut |line| print(&machine.shorten(line)))
+        .map_err(|error| machine.explain(error))?;
     let Evaluated { plan, graph } = evaluated;
     if let Some(leak) = machine.path_in(&plan) {
         return Err(BuildError::new(
@@ -231,7 +206,6 @@ enum Message {
 /// ends with the process.
 fn on_own_thread(
     repo: &Path,
-    entry: &'static str,
     limits: &Limits,
     print: &mut dyn FnMut(&str),
 ) -> Result<Evaluated, BuildError> {
@@ -251,7 +225,7 @@ fn on_own_thread(
                     let _ = lines.send(Message::Line(line));
                 }
             };
-            engine::run(&repo, entry, &own_limits, deadline, print, |result| {
+            engine::run(&repo, &own_limits, deadline, print, |result| {
                 if printer.dropped.get() > 0 {
                     let note = format!(
                         "aqt-rig: rig.ts printed {} bytes more than the {} KiB shown",
@@ -350,9 +324,9 @@ impl Machine {
             .fold(text.to_owned(), |text, (folder, short)| text.replace(folder, short))
     }
 
-    fn explain(&self, mut error: BuildError, entry: &str) -> BuildError {
+    fn explain(&self, mut error: BuildError) -> BuildError {
         if !matches!(error.reason, Reason::Time | Reason::Result) {
-            error.text = format!("could not run {entry}:\n{}", self.shorten(&error.text));
+            error.text = format!("could not run rig.ts:\n{}", self.shorten(&error.text));
         }
         if let Some(problem) = &mut error.problem {
             problem.message = self.shorten(&problem.message);

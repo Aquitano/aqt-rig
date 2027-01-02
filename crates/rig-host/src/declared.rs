@@ -1,10 +1,10 @@
-//! What `hosts.ts` declares, with the files of the repo it names filled in.
+//! What `hosts` of `rig.ts` declares, with the files of the repo it names filled in.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path};
 
-use rig_script::{BuildError, HOSTS, Limits, evaluate_hosts};
+use rig_script::Built;
 use serde::{Deserialize, Serialize};
 
 /// Whether the machine applies a change of a module by itself.
@@ -18,6 +18,10 @@ pub enum Changes {
 #[derive(Clone, Debug)]
 pub struct Host {
     pub user: String,
+    /// The distribution it has to run, such as ubuntu.
+    pub distro: String,
+    /// The profile it builds on, if aqt-rig sets up its home folder too.
+    pub profile: Option<String>,
     pub modules: Vec<Module>,
 }
 
@@ -91,20 +95,22 @@ pub struct Hosts {
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostsError {
-    #[error(transparent)]
-    Build(#[from] BuildError),
-    #[error(
-        "{HOSTS} must export default hosts({{ ... }}), with hosts imported from \"aqt-rig\": {0}"
-    )]
-    NotHosts(#[source] serde_json::Error),
-    #[error("machine {machine}, module {module}: {why}")]
-    Wrong { machine: String, module: String, why: String },
+    #[error("rig.ts must export default rig({{ ... }}): {0}")]
+    NotRig(#[source] serde_json::Error),
+    #[error("host {host}, system module {module}: {why}")]
+    Wrong { host: String, module: String, why: String },
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+struct RawRig {
+    hosts: BTreeMap<String, RawHost>,
+}
+
+#[derive(Deserialize)]
 struct RawHost {
     user: String,
+    distro: String,
+    profile: Option<String>,
     modules: Vec<RawModule>,
 }
 
@@ -138,51 +144,30 @@ struct RawFile {
 }
 
 impl Hosts {
-    /// Whether a repo declares machines at all.
-    pub fn are_in(repo: &Path) -> bool {
-        repo.join(HOSTS).is_file()
-    }
-
-    /// Runs `hosts.ts` and reads the files it names. Nothing of the machine is read.
-    pub fn read(
-        repo: &Path,
-        limits: &Limits,
-        print: &mut dyn FnMut(&str),
-    ) -> Result<Self, HostsError> {
-        let built = evaluate_hosts(repo, limits, print)?;
-        let raw: BTreeMap<String, RawHost> =
-            serde_json::from_str(built.plan.get()).map_err(HostsError::NotHosts)?;
+    /// Takes the hosts from what `rig.ts` built, and reads the files they name.
+    pub fn read(repo: &Path, built: Built) -> Result<Self, HostsError> {
+        let raw: RawRig = serde_json::from_str(built.plan.get()).map_err(HostsError::NotRig)?;
         let mut files: BTreeSet<_> = built.files.into_keys().collect();
         let mut machines = BTreeMap::new();
-        for (machine, RawHost { user, modules }) in raw {
-            let mut seen: BTreeMap<String, String> = BTreeMap::new();
+        for (host, RawHost { user, distro, profile, modules }) in raw.hosts {
             let mut read = Vec::new();
             for RawModule { name, changes, calls } in modules {
-                let wrong = |why: String| HostsError::Wrong {
-                    machine: machine.clone(),
-                    module: name.clone(),
-                    why,
-                };
+                let wrong =
+                    |why| HostsError::Wrong { host: host.clone(), module: name.clone(), why };
                 let mut resources = Vec::new();
                 for call in calls {
-                    let resource = match call {
+                    resources.push(match call {
                         Call::Packages { packages } => Resource::Packages(packages),
                         Call::Step(step) => Resource::Step(step),
                         Call::File(file) => {
                             files.extend(file.from.clone());
                             Resource::File(file.fill(repo).map_err(wrong)?)
                         }
-                    };
-                    if let Some(id) = resource.id()
-                        && let Some(other) = seen.insert(id.clone(), name.clone())
-                    {
-                        return Err(wrong(format!("declares the {id}, as module {other} does")));
-                    }
-                    resources.push(resource);
+                    });
                 }
                 read.push(Module { name, changes, resources });
             }
-            machines.insert(machine, Host { user, modules: read });
+            machines.insert(host, Host { user, distro, profile, modules: read });
         }
         Ok(Self { machines, files })
     }

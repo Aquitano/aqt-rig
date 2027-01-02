@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::applying::{Applied, ApplyJson, Applying, By};
 use crate::command::{Command, Operands};
+use crate::commands::host;
 use crate::downloads::Policy;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
@@ -163,6 +164,9 @@ impl Init {
         session.install_tools(&tools, policy, &needed, retry)?;
 
         session.warn_of_other_home();
+        if let Some(note) = host::note(&config, &profile) {
+            session.screen.info("host", note);
+        }
         let source = Git::new(repo.path.clone(), pinned.sync.branch, None);
         let report = session.apply(Applying {
             profile: Some(profile.clone()),

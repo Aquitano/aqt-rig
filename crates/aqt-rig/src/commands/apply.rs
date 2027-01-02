@@ -10,6 +10,7 @@ use rig_tools::Place;
 use crate::applying::{Applied, ApplyJson, Applying, By, Decisions};
 use crate::checkout::Checkout;
 use crate::command::Command;
+use crate::commands::host;
 use crate::outcome::{Answer, ErrorCode, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
 use crate::session::Session;
@@ -76,6 +77,9 @@ impl Apply {
         };
         if !dry_run {
             session.warn_of_other_home();
+        }
+        if let Some(note) = host::note(&config, &profile) {
+            session.screen.info("host", note);
         }
         let source = Git::new(place.repo.path.clone(), rig.sync.branch, None);
         let report = session.apply(Applying {

@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
-use rig_config::{PinCheck, Rig};
+use rig_config::{ENTRY_FILE, PinCheck, Rig, check_distro, short_hostname};
 use rig_host::{
     Done, Event, Failed, Host, Hosts, How, Origin, Run, RunError, Shell, Source, SourceError,
     Store, Waiting,
@@ -15,7 +15,6 @@ use rig_host::{
 use rig_native::atomic::stage;
 use rig_native::if_there;
 use rig_native::lock::Lock;
-use rig_script::HOSTS;
 use serde::{Deserialize, Serialize};
 
 use super::{Task, read};
@@ -337,14 +336,14 @@ fn load(session: &Session<'_>, source: &Source<'_>, commit: &str) -> Result<Conf
         let why = format!("{why}; run sudo <the new aqt-rig> host setup to install it");
         return Err(Refused { code: "rig-version", why });
     }
-    let Hosts { mut machines, files } =
-        read(session, &source.checkout).map_err(|error| invalid(error.to_string()))?;
-    let name = session.machine.hostname.split('.').next().unwrap_or_default();
+    let Hosts { mut machines, files } = read(session, &source.checkout)
+        .map_err(|error| invalid(error.message.unwrap_or_default()))?;
+    let name = &short_hostname();
     let all = machines.keys().cloned().collect::<Vec<_>>().join(", ");
     let host = machines.remove(name);
-    let host = host.ok_or_else(|| {
-        invalid(format!("{HOSTS} declares no machine named {name}; it has {all}"))
-    })?;
+    let host = host
+        .ok_or_else(|| invalid(format!("{ENTRY_FILE} has no {name} under hosts; it has {all}")))?;
+    check_distro(&host.distro).map_err(|why| invalid(format!("{name} is for {why}")))?;
     Ok(Config { host, files })
 }
 

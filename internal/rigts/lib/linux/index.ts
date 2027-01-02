@@ -1,4 +1,4 @@
-import { auto, hold, shell, type HostModule, type System } from "aqt-rig";
+import { auto, hold, shell, type SystemModule, type System } from "aqt-rig";
 
 /** An amount of memory or disk, such as 6G or 512M. */
 export type Size = `${number}G` | `${number}M`;
@@ -10,11 +10,11 @@ export function mib(size: Size): number {
   return n;
 }
 
-/** Packages of the distribution. */
-export const packages = (...names: string[]): HostModule => auto("packages", (s) => s.packages(...names));
+/** Packages of the distribution, { name: version } at exactly that version. Call it as often as you like: a machine gets them all. */
+export const apt = (...names: Parameters<System["apt"]>): SystemModule => auto("apt", (s) => s.apt(...names));
 
 /** The account of the machine's user. Its services start at boot. A group or shell that goes from here stays on the account. */
-export const account = (o: { shell?: `/${string}`; uid?: number; groups?: readonly string[] } = {}): HostModule => auto("account", (s) => {
+export const account = (o: { shell?: `/${string}`; uid?: number; groups?: readonly string[] } = {}): SystemModule => auto("account", (s) => {
   const { shell: login = "/bin/bash", uid, groups = [] } = o;
   s.step("create the account", {
     check: shell`getent passwd ${s.user}`,
@@ -40,7 +40,7 @@ usermod --append --groups ${group} ${s.user}`,
 }
 
 /** The user may run everything as root without a password. */
-export const passwordlessSudo: HostModule = hold("passwordless-sudo", (s) => {
+export const passwordlessSudo: SystemModule = hold("passwordless-sudo", (s) => {
   s.file(`/etc/sudoers.d/90-${s.user}-nopasswd`, {
     text: `${s.user} ALL=(ALL:ALL) NOPASSWD: ALL\n`,
     mode: "440",
@@ -49,8 +49,8 @@ export const passwordlessSudo: HostModule = hold("passwordless-sudo", (s) => {
 });
 
 /** SSH logins take a key and no password. */
-export const ssh: HostModule = hold("ssh", (s) => {
-  s.packages("openssh-server");
+export const ssh: SystemModule = hold("ssh", (s) => {
+  s.apt("openssh-server");
   s.step("find a key that can log in", {
     check: shell`for keys in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
   if ssh-keygen -l -f "$keys" >/dev/null 2>&1; then exit 0; fi
@@ -67,13 +67,13 @@ exit 1`,
 });
 
 /** Closes every port but those in `allow`, such as 22/tcp. Everything may come in over an interface in `trust`, such as tailscale0. */
-export const firewall = (o: { allow?: readonly string[]; trust?: readonly string[] }): HostModule => hold("firewall", (s) => {
+export const firewall = (o: { allow?: readonly string[]; trust?: readonly string[] }): SystemModule => hold("firewall", (s) => {
   const { allow = [], trust = [] } = o;
   const isSsh = (port: string) => /^(22(\/tcp)?|ssh|OpenSSH)$/.test(port);
   if (!allow.some(isSsh) && trust.length === 0) {
     throw new Error("firewall() would close SSH: allow 22/tcp, or trust the interface you log in over");
   }
-  s.packages("ufw");
+  s.apt("ufw");
   for (const rule of [...allow.map((port) => `allow ${port}`), ...trust.map((name) => `allow in on ${name}`)]) {
     s.step(rule, {
       check: shell`ufw show added | grep -qxF "ufw ${rule}"`,
@@ -94,15 +94,15 @@ export const firewall = (o: { allow?: readonly string[]; trust?: readonly string
 });
 
 /** Installs security updates every day. */
-export const securityUpdates: HostModule = auto("security-updates", (s) => {
-  s.packages("unattended-upgrades");
+export const securityUpdates: SystemModule = auto("security-updates", (s) => {
+  s.apt("unattended-upgrades");
   s.file("/etc/apt/apt.conf.d/20auto-upgrades", {
     text: 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n',
   });
 });
 
 /** A swap file at /swapfile. One that is there keeps its size. */
-export const swap = (size: Size): HostModule => auto("swap", (s) => {
+export const swap = (size: Size): SystemModule => auto("swap", (s) => {
   s.step("create /swapfile", {
     check: shell`[ "$(blkid -p -s TYPE -o value /swapfile)" = swap ]`,
     run: shell`rm -f /swapfile.new
@@ -126,7 +126,7 @@ export function aptRepository(s: System, name: string, o: { url: string; compone
   const key = `/etc/apt/keyrings/${name}.gpg`;
   const list = `/etc/apt/sources.list.d/${name}`;
   const isPinned = `gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '$1 == "pub" { keys++ } $1 == "fpr" && !first { first = $10 } END { exit !(keys == 1 && first == "${o.key.fingerprint}") }'`;
-  s.packages("ca-certificates", "curl", "gnupg");
+  s.apt("ca-certificates", "curl", "gnupg");
   s.step(`trust the key of ${name}`, {
     check: shell`key=${key}
 ${isPinned}`,
@@ -163,13 +163,13 @@ export const docker = (o: {
   versions?: { readonly [name: string]: string };
   /** More keys of daemon.json. */
   settings?: { readonly [name: string]: unknown };
-}): HostModule => hold("docker", (s) => {
+}): SystemModule => hold("docker", (s) => {
   aptRepository(s, "docker", {
-    url: "https://download.docker.com/linux/ubuntu",
+    url: `https://download.docker.com/linux/${s.distro}`,
     components: ["stable"],
-    key: { url: "https://download.docker.com/linux/ubuntu/gpg", fingerprint: "9DC858229FC7DD38854AE2D88D81803C0EBFCD88" },
+    key: { url: `https://download.docker.com/linux/${s.distro}/gpg`, fingerprint: "9DC858229FC7DD38854AE2D88D81803C0EBFCD88" },
   });
-  s.packages("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", o.versions ?? {});
+  s.apt("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", o.versions ?? {});
   const config = (more: object) => `${JSON.stringify({
     // Docker's own firewall rules come before those of ufw, so a published port would be open to everyone.
     ip: "127.0.0.1",
@@ -186,7 +186,7 @@ export const docker = (o: {
     s.service("docker.service");
     return;
   }
-  s.packages("dbus-user-session", "slirp4netns", "uidmap");
+  s.apt("dbus-user-session", "slirp4netns", "uidmap");
   s.step("stop the Docker of root", {
     check: shell`! systemctl is-enabled -q docker.socket docker.service 2>/dev/null && ! systemctl is-active -q docker.socket docker.service`,
     run: shell`systemctl disable --now docker.socket docker.service`,
@@ -215,9 +215,9 @@ export const docker = (o: {
 });
 
 /** The NVIDIA driver of one branch, such as 580-server, without a desktop. It is in use after the next boot. */
-export const nvidia = (branch: string): HostModule => hold("nvidia", (s) => {
+export const nvidia = (branch: string): SystemModule<"ubuntu"> => hold("nvidia", { on: "ubuntu" }, (s) => {
   // Prebuilt modules follow the generic kernel, so a kernel update needs no compiler.
-  s.packages(`linux-modules-nvidia-${branch}-generic`, `nvidia-headless-no-dkms-${branch}`, `libnvidia-gl-${branch}`, `nvidia-utils-${branch}`, "vulkan-tools");
+  s.apt(`linux-modules-nvidia-${branch}-generic`, `nvidia-headless-no-dkms-${branch}`, `libnvidia-gl-${branch}`, `nvidia-utils-${branch}`, "vulkan-tools");
   for (const group of ["render", "video"]) addToGroup(s, group);
   // Otherwise every program that opens the GPU starts the card from scratch.
   s.dropIn("nvidia-persistenced.service", "50-persistence", {
@@ -226,18 +226,19 @@ export const nvidia = (branch: string): HostModule => hold("nvidia", (s) => {
 });
 
 /** What a headless Chromium needs to run with its sandbox. The browser itself comes from elsewhere. For the sandbox, every program may create user namespaces. */
-export const browsers: HostModule = auto("browsers", (s) => {
-  s.packages(
+export const browsers: SystemModule = auto("browsers", (s) => {
+  s.apt(
     "fontconfig", "fonts-liberation", "libasound2t64", "libatk-bridge2.0-0t64", "libatk1.0-0t64", "libatspi2.0-0t64",
     "libcairo2", "libcups2t64", "libdrm2", "libgbm1", "libglib2.0-0t64", "libnspr4", "libnss3", "libpango-1.0-0", "libx11-6",
     "libxcb1", "libxcomposite1", "libxdamage1", "libxext6", "libxfixes3", "libxkbcommon0", "libxrandr2",
   );
-  s.sysctl("userns", { "kernel.apparmor_restrict_unprivileged_userns": 0 });
+  // Debian lets every program do that already.
+  if (s.distro === "ubuntu") s.sysctl("userns", { "kernel.apparmor_restrict_unprivileged_userns": 0 });
 });
 
 /** One sccache server that every checkout shares. Have cargo use it with build.rustc-wrapper = "/usr/bin/sccache". Compilers run inside it, so `memory` limits them all together. */
-export const rustCache = (o: { size: `${number}G`; memory: Size; /** The user slice it runs in. */ slice?: `${string}.slice` }): HostModule => auto("rust-cache", (s) => {
-  s.packages("sccache");
+export const rustCache = (o: { size: `${number}G`; memory: Size; /** The user slice it runs in. */ slice?: `${string}.slice` }): SystemModule => auto("rust-cache", (s) => {
+  s.apt("sccache");
   s.service("sccache.service", {
     user: true,
     text: `[Unit]

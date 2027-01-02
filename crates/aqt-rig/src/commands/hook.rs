@@ -2,8 +2,6 @@ use std::ffi::OsString;
 use std::io::BufReader;
 
 use rig_config::{Config, RIG_FILE, SkillNames, Tree};
-use rig_host::Hosts;
-use rig_script::{Limits, evaluate_hosts};
 use rig_status::validate::check;
 use rig_sync::RepoPath;
 use rig_system::{PushedCommit, check_push};
@@ -53,11 +51,5 @@ fn problems_of(session: &Session<'_>, commit: PushedCommit<'_>) -> Result<Vec<St
         SkillNames::Skip
     };
     let config = Config::read(Tree::of_commit(folder, files), || Ok(built));
-    let mut problems: Vec<_> = check(&config, names).iter().map(ToString::to_string).collect();
-    // The folder has the code of the commit alone, so the files that hosts.ts copies are not checked.
-    if Hosts::are_in(folder) {
-        let built = evaluate_hosts(folder, &Limits::default(), &mut |_| {});
-        problems.extend(built.err().map(|error| error.to_string()));
-    }
-    Ok(problems)
+    Ok(check(&config, names).iter().map(ToString::to_string).collect())
 }

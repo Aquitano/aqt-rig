@@ -2,7 +2,7 @@
 
 This file holds the rules a reader cannot get from the code: what aqt-rig never does to your files, what it gives back, when it stops, and what other programs may rely on. A test or the code shows everything else. The [README](../README.md) lists the commands, and the [agent skill](../skills/aqt-rig/SKILL.md) explains how to use them.
 
-aqt-rig sets up a machine from a profile in a config repo, keeps your own agent skills in step across machines, and upgrades mise tools and Homebrew formulae when the repo asks for it. With `hosts.ts` it also sets up [whole Linux machines](hosts.md). It does not separate secrets between groups of machines.
+aqt-rig sets up a machine from a profile in a config repo, keeps your own agent skills in step across machines, and upgrades mise tools and Homebrew formulae when the repo asks for it. It also sets up [whole Ubuntu and Debian machines](hosts.md). It does not separate secrets between groups of machines.
 
 ## Which repo a command works on
 
@@ -14,7 +14,7 @@ git always works on that repo, also when a hook or `git rebase --exec` set `GIT_
 
 ## Which profile a machine takes
 
-The first of these that applies: `init --profile`, the entry for the machine's `id` in `machines.yaml`, the profile `machine.yaml` remembers, the `default` for the OS.
+The first of these that applies: `init --profile`, the entry for the machine's `id` in `machines.yaml`, the profile `machine.yaml` remembers, the profile of its hostname under `hosts`, the `default` for the OS.
 
 An assigned or remembered profile the repo does not declare is an error. So is a `machine.yaml` that does not parse or is empty. aqt-rig never falls back to the next source then, because applying another profile would undo what the right one set up.
 
@@ -159,12 +159,15 @@ To turn it on, sign your commits with an SSH key (`git config --global gpg.forma
 
 ## Whole machines
 
-`aqt-rig host` makes a Linux machine match its entry in `hosts.ts`, as root. [hosts.md](hosts.md) explains it. Nothing else reads `hosts.ts` except `validate` and the pre-push hook, so a repo may hold machines that never run it.
+`aqt-rig host` makes an Ubuntu or Debian machine match its entry under `hosts` in `rig.ts`, as root. [hosts.md](hosts.md) explains it.
+
+- Root changes a machine only when its hostname is under `hosts` and someone ran `host setup` and `host apply` there. `apply` and sync of a home folder never run a system module.
+- A profile or host for Ubuntu or Debian changes nothing on a machine whose `/etc/os-release` names another distribution.
 
 - The machine takes in the newest commit of its branch, so everyone who can push there is root on it. Once `/etc/aqt-rig/allowed_signers` exists, which `host setup --signers` writes, it takes in only a commit that a key in there signed with SSH and that descends from the one it follows. A file that cannot be read stops it.
 - An unattended run changes nothing until someone ran `host apply` once. After that it applies the modules made with `auto`. Modules made with `hold` wait for `host apply <module>`, and so does a file that would replace one aqt-rig did not write, with the rest of its module. `host apply` without a module applies neither.
 - After a failure, a run changes nothing more.
-- A commit whose `hosts.ts` does not build, does not declare the machine, or needs another release changes nothing. The machine goes on with the commit it follows.
+- A commit whose `rig.ts` does not build, does not declare the machine, or needs another release changes nothing. The machine goes on with the commit it follows.
 - Before aqt-rig changes a file it records that, with what was there before. A run that is cut off anywhere is finished by the next one, the restart after a changed file included.
 - It takes back only what it made: a file that still holds what it wrote, a service, a step with an `undo`. It never removes a package or an account.
 - Files under `~/` and steps with `user: true` are handled with the rights of the user alone. Root writes no file in a folder that others can write to.

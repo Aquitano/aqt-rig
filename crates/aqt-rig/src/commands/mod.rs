@@ -78,7 +78,7 @@ const COMMANDS: &[Entry] = &[
     .under(WRITE),
     Entry::group(
         "host",
-        "Set up and run a whole Linux machine from hosts.ts",
+        "Set up and run a whole Linux machine from rig.ts",
         &[
             Entry::of::<host::List>(),
             Entry::of::<host::Setup>(),

@@ -147,7 +147,7 @@ fn describe_all(plan: &RawValue) -> Result<BTreeMap<String, Vec<PlannedCall>>, C
         let calls = calls.collect::<Result<Vec<_>, _>>()?;
         Ok((name, describe_calls(&calls, &raw.skills)))
     };
-    raw.profiles.into_iter().map(describe).collect()
+    raw.homes().map(describe).collect()
 }
 
 fn describe_calls(calls: &[Call], skills: &[RawSkills]) -> Vec<PlannedCall> {

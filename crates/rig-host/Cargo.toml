@@ -1,6 +1,6 @@
 [package]
 name = "rig-host"
-description = "Makes a Linux machine match what hosts.ts declares, from a signed commit of the config repo"
+description = "Makes a Linux machine match what the hosts of rig.ts declare"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

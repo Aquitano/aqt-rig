@@ -29,15 +29,15 @@ pub use call::{
 };
 pub use check::is_variable_name;
 pub use config::{
-    Checked, Choice, ChosenBy, Config, ENTRY_FILE, Plan, RepoLink, Shared, SkillNames,
+    Checked, Choice, ChosenBy, Config, DeclaredHost, ENTRY_FILE, Plan, RepoLink, Shared, SkillNames,
 };
 pub use describe::{
     CallChange, CompareError, PlanComparison, PlannedCall, PlannedKind, ProfileChanges,
     ProfilePlan, compare_plans,
 };
 pub use known::{
-    Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, add_new, facts,
-    user,
+    Available, Decision, Exposed, Filled, Given, Known, Secret, Waits, Withheld, add_new,
+    check_distro, facts, short_hostname, user,
 };
 pub use machine::{
     BadId, MACHINES_FILE, Machine, assigned_profiles, check_id, machine_file, report_token_file,

@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 use crate::call::{Call, CallKind, Os, RawCall, Site};
 use crate::check::{at, check_calls, check_marks, check_sources, mark_of, nested};
 use crate::describe::ProfilePlan;
-use crate::known::add_new;
+use crate::known::{add_new, check_distro, short_hostname};
 use crate::machine::{
     Assignment, MACHINES_FILE, Machine, MachinesData, read_assignments, read_machines,
 };
@@ -37,7 +37,13 @@ pub struct Config {
     tree: Tree,
     /// What could be read of `rig.yaml`, with the default for every other setting.
     pub rig: Rig,
+    /// On a machine of `hosts` that adds to its profile, that profile as it is there.
     profiles: BTreeMap<String, Profile>,
+    /// What those profiles are elsewhere, which only a check needs, by what to call them.
+    elsewhere: BTreeMap<String, Profile>,
+    /// What `hosts` says of this machine.
+    host: Option<DeclaredHost>,
+    has_hosts: bool,
     defaults: BTreeMap<Os, String>,
     /// The files of the repo `rig.ts` was built from, or `None` when it did not build.
     built_from: Option<Vec<String>>,
@@ -53,9 +59,21 @@ pub struct Config {
 #[derive(Debug)]
 pub(crate) struct Profile {
     pub os: Os,
+    /// The one distribution of Linux it is for.
+    distro: Option<String>,
+    /// The names of its system modules.
+    system: Vec<String>,
     pub calls: Vec<Call>,
     skills: Vec<SkillFolder>,
     pub raw_skills: Vec<RawSkills>,
+}
+
+/// A machine under `hosts`, as far as its home folder needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredHost {
+    pub name: String,
+    /// The profile it builds on, or `None` when aqt-rig leaves its home folder alone.
+    pub profile: Option<String>,
 }
 
 /// A link in the home folder that leads into the checkout, so it shows whatever revision is there.
@@ -138,7 +156,7 @@ pub enum ChosenBy {
     Assignment,
     /// machine.yaml remembers it.
     Machine,
-    /// `rig.ts` names it for the OS.
+    /// `rig.ts` names it, for this machine under `hosts` or else for the OS.
     Default,
 }
 
@@ -147,20 +165,46 @@ pub enum ChosenBy {
 pub(crate) struct RawPlan {
     at: Site,
     pub profiles: BTreeMap<String, RawProfile>,
+    hosts: BTreeMap<String, RawHost>,
     default: Option<Box<RawValue>>,
     /// Folders of skills, which an earlier release took here.
     skills: Option<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]
+struct RawHost {
+    profile: Option<String>,
+    /// Its profile with what it adds to the home folder.
+    home: Option<RawProfile>,
+}
+
+#[derive(Deserialize)]
 pub(crate) struct RawProfile {
     pub os: Os,
+    #[serde(default)]
+    distro: Option<String>,
+    #[serde(default)]
+    system: Vec<String>,
     #[serde(default)]
     at: Site,
     #[serde(default)]
     pub calls: Vec<RawCall>,
     #[serde(default)]
     pub skills: Vec<RawSkills>,
+}
+
+impl RawPlan {
+    /// Every home folder it declares, those of hosts that add to their profile included.
+    pub fn homes(self) -> impl Iterator<Item = (String, RawProfile)> {
+        let on_hosts = self.hosts.into_iter().filter_map(|(name, host)| {
+            Some((on_host(&host.profile.unwrap_or_default(), &name), host.home?))
+        });
+        self.profiles.into_iter().chain(on_hosts)
+    }
+}
+
+fn on_host(profile: &str, host: &str) -> String {
+    format!("{profile} on {host}")
 }
 
 impl Config {
@@ -180,6 +224,9 @@ impl Config {
             tree,
             rig,
             profiles: BTreeMap::new(),
+            elsewhere: BTreeMap::new(),
+            host: None,
+            has_hosts: false,
             defaults: BTreeMap::new(),
             built_from: None,
             machines,
@@ -222,6 +269,26 @@ impl Config {
             let profile = self.read_profile(&name, raw);
             self.profiles.insert(name, profile);
         }
+        self.has_hosts = !raw.hosts.is_empty();
+        let this = short_hostname();
+        for (name, RawHost { profile, home }) in raw.hosts {
+            let is_this = name == this;
+            if let (Some(profile), Some(home)) = (&profile, home) {
+                let mut read = self.read_profile(profile, home);
+                let base = self.profiles.get_mut(profile).filter(|_| is_this);
+                let (label, other) = match base {
+                    Some(base) => {
+                        read.system.clone_from(&base.system);
+                        (format!("{profile} elsewhere"), std::mem::replace(base, read))
+                    }
+                    None => (on_host(profile, &name), read),
+                };
+                self.elsewhere.insert(label, other);
+            }
+            if is_this {
+                self.host = Some(DeclaredHost { name, profile });
+            }
+        }
         let file = if raw.at.file.is_empty() { ENTRY_FILE.into() } else { clean(&raw.at.file) };
         let line = raw.at.line();
         if raw.skills.is_some() {
@@ -240,7 +307,7 @@ impl Config {
     }
 
     fn read_profile(&mut self, name: &str, raw: RawProfile) -> Profile {
-        let RawProfile { os, at: site, calls: raw_calls, skills: raw_skills } = raw;
+        let RawProfile { os, distro, system, at: site, calls: raw_calls, skills: raw_skills } = raw;
         let mut calls = Vec::new();
         for raw in raw_calls {
             let made_at = if raw.at == Site::default() { site.clone() } else { raw.at.clone() };
@@ -254,7 +321,7 @@ impl Config {
         let mut found = Problems::default();
         let skills = read_skills(&self.tree, &raw_skills, &mut found);
         found.0.into_iter().for_each(|problem| self.skill_problems.add_once(problem));
-        Profile { os, calls, skills, raw_skills }
+        Profile { os, distro, system, calls, skills, raw_skills }
     }
 
     fn read_defaults(&mut self, file: &str, node: &Node) {
@@ -302,25 +369,40 @@ impl Config {
         &self.defaults
     }
 
+    /// Every home folder the repo declares, with what to call it.
+    fn all(&self) -> impl Iterator<Item = (&String, &Profile)> {
+        self.profiles.iter().chain(&self.elsewhere)
+    }
+
+    /// What `hosts` says of this machine.
+    pub fn host(&self) -> Option<&DeclaredHost> {
+        self.host.as_ref()
+    }
+
+    /// The system modules of a profile, which only root applies.
+    pub fn system_of(&self, profile: &str) -> &[String] {
+        self.profiles.get(profile).map_or(&[], |profile| &profile.system)
+    }
+
     pub fn check(&self, skill_names: SkillNames) -> Checked {
         let mut problems = self.problems();
         let mut plans = BTreeMap::new();
         if !self.has_rig_file {
             let message = "does not exist, and every config repository has one at its root";
             problems.0.push(Problem::new(RIG_FILE, 0, message));
-        } else if self.profiles.is_empty() && self.built_from.is_some() {
+        } else if self.profiles.is_empty() && !self.has_hosts && self.built_from.is_some() {
             problems.0.push(declares_none());
         }
-        for (name, profile) in &self.profiles {
+        for (name, profile) in self.all() {
             check_calls(&self.tree, profile.os, &profile.calls, &mut problems);
             check_sources(&self.tree, &profile.calls, &mut problems);
             let plan = self.plan_of(name, profile.os, profile, &mut problems);
             profile.skills.iter().for_each(|folder| check_folder(folder, &plan, &mut problems));
             plans.insert(name.clone(), plan);
         }
-        let calls = self.profiles.values().flat_map(|profile| &profile.calls);
+        let calls = self.all().flat_map(|(_, profile)| &profile.calls);
         check_marks(calls, &self.skill_sources(), &mut problems);
-        let folders = || self.profiles.values().flat_map(|profile| &profile.skills);
+        let folders = || self.all().flat_map(|(_, profile)| &profile.skills);
         folders().for_each(|folder| check_source(&self.tree, folder, &mut problems));
         if skill_names == SkillNames::Check {
             let mut known = BTreeMap::new();
@@ -339,6 +421,11 @@ impl Config {
         if for_os != os {
             let message = format!("profile {profile} is for {for_os}, not {os}");
             return Err(Problem::new(ENTRY_FILE, 0, message).into());
+        }
+        if let Some(distro) = &found.distro {
+            check_distro(distro).map_err(|why| {
+                Problem::new(ENTRY_FILE, 0, format!("profile {profile} is for {why}"))
+            })?;
         }
         let mut problems = Problems::default();
         check_calls(&self.tree, found.os, &found.calls, &mut problems);
@@ -445,7 +532,7 @@ impl Config {
             self.problems().or(())?;
         }
         let mut marks = Vec::new();
-        let made = self.profiles.values().flat_map(|p| &p.calls).filter_map(mark_of);
+        let made = self.all().flat_map(|(_, p)| &p.calls).filter_map(mark_of);
         add_new(&mut marks, made.filter(|mark| is_local(mark) && self.tree.holds(mark)));
         // The check refuses two marks that overlap, so neither counts.
         let alone =
@@ -458,7 +545,7 @@ impl Config {
 
     fn skill_sources(&self) -> Vec<String> {
         let mut sources = Vec::new();
-        let named = self.profiles.values().flat_map(|p| &p.skills).map(|folder| &folder.from);
+        let named = self.all().flat_map(|(_, p)| &p.skills).map(|folder| &folder.from);
         let usable = named.filter(|from| source_problem(&self.tree, from).is_none());
         add_new(&mut sources, usable.cloned());
         sources
@@ -489,7 +576,7 @@ impl Config {
     }
 
     /// Picks the profile machines.yaml assigns to the machine's id, else the one machine.yaml
-    /// remembers, else the default for the OS, which may be none. Only the machine's own entry can
+    /// remembers, else the one `hosts` has for it, else the default for the OS, which may be none. Only the machine's own entry can
     /// stop it. A profile that is not declared is an error and never a reason to fall back.
     pub fn choose_profile(&self, machine: &Machine, os: Os) -> Result<Option<Choice>, ConfigError> {
         let chosen = |profile: &str, by| Ok(Some(Choice { profile: profile.into(), by }));
@@ -523,6 +610,9 @@ impl Config {
             return Err(ConfigError::UnknownProfile(Problem::new(ENTRY_FILE, 0, message)));
         }
         self.problems().or(())?;
+        if let Some(name) = self.host.as_ref().and_then(|host| host.profile.as_ref()) {
+            return chosen(name, ChosenBy::Default);
+        }
         self.defaults.get(&os).map_or(Ok(None), |name| chosen(name, ChosenBy::Default))
     }
 
@@ -551,7 +641,8 @@ impl Config {
     pub fn list_profiles(&self) -> String {
         let width = self.profiles.keys().map(String::len).max().unwrap_or_default();
         let line = |(name, profile): (&String, &Profile)| {
-            format!("  {name}{:pad$}  {}", "", profile.os.name(), pad = width - name.len())
+            let platform = profile.distro.as_deref().unwrap_or(profile.os.name());
+            format!("  {name}{:pad$}  {platform}", "", pad = width - name.len())
         };
         self.profiles.iter().map(line).collect::<Vec<_>>().join("\n")
     }

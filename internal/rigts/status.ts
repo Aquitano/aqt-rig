@@ -23,7 +23,7 @@ export interface Status {
     readonly unpushed_own_skills_only: boolean;
     readonly error?: string;
   };
-  /** The whole machine, where it follows hosts.ts. */
+  /** The whole machine, where it follows the hosts of rig.ts. */
   readonly host?: {
     readonly schema_version: 1;
     readonly machine: string;

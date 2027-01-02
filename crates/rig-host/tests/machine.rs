@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rig_host::{Done, Event, Host, Hosts, How, Origin, Run, RunError, Shell, Source, Store};
-use rig_script::Limits;
+use rig_script::{Limits, evaluate};
 
 struct Machine {
     folder: tempfile::TempDir,
@@ -40,15 +40,15 @@ impl Machine {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// Reads hosts.ts with this body of modules, where ROOT is the folder of the machine.
+    /// Reads rig.ts with a host of these modules, where ROOT is the folder of the machine.
     fn declare(&self, modules: &str) -> Host {
         let text = format!(
-            "import {{ auto, hold, host, hosts, shell }} from \"aqt-rig\";\nexport default hosts({{ lab: host({{ user: \"dev\" }}, {modules}) }});\n"
+            "import {{ auto, hold, host, rig, shell }} from \"aqt-rig\";\nexport default rig({{ profiles: {{}}, hosts: {{ lab: host(\"ubuntu\", {{ user: \"dev\" }}, {modules}) }} }});\n"
         );
         // The plan may not name the folder of its own repo, so the files of the machine go by another path.
         let text = text.replace("ROOT", self.folder.path().to_str().unwrap());
-        fs::write(self.at("repo/hosts.ts"), text).unwrap();
-        let hosts = Hosts::read(&self.at("repo"), &Limits::default(), &mut |_| {}).unwrap();
+        fs::write(self.at("repo/rig.ts"), text).unwrap();
+        let hosts = read(&self.at("repo")).unwrap();
         hosts.machines.into_values().next().unwrap()
     }
 
@@ -78,6 +78,12 @@ impl Machine {
         println!("{}", said.join("\n"));
         done
     }
+}
+
+fn read(repo: &Path) -> Result<Hosts, String> {
+    let built = evaluate(repo, None, &Limits::default(), &mut |_| {});
+    let built = built.map_err(|error| error.to_string())?;
+    Hosts::read(repo, built).map_err(|error| error.to_string())
 }
 
 fn only(modules: &[&str]) -> How {
@@ -339,17 +345,17 @@ while [ "$1" != -- ]; do shift; done; shift
 for item; do name=${item%%=*}; version=${item#"$name"}; echo "${version#=}" >"ROOT/installed-$name"; done"#,
     );
     machine.program("dpkg", r#"echo "dpkg $*" >>ROOT/log"#);
-    let host = machine.declare(r#"auto("tools", (s) => s.packages("jq", { zip: "2.0" }))"#);
+    let host = machine.declare(r#"auto("tools", (s) => s.apt("jq", { zip: "2.0" }))"#);
     assert_eq!(machine.run(&host, How::ByHand).changed, 1);
     assert!(clean(&machine.run(&host, How::Unattended)));
     assert!(machine.read("log").contains("-- jq zip=2.0"));
-    let newer = machine.declare(r#"auto("tools", (s) => s.packages("jq", { zip: "3.0" }))"#);
+    let newer = machine.declare(r#"auto("tools", (s) => s.apt("jq", { zip: "3.0" }))"#);
     assert_eq!(machine.run(&newer, How::Unattended).changed, 1);
     assert_eq!(machine.read("installed-zip"), "3.0\n");
 
     // Cut off while apt is at work.
     fs::write(machine.at("broken"), "").unwrap();
-    let more = machine.declare(r#"auto("tools", (s) => s.packages("jq", "htop"))"#);
+    let more = machine.declare(r#"auto("tools", (s) => s.apt("jq", "htop"))"#);
     assert_eq!(machine.run(&more, How::Unattended).failed.len(), 1);
     fs::remove_file(machine.at("broken")).unwrap();
     machine.run(&newer, How::Unattended);
@@ -380,12 +386,20 @@ fn root_writes_only_plain_files() {
     assert_eq!(machine.read("secret"), "secret");
 }
 
-/// A mistake in hosts.ts, with what the message has to say.
+/// A mistake in rig.ts, with what the message has to say.
 #[test]
-fn a_mistake_in_hosts_ts_names_itself() {
+fn a_mistake_in_a_system_module_names_itself() {
     for (modules, says) in [
-        (r#"(s) => s.packages("jq")"#, "takes modules, which auto() and hold() make"),
-        (r#"auto("a", () => {}), auto("a", () => {})"#, "two modules named a"),
+        (r#"(s) => s.apt("jq")"#, "has modules for the home folder, so it takes a profile"),
+        (
+            r#"hold("gpu", { on: "debian" }, () => {})"#,
+            "gpu sets up the system of debian, and this is for ubuntu",
+        ),
+        (
+            r#"auto("apt", (s) => s.apt({ jq: "1" })), auto("b", (s) => s.apt({ jq: "2" }))"#,
+            "wants jq at 2, and module apt at 1",
+        ),
+        (r#"auto("a", () => {}), auto("a", () => {})"#, "two system modules named a"),
         (r#"auto("a", (s) => s.file("etc/a", { text: "" }))"#, "takes a whole path from / or ~/"),
         (
             r#"auto("a", (s) => s.file("/etc/../a", { text: "" }))"#,
@@ -400,7 +414,7 @@ fn a_mistake_in_hosts_ts_names_itself() {
             r#"auto("a", (s) => s.file("/etc/a", { from: "a", values: { name: 1, other: 2 } }))"#,
             "holds no {{other}}",
         ),
-        (r#"auto("a", (s) => s.packages("--option"))"#, "takes names of packages"),
+        (r#"auto("a", (s) => s.apt("--option"))"#, "takes names of packages"),
         (r#"auto("a", (s) => s.service("a b.service"))"#, "takes a plain name"),
         (
             r#"auto("a", (s) => s.file("/etc/a", { text: "" })), auto("b", (s) => s.file("/etc/a", { text: "" }))"#,
@@ -410,12 +424,12 @@ fn a_mistake_in_hosts_ts_names_itself() {
         let repo = tempfile::tempdir().unwrap();
         fs::write(repo.path().join("a"), "{{name}} {{.Names}}").unwrap();
         fs::write(
-            repo.path().join("hosts.ts"),
-            format!("import {{ auto, host, hosts }} from \"aqt-rig\";\nexport default hosts({{ lab: host({{ user: \"dev\" }}, {modules}) }});\n"),
+            repo.path().join("rig.ts"),
+            format!("import {{ auto, hold, host, rig }} from \"aqt-rig\";\nexport default rig({{ profiles: {{}}, hosts: {{ lab: host(\"ubuntu\", {{ user: \"dev\" }}, {modules}) }} }});\n"),
         )
         .unwrap();
-        let error = Hosts::read(repo.path(), &Limits::default(), &mut |_| {}).unwrap_err();
-        assert!(error.to_string().contains(says), "{modules}: {error}");
+        let error = read(repo.path()).unwrap_err();
+        assert!(error.contains(says), "{modules}: {error}");
     }
 }
 
@@ -428,6 +442,40 @@ fn run_in(folder: &Path, program: &str, args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn a_host_has_the_modules_of_its_profile_and_replaces_those_of_the_same_name() {
+    let repo = tempfile::tempdir().unwrap();
+    let text = r#"import { auto, hold, host, profile, rig } from "aqt-rig";
+const file = (name, text) => hold(name, (s) => s.file(`/etc/${name}`, { text }));
+const apt = (...names) => auto("apt", (s) => s.apt(...names));
+const server = profile("debian", () => {}, [apt("git"), [file("ssh", "profile")]], file("last", ""));
+export default rig({ profiles: { server }, hosts: {
+  plain: host(server, { user: "dev" }),
+  own: host(server, { user: "dev" }, apt("jq"), auto(file("ssh", "host")), file("more", "")),
+} });
+"#;
+    fs::write(repo.path().join("rig.ts"), text).unwrap();
+    let hosts = read(repo.path()).unwrap();
+    let modules = |name: &str| {
+        let host = &hosts.machines[name];
+        assert_eq!((host.distro.as_str(), host.profile.as_deref()), ("debian", Some("server")));
+        let shown = host.modules.iter().map(|module| {
+            let text = match &module.resources[0] {
+                rig_host::Resource::File(file) => file.body.clone(),
+                rig_host::Resource::Packages(packages) => packages.keys().cloned().collect(),
+                rig_host::Resource::Step(_) => String::new(),
+            };
+            format!("{:?} {} {text}", module.changes, module.name).trim_end().to_owned()
+        });
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(modules("plain"), ["Auto apt git", "Hold ssh profile", "Hold last"]);
+    assert_eq!(
+        modules("own"),
+        ["Auto apt git", "Auto ssh host", "Hold last", "Auto apt jq", "Hold more"]
+    );
 }
 
 /// A remote, and a machine that follows it and trusts the key `trusted`.
@@ -481,10 +529,10 @@ impl Remote {
         let chosen = source.choose(followed)?;
         if let Some(commit) = &chosen {
             source.check_out(commit)?;
-            let unsigned = source.unsigned(commit, &["hosts.ts".to_owned()].into())?;
+            let unsigned = source.unsigned(commit, &["rig.ts".to_owned()].into())?;
             let tip =
                 run_in(&self.folder.path().join("remote"), "git", &["log", "-1", "--format=%s"]);
-            assert_eq!(unsigned.is_some(), tip == "hosts.ts" && *commit != self.head());
+            assert_eq!(unsigned.is_some(), tip == "rig.ts" && *commit != self.head());
         }
         Ok(chosen)
     }
@@ -497,13 +545,13 @@ impl Remote {
 #[test]
 fn a_machine_follows_only_commits_its_own_signers_signed() {
     let remote = Remote::new();
-    remote.commit("hosts.ts", None);
+    remote.commit("rig.ts", None);
     assert_eq!(remote.choose(None).unwrap(), None);
-    let first = remote.commit("hosts.ts", Some("trusted"));
+    let first = remote.commit("rig.ts", Some("trusted"));
     assert_eq!(remote.choose(None).unwrap(), Some(first.clone()));
     // Unsigned, and signed by a key the machine does not know.
-    remote.commit("hosts.ts", None);
-    remote.commit("hosts.ts", Some("other"));
+    remote.commit("rig.ts", None);
+    remote.commit("rig.ts", Some("other"));
     assert_eq!(remote.choose(Some(&first)).unwrap(), Some(first.clone()));
     let second = remote.commit("empty", Some("trusted"));
     remote.commit("notes", None);
@@ -514,9 +562,9 @@ fn a_machine_follows_only_commits_its_own_signers_signed() {
 #[test]
 fn a_machine_without_signers_follows_the_branch() {
     let remote = Remote::new();
-    let first = remote.commit("hosts.ts", None);
+    let first = remote.commit("rig.ts", None);
     assert_eq!(remote.choose_with(None, None).unwrap(), Some(first.clone()));
-    let second = remote.commit("hosts.ts", Some("other"));
+    let second = remote.commit("rig.ts", Some("other"));
     assert_eq!(remote.choose_with(None, Some(&first)).unwrap(), Some(second.clone()));
     run_in(&remote.folder.path().join("remote"), "git", &["reset", "-q", "--hard", &first]);
     assert_eq!(remote.choose_with(None, Some(&second)).unwrap(), Some(first));
@@ -525,8 +573,8 @@ fn a_machine_without_signers_follows_the_branch() {
 #[test]
 fn a_machine_never_goes_back_to_an_older_signed_commit() {
     let remote = Remote::new();
-    let first = remote.commit("hosts.ts", Some("trusted"));
-    let second = remote.commit("hosts.ts", Some("trusted"));
+    let first = remote.commit("rig.ts", Some("trusted"));
+    let second = remote.commit("rig.ts", Some("trusted"));
     remote.choose(None).unwrap();
     run_in(&remote.folder.path().join("remote"), "git", &["reset", "-q", "--hard", &first]);
     let error = remote.choose(Some(&second)).unwrap_err();
@@ -537,7 +585,7 @@ fn a_machine_never_goes_back_to_an_older_signed_commit() {
 #[test]
 fn a_damaged_checkout_is_fetched_afresh() {
     let remote = Remote::new();
-    let first = remote.commit("hosts.ts", Some("trusted"));
+    let first = remote.commit("rig.ts", Some("trusted"));
     remote.choose(None).unwrap();
     let object =
         remote.folder.path().join("checkout/.git/objects").join(&first[..2]).join(&first[2..]);
@@ -545,6 +593,6 @@ fn a_damaged_checkout_is_fetched_afresh() {
     fs::write(&object, "").unwrap();
     // And as a killed git leaves the ref it was about to move.
     fs::write(remote.folder.path().join("checkout/.git/refs/aqt-rig/tip.lock"), "").unwrap();
-    let second = remote.commit("hosts.ts", Some("trusted"));
+    let second = remote.commit("rig.ts", Some("trusted"));
     assert_eq!(remote.choose(Some(&first)).unwrap(), Some(second));
 }

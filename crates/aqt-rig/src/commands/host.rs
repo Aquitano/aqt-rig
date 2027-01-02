@@ -1,17 +1,15 @@
-//! Commands for the machine below the home folder, which `hosts.ts` declares.
+//! Commands for the machine below the home folder, which the `hosts` of `rig.ts` declare.
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
 
-use rig_config::Problem;
-use rig_host::{Changes, Hosts, HostsError, Resource};
-use rig_script::{HOSTS, Limits};
+use rig_config::{Config, DeclaredHost, ENTRY_FILE, Problem};
+use rig_host::{Changes, Host, Hosts, Resource};
 use serde_json::json;
 
 use crate::command::{Command, Operands};
 use crate::outcome::{Answer, Failure, Json, Outcome};
-use crate::screen::{Screen, print};
+use crate::screen::Screen;
 use crate::session::Session;
 
 #[cfg(target_os = "linux")]
@@ -19,26 +17,41 @@ mod machine;
 #[cfg(target_os = "linux")]
 pub use machine::{json as status_json, summary};
 
-/// Reads the machines of a repo.
-pub fn read(session: &Session<'_>, repo: &Path) -> Result<Hosts, HostsError> {
-    let limits = Limits { stop: Arc::clone(session.machine.interrupt.flag()), ..Limits::default() };
-    let errors = &session.machine.streams.err;
-    Hosts::read(repo, &limits, &mut |line| print(errors, &format!("{line}\n")))
+/// Reads the hosts of a repo.
+pub fn read(session: &Session<'_>, repo: &Path) -> Result<Hosts, Failure> {
+    let built = session.build_plan(repo).map_err(Failure::new)?;
+    Hosts::read(repo, built).map_err(Failure::new)
 }
 
-/// What is wrong with the machines of a repo, if it declares any.
+/// What is wrong with the hosts of a repo whose `rig.ts` builds.
 pub fn problem(session: &Session<'_>, repo: &Path) -> Option<Problem> {
-    if !Hosts::are_in(repo) {
-        return None;
+    let error = Hosts::read(repo, session.build_plan(repo).ok()?).err()?;
+    Some(Problem::new(ENTRY_FILE, 0, error.to_string()))
+}
+
+/// What a home folder's run has to say about the part of this machine that only root sets up.
+pub fn note(config: &Config, profile: &str) -> Option<String> {
+    let needs_root = || config.system_of(profile).join(", ");
+    match config.host() {
+        Some(DeclaredHost { name, profile: Some(own) }) if own != profile => Some(format!(
+            "{ENTRY_FILE} builds {name} on profile {own}, and this home folder uses {profile}; root goes by {own}"
+        )),
+        Some(DeclaredHost { name, .. }) if !is_set_up() => Some(format!(
+            "{ENTRY_FILE} has system modules for {name} too; sudo aqt-rig host setup <url of the repo> starts them"
+        )),
+        None if !config.system_of(profile).is_empty() => Some(format!(
+            "profile {profile} also has system modules ({}), which apply only to a machine under hosts in {ENTRY_FILE}",
+            needs_root()
+        )),
+        Some(_) | None => None,
     }
-    let error = read(session, repo).err()?;
-    if let HostsError::Build(error) = &error
-        && let Some(problem) = &error.problem
-        && !problem.message.is_empty()
-    {
-        return Some(Problem::new(&problem.file, problem.line, &problem.message));
-    }
-    Some(Problem::new(HOSTS, 0, error.to_string()))
+}
+
+fn is_set_up() -> bool {
+    #[cfg(target_os = "linux")]
+    return summary().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 #[derive(clap::Args)]
@@ -47,17 +60,14 @@ pub struct List {}
 impl Command for List {
     const USAGE: &'static str = "list";
     const ABOUT: &'static str =
-        "Show the machines of hosts.ts, their modules and which changes wait";
+        "Show the hosts of rig.ts, their system modules and which changes wait";
 
     fn run(self, _: Vec<OsString>, session: &mut Session<'_>) -> Answer {
         let repo = session.repo_to_read()?.repo.path;
-        if !Hosts::are_in(&repo) {
-            return Err(Failure::new(format!(
-                "{} declares no machine: it has no {HOSTS}",
-                repo.display()
-            )));
+        let hosts = read(session, &repo)?;
+        if hosts.machines.is_empty() {
+            return Err(Failure::new(format!("{ENTRY_FILE} declares no hosts")));
         }
-        let hosts = read(session, &repo).map_err(Failure::new)?;
         Ok(Box::new(Listed(hosts)))
     }
 }
@@ -84,8 +94,10 @@ fn named(changes: Changes) -> &'static str {
 impl Outcome for Listed {
     fn tell(&self, screen: &mut Screen) {
         for (name, host) in &self.0.machines {
-            screen.text(format!("{name} (user {})\n", host.user));
-            for module in &host.modules {
+            let Host { user, distro, profile, modules } = host;
+            let on = profile.as_ref().map(|profile| format!(", profile {profile}"));
+            screen.text(format!("{name} ({distro}, user {user}{})\n", on.unwrap_or_default()));
+            for module in modules {
                 screen.text(format!("  {}  {}\n", named(module.changes), module.name));
                 for resource in &module.resources {
                     screen.text(format!("          {}\n", described(resource)));
@@ -100,7 +112,7 @@ impl Outcome for Listed {
                 let resources: Vec<_> = module.resources.iter().map(described).collect();
                 json!({ "name": module.name, "changes": module.changes, "resources": resources })
             });
-            json!({ "name": name, "user": host.user, "modules": modules.collect::<Vec<_>>() })
+            json!({ "name": name, "distro": host.distro, "user": host.user, "profile": host.profile, "modules": modules.collect::<Vec<_>>() })
         });
         Ok(Json::Result(json!({ "machines": machines.collect::<Vec<_>>() })))
     }
@@ -150,7 +162,7 @@ pub struct Setup {
 
 impl Command for Setup {
     const USAGE: &'static str = "setup [<url>]";
-    const ABOUT: &'static str = "Have this Linux machine follow its entry in hosts.ts";
+    const ABOUT: &'static str = "Have this Linux machine follow its entry under hosts in rig.ts";
     const DETAILS: &'static str = "Installs this aqt-rig as /usr/local/bin/aqt-rig, takes in the newest commit of the branch, and turns on an hourly check. Nothing else of the machine changes until you run aqt-rig host apply. Run it again without a URL to install a newer aqt-rig.";
     const EXAMPLES: &'static str = "sudo aqt-rig host setup https://github.com/you/dotfiles";
     const OPERANDS: Operands = Operands::AtMost(1);

@@ -67,5 +67,5 @@ Each file sits beside this one. Without an installed copy, `aqt-rig skill print 
 - `config.md`: `rig.ts`, profiles, modules, the `m.*` calls, what replaces each hand-rolled pattern, `rig.yaml`, and checking the TypeScript. Open it before you edit a `.ts` file or `rig.yaml`, and before you migrate a setup.
 - `files.md`: files written key by key or whole, what removing a line gives back, `--overwrite`, paths in the way, and steps with `undo`. Open it when apply keeps, gives back or refuses something, or before you add a step.
 - `values.md`: values and secrets, `.env.schema` and `.env.local`, and what differs per profile or per machine. Open it when a file waits for values, you add a value, or `validate` names a `.env.<profile>` file.
-- `hosts.md`: whole Linux machines, `hosts.ts`, its modules, and what to do when a change waits or is refused. Open it when `status` has a `host` part, or before you edit `hosts.ts`.
+- `hosts.md`: whole Ubuntu and Debian machines, `hosts` in `rig.ts`, system modules, and what to do when a change waits or is refused. Open it when `status` has a `host` part, or before you edit `hosts` or a system module.
 - `agents.md`: the `agents()` module, where the shared skills come from, MCP servers, the model gateway, and `aqt-rig module list`, `add`, `outdated` and `update`. Open it before you change how the coding agents are set up.

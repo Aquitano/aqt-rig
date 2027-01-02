@@ -1,8 +1,8 @@
-//! The machine below the home folder: packages, files of the system and services, as `hosts.ts`
-//! declares them.
+//! The machine below the home folder: packages, files of the system and services, as the `hosts` of
+//! `rig.ts` declare them.
 //!
 //! [`Hosts`] reads the declaration, on any system. On Linux, [`Run`] brings the machine in step with
-//! it and [`Source`] takes the declaration from a commit that a trusted key signed.
+//! it and [`Source`] takes the declaration from the config repo.
 
 mod declared;
 #[cfg(target_os = "linux")]
