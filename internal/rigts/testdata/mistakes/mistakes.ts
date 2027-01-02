@@ -1,12 +1,13 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
-import { enforce, env, exists, fmt, installer, isLink, jsonText, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
+import { auto, enforce, env, exists, fmt, hold, host, installer, isLink, jsonText, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type Part, type ProfilePlan, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions, type KnownClaudeSettings, type KnownCodexSettings } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
 import { argus } from "aqt-rig/argus";
 import { cliproxy } from "aqt-rig/cliproxy";
+import { account, apt, aptRepository, browsers, docker, firewall, nvidia, passwordlessSudo, rustCache, securityUpdates, ssh, swap } from "aqt-rig/linux";
 import { t3code } from "aqt-rig/t3code";
 
 declare const any: Machine;
@@ -401,4 +402,51 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { teammateDefaultModel: local(null), enabledPlugins: local({ "x@y": true }) } } }, skills: false });
   // @ts-expect-error a mode wraps a key of the settings, not an item of a list
   agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { permissions: { allow: [local("Bash(ls)")] } } } }, skills: false });
+}
+
+export function systems() {
+  const all: Module = (m) => m.link("~/.editorconfig", "base/editorconfig");
+  const linux: Module<"linux"> = (m) => m.when(m.wsl.is(true), () => {});
+  // One function may give what the home folder and the system need of one thing.
+  const shells = (...names: string[]): Part => [apt(...names, { zsh: "5.9" }), [account({ shell: "/usr/bin/zsh" })], linux];
+  const own = auto("own", (s) => {
+    aptRepository(s, "own", { url: "https://own.example", components: ["main"], key: { url: "https://own.example/key", fingerprint: "" } });
+    s.service("own.service", { user: true, text: s.home });
+  });
+  const server = profile("ubuntu", all, linux, (m) => m.link("~/.x", "base/editorconfig"), shells("git"), ssh, firewall({ allow: ["22/tcp"] }), [swap("8G"), (m) => m.clean("~")]);
+  const debian = profile("debian", all, ssh, own, docker({ rootless: false }));
+  rig({
+    profiles: { server, debian, laptop: profile("mac", all) },
+    hosts: {
+      builder: host(server, { user: "me" }, auto(docker({ rootless: true })), nvidia("580-server"), (m) => m.link("~/.y", "base/editorconfig"), browsers, hold([securityUpdates, own])),
+      bare: host("debian", { user: "me" }, rustCache({ size: "2G", memory: "512M" }), passwordlessSudo),
+    },
+    default: { linux: "server", mac: "laptop" },
+  });
+  // @ts-expect-error a Mac has no system modules
+  profile("mac", all, ssh);
+  // @ts-expect-error not every Linux has them
+  profile("linux", all, firewall({ allow: ["22/tcp"] }));
+  // @ts-expect-error not inside a list either
+  profile("windows", [all, [swap("8G")]]);
+  // @ts-expect-error the driver comes from Ubuntu
+  profile("debian", nvidia("580-server"));
+  // @ts-expect-error not on one machine either
+  host(debian, { user: "me" }, nvidia("580-server"));
+  // @ts-expect-error without a profile there is no home folder to add to
+  host("debian", { user: "me" }, (m: Linux) => m.clean("~"));
+  // @ts-expect-error the driver comes from Ubuntu, here too
+  host("debian", { user: "me" }, nvidia("580-server"));
+  // @ts-expect-error the system of a Mac is not set up
+  host(profile("mac", all), { user: "me" });
+  // @ts-expect-error a module for PowerShell
+  profile("ubuntu", (m: Windows) => m.clean("~"));
+  // @ts-expect-error a module that says nothing about what waits
+  profile("ubuntu", { name: "own" });
+  // @ts-expect-error the default of a Mac is a profile for it
+  rig({ profiles: { server }, default: { mac: "server" } });
+  hold("ubuntu-only", { on: "ubuntu" }, (s) => {
+    // @ts-expect-error it never runs on Debian
+    if (s.distro === "debian") s.apt("x");
+  });
 }

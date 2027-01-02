@@ -23,6 +23,19 @@ export interface Status {
     readonly unpushed_own_skills_only: boolean;
     readonly error?: string;
   };
+  /** The whole machine, where it follows the hosts of rig.ts. */
+  readonly host?: {
+    readonly schema_version: 1;
+    readonly machine: string;
+    readonly commit: string;
+    readonly subject: string;
+    readonly checked_at: string;
+    readonly problems: readonly { readonly code: string; readonly message: string }[];
+    readonly waiting: readonly { readonly module: string; readonly changes: readonly string[] }[];
+    readonly failed: readonly { readonly module: string; readonly why: string }[];
+    /** The command that applies what waits, or nothing. */
+    readonly remedy: string;
+  };
   readonly rollback?:
     | {
         readonly target: string;

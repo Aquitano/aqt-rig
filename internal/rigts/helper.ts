@@ -1,6 +1,13 @@
 /** The operating system a profile is for. */
 export type OS = ProfilePlan["os"];
 
+/** A Linux whose packages and services aqt-rig can set up as root. */
+export type Distro = "ubuntu" | "debian";
+
+/** What a profile can be for. A profile for a distribution is a Linux profile that also takes system modules. */
+export type Platform = OS | Distro;
+type OSOf<P extends Platform> = P extends Distro ? "linux" : P;
+
 type PathIn<Folder extends string> = `${Folder}/${string}`;
 
 /** The paths of files and folders in this checkout. */
@@ -230,9 +237,23 @@ export interface Windows extends Common<"windows"> {}
 
 /** The machine a module sets up. Take Mac, Windows or Linux instead to use what only that OS has. */
 export type Machine = Linux | Mac | Windows;
+interface MachineOf {
+  linux: Linux;
+  mac: Mac;
+  windows: Windows;
+}
 
 /** A function shared by profiles. Use Module<"linux"> for one that needs m.wsl. */
-export type Module<O extends OS = OS> = (m: Extract<Machine, { readonly os: O }>) => void;
+export type Module<O extends OS = OS> = (m: MachineOf[O]) => void;
+
+declare const supports: unique symbol;
+/** A part of the system that root sets up, on each of the platforms P. auto() and hold() make one. */
+export interface SystemModule<P extends Platform = Distro> {
+  readonly [supports]: (platform: P) => void;
+}
+
+/** What profile() and host() take: a module of the home folder, a module of the system, or a list of both, so that one function can give all that belongs together. */
+export type Part<P extends Platform = Distro> = Module<OSOf<P>> | SystemModule<P> | readonly Part<P>[];
 
 type PlanDetails = {
   link: Required<Pick<PlanFields, "target" | "source">> & Pick<PlanFields, "sync">;
@@ -252,8 +273,8 @@ export type PlannedCall = Declaration & Pick<PlanFields, "id" | "at" | "via" | "
 declare const profileBrand: unique symbol;
 
 /** A profile made by profile(). */
-export interface Profile<O extends OS> {
-  readonly [profileBrand]: O;
+export interface Profile<P extends Platform = Platform> {
+  readonly [profileBrand]: P;
 }
 
 type Directories = Repository["skills"];
@@ -833,21 +854,110 @@ function notAsync(result: unknown, what: string) {
   }
 }
 
-/** Calls the modules in order on one machine of this OS. Pass a function such as (m) => base(m, options) to supply options. */
-export function profile<O extends OS>(os: O, ...modules: [Module<NoInfer<O>>, ...Module<NoInfer<O>>[]]): Profile<O> {
-  if (os !== "linux" && os !== "mac" && os !== "windows") fail(`profile(): os: ${String(os)} is none of linux, mac, windows`);
-  if (!modules.length || modules.some((module) => typeof module !== "function")) fail("profile() takes an OS followed by one or more functions");
-  const [at = ""] = sites();
-  return Object.freeze({ [PROFILE]: { os, modules, at } }) as unknown as Profile<O>;
+const SYSTEM = Symbol.for("aqt-rig.system");
+const HOST = Symbol.for("aqt-rig.host");
+
+type Changes = "auto" | "hold";
+interface MadeSystem { readonly name: string; readonly changes: Changes; readonly on: readonly Distro[]; readonly body: (s: System<Distro>) => void }
+interface Parts { readonly home: readonly Module[]; readonly system: readonly MadeSystem[] }
+interface MadeProfile extends Parts { readonly platform: Platform; readonly at: string }
+interface MadeHost extends Parts { readonly base: Profile | Distro; readonly user: string; readonly at: string }
+
+const distros: readonly string[] = ["ubuntu", "debian"] satisfies Distro[];
+const isDistro = (platform: unknown): platform is Distro => distros.includes(platform as string);
+const osOf = (platform: Platform): OS => isDistro(platform) ? "linux" : platform;
+const madeSystem = (value: unknown) => (value as { [SYSTEM]?: MadeSystem } | null | undefined)?.[SYSTEM];
+
+/** Sorts the parts of a profile or a host by who applies them, each in the order given. */
+function partsOf(given: readonly unknown[], platform: Platform, where: string): Parts {
+  const home: Module[] = [];
+  const system: MadeSystem[] = [];
+  for (const part of given.flat(Infinity)) {
+    const made = madeSystem(part);
+    if (typeof part === "function") {
+      home.push(part as Module);
+    } else if (!made) {
+      fail(`${where} takes modules: functions such as (m) => { ... }, what auto() and hold() make, and lists of both`);
+    } else if (!made.on.includes(platform as Distro)) {
+      fail(`${where}: ${made.name} sets up the system of ${made.on.join(" or ")}, and this is for ${platform}`);
+    } else if (!addsUp(made) && system.some(({ name }) => name === made.name)) {
+      fail(`${where} has two system modules named ${made.name}`);
+    } else {
+      system.push(made);
+    }
+  }
+  return { home, system };
 }
 
-/** Declares the profiles, and the one each OS uses until aqt-rig init --profile picks another. */
-export function rig<const P extends { readonly [name: string]: Profile<OS> }>(spec: {
+/** Every apt() is the same module, and a machine gets the packages of all of them. */
+const addsUp = ({ name }: MadeSystem) => name === "apt";
+
+/** The modules of a profile with those of a host, which replace the ones of the same name where they are. */
+function combined(profile: readonly MadeSystem[], host: readonly MadeSystem[]): MadeSystem[] {
+  const all = [...profile];
+  for (const made of host) {
+    const at = addsUp(made) ? -1 : all.findIndex(({ name }) => name === made.name);
+    all.splice(at < 0 ? all.length : at, at < 0 ? 0 : 1, made);
+  }
+  return all;
+}
+
+/** Sets up machines of this platform with these parts, in order. Pass a function such as (m) => base(m, options) to supply options. */
+export function profile<P extends Platform>(platform: P, ...parts: [Part<NoInfer<P>>, ...Part<NoInfer<P>>[]]): Profile<P> {
+  if (platform !== "linux" && platform !== "mac" && platform !== "windows" && !isDistro(platform)) fail(`profile(): ${String(platform)} is none of linux, ubuntu, debian, mac, windows`);
+  if (!parts.length) fail("profile() takes a platform followed by one or more modules");
+  const [at = ""] = sites();
+  return Object.freeze({ [PROFILE]: { platform, at, ...partsOf(parts, platform, "profile()") } }) as unknown as Profile<P>;
+}
+
+declare const hostBrand: unique symbol;
+/** One machine, made by host(). */
+export interface Host {
+  readonly [hostBrand]: true;
+}
+
+/** A system module, or a list of them. */
+type SystemPart<P extends Distro> = SystemModule<P> | readonly SystemPart<P>[];
+/** What host() takes on top of B: without a profile there is no home folder to add to. */
+type PartOf<B> = B extends Distro ? SystemPart<B> : B extends Profile<infer P extends Distro> ? Part<P> : never;
+
+/** One machine, whose system aqt-rig sets up as root: all of a profile, and more parts for this machine alone. A system module replaces the one of the same name in the profile, and apt() adds to it. Name a distribution in place of the profile for a machine whose home folder aqt-rig leaves alone. */
+export function host<B extends Profile<Distro> | Distro>(base: B, options: {
+  /** The account that `~/` and `user: true` of its system modules mean. */
+  readonly user: string;
+}, ...parts: PartOf<NoInfer<B>>[]): Host {
+  const platform = isDistro(base) ? base : madeProfile(base)?.platform;
+  if (!isDistro(platform)) fail(`host() takes a profile for ${distros.join(" or ")} first, or one of these names`);
+  const user = options?.user;
+  if (typeof user !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(user) || user === "root") fail("host() takes the name of an account other than root second, as in host(server, { user: \"me\" }, ...)");
+  const [at = ""] = sites();
+  return Object.freeze({ [HOST]: { base, user, at, ...partsOf(parts, platform, "host()") } }) as unknown as Host;
+}
+
+const madeProfile = (value: unknown) => (value as { [PROFILE]?: MadeProfile } | null | undefined)?.[PROFILE];
+
+/** The plan of a home folder. */
+function homePlan({ platform, at }: MadeProfile, modules: readonly Module[], where: string): EncodedObject {
+  const recorder: Recorder = { os: osOf(platform), calls: [], skills: [], conditions: [], open: true };
+  try {
+    const m = machine(recorder);
+    for (const module of modules) notAsync((module as (m: Machine) => void)(m), where);
+  } finally {
+    recorder.open = false;
+  }
+  return { os: recorder.os, at, ...(isDistro(platform) && { distro: platform }), calls: recorder.calls, ...(recorder.skills.length > 0 && { skills: recorder.skills }) };
+}
+
+type ProfilesOf<O extends OS> = Profile<O | (O extends "linux" ? Distro : never)>;
+
+/** Declares the profiles, the one each OS uses until aqt-rig init --profile picks another, and the machines whose system aqt-rig sets up, by hostname. */
+export function rig<const P extends { readonly [name: string]: Profile }>(spec: {
   readonly profiles: P;
-  readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
+  readonly hosts?: { readonly [hostname: string]: Host };
+  readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends ProfilesOf<S> ? K : never }[keyof P] };
 }): DeclaredRig<P> {
   for (const key of Object.keys(spec)) {
-    if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles and default, not ${key}`);
+    if (key !== "profiles" && key !== "hosts" && key !== "default" && key !== "skills") fail(`rig() takes profiles, hosts and default, not ${key}`);
   }
   const [at = ""] = sites();
   // Taken now, so that no code that runs later can change them.
@@ -857,19 +967,19 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   // promises the profiles queued have run.
   const describe = () => {
     const profiles: EncodedObject = Object.create(null);
+    const names = new Map<MadeProfile, string[]>();
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
-      const made = (declared as { [PROFILE]?: { os: OS; modules: Module[]; at: string } } | null)?.[PROFILE];
-      if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
-      const recorder: Recorder = { os: made.os, calls: [], skills: [], conditions: [], open: true };
-      try {
-        const m = machine(recorder);
-        for (const module of made.modules) notAsync(module(m), `profile ${name}`);
-      } finally {
-        recorder.open = false;
-      }
-      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(recorder.skills.length > 0 && { skills: recorder.skills }) };
+      const made = madeProfile(declared);
+      if (!made) fail(`profile ${name} is not a profile(platform, (m) => { ... })`);
+      names.set(made, [...names.get(made) ?? [], name]);
+      const system = made.system.map((module) => module.name);
+      profiles[name] = { ...homePlan(made, made.home, `profile ${name}`), ...(system.length > 0 && { system: [...new Set(system)] }) };
     }
-    const result: EncodedObject = { at, profiles, default: defaults };
+    const hosts: EncodedObject = Object.create(null);
+    // On its own, since a system module may name a home folder by its whole path and nothing else may.
+    const systems: EncodedObject = Object.create(null);
+    for (const [name, declared] of Object.entries(spec.hosts ?? {})) [hosts[name], systems[name]] = hostPlan(name, declared, names);
+    const result: EncodedObject = { at, profiles, hosts, systems, default: defaults };
     if (oldSkillsBlock) result.skills = true;
     return () => {
       if (late) fail(late);
@@ -877,6 +987,215 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
     };
   };
   return Object.freeze({ [RIG]: describe }) as unknown as DeclaredRig<P>;
+}
+
+function hostPlan(name: string, declared: unknown, names: ReadonlyMap<MadeProfile, readonly string[]>): [EncodedObject, EncodedObject[]] {
+  const made = (declared as { [HOST]?: MadeHost } | null)?.[HOST];
+  if (!made) fail(`host ${name} is not a host(profile, { user }, ...)`);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) fail(`host ${name} is no hostname: write it in lowercase and without the domain, as hostname -s prints it`);
+  const { base, user, at, home, system: own } = made;
+  const from = madeProfile(base);
+  const distro = (from?.platform ?? base) as Distro;
+  const [profile, second] = from && names.get(from) || [];
+  if (from && profile === undefined) fail(`host ${name} builds on a profile that is not under profiles of rig()`);
+  if (second !== undefined) fail(`host ${name} builds on a profile with two names, ${profile} and ${second}`);
+  if (!from && home.length > 0) fail(`host ${name} has modules for the home folder, so it takes a profile in place of ${distro}`);
+  const seen = new Map<string, { readonly module: string; readonly value: unknown }>();
+  const modules = combined(from?.system ?? [], own).map(({ name: module, changes, body }) => {
+    const where = `host ${name}, system module ${module}`;
+    const calls: EncodedObject[] = [];
+    notAsync(body(system(user, distro, calls)), where);
+    for (const { kind, path, name: step, user: isOwn, packages } of calls) {
+      if (kind !== "packages") {
+        const what = kind === "file" ? `the file ${path}` : `the${isOwn ? " user" : ""} step ${step}`;
+        const other = seen.get(what);
+        if (other) fail(`${where} declares ${what}, as module ${other.module} does`);
+        seen.set(what, { module, value: null });
+        continue;
+      }
+      for (const [item, version] of Object.entries(packages as EncodedObject)) {
+        const other = seen.get(`package ${item}`);
+        if (version === null) continue;
+        if (other && other.value !== version) fail(`${where} wants ${item} at ${version}, and module ${other.module} at ${other.value}`);
+        seen.set(`package ${item}`, { module, value: version });
+      }
+    }
+    return { name: module, changes, calls };
+  });
+  // The first module that installs a package installs the version another one wants.
+  for (const { packages } of modules.flatMap(({ calls }) => calls)) {
+    for (const item of Object.keys(packages ?? {})) (packages as EncodedObject)[item] = (seen.get(`package ${item}`)?.value ?? null) as Encoded;
+  }
+  return [{
+    at, user, distro,
+    ...(profile !== undefined && { profile }),
+    ...(from && home.length > 0 && { home: homePlan(from, [...from.home, ...home], `host ${name}`) }),
+  }, modules];
+}
+
+/** The content of a file: text, or a file of the repo in which {{name}} stands for the value `name`. */
+export type Content =
+  | { readonly text: string }
+  | { readonly from: RepoPath; readonly values?: { readonly [name: string]: string | number } };
+
+/** What a system module can do to a machine. A path under ~/ and `user: true` mean the user of the machine, and everything else is root's. */
+export interface System<D extends Distro = Distro> {
+  /** The distribution of the machine. A plain value: a module may branch on it. */
+  readonly distro: D;
+  readonly user: string;
+  /** The home folder of that user, /home/<user>. */
+  readonly home: string;
+  /** Installs packages with apt, { name: version } at exactly that version. They stay when the line goes. */
+  apt(...names: (string | { readonly [name: string]: string })[]): void;
+  /** Writes a whole file. `check` tests the new file, whose path is %s, before it replaces the old one. `then` runs after each change, also when an earlier run stopped before it got there, and after the file went with its line. */
+  file(path: `/${string}` | HomePath, file: Content & { readonly mode?: string; readonly check?: string; readonly then?: string }): void;
+  /** Keeps a systemd unit enabled and running, and restarts it when its content changes. Without content it is a unit the machine already has. With start: false it only installs the unit, as for a service that a timer starts. */
+  service(unit: string, service?: (Content | { readonly text?: undefined; readonly from?: undefined }) & { readonly user?: boolean; readonly start?: boolean }): void;
+  /** Adds settings to a unit that something else installs. They hold once that unit starts again, or at once with restart: true. */
+  dropIn(unit: string, name: string, dropIn: Content & { readonly user?: boolean; readonly restart?: boolean }): void;
+  /** Writes kernel settings and loads them. */
+  sysctl(name: string, settings: { readonly [name: string]: string | number }): void;
+  /** Anything else: runs `run` while `check` fails. `undo` runs once the step is no longer declared. */
+  step(name: string, step: { readonly check: Inline<"sh">; readonly run: Inline<"sh">; readonly undo?: Inline<"sh">; readonly user?: boolean }): void;
+}
+
+function changing(changes: Changes) {
+  const again = (part: unknown): unknown => {
+    if (Array.isArray(part)) return part.map(again);
+    const made = madeSystem(part);
+    return made ? Object.freeze({ [SYSTEM]: { ...made, changes } }) : part;
+  };
+  return (first: unknown, second?: unknown, third?: unknown): never => {
+    const where = `${changes}()`;
+    if (typeof first !== "string") {
+      if (!Array.isArray(first) && !madeSystem(first)) fail(`${where} takes a name and a function, as in ${changes}("name", (s) => { ... }), or a system module`);
+      return again(first) as never;
+    }
+    const [options, body] = third === undefined ? [{}, second] : [second as { on?: Distro | readonly Distro[] }, third];
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(first)) fail(`${where} takes a name of lowercase letters, digits and dashes, not ${JSON.stringify(first)}`);
+    if (typeof body !== "function") fail(`${where} takes a function after the name ${first}`);
+    const on = [options.on ?? distros].flat() as Distro[];
+    if (on.length === 0 || !on.every(isDistro)) fail(`${where}: on takes ${distros.join(" and ")}, not ${on.join(", ")}`);
+    return Object.freeze({ [SYSTEM]: { name: first, changes, on, body: body as MadeSystem["body"] } satisfies MadeSystem }) as never;
+  };
+}
+
+interface Changing {
+  /** A system module of this name, for Ubuntu and Debian. */
+  (name: string, body: (s: System) => void): SystemModule;
+  /** A system module for these distributions alone. */
+  <const D extends Distro>(name: string, options: { readonly on: D | readonly D[] }, body: (s: System<D>) => void): SystemModule<D>;
+  /** These system modules, whatever they chose themselves. */
+  <M extends SystemModule<never> | readonly Part<never>[]>(modules: M): M;
+}
+
+/** The machine applies changes of this module by itself. */
+export const auto: Changing = changing("auto");
+/** Changes of this module wait until someone runs `sudo aqt-rig host apply <module>` on the machine. For what can lock you out or stops running programs. */
+export const hold: Changing = changing("hold");
+
+function system(user: string, distro: Distro, calls: EncodedObject[]): System {
+  const home = `/home/${user}`;
+  const options = (value: unknown, allowed: readonly string[], where: string) => {
+    if (typeof value !== "object" || value === null) fail(`${where} takes an object`);
+    for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${where} takes ${allowed.join(", ")}, not ${key}`);
+  };
+  const content = (value: { text?: unknown; from?: unknown; values?: unknown }, where: string): EncodedObject => {
+    if ((value.text === undefined) === (value.from === undefined)) fail(`${where} takes either text or from`);
+    if (value.text !== undefined) {
+      if (typeof value.text !== "string") fail(`${where}: text is a string`);
+      return { text: knownText(value.text, where) };
+    }
+    return { from: text(value.from, `${where}: from`), values: encode(value.values ?? {}, `${where}: values`) };
+  };
+  const inline = (value: unknown, where: string): string => {
+    const command = typeof value === "object" && value !== null ? (value as { [CHECK]?: EncodedObject })[CHECK]?.shell : undefined;
+    if (typeof command !== "string") fail(`${where} takes shell\`...\``);
+    return command;
+  };
+  const plain = (value: unknown, where: string): string => {
+    const name = text(value, where);
+    if (!/^[A-Za-z0-9][A-Za-z0-9@._:-]*$/.test(name)) fail(`${where} takes a plain name, not ${JSON.stringify(name)}`);
+    return name;
+  };
+  const unitName = (value: unknown, where: string): string => {
+    const name = plain(value, where);
+    if (!/\.(service|timer|path|socket|slice|mount)$/.test(name)) fail(`${where} takes a whole unit name, such as ${name}.service`);
+    return name;
+  };
+  const folder = (own: unknown) => own ? "~/.config/systemd/user" : "/etc/systemd/system";
+  const control = (own: unknown) => own ? "systemctl --user" : "systemctl";
+  // A unit that is not running takes the change when it starts.
+  const restarted = (ctl: string, unit: string) => `${ctl} daemon-reload\nif ${ctl} is-active -q ${unit}; then ${ctl} restart ${unit}; fi`;
+  const step = (name: string, own: unknown, check: string, run: string, undo?: string) =>
+    calls.push({ kind: "step", name, user: !!own, check, run, ...(undo !== undefined && { undo }) });
+  const file = (path: string, source: EncodedObject, more: { mode?: string; check?: string; then?: string }) =>
+    calls.push({ kind: "file", path, mode: "644", ...source, ...encode(more, path) as EncodedObject });
+  return Object.freeze<System>({
+    distro,
+    user,
+    home,
+    apt(...names) {
+      const wanted: EncodedObject = Object.create(null);
+      for (const item of names) {
+        const pairs: [string, string | null][] = typeof item === "string" ? [[item, null]] : Object.entries(item);
+        for (const [name, version] of pairs) {
+          if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.apt() takes names of packages, not ${JSON.stringify(name)}`);
+          if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.apt(): ${version} is not a version of ${name}`);
+          if (wanted[name] && version && wanted[name] !== version) fail(`s.apt() wants ${name} at ${wanted[name]} and at ${version}`);
+          wanted[name] ??= version;
+        }
+      }
+      if (Object.keys(wanted).length > 0) calls.push({ kind: "packages", packages: wanted });
+    },
+    file(path, value) {
+      const where = `s.file(${JSON.stringify(path)})`;
+      options(value, ["text", "from", "values", "mode", "check", "then"], where);
+      if (!/^(~\/|\/)/.test(text(path, "s.file()")) || /\/(\.{0,2}\/|\.{0,2}$)/.test(path)) fail(`${where} takes a whole path from / or ~/`);
+      const { mode, check, then } = value;
+      if (mode !== undefined && !/^[0-7]{3}$/.test(mode)) fail(`${where}: mode is three digits, such as "755"`);
+      if (check !== undefined && !text(check, `${where}: check`).includes("%s")) fail(`${where}: check names the new file as %s`);
+      file(path, content(value, where), { mode, check, then });
+    },
+    service(unit, value = {}) {
+      const where = `s.service(${JSON.stringify(unit)})`;
+      options(value, ["text", "from", "values", "user", "start"], where);
+      const name = unitName(unit, where);
+      const { user: own, start = true, ...source } = value as { user?: boolean; start?: boolean; text?: string; from?: string };
+      const ctl = control(own);
+      const has = source.text !== undefined || source.from !== undefined;
+      if (!has && !start) fail(`${where} has neither content nor anything to start`);
+      if (has) file(`${folder(own)}/${name}`, content(source, where), { then: start ? restarted(ctl, name) : `${ctl} daemon-reload` });
+      if (start) {
+        step(`run ${name}`, own, `${ctl} is-enabled -q ${name} && ${ctl} is-active -q ${name}`,
+          `${ctl} reset-failed ${name} 2>/dev/null || true\n${ctl} enable --now ${name}`,
+          // A unit the machine had before stays as it is.
+          has ? `${ctl} disable --now ${name}` : undefined);
+      }
+    },
+    dropIn(unit, name, value) {
+      const where = `s.dropIn(${JSON.stringify(unit)})`;
+      options(value, ["text", "from", "values", "user", "restart"], where);
+      const ctl = control(value.user);
+      const target = unitName(unit, where);
+      file(`${folder(value.user)}/${target}.d/${plain(name, where)}.conf`, content(value, where),
+        { then: value.restart ? restarted(ctl, target) : `${ctl} daemon-reload` });
+    },
+    sysctl(name, settings) {
+      const path = `/etc/sysctl.d/60-${plain(name, "s.sysctl()")}.conf`;
+      const lines = Object.entries(settings).map(([key, value]) => {
+        if (!/^[a-z0-9_./-]+$/.test(key) || !/^[^\n]+$/.test(String(value))) fail(`s.sysctl() takes the names and values of kernel settings, not ${key}`);
+        return `${key} = ${value}\n`;
+      });
+      file(path, { text: lines.join("") }, { then: `if [ -e ${path} ]; then sysctl -q -p ${path}; fi` });
+    },
+    step(name, value) {
+      const where = `s.step(${JSON.stringify(name)})`;
+      options(value, ["check", "run", "undo", "user"], where);
+      step(text(name, "s.step()"), value.user, inline(value.check, `${where}: check`), inline(value.run, `${where}: run`),
+        value.undo === undefined ? undefined : inline(value.undo, `${where}: undo`));
+    },
+  });
 }
 
 /** The command whose run an extension follows. */

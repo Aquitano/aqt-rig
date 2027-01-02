@@ -7,6 +7,7 @@ use rig_sync::Git;
 use rig_tools::Tools;
 
 use crate::command::Command;
+use crate::commands::host;
 use crate::editor;
 use crate::library::{Standing, standing};
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
@@ -43,7 +44,8 @@ impl Command for Validate {
         let checkout = Git::new(repo.clone(), config.rig.sync.branch.clone(), None);
         let checked = run(&config, &Tools::new(&place), &checkout, &types);
         session.go_on()?;
-        let report = checked.map_err(Failure::new)?;
+        let mut report = checked.map_err(Failure::new)?;
+        report.problems.extend(host::problem(session, repo));
         let partial = if !is_chosen {
             let flag = shell_path(&repo.to_string_lossy());
             Some(format!(

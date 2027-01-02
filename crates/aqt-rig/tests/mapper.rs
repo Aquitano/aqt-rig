@@ -267,7 +267,7 @@ export default rig({ profiles: { lin: profile("linux", () => {}) } });
             cmd.arg("--repo").arg(repo.path());
             cmd
         };
-        for module in ["agents", "argus", "cliproxy", "git", "t3code"] {
+        for module in ["agents", "argus", "cliproxy", "git", "linux", "t3code"] {
             let out = rig().args(["module", "add", module]).output().unwrap();
             assert!(out.status.success(), "{out:?}");
         }

@@ -69,6 +69,7 @@ dependencies = [
  "rig-config",
  "rig-domain",
  "rig-files",
+ "rig-host",
  "rig-native",
  "rig-script",
  "rig-state",
@@ -2266,6 +2267,22 @@ dependencies = [
  "rig-native",
  "serde",
  "serde_json",
+ "similar",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "rig-host"
+version = "0.0.0"
+dependencies = [
+ "rig-native",
+ "rig-script",
+ "rig-sync",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "similar",
  "tempfile",
  "thiserror",

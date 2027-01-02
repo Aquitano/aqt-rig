@@ -319,6 +319,24 @@ pub fn facts(home: &Path, user: Option<String>, os: Os) -> BTreeMap<Fact, Litera
     facts
 }
 
+/// The name a machine goes by under `hosts`.
+pub fn short_hostname() -> String {
+    let name = gethostname::gethostname().to_string_lossy().to_ascii_lowercase();
+    name.split('.').next().unwrap_or_default().to_owned()
+}
+
+/// Whether this machine runs the distribution `wanted`, or a text such as "ubuntu, and this machine runs
+/// debian". One that only builds on it, such as Linux Mint on Ubuntu, has other packages.
+pub fn check_distro(wanted: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let found = text.lines().find_map(|line| line.strip_prefix("ID="));
+    match found.map(|id| id.trim_matches(['"', '\''])) {
+        Some(id) if id == wanted => Ok(()),
+        Some(id) => Err(format!("{wanted}, and this machine runs {id}")),
+        None => Err(format!("{wanted}, and /etc/os-release of this machine names no distribution")),
+    }
+}
+
 fn is_wsl(kernel: &[u8]) -> bool {
     String::from_utf8_lossy(kernel).to_ascii_lowercase().contains("microsoft")
 }

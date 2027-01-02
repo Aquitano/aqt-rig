@@ -141,6 +141,7 @@ where
         timer,
         report: state.report,
         extensions: Extensions::new(state.extensions.as_ref(), machine.extensions_off),
+        host: None,
         logs: Logs { sync: sync_log(&folder) },
     })
 }

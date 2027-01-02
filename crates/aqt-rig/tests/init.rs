@@ -179,3 +179,58 @@ fn no_login_of_the_url_is_shown() {
         assert!(said.contains("could not read from") && !said.contains("s3cret"), "{said}");
     }
 }
+
+/// What a host adds to the home folder is its alone, also where another host declares the same target.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_machine_under_hosts_takes_its_profile_with_what_it_adds() {
+    let folder = tempfile::tempdir().unwrap();
+    let [home, programs, remote] = folders(folder.path());
+    let release = fs::read_to_string("/etc/os-release").unwrap();
+    let id = release.lines().find_map(|line| line.strip_prefix("ID=")).unwrap().trim_matches('"');
+    if !["ubuntu", "debian"].contains(&id) {
+        return;
+    }
+    let other = if id == "ubuntu" { "debian" } else { "ubuntu" };
+    let rig = format!(
+        r#"import {{ auto, host, profile, rig }} from "aqt-rig";
+const server = (distro) => profile(distro, (m) => m.text("~/.greeting", "hello\n"), auto("x", () => {{}}));
+const own = server("{id}"), other = server("{other}");
+const adds = (text) => (m) => {{ m.text("~/.own", text); m.skills("~/.claude/skills", "skills"); }};
+export default rig({{
+  profiles: {{ own, other, linux: profile("linux", () => {{}}) }},
+  hosts: {{ another: host(own, {{ user: "me" }}, adds("another")), "HOSTNAME": host(own, {{ user: "me" }}, adds("this")) }},
+  default: {{ linux: "linux" }},
+}});
+"#
+    );
+    let hostname = Command::new("hostname").arg("-s").output().unwrap().stdout;
+    let hostname = String::from_utf8(hostname).unwrap().trim().to_lowercase();
+    fs::write(remote.join("rig.ts"), rig.replace("HOSTNAME", &hostname)).unwrap();
+    fs::create_dir_all(remote.join("skills/one")).unwrap();
+    fs::write(remote.join("skills/one/SKILL.md"), "---\nname: one\ndescription: x\n---\n").unwrap();
+    let clone = format!(
+        r#"[ "$1" = clone ] && /bin/mkdir -p "${{5%/*}}" && /bin/cp -R '{}' "$5""#,
+        remote.display()
+    );
+    let ended = init(&home, &programs, URL, &clone);
+    assert!(ended.status.success(), "{ended:?}");
+    assert!(String::from_utf8_lossy(&ended.stdout).contains("host setup"), "{ended:?}");
+    assert_eq!(fs::read_to_string(home.join(".greeting")).unwrap(), "hello\n");
+    assert_eq!(fs::read_to_string(home.join(".own")).unwrap(), "this");
+    assert!(home.join(".claude/skills/one/SKILL.md").exists());
+
+    fs::remove_file(home.join(".greeting")).unwrap();
+    let wrong = Command::new(env!("CARGO_BIN_EXE_aqt-rig"))
+        .args(["init", "--profile", "other", "--no-timer", "--install-tools", "never"])
+        .current_dir(&home)
+        .env_clear()
+        .envs([("HOME", &home), ("PATH", &programs)])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&wrong.stderr).contains(&format!("is for {other}")),
+        "{wrong:?}"
+    );
+    assert!(!home.join(".greeting").exists());
+}

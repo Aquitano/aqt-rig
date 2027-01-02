@@ -57,5 +57,5 @@ fn bash_completes_commands_flags_and_words() {
     assert_eq!(completed(&["aqt-rig", "new", "--skill", ""]), "local global none");
     assert_eq!(completed(&["aqt-rig", "init", "--report-token-file", "Cargo.to"]), "", "bash does");
     assert_eq!(completed(&["aqt-rig", "sync", "--sch"]), "", "a hidden flag");
-    assert_eq!(completed(&["aqt-rig", "ho"]), "", "a hidden command");
+    assert_eq!(completed(&["aqt-rig", "hoo"]), "", "a hidden command");
 }

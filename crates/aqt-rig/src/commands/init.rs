@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::applying::{Applied, ApplyJson, Applying, By};
 use crate::command::{Command, Operands};
+use crate::commands::host;
 use crate::downloads::Policy;
 use crate::outcome::{Answer, Exit, Failure, Json, Outcome};
 use crate::screen::Screen;
@@ -28,7 +29,7 @@ pub struct Init {
         value_name = "string",
         num_args = 0..=1,
         default_missing_value = NO_NAME,
-        help = "the profile this machine uses (default: the one it remembers, else the one for its OS)"
+        help = "the profile this machine uses (default: the one machines.yaml assigns, else the one it remembers, else that of its hostname under hosts, else the one for its OS)"
     )]
     profile: Option<String>,
     #[arg(long, help = "leave the timer as it is")]
@@ -163,6 +164,9 @@ impl Init {
         session.install_tools(&tools, policy, &needed, retry)?;
 
         session.warn_of_other_home();
+        if let Some(note) = host::note(&config, &profile) {
+            session.screen.info("host", note);
+        }
         let source = Git::new(repo.path.clone(), pinned.sync.branch, None);
         let report = session.apply(Applying {
             profile: Some(profile.clone()),

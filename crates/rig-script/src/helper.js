@@ -476,51 +476,117 @@ function notAsync(result, what) {
 		fail(`${what} got an async function; its calls must all happen before it returns`);
 	}
 }
-export function profile(os, ...modules) {
-	if (os !== "linux" && os !== "mac" && os !== "windows") fail(`profile(): os: ${String(os)} is none of linux, mac, windows`);
-	if (!modules.length || modules.some((module) => typeof module !== "function")) fail("profile() takes an OS followed by one or more functions");
+const SYSTEM = Symbol.for("aqt-rig.system");
+const HOST = Symbol.for("aqt-rig.host");
+const distros = ["ubuntu", "debian"];
+const isDistro = (platform) => distros.includes(platform);
+const osOf = (platform) => isDistro(platform) ? "linux" : platform;
+const madeSystem = (value) => value?.[SYSTEM];
+function partsOf(given, platform, where) {
+	const home = [];
+	const system = [];
+	for (const part of given.flat(Infinity)) {
+		const made = madeSystem(part);
+		if (typeof part === "function") {
+			home.push(part);
+		} else if (!made) {
+			fail(`${where} takes modules: functions such as (m) => { ... }, what auto() and hold() make, and lists of both`);
+		} else if (!made.on.includes(platform)) {
+			fail(`${where}: ${made.name} sets up the system of ${made.on.join(" or ")}, and this is for ${platform}`);
+		} else if (!addsUp(made) && system.some(({ name }) => name === made.name)) {
+			fail(`${where} has two system modules named ${made.name}`);
+		} else {
+			system.push(made);
+		}
+	}
+	return {
+		home,
+		system
+	};
+}
+const addsUp = ({ name }) => name === "apt";
+function combined(profile, host) {
+	const all = [...profile];
+	for (const made of host) {
+		const at = addsUp(made) ? -1 : all.findIndex(({ name }) => name === made.name);
+		all.splice(at < 0 ? all.length : at, at < 0 ? 0 : 1, made);
+	}
+	return all;
+}
+export function profile(platform, ...parts) {
+	if (platform !== "linux" && platform !== "mac" && platform !== "windows" && !isDistro(platform)) fail(`profile(): ${String(platform)} is none of linux, ubuntu, debian, mac, windows`);
+	if (!parts.length) fail("profile() takes a platform followed by one or more modules");
 	const [at = ""] = sites();
 	return Object.freeze({ [PROFILE]: {
-		os,
-		modules,
-		at
+		platform,
+		at,
+		...partsOf(parts, platform, "profile()")
 	} });
+}
+export function host(base, options, ...parts) {
+	const platform = isDistro(base) ? base : madeProfile(base)?.platform;
+	if (!isDistro(platform)) fail(`host() takes a profile for ${distros.join(" or ")} first, or one of these names`);
+	const user = options?.user;
+	if (typeof user !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(user) || user === "root") fail("host() takes the name of an account other than root second, as in host(server, { user: \"me\" }, ...)");
+	const [at = ""] = sites();
+	return Object.freeze({ [HOST]: {
+		base,
+		user,
+		at,
+		...partsOf(parts, platform, "host()")
+	} });
+}
+const madeProfile = (value) => value?.[PROFILE];
+function homePlan({ platform, at }, modules, where) {
+	const recorder = {
+		os: osOf(platform),
+		calls: [],
+		skills: [],
+		conditions: [],
+		open: true
+	};
+	try {
+		const m = machine(recorder);
+		for (const module of modules) notAsync(module(m), where);
+	} finally {
+		recorder.open = false;
+	}
+	return {
+		os: recorder.os,
+		at,
+		...isDistro(platform) && { distro: platform },
+		calls: recorder.calls,
+		...recorder.skills.length > 0 && { skills: recorder.skills }
+	};
 }
 export function rig(spec) {
 	for (const key of Object.keys(spec)) {
-		if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles and default, not ${key}`);
+		if (key !== "profiles" && key !== "hosts" && key !== "default" && key !== "skills") fail(`rig() takes profiles, hosts and default, not ${key}`);
 	}
 	const [at = ""] = sites();
 	const defaults = encode(spec.default ?? {}, "rig(): default");
 	const oldSkillsBlock = spec.skills !== undefined;
 	const describe = () => {
 		const profiles = Object.create(null);
+		const names = new Map();
 		for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
-			const made = declared?.[PROFILE];
-			if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
-			const recorder = {
-				os: made.os,
-				calls: [],
-				skills: [],
-				conditions: [],
-				open: true
-			};
-			try {
-				const m = machine(recorder);
-				for (const module of made.modules) notAsync(module(m), `profile ${name}`);
-			} finally {
-				recorder.open = false;
-			}
+			const made = madeProfile(declared);
+			if (!made) fail(`profile ${name} is not a profile(platform, (m) => { ... })`);
+			names.set(made, [...names.get(made) ?? [], name]);
+			const system = made.system.map((module) => module.name);
 			profiles[name] = {
-				os: made.os,
-				at: made.at,
-				calls: recorder.calls,
-				...recorder.skills.length > 0 && { skills: recorder.skills }
+				...homePlan(made, made.home, `profile ${name}`),
+				...system.length > 0 && { system: [...new Set(system)] }
 			};
 		}
+		const hosts = Object.create(null);
+		const systems = Object.create(null);
+		for (const [name, declared] of Object.entries(spec.hosts ?? {})) [hosts[name], systems[name]] = hostPlan(name, declared, names);
 		const result = {
 			at,
 			profiles,
+			hosts,
+			systems,
 			default: defaults
 		};
 		if (oldSkillsBlock) result.skills = true;
@@ -530,6 +596,232 @@ export function rig(spec) {
 		};
 	};
 	return Object.freeze({ [RIG]: describe });
+}
+function hostPlan(name, declared, names) {
+	const made = declared?.[HOST];
+	if (!made) fail(`host ${name} is not a host(profile, { user }, ...)`);
+	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) fail(`host ${name} is no hostname: write it in lowercase and without the domain, as hostname -s prints it`);
+	const { base, user, at, home, system: own } = made;
+	const from = madeProfile(base);
+	const distro = from?.platform ?? base;
+	const [profile, second] = from && names.get(from) || [];
+	if (from && profile === undefined) fail(`host ${name} builds on a profile that is not under profiles of rig()`);
+	if (second !== undefined) fail(`host ${name} builds on a profile with two names, ${profile} and ${second}`);
+	if (!from && home.length > 0) fail(`host ${name} has modules for the home folder, so it takes a profile in place of ${distro}`);
+	const seen = new Map();
+	const modules = combined(from?.system ?? [], own).map(({ name: module, changes, body }) => {
+		const where = `host ${name}, system module ${module}`;
+		const calls = [];
+		notAsync(body(system(user, distro, calls)), where);
+		for (const { kind, path, name: step, user: isOwn, packages } of calls) {
+			if (kind !== "packages") {
+				const what = kind === "file" ? `the file ${path}` : `the${isOwn ? " user" : ""} step ${step}`;
+				const other = seen.get(what);
+				if (other) fail(`${where} declares ${what}, as module ${other.module} does`);
+				seen.set(what, {
+					module,
+					value: null
+				});
+				continue;
+			}
+			for (const [item, version] of Object.entries(packages)) {
+				const other = seen.get(`package ${item}`);
+				if (version === null) continue;
+				if (other && other.value !== version) fail(`${where} wants ${item} at ${version}, and module ${other.module} at ${other.value}`);
+				seen.set(`package ${item}`, {
+					module,
+					value: version
+				});
+			}
+		}
+		return {
+			name: module,
+			changes,
+			calls
+		};
+	});
+	for (const { packages } of modules.flatMap(({ calls }) => calls)) {
+		for (const item of Object.keys(packages ?? {})) packages[item] = seen.get(`package ${item}`)?.value ?? null;
+	}
+	return [{
+		at,
+		user,
+		distro,
+		...profile !== undefined && { profile },
+		...from && home.length > 0 && { home: homePlan(from, [...from.home, ...home], `host ${name}`) }
+	}, modules];
+}
+function changing(changes) {
+	const again = (part) => {
+		if (Array.isArray(part)) return part.map(again);
+		const made = madeSystem(part);
+		return made ? Object.freeze({ [SYSTEM]: {
+			...made,
+			changes
+		} }) : part;
+	};
+	return (first, second, third) => {
+		const where = `${changes}()`;
+		if (typeof first !== "string") {
+			if (!Array.isArray(first) && !madeSystem(first)) fail(`${where} takes a name and a function, as in ${changes}("name", (s) => { ... }), or a system module`);
+			return again(first);
+		}
+		const [options, body] = third === undefined ? [{}, second] : [second, third];
+		if (!/^[a-z0-9][a-z0-9-]*$/.test(first)) fail(`${where} takes a name of lowercase letters, digits and dashes, not ${JSON.stringify(first)}`);
+		if (typeof body !== "function") fail(`${where} takes a function after the name ${first}`);
+		const on = [options.on ?? distros].flat();
+		if (on.length === 0 || !on.every(isDistro)) fail(`${where}: on takes ${distros.join(" and ")}, not ${on.join(", ")}`);
+		return Object.freeze({ [SYSTEM]: {
+			name: first,
+			changes,
+			on,
+			body
+		} });
+	};
+}
+export const auto = changing("auto");
+export const hold = changing("hold");
+function system(user, distro, calls) {
+	const home = `/home/${user}`;
+	const options = (value, allowed, where) => {
+		if (typeof value !== "object" || value === null) fail(`${where} takes an object`);
+		for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${where} takes ${allowed.join(", ")}, not ${key}`);
+	};
+	const content = (value, where) => {
+		if (value.text === undefined === (value.from === undefined)) fail(`${where} takes either text or from`);
+		if (value.text !== undefined) {
+			if (typeof value.text !== "string") fail(`${where}: text is a string`);
+			return { text: knownText(value.text, where) };
+		}
+		return {
+			from: text(value.from, `${where}: from`),
+			values: encode(value.values ?? {}, `${where}: values`)
+		};
+	};
+	const inline = (value, where) => {
+		const command = typeof value === "object" && value !== null ? value[CHECK]?.shell : undefined;
+		if (typeof command !== "string") fail(`${where} takes shell\`...\``);
+		return command;
+	};
+	const plain = (value, where) => {
+		const name = text(value, where);
+		if (!/^[A-Za-z0-9][A-Za-z0-9@._:-]*$/.test(name)) fail(`${where} takes a plain name, not ${JSON.stringify(name)}`);
+		return name;
+	};
+	const unitName = (value, where) => {
+		const name = plain(value, where);
+		if (!/\.(service|timer|path|socket|slice|mount)$/.test(name)) fail(`${where} takes a whole unit name, such as ${name}.service`);
+		return name;
+	};
+	const folder = (own) => own ? "~/.config/systemd/user" : "/etc/systemd/system";
+	const control = (own) => own ? "systemctl --user" : "systemctl";
+	const restarted = (ctl, unit) => `${ctl} daemon-reload\nif ${ctl} is-active -q ${unit}; then ${ctl} restart ${unit}; fi`;
+	const step = (name, own, check, run, undo) => calls.push({
+		kind: "step",
+		name,
+		user: !!own,
+		check,
+		run,
+		...undo !== undefined && { undo }
+	});
+	const file = (path, source, more) => calls.push({
+		kind: "file",
+		path,
+		mode: "644",
+		...source,
+		...encode(more, path)
+	});
+	return Object.freeze({
+		distro,
+		user,
+		home,
+		apt(...names) {
+			const wanted = Object.create(null);
+			for (const item of names) {
+				const pairs = typeof item === "string" ? [[item, null]] : Object.entries(item);
+				for (const [name, version] of pairs) {
+					if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) fail(`s.apt() takes names of packages, not ${JSON.stringify(name)}`);
+					if (version !== null && !/^[0-9][A-Za-z0-9.+:~-]*$/.test(version)) fail(`s.apt(): ${version} is not a version of ${name}`);
+					if (wanted[name] && version && wanted[name] !== version) fail(`s.apt() wants ${name} at ${wanted[name]} and at ${version}`);
+					wanted[name] ??= version;
+				}
+			}
+			if (Object.keys(wanted).length > 0) calls.push({
+				kind: "packages",
+				packages: wanted
+			});
+		},
+		file(path, value) {
+			const where = `s.file(${JSON.stringify(path)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"mode",
+				"check",
+				"then"
+			], where);
+			if (!/^(~\/|\/)/.test(text(path, "s.file()")) || /\/(\.{0,2}\/|\.{0,2}$)/.test(path)) fail(`${where} takes a whole path from / or ~/`);
+			const { mode, check, then } = value;
+			if (mode !== undefined && !/^[0-7]{3}$/.test(mode)) fail(`${where}: mode is three digits, such as "755"`);
+			if (check !== undefined && !text(check, `${where}: check`).includes("%s")) fail(`${where}: check names the new file as %s`);
+			file(path, content(value, where), {
+				mode,
+				check,
+				then
+			});
+		},
+		service(unit, value = {}) {
+			const where = `s.service(${JSON.stringify(unit)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"user",
+				"start"
+			], where);
+			const name = unitName(unit, where);
+			const { user: own, start = true, ...source } = value;
+			const ctl = control(own);
+			const has = source.text !== undefined || source.from !== undefined;
+			if (!has && !start) fail(`${where} has neither content nor anything to start`);
+			if (has) file(`${folder(own)}/${name}`, content(source, where), { then: start ? restarted(ctl, name) : `${ctl} daemon-reload` });
+			if (start) {
+				step(`run ${name}`, own, `${ctl} is-enabled -q ${name} && ${ctl} is-active -q ${name}`, `${ctl} reset-failed ${name} 2>/dev/null || true\n${ctl} enable --now ${name}`, has ? `${ctl} disable --now ${name}` : undefined);
+			}
+		},
+		dropIn(unit, name, value) {
+			const where = `s.dropIn(${JSON.stringify(unit)})`;
+			options(value, [
+				"text",
+				"from",
+				"values",
+				"user",
+				"restart"
+			], where);
+			const ctl = control(value.user);
+			const target = unitName(unit, where);
+			file(`${folder(value.user)}/${target}.d/${plain(name, where)}.conf`, content(value, where), { then: value.restart ? restarted(ctl, target) : `${ctl} daemon-reload` });
+		},
+		sysctl(name, settings) {
+			const path = `/etc/sysctl.d/60-${plain(name, "s.sysctl()")}.conf`;
+			const lines = Object.entries(settings).map(([key, value]) => {
+				if (!/^[a-z0-9_./-]+$/.test(key) || !/^[^\n]+$/.test(String(value))) fail(`s.sysctl() takes the names and values of kernel settings, not ${key}`);
+				return `${key} = ${value}\n`;
+			});
+			file(path, { text: lines.join("") }, { then: `if [ -e ${path} ]; then sysctl -q -p ${path}; fi` });
+		},
+		step(name, value) {
+			const where = `s.step(${JSON.stringify(name)})`;
+			options(value, [
+				"check",
+				"run",
+				"undo",
+				"user"
+			], where);
+			step(text(name, "s.step()"), value.user, inline(value.check, `${where}: check`), inline(value.run, `${where}: run`), value.undo === undefined ? undefined : inline(value.undo, `${where}: undo`));
+		}
+	});
 }
 export async function readEvent() {
 	const event = process.env.AQT_RIG_EVENT;

@@ -30,6 +30,10 @@ impl Command for Status {
             status,
             home: session.home.clone(),
             user: user(|name| session.machine.variable(name)).unwrap_or_default(),
+            #[cfg(target_os = "linux")]
+            host: if session.is_own_home() { super::host::summary() } else { None },
+            #[cfg(not(target_os = "linux"))]
+            host: None,
             timer_advice: session.timer_advice(&found.repo.path),
             now: session.now(),
         }))
@@ -61,6 +65,11 @@ pub fn status_of(
     let read = || read_config(&session.machine.streams.err, &repo.path, &session.home, until);
     let facts = collect(&request, &sources, read)
         .map_err(|error| Failure::new(format!("read the state: {error}")))?;
+    #[cfg(target_os = "linux")]
+    let facts = rig_status::Facts {
+        host: if session.is_own_home() { super::host::status_json() } else { None },
+        ..facts
+    };
     Ok(rig_status::Status::new(facts, now))
 }
 
@@ -68,14 +77,19 @@ struct Shown {
     status: rig_status::Status,
     home: PathBuf,
     user: String,
+    /// How the whole machine stands to rig.ts, for a person.
+    host: Option<String>,
     timer_advice: String,
     now: Moment,
 }
 
 impl Outcome for Shown {
     fn tell(&self, screen: &mut Screen) {
-        let Self { status, home, user, timer_advice, now } = self;
+        let Self { status, home, user, host, timer_advice, now } = self;
         screen.text(render(&status.facts, &Reader { home, user, timer_advice, now: *now }));
+        if let Some(host) = host {
+            screen.text(format!("host      {}\n", host.replace('\n', "\n          ")));
+        }
     }
 
     fn json(&self) -> serde_json::Result<Json> {

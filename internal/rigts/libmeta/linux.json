@@ -1,0 +1,4 @@
+{
+  "requires": "0.13.0",
+  "purpose": "system modules for Ubuntu and Debian, which root applies to the hosts of rig.ts: apt, account, ssh, firewall, swap, docker, nvidia, browsers, rustCache and a few more"
+}
